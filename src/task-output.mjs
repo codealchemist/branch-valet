@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 
-const key=repo=>createHash('sha256').update(repo).digest('hex').slice(0,20);
+// Workspace folder key for a repository, matching the container scripts.
+export const repoKey=repo=>createHash('sha256').update(repo).digest('hex').slice(0,20);
+const key=repoKey;
 const limit=64*1024;
 
 export function taskPath(repo,issue,kind,agent,dir=os.tmpdir()){
@@ -18,6 +20,7 @@ export function capture(r,onError){
  const log=fs.createWriteStream(logfile,{flags:'wx',mode:0o600});
  log.on('error',err=>{r.logError=err.message;onError(err);});
  log.on('finish',()=>{r.logFlushed=true;});
+ r.flushed=new Promise(resolve=>{log.once('finish',resolve);log.once('error',resolve);});
  for(const stream of [child.stdout,child.stderr])stream.pipe(log,{end:false});
  child.once('error',err=>log.write('\nLaunch error: '+err.message+'\n'));
  child.once('close',(code,signal)=>{
@@ -55,6 +58,19 @@ export function readable(raw){
  return output.join('\n').replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g,'')
   .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ')
   .replace(/(?:gh[pousr]_|github_pat_|sk-)[\w-]{10,}|Bearer\s+[^\s"]+/gi,'[redacted]');
+}
+
+// Review sessions have read-only GitHub access. They end their final message
+// with this block, and the host posts it. Returns the last block in the output.
+export const reviewBlock={start:'<<<DISPATCHER REVIEW',end:'DISPATCHER REVIEW>>>'};
+export function reviewVerdict(raw){
+ const text=readable(String(raw||''));
+ const at=text.lastIndexOf(reviewBlock.start);
+ if(at<0)return null;
+ const rest=text.slice(at+reviewBlock.start.length),stop=rest.indexOf(reviewBlock.end);
+ const match=/^\s*(APPROVE|REQUEST_CHANGES)[ \t]*\n([\s\S]*)$/.exec(stop<0?'':rest.slice(0,stop));
+ const body=match?.[2].trim();
+ return body?{decision:match[1],body:body.slice(0,60000)}:null;
 }
 
 export async function lastOutput(repo,issue,runner,dir=os.tmpdir()){

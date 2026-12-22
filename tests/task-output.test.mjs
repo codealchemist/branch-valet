@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {capture,lastOutput,readable,taskPath} from '../src/task-output.mjs';
+import {capture,lastOutput,readable,taskPath,reviewBlock,reviewVerdict} from '../src/task-output.mjs';
 import {dashboard as state,key,menuRows} from '../src/dispatcher.mjs';
 
 const repo='sample/game',agent='agent:codex';
@@ -61,4 +61,18 @@ test('last output opens for every status, reloads and returns to selection',asyn
 test('terminal escapes and common credentials are masked',()=>{
  const text=readable('\x1b[31mmessage\x1b[0m Bearer example-placeholder');
  assert.equal(text,'message [redacted]');
+});
+
+test('review verdicts come from the last block in Claude text or Codex events',()=>{
+  const block=(decision,body)=>reviewBlock.start+'\n'+decision+'\n'+body+'\n'+reviewBlock.end;
+  assert.deepEqual(reviewVerdict('notes\n'+block('APPROVE','Looks good.')),{decision:'APPROVE',body:'Looks good.'});
+  const codex=[JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Draft '+block('APPROVE','old')}}),
+    JSON.stringify({type:'item.completed',item:{type:'agent_message',text:block('REQUEST_CHANGES','- Fix the null check in a.js:4\ntoken ghp_abcdefghijklmnopqrstuvwxyz')}})].join('\n');
+  const verdict=reviewVerdict(codex);
+  assert.equal(verdict.decision,'REQUEST_CHANGES');
+  assert.match(verdict.body,/null check/);
+  assert.doesNotMatch(verdict.body,/ghp_/);
+  assert.equal(reviewVerdict(block('MERGE','now')),null);
+  assert.equal(reviewVerdict(block('APPROVE','')),null);
+  assert.equal(reviewVerdict(reviewBlock.start+'\nAPPROVE\nunterminated'),null);
 });
