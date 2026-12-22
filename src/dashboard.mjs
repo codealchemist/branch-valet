@@ -57,23 +57,26 @@ const useColor=process.stdout.isTTY&&process.env.NO_COLOR===undefined&&process.e
 
 export function color(text,code){return useColor?"\x1b["+code+"m"+text+"\x1b[0m":text;}
 
+// Cuts a line to width terminal cells, counting wide characters. A cut line
+// loses its styling and ends with the marker.
+export function fitWidth(line,width,marker="…"){
+ if(stringWidth(line)<=width)return line;
+ const room=width-stringWidth(marker);
+ let clipped="",cells=0;
+ for(const char of stripVTControlCharacters(line)){
+  const size=stringWidth(char);
+  if(cells+size>room)break;
+  clipped+=char;cells+=size;
+ }
+ return clipped+marker;
+}
+
 // Restore the footer palette after each individually styled button.
 export function footerRow(line,width,bottom=false){
  if(!useColor)return line;
  const palette=bottom?"\x1b[38;5;255;48;5;237m":"\x1b[38;5;255;48;5;236m";
- let cells=stringWidth(line);
- if(cells>width){
-  let clipped="";
-  cells=0;
-  for(const char of stripVTControlCharacters(line)){
-   const size=stringWidth(char);
-   if(cells+size>width)break;
-   clipped+=char;
-   cells+=size;
-  }
-  line=clipped;
- }
- return palette+line.replaceAll("\x1b[0m","\x1b[0m"+palette)+" ".repeat(width-cells)+"\x1b[0m";
+ line=fitWidth(line,width,"");
+ return palette+line.replaceAll("\x1b[0m","\x1b[0m"+palette)+" ".repeat(width-stringWidth(line))+"\x1b[0m";
 }
 
 export function menuButton(item,selected,rowIsSetup=false){
@@ -93,4 +96,26 @@ export function menuDivider(width,parents){
  const label=path.length<=width?path:("…"+path.slice(1-width)).slice(0,width);
  const caption=("─ "+label+" ").length<=width?"─ "+label+" ":label;
  return color(caption.padEnd(width,"─"),"1;36");
+}
+
+// Repaint only the terminal rows that changed since the previous frame, so
+// polling and animation never clear the whole screen. Call reset() after
+// another program used the terminal.
+export function screen(write=text=>process.stdout.write(text)){
+ let last=[],size="";
+ return {
+  paint(frame,width,height){
+   const lines=frame.split("\n"),key=width+"x"+height;
+   let out="";
+   if(key!==size){size=key;last=[];out="\x1b[?25l\x1b[H\x1b[2J";}
+   for(let i=0;i<Math.max(lines.length,last.length);i++){
+    const line=lines[i]??"";
+    if(line!==last[i])out+="\x1b["+(i+1)+";1H\x1b[2K"+line+"\x1b[0m";
+   }
+   last=lines;
+   if(out)write(out);
+   return out.length;
+  },
+  reset(){last=[];size="";}
+ };
 }

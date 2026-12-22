@@ -1,11 +1,14 @@
 import {handoffContext,prNoteSources} from './handoff.mjs';
-import {approvalView,status as approvalStatus} from './approvals.mjs';
+import {status as approvalStatus} from './approvals.mjs';
+import {approvalView} from './review-screen.mjs';
+import {reviewTools as defaultReviewTools} from './review-tools.mjs';
+import {startLiveTest} from './live-test.mjs';
 import {workflow,graph} from './workflow.mjs';
 import {markdown,literalLines} from './markdown.mjs';
 import {stripVTControlCharacters} from 'node:util';
-import {securityScreen} from './security-screen.mjs';
+import {duration,flowLines,flowSummary} from './flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {local,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision} from './pr-model.mjs';
+import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision} from './pr-model.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
@@ -14,8 +17,7 @@ const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
 const field=(value,width)=>shorten(clean(value).replaceAll('\n',' '),width).padEnd(width);
 const pick=(key,title,action)=>({key,title,action});
-const providerName=name=>name.charAt(0).toUpperCase()+name.slice(1);
-export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction}) {
+export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,writer=()=>({}),liveTest=startLiveTest}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reports:new Map(),busy:new Map(),pending:new Set(),message:'Loading open PRs…',loading:false,updated:'—'};
   const activeJobs=()=>[...s.busy].map(([key,job])=>[job.provider??key,job]);
@@ -29,9 +31,10 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
   const show=text=>{s.message=clean(text).replaceAll('\n',' ');paint();};
   const closeMenu=()=>{s.menus=[];s.column=s.row=0;};
   let invoking,commands=0;
-  const running=()=>Boolean(commands||s.busy.size||s.loading);
+  const running=()=>Boolean(commands||s.busy.size||s.loading||s.approval?.running?.()||s.live?.starting);
   const push=(title,items)=>{s.menus.push({title,items,parent:invoking?.title||title});s.column=s.row=0;paint();};
   const back=()=>{
+    if(s.overlay?.live){stopLive();return;}
     if(s.overlay){s.overlay=null;s.column=s.row=s.scroll=0;}
     else if(s.menus.length){if(fileView())s.scroll=0;s.menus.pop();s.column=s.row=0;}
     s.message='';paint();
@@ -75,10 +78,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       paint();return sample();
     }));
   }
-  function elapsed(job){
-    const seconds=Math.max(0,Math.floor((Date.now()-(job.started||Date.now()))/1000));
-    return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
-  }
+  const elapsed=job=>duration(Date.now()-(job.started||Date.now()));
   function activity(pr){
     const lines=[];
     for(const [provider,job] of jobs(pr)){
@@ -127,14 +127,18 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     return check(provider);
   }
   let seq=0;
+  // Polling keeps the current details on screen and repaints only real changes.
   async function details(){
     const request=++seq,pr=selected();
-    s.details=null;
+    if(s.details?.number!==pr?.number)s.details=null;
     if(!pr)return;
     const fresh=await git.view(pr.number);
     if(request!==seq||selected()?.number!==pr.number)return;
     if(!sameRevision(pr,fresh)||pending(pr)!==pending(fresh))closeMenu();
-    reconcile(fresh);s.details=fresh;s.prs[s.index]=fresh;paint();
+    reconcile(fresh);
+    const changed=JSON.stringify(s.details)!==JSON.stringify(fresh);
+    s.prs[s.index]=fresh;
+    if(changed){s.details=fresh;paint();}
   }
   async function refresh(){
     if(s.loading)return;
@@ -187,7 +191,8 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     s.busy.set(jobKey,job);closeMenu();void sample();
     show('Preparing '+provider+' '+role+' for #'+pr.number);
     try {
-      if(ready&&local.includes(provider))await ready(provider);
+      if(ready&&local.includes(provider)){stage('Starting '+providerName(provider)+' agent');await ready(provider);}
+      stage('Checking assignment');
       const fresh=await git.verify(pr,role,provider);
       const previous=route(pr,key),current=route(fresh,key);
       if(previous.length!==current.length||previous.some((value,i)=>value!==current[i]))
@@ -221,7 +226,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
         }
         stage(role==='review'?'Reviewing diff':'Analyzing test results');
         show('Waiting for '+provider+' on #'+pr.number);
-        const text=await analyze(provider,fresh,role,diff,tests?'Exit status '+tests.code+'\n'+tests.log:'',discussion);
+        const text=await analyze(provider,fresh,role,diff,tests?'Exit status '+tests.code+'\n'+tests.log:'',discussion,stage);
         const entry={provider,tests,text,complete:true};
         save(pr,role,entry);
         if(role==='review'){
@@ -345,15 +350,18 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const state=store.read();
     if(!state.pending||state.decision||s.approval)return false;
     s.overlay=null;
-    s.approval=approvalView(store);
+    s.approval=approvalView(store,{...reviewTools({repo,number:pr.number,pr:true,store,paint}),discuss:Boolean(talk&&editable(pr))});
     s.approval.pr=pr;
     paint();
     return true;
   }
   function resumeDecision(pr){
     const state=workflow(repo,pr.number,true).read();
-    if(state.pending?.origin==='proposal'&&state.decision?.allowed.length)
-      return proposalMenu(pr)('security');
+    if(state.pending?.origin==='proposal'&&state.decision?.allowed.length){
+      const flow=state.proposal&&pipelineFor(pr,state.proposal);
+      proposalMenu(pr);
+      return runPipeline(pr,state.proposal,flow?.actions||['security']);
+    }
     if(['edit','proposal'].includes(state.pending?.origin))
       return startDiscussion(pr,state.provider,'edit');
     return fix(pr,state.provider);
@@ -382,15 +390,26 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     }catch(err){
       record(pr,provider,'fix','Failed during '+job.phase+' · '+err.message);
       show('#'+pr.number+' · '+diagnostic(err.message));
-      if(selected()?.number===pr.number&&!openRequest(pr))modal('Fix error',diagnostic(err.message));
+      if(selected()?.number===pr.number&&!openRequest(pr)){
+        modal('Fix error',diagnostic(err.message),null,fixAction(pr,provider,{step:'Send back fixes',reason:diagnostic(err.message)}));
+      }
     }finally{s.busy.delete(provider);await refresh();}
   }
   const editable=pr=>pr.state==='OPEN'&&!pr.isDraft&&pr.isCrossRepository===false&&pr.headRefName&&!pending(pr);
-  async function startDiscussion(pr,provider,mode='read-only'){
+  // Opens an edit discussion with the original provider so the problem that
+  // halted the work can be fixed in place. halt reaches the agent in review.json.
+  function fixInDiscussion(pr,provider,halt){
+    const fresh=s.prs.find(item=>item.number===pr.number)||pr;
+    if(!talk||!editable(fresh))return show('PR #'+pr.number+' cannot be edited here. Check that it is open, not a draft and from this repository.');
+    return startDiscussion(fresh,provider,'edit',halt?{halt}:{});
+  }
+  const fixAction=(pr,provider,halt)=>talk&&editable(pr)?[pick('D','Fix in discussion',()=>{s.overlay=null;return fixInDiscussion(pr,provider,halt);})]:[];
+  async function startDiscussion(pr,provider,mode='read-only',extra={}){
     if(occupied(provider)||jobs(pr).length)throw Error('Work is already active.');
     closeMenu();
     const role='discussion';
     const job={number:pr.number,role,started:Date.now(),head:pr.headRefOid,phase:''};
+    let update=null;
     s.busy.set(provider,job);
     const progress=phase=>{
       job.phase=phase;
@@ -413,14 +432,21 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       }));
       job.phase='Interactive discussion · '+mode;
       record(pr,provider,role,job.phase);
-      await talk(provider,fresh,{...comments,diff,reports},mode);
-      if(mode==='edit'&&workflow(repo,pr.number,true).read().proposal)proposalMenu(pr);
+      await talk(provider,fresh,{...comments,diff,reports,...extra},mode);
       record(pr,provider,role,'Discussion ended');
-      show('Returned from '+provider+' discussion on #'+pr.number);
+      update=mode==='edit'?workflow(repo,pr.number,true).read().proposal:null;
+      if(!update)show('Returned from '+provider+' discussion on #'+pr.number);
     }catch(err){
       record(pr,provider,role,'Failed during '+job.phase+' · '+err.message);
       if(!openRequest(pr))modal('Discussion error #'+pr.number,diagnostic(err.message));
     }finally{s.busy.delete(provider);await refresh();}
+    if(!update)return;
+    // New commits open in Review update. When the agent marked them ready, the
+    // pipeline checks, pushes and comments right away, with every step on screen.
+    const current=s.prs.find(item=>item.number===pr.number)||pr;
+    proposalMenu(current);
+    if(update.requested)return runPipeline(current,update,STEPS.map(step=>step.id));
+    show(providerName(provider)+' left unpushed commits on #'+pr.number+' · s Security · t Tests · P Run checks and push');
   }
   function chooseDiscussion(pr){
     const [reviewer]=route(pr,'reviewer');
@@ -448,38 +474,187 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     catch(err){diff=diagnostic(err.stderr||err.message);}
     if(view===fileView()&&request===view.request){view.diff=diff;paint();}
   }
+  // Push pipeline for a reviewed local update: security checks, isolated
+  // tests, then push and comment. Each step shows its status and current
+  // activity. A problem halts the flow at that step with the reason.
+  const STEPS=[
+    {id:'security',name:'Security checks',short:'Security',hint:'s Security',done:'No blocking findings'},
+    {id:'tests',name:'Isolated tests',short:'Tests',hint:'t Tests',done:'Tests passed'},
+    {id:'push',name:'Push and comment',short:'Push',hint:'P Run checks and push',done:'Pushed and summary posted'}
+  ];
+  // The latest pipeline per PR. A new update replaces the previous run and its log.
+  const pipelines=new Map();
+  const pipelineFor=(pr,p)=>{const flow=pipelines.get(pr.number);return flow?.p.sha===p.sha?flow:null;};
+  const passedBefore=(p,step)=>p.pushed||p[step.id];
+  function pipelineSteps(pr,p){
+    const flow=pipelineFor(pr,p);
+    if(flow&&!flow.done)return flow.steps;
+    return STEPS.map(step=>({...step,status:passedBefore(p,step)?'passed':'pending'}));
+  }
+  function showPipeline(flow){
+    s.overlay={title:'Push pipeline · #'+flow.pr.number+' · '+flow.p.sha.slice(0,8),pipeline:flow};
+    s.column=s.row=s.scroll=0;paint();
+  }
+  async function runPipeline(pr,p,actions){
+    if(jobs(pr).length||occupied(p.provider))return show('Wait for active work to finish.');
+    const steps=STEPS.map(step=>{
+      // A multi-step run skips checks that already passed for this commit.
+      const passed=p.pushed||(step.id!=='push'&&actions.length>1&&passedBefore(p,step));
+      return {...step,status:passed?'passed':actions.includes(step.id)?'pending':'skipped',detail:passed?'Already passed for '+p.sha.slice(0,8):undefined};
+    });
+    const flow={pr,p,steps,actions,log:'',halt:null,done:false};
+    pipelines.set(pr.number,flow);
+    const job={number:pr.number,role:'pipeline',phase:'Starting',started:Date.now(),head:pr.headRefOid};
+    s.busy.set(p.provider,job);
+    showPipeline(flow);
+    try{
+      for(const step of steps){
+        if(step.status!=='pending')continue;
+        Object.assign(step,{status:'running',started:Date.now(),ended:undefined,detail:'Starting'});
+        flow.log='';job.phase=step.name;record(pr,p.provider,'pipeline',step.name+' started');
+        show('Push pipeline · '+step.name+' running for #'+pr.number+'…');
+        try{
+          flow.log=clean(await runProposal(pr,p,step.id,null,line=>{
+            step.detail=clean(line).replace(/\s+/g,' ').slice(0,200);job.phase=step.name+' · '+step.detail;paint();
+          }));
+          Object.assign(step,{status:'passed',ended:Date.now(),detail:step.done});
+          record(pr,p.provider,'pipeline',step.name+' passed');
+        }catch(error){
+          step.ended=Date.now();
+          const state=workflow(repo,pr.number,true).read();
+          if(state.pending&&!state.decision){
+            Object.assign(step,{status:'held',detail:'Security review required · '+state.pending.items.length+' finding'+(state.pending.items.length===1?'':'s')});
+            flow.halt={step:step.name,reason:'Press U to review the findings. Accepting them reruns the security checks and continues the pipeline. Requesting changes sends the update back to '+p.provider+'.'};
+          }else{
+            Object.assign(step,{status:'failed',detail:'Stopped'});
+            flow.halt={step:step.name,reason:diagnostic(error.stderr||error.message)};
+          }
+          flow.log=clean(error.stdout||'');
+          record(pr,p.provider,'pipeline',step.name+' halted · '+flow.halt.reason);
+          break;
+        }
+      }
+      flow.done=!flow.halt;
+    }finally{s.busy.delete(p.provider);paint();}
+    await refresh();
+    if(flow.done&&!actions.includes('push')&&s.overlay?.pipeline===flow){
+      // A single check returns to the update menu so the next one can start.
+      s.overlay=null;
+      proposalMenu(selected()?.number===pr.number?selected():pr);
+      const next=STEPS.find(step=>!workflow(repo,pr.number,true).read().proposal?.[step.id]);
+      show('✓ '+steps.filter(step=>actions.includes(step.id)).map(step=>step.name).join(' and ')+' passed for '+p.sha.slice(0,8)+
+        (next?' · next: '+next.hint:'')+(actions.includes('tests')?' · b Live test':''));
+    }else if(flow.done)show('Pushed '+p.sha.slice(0,8)+' to '+p.branch+' · press r for a fresh review');
+    else show('Pipeline halted at '+flow.halt.step+' · '+flow.halt.reason.split('\n')[0]);
+  }
+  function pipelineActions(flow){
+    if(!flow||s.busy.get(flow.p.provider)?.role==='pipeline')return [];
+    const {pr,p}=flow;
+    if(flow.halt){
+      const state=workflow(repo,pr.number,true).read();
+      if(state.pending&&!state.decision)return [pick('U','Review findings',()=>openRequest(pr))];
+      return [pick('r','Retry from '+flow.halt.step,()=>{s.overlay=null;return runPipeline(pr,p,flow.actions);}),
+        ...fixAction(pr,p.provider,{step:flow.halt.step,reason:flow.halt.reason,output:flow.log.slice(-6000)})];
+    }
+    if(flow.done&&flow.actions.includes('push'))return [newReview(pr)];
+    return [];
+  }
+  // Requests a fresh review of the PR's current head.
+  const newReview=pr=>reviewButton(pr,'New review',async()=>{
+    s.overlay=null;await refresh();
+    const fresh=selected();
+    if(fresh?.number!==pr.number)return;
+    closeMenu();return choose(fresh,'review');
+  });
+  // Manual live test of a checked commit: one session at a time. Esc stops it.
+  function showLive(){
+    s.overlay={title:'Live test · #'+s.live.pr.number+' · '+s.live.sha.slice(0,8),live:s.live};
+    s.column=s.row=s.scroll=0;paint();
+  }
+  async function startLive(pr,source,proposal){
+    if(s.live){showLive();return show('A live test is already running for #'+s.live.pr.number+'. Esc in its view stops it.');}
+    closeMenu();
+    s.live={pr,sha:source.sha,proposal,starting:true,phase:'Starting',started:Date.now()};
+    const live=s.live;
+    showLive();
+    record(pr,'host','live test','Started for '+source.sha);
+    try{
+      const session=await liveTest(source,{onStage:phase=>{live.phase=phase;paint();}});
+      if(s.live!==live)return session.stop();
+      Object.assign(live,{session,starting:false,url:session.url,browser:session.browser});
+      record(pr,'host','live test','Serving '+source.sha+' at '+session.url);
+      if(live.log===undefined)live.log=await session.log();
+    }catch(error){
+      if(s.live!==live)return;
+      s.live=null;
+      record(pr,'host','live test','Failed · '+error.message);
+      modal('Live test failed · #'+pr.number,diagnostic(error.stderr||error.message),null,proposal?fixAction(pr,proposal.provider,{step:'Live test',reason:diagnostic(error.message)}):[]);
+    }
+    paint();
+  }
+  async function stopLive(after){
+    const live=s.live;
+    if(!live)return;
+    s.live=null;s.overlay=null;s.column=s.row=s.scroll=0;
+    show('Stopping the live test for #'+live.pr.number+'…');
+    await live.session?.stop();
+    record(live.pr,'host','live test','Stopped');
+    show('Live test for #'+live.pr.number+' stopped.');
+    return after?.();
+  }
+  function liveLines(columns){
+    const live=s.live;
+    if(!live)return [];
+    const lines=[''];
+    if(live.starting)lines.push(color(loadingFrame()+' '+live.phase+' · '+elapsed(live),'33'));
+    else{
+      lines.push(color('Serving '+live.sha.slice(0,8)+' at '+live.url,'1;32'),
+        live.browser?'Opened in a throwaway '+live.browser+' profile: no cookies, extensions or sign-ins.':
+          'No Chromium-family browser found. Open the URL in a private window, or set DISPATCH_LIVE_BROWSER.');
+    }
+    lines.push('',...literalLines('The app runs in a sandboxed container with no internet access, from the commit that passed the checks. Esc stops the app and the relay.',columns));
+    if(live.log)lines.push('',color('Dev server log','1;36'),...literalLines(clean(live.log).slice(-6000),columns));
+    return lines;
+  }
+  function liveActions(){
+    const live=s.live;
+    if(!live||live.starting)return [];
+    const {pr,proposal}=live;
+    return [
+      pick('o','Open browser',async()=>{live.browser=await live.session.reopen();paint();}),
+      pick('l','Refresh log',async()=>{live.log=await live.session.log();paint();}),
+      ...(proposal&&!proposal.pushed?[pick('P','Stop and push',()=>stopLive(()=>runPipeline(selected()?.number===pr.number?selected():pr,proposal,STEPS.map(step=>step.id))))]:[]),
+      ...(proposal?fixAction(pr,proposal.provider,{step:'Live test',reason:'The user found a problem while testing the app manually. Ask what they saw.'}).map(item=>({...item,action:()=>stopLive(item.action)})):[])
+    ];
+  }
+  function pipelineLines(flow,columns){
+    const lines=['',...flowLines(flow.steps,{width:columns}),''];
+    if(flow.halt){
+      lines.push(color('Halted at '+flow.halt.step,'1;31'),...literalLines(flow.halt.reason,columns));
+    }else if(flow.done){
+      lines.push(color(flow.actions.includes('push')?'✓ Pushed '+flow.p.sha.slice(0,8)+' to '+flow.p.branch+' and posted the summary comment.':'✓ Checks complete.','1;32'));
+    }else{
+      const step=flow.steps.find(item=>item.status==='running');
+      lines.push(color(loadingFrame()+' '+(step?step.name+' · '+(step.detail||'Starting'):'Starting'),'33'),
+        color('Esc hides this view. The pipeline keeps running and u reopens it.','90'));
+    }
+    if(flow.log)lines.push('',color('Output','1;36'),...literalLines(flow.log.slice(-20000),columns));
+    return lines;
+  }
   function proposalMenu(pr){
     const p=workflow(repo,pr.number,true).read().proposal;
     if(!p)return;
     closeMenu();
-    const title='Review update · #'+pr.number+' '+clean(pr.title)+' · '+p.sha.slice(0,8);
-    const act=async(action,file)=>{
+    const title='Review update · #'+pr.number+' '+clean(pr.title)+' · '+p.sha.slice(0,8)+' · '+flowSummary(pipelineSteps(pr,p),{frame:'▶'});
+    const act=async action=>{
+      if(['security','tests'].includes(action))return runPipeline(pr,p,[action]);
+      if(action==='all')return runPipeline(pr,p,STEPS.map(step=>step.id));
       if(jobs(pr).length||occupied(p.provider))return show('Wait for active work.');
-      if(action==='push'){
-        const state=workflow(repo,pr.number,true).read();
-        const current=state.proposal;
-        if(current?.sha===p.sha && (!current.security||!current.tests)){
-          if(openRequest(pr))return;
-          const actions=[];
-          if(!current.security)actions.push(pick('s','Run security checks',()=>{s.overlay=null;return act('security');}));
-          if(!current.tests)actions.push(pick('t','Run tests',()=>{s.overlay=null;return act('tests');}));
-          modal(title,'Push paused. Complete the remaining checks for '+p.sha.slice(0,8)+'.',null,actions);
-          return;
-        }
-      }
       s.busy.set(p.provider,{number:pr.number,role:'proposal',phase:action,started:Date.now()});
       show('Running '+action+' for #'+pr.number);
       try{
         const parent=s.menus.at(-1);
-        let onStage;
-        if(action==='security'){
-          const job=s.busy.get(p.provider);
-          job.phase='Starting security checks';
-          s.overlay={security:job};
-          onStage=line=>{job.phase=clean(line).replace(/\s+/g,' ').slice(0,300);paint();};
-          paint();
-        }
-        const result=await runProposal(pr,p,action,file,onStage);
+        const result=await runProposal(pr,p,action);
         if(action==='files'){
           if(parent!==s.menus.at(-1))return;
           const files={paths:result,index:0,request:0,diff:'',load:path=>runProposal(pr,p,'diff',path)};
@@ -487,20 +662,19 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
           s.column=s.row=s.scroll=0;s.message='';
           if(result.length)await selectFile(files,0);
         }
-        else {if(['security','tests','push'].includes(action)){await refresh();proposalMenu(pr);}modal(file?clean(file):title+' · '+action,clean(result));}
+        else if(action==='sublime')show(clean(result));
+        else modal(title+' · '+action,clean(result));
       }catch(e){if(!openRequest(pr))modal(title,diagnostic(e.stderr||e.message));}
       finally{s.busy.delete(p.provider);paint();}
     };
+    const flow=pipelineFor(pr,p);
     const items=[pick('d','Diff',()=>act('diff')),pick('o','Sublime',()=>act('sublime')),pick('f','Files',()=>act('files'))];
-    if(pr.headRefOid===p.sha||p.pushed)items.push(reviewButton(pr,'New review',async()=>{
-      await refresh();
-      const fresh=selected();
-      if(fresh?.number!==pr.number)return;
-      closeMenu();return choose(fresh,'review');
-    }));
-    else items.push(pick('s','Security'+(p.security?' ✓':''),()=>act('security')),pick('t','Tests'+(p.tests?' ✓':''),()=>act('tests')),pick('P','Push',()=>act('push')));
+    if(flow)items.push(pick('p','Pipeline',()=>showPipeline(flow)));
+    if(!p.pushed)items.push(pick('b','Live test',()=>startLive(pr,{kind:'checkout',container:p.container,dir:p.dir,sha:p.sha},p)));
+    if(pr.headRefOid===p.sha||p.pushed)items.push(newReview(pr));
+    else items.push(pick('s','Security'+(p.security?' ✓':''),()=>act('security')),pick('t','Tests'+(p.tests?' ✓':''),()=>act('tests')),
+      pick('P','Run checks and push',()=>act('all')));
     push(title,items);
-    return act;
   }
   function prActions(pr){
     const running=jobs(pr).length>0||pending(pr);
@@ -509,7 +683,11 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const state=workflow(repo,pr.number,true).read();
     const proposal=state.proposal;
     if(state.pending)actions.push(pick('U',state.decision?'Resume decision':'Review findings',()=>state.decision?resumeDecision(pr):openRequest(pr)));
-    if(proposal)actions.push(pick('u','Review update',()=>proposalMenu(pr)));
+    if(proposal)actions.push(pick('u','Review update',()=>{
+      proposalMenu(pr);
+      const flow=pipelineFor(pr,proposal);
+      if(flow&&!flow.done&&!flow.halt)showPipeline(flow);
+    }));
     if(rework&&!awaitingUpdate(pr,proposal)&&!running&&pr.state==='OPEN'&&!pr.isDraft&&!pr.isCrossRepository&&pr.reviews.length)
       actions.push(pick('f','Send back',()=>{
         const original=pr.owners.length===1?pr.owners[0]:null;
@@ -537,6 +715,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     if(startable.includes('test'))actions.push(pick('t',report?.test?'Retest':'Test',()=>choose(pr,'test')));
     if(!running&&pr.state==='OPEN')actions.push(pick('l','Labels',()=>labels(pr)));
     if(log)actions.push(pick('L','Logs',()=>logs(pr)));
+    if(pr.state==='OPEN'&&!pr.isCrossRepository)actions.push(pick('b','Live test',()=>startLive(pr,{kind:'pr',repo,sha:pr.headRefOid,base:pr.baseRefOid})));
     actions.push(pick('G','Workflow',()=>{
       modal('Workflow #'+pr.number,'');
       s.overlay.workflow=workflow(repo,pr.number,true);
@@ -546,7 +725,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
   }
   function menu(){
     const pr=selected();
-    if(s.overlay)return [[...(s.overlay.actions||[]),...(s.overlay.reload?[pick('r','Reload',s.overlay.reload)]:[]),...(s.overlay.publish?[pick('P',s.overlay.decision||'Post comment',()=>{
+    if(s.overlay)return [[...(s.overlay.live?liveActions():s.overlay.pipeline?pipelineActions(s.overlay.pipeline):s.overlay.actions||[]),...(s.overlay.reload?[pick('r','Reload',s.overlay.reload)]:[]),...(s.overlay.publish?[pick('P',s.overlay.decision||'Post comment',()=>{
       const {publish:send,decision}=s.overlay;s.overlay=null;s.scroll=0;
       push('Post to GitHub?', [pick('y',decision||'Post public comment',()=>{closeMenu();return send();})]);
     })]:[]),pick('Esc','Back',back)]];
@@ -565,11 +744,11 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
         if(result){
           const {provider,pr}=s.approval;s.approval=null;
           if(result==='saved'){s.overlay=null;return Promise.resolve(resumeDecision(pr)).catch(fail);}
+          if(result==='discuss'){s.overlay=null;return Promise.resolve(fixInDiscussion(pr,workflow(repo,pr.number,true).read().provider)).catch(fail);}
         }
       }catch(e){s.approval=null;show(e.message);}
       paint();return;
     }
-    if(s.overlay?.security){if(k==='\x1b')back();return;}
     if(k==='U'&&selected()){
       try{if(workflow(repo,selected().number,true).read().decision)return Promise.resolve(resumeDecision(selected())).catch(fail);if(!openRequest(selected()))show('No undecided request.');}catch(e){show(e.message);}
       return;
@@ -601,10 +780,6 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
   }
   function render(width,height){
     if(s.approval)return s.approval.render(Math.max(1,width),height);
-    if(s.overlay?.security){
-      const job=s.overlay.security;
-      return securityScreen(job.number,job.phase,width,height);
-    }
     const pr=selected(),d=s.details;
     width=Math.max(1,width);
     const measure=line=>stripVTControlCharacters(line).length;
@@ -623,12 +798,12 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?'↑↓ file   PgUp/PgDn diff   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
       field(s.message||'Manual dispatch · labels alone do not start jobs',width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
-    const out=[color(field((running()?loadingFrame()+' ':'')+'PR Dispatcher  '+repo+'  |  '+s.prs.length+' open  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
+    const out=[color(field((running()?loadingFrame()+' ':'')+'PR Dispatcher  '+repo+'  |  '+s.prs.length+' open  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated)+'  |  writes '+(writer().login?'as '+writer().login:'personal login'),width),'1;36')];
     if(!s.overlay){
       for(const [provider,job] of activeJobs()){
         if(!local.includes(provider))continue;
         if(!job?.number)continue;
-        const line=providerName(provider)+' #'+job.number+' '+job.role+'  '+elapsed(job)+'  '+(job.phase||'Starting');
+        const line=loadingFrame()+' '+providerName(provider)+' #'+job.number+' '+job.role+'  '+elapsed(job)+'  '+(job.phase||'Starting');
         out.push(color(shorten(line,width),'33'));
       }
       for(const line of stats.lines(height-footer.length-out.length-5))out.push(color(shorten(line,width),'36'));
@@ -647,7 +822,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
         review&&!review.published?'not posted [L]':
         state!=='unattended'?state:
-        review?.published?(review.advisory?'advisory':review.decision==='APPROVE'?'approved':'changes'):
+        review?.published?(review.decision==='APPROVE'?'advisory OK':'advisory fixes'):
         reports?.test?(reports.test.tests.ok?'tests passed':'tests failed'):state);
       const reviewer=route(item,'reviewer').join()||'—';
       const columns=compact?field(reviewer,12):field(item.owners.join('/')||'?',10)+
@@ -660,6 +835,11 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const caption=field(' '+(s.overlay?.title||s.menus.at(-1)?.title||'PR details')+' ',width).trimEnd()+' ';
     const left=Math.max(0,Math.floor((width-caption.length)/2));
     out.push(color(('─'.repeat(left)+caption+'─'.repeat(width)).slice(0,width),'90'));
+    // Keep active work for the selected PR visible above its details.
+    if(pr&&!s.overlay&&!fileView()){
+      for(const [provider,job] of jobs(pr))out.push(color(shorten('  '+loadingFrame()+' '+providerName(provider)+' '+job.role+' · '+(job.phase||'Starting')+' · '+elapsed(job)+'   a Activity',width),'1;33'));
+      if(pending(pr)&&!jobs(pr).length)out.push(color(shorten('  '+loadingFrame()+' '+(pr.legacyPending?'Issue Dispatcher review pending':'Copilot review requested · waiting for GitHub'),width),'1;33'));
+    }
     const report=pr&&s.reports.get(revision(pr));
     const task=s.overlay?.task;
     const columns=Math.max(1,width-2);
@@ -681,7 +861,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       if(files.paths.length && space>listHeight)
         out.push(color(field('Diff · '+files.paths[files.index],width),'1;36'));
     }
-    const details=files?plain(files.diff):task?plain(activity(s.prs.find(x=>x.number===task.number)||task)):
+    const details=files?plain(files.diff):s.overlay?.live?liveLines(columns):s.overlay?.pipeline?pipelineLines(s.overlay.pipeline,columns):task?plain(activity(s.prs.find(x=>x.number===task.number)||task)):
       entry?[
         ...(entry.decision?[...plain(s.overlay.text.split('\n')[0]),'']:[]),
         ...rich(entry.text),

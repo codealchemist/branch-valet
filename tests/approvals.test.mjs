@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {requests,alerts,approvalView,validateChange,decide,pause} from '../src/approvals.mjs';
+import {requests,alerts,validateChange,decide,pause} from '../src/approvals.mjs';
+import {approvalView} from '../src/review-screen.mjs';
 import {verifyLoop} from '../src/workflow.mjs';
 
 const items=requests([{name:'@scope/demo',version:'1.2.3',reason:'Parsing',dev:true},{name:'other',version:'1.2.0',reason:'Color output'}]);
@@ -18,7 +19,7 @@ test('partial approval requires instructions and explicit confirmation',()=>{
   const store=mock(),view=approvalView(store);
   assert.match(view.render(80,25),/Parsing/);
   view.key(' ');view.key('\r');view.key('\r');
-  assert.match(view.render(80,25),/Enter instructions/);
+  assert.match(view.render(80,25),/Type instructions for claude/);
   view.key('Use native code');view.key('\r');
   assert.equal(store.read().decision,undefined);
   assert.equal(view.key('y'),'saved');

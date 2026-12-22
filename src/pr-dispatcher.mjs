@@ -5,11 +5,11 @@ import {realpathSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {prLog} from './pr-log.mjs';
 import {createConsole} from './pr-console.mjs';
-import {appConfig,installation} from './pr-app.mjs';
+import {appConfig,installation,useAppForWrites} from './pr-app.mjs';
 import {gh,github} from './pr-github.mjs';
 import {login,status,ready,control,usage,rework} from './pr-runtime.mjs';
 import {analyze,runTests,discuss} from './pr-workers.mjs';
-import {loadingAnimation} from './dashboard.mjs';
+import {loadingAnimation,screen} from './dashboard.mjs';
 import {clean} from './pr-model.mjs';
 
 async function main(){
@@ -45,10 +45,11 @@ async function main(){
     return;
   }
   let ended=false,suspended=false;
-  const animate=loadingAnimation(paint);
+  const animate=loadingAnimation(paint),terminal=screen();
   function paint(){
-    animate(!ended&&!suspended&&!app.s.approval&&app.running());
-    if(!ended&&!suspended)process.stdout.write('\x1b[H\x1b[2J'+app.render(process.stdout.columns||100,process.stdout.rows||28));
+    animate(!ended&&!suspended&&app.running());
+    const width=process.stdout.columns||100,height=process.stdout.rows||28;
+    if(!ended&&!suspended)terminal.paint(app.render(width,height),width,height);
   }
   function quit(){
     if(suspended)return;
@@ -80,11 +81,14 @@ async function main(){
     finally{
       process.stdout.write('\x1b[?1049h\x1b[?25l');
       process.stdin.setRawMode(true);process.stdin.on('data',app.key);process.stdin.resume();
-      suspended=false;paint();
+      suspended=false;terminal.reset();paint();
     }
   }
   const talk=(...args)=>inTerminal(()=>discuss(...args));
-  const app=createConsole({repo,talk,log,usage,status,ready,manage,git:github(repo,gh,reviewer),rework,analyze,runTests,paint,quit,open});
+  // Host-side GitHub writes act as the App. Without it they use your own login, shown in the header.
+  let writer={};
+  await useAppForWrites(repo,{onStatus:status=>{writer=status;}});
+  const app=createConsole({repo,talk,log,usage,status,ready,manage,git:github(repo,gh,reviewer),rework,analyze,runTests,paint,quit,open,writer:()=>writer});
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);
   app.poll();

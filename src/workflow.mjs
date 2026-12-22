@@ -1,4 +1,5 @@
 import {diagnostic} from './pr-log.mjs';
+import {flowLines,workflowSteps} from './flow.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -24,6 +25,7 @@ export function graph(state){
   if(!stage)return 'No implementation recorded yet.';
   const elapsed=Math.floor((Date.now()-state.updated)/1000);
   const lines=[state.provider+' · '+(state.held?'Awaiting user review':stage)+(state.held||stage==='Published'?'':' · '+elapsed+'s'),
+    '',...flowLines(workflowSteps(state),{styled:false,frame:'▶'}),'',
     'Verification failures  '+failures+'/3',state.reason||''];
   if(state.security){
     lines.push(state.security.summary);
@@ -72,7 +74,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
   try{
     while(state.failures<3){
       const sha=await implement(state.repair,stage,state);
-      if(sha?.published===true){stage('Published');return;}
+      if(sha?.published===true){stage(sha.stage||'Published');return;}
       if(sha===null){stage('Discussion ended without publication');return;}
       stage('Verification '+(state.failures+1)+'/3',{sha});
       let result;

@@ -161,38 +161,119 @@ test('review update browses long file lists with an inline diff and ignores stal
   assert.match(app.render(100,24),/Review update/);
 });
 
-test('a paused push offers its missing security check in place',async t=>{
-  const {mkdtempSync,rmSync}=await import('node:fs');
-  const {tmpdir}=await import('node:os');
-  const {join}=await import('node:path');
-  const {workflow}=await import('../src/workflow.mjs');
-  const dir=mkdtempSync(join(tmpdir(),'pr-checks-'));
-  const previous=process.env.DISPATCH_STATE_DIR;
-  process.env.DISPATCH_STATE_DIR=dir;
-  t.after(()=>{
-    if(previous===undefined)delete process.env.DISPATCH_STATE_DIR;
-    else process.env.DISPATCH_STATE_DIR=previous;
-    rmSync(dir,{recursive:true,force:true});
-  });
-  const store=workflow(pr.repo,pr.number,true);
-  store.save({proposal:{sha:'proposal',provider:'codex',tests:true}});
+function pipelineFixture(t,proposal,runProposal,options={}){
+  return (async()=>{
+    const {mkdtempSync,rmSync}=await import('node:fs');
+    const {tmpdir}=await import('node:os');
+    const {join}=await import('node:path');
+    const {workflow}=await import('../src/workflow.mjs');
+    const dir=mkdtempSync(join(tmpdir(),'pr-checks-'));
+    const previous=process.env.DISPATCH_STATE_DIR;
+    process.env.DISPATCH_STATE_DIR=dir;
+    t.after(()=>{
+      if(previous===undefined)delete process.env.DISPATCH_STATE_DIR;
+      else process.env.DISPATCH_STATE_DIR=previous;
+      rmSync(dir,{recursive:true,force:true});
+    });
+    const store=workflow(pr.repo,pr.number,true);
+    store.save({proposal:{sha:'proposal1',provider:'codex',branch:'topic',...proposal}});
+    const app=createConsole({repo:pr.repo,paint(){},git:{list:async()=>[pr],view:async()=>pr},runProposal:(...args)=>runProposal(app,store,...args),...options});
+    await app.refresh();
+    return {app,store};
+  })();
+}
+const text=frame=>frame.replace(/\x1b\[[0-9;]*m/g,'');
+
+test('run checks and push flows through every step and skips checks that already passed',async t=>{
   const calls=[];
-  const app=createConsole({repo:pr.repo,paint(){},git:{list:async()=>[pr],view:async()=>pr},
-    runProposal:async(_pr,_proposal,action,_file,onStage)=>{
-      calls.push(action);
-      onStage('OSV offline scan · candidate');
-      const frame=app.render(80,24);
-      assert.match(frame,/OSV offline scan · candidate/);
-      assert.match(frame,/\.-\+-----\+-\./);
-      assert.match(app.render(30,4),/OSV offline scan/);
-      return 'Checks complete';
+  const {app}=await pipelineFixture(t,{tests:true},async(app,store,_pr,_proposal,action,_file,onStage)=>{
+    calls.push(action);
+    onStage(action==='security'?'OSV offline scan · candidate':'Pushing proposal to topic');
+    const frame=text(app.render(100,30));
+    assert.match(frame,action==='security'?/OSV offline scan · candidate/:/Pushing proposal to topic/);
+    assert.match(frame,/Security checks/);assert.match(frame,/Isolated tests\s+Already passed/);
+    if(action==='push'){const state=store.read();state.proposal.pushed=true;store.save(state);}
+    return action==='push'?'Pushed proposal1':'No blocking security findings';
+  });
+  await app.key('u');
+  assert.match(text(app.render(100,24)),/○ Security ─ ✓ Tests ─ ○ Push/);
+  await app.key('P');
+  assert.deepEqual(calls,['security','push']);
+  const frame=text(app.render(100,30));
+  assert.match(frame,/✓ Pushed proposal to topic and posted the summary comment/);
+  assert.match(frame,/✓\s+Push and comment\s+Pushed and summary posted/);
+});
+
+test('a failing step halts the pipeline with its reason and can be retried',async t=>{
+  let failures=1;
+  const calls=[];
+  const {app}=await pipelineFixture(t,{},async(_app,_store,_pr,_proposal,action)=>{
+    calls.push(action);
+    if(action==='tests'&&failures-->0){const error=Error('Tests failed');error.stdout='not ok 3 - renders the board';throw error;}
+    return 'ok';
+  });
+  await app.key('u');await app.key('P');
+  let frame=text(app.render(100,30));
+  assert.match(frame,/✗\s+Isolated tests\s+Stopped/);
+  assert.match(frame,/○\s+Push and comment\s+waiting/);
+  assert.match(frame,/Halted at Isolated tests/);
+  assert.match(frame,/not ok 3 - renders the board/);
+  assert.match(frame,/Retry from Isolated tests/);
+  assert.deepEqual(calls,['security','tests']);
+  await app.key('r');
+  assert.deepEqual(calls,['security','tests','security','tests','push']);
+});
+
+test('a single check returns to the update menu with a completion message',async t=>{
+  const {app,store}=await pipelineFixture(t,{},async(_app,store,_pr,_proposal,action)=>{
+    const state=store.read();state.proposal[action]=true;store.save(state);
+    return 'No blocking security findings';
+  });
+  await app.key('u');await app.key('s');
+  const frame=text(app.render(100,24));
+  assert.match(frame,/✓ Security checks passed for proposal · next: t Tests/);
+  assert.match(frame,/\[s\] Security ✓/);
+  assert.equal(store.read().proposal.security,true);
+});
+
+test('a halted pipeline opens an edit discussion with the halt details',async t=>{
+  const talks=[],own={...pr,isCrossRepository:false,headRefName:'topic'};
+  const {app}=await pipelineFixture(t,{},async(_app,_store,_pr,_proposal,action)=>{
+    if(action==='tests'){const error=Error('Tests failed');error.stdout='not ok 3 - renders the board';throw error;}
+    return 'ok';
+  },{talk:async(provider,_pr,context,mode)=>talks.push({provider,mode,halt:context.halt}),
+    git:{list:async()=>[own],view:async()=>own,diff:async()=>'+change',discussion:async()=>({})}});
+  await app.key('u');await app.key('P');
+  assert.match(text(app.render(100,30)),/Fix in discussion/);
+  await app.key('D');
+  for(let i=0;i<20&&!talks.length;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(talks.length,1);
+  assert.equal(talks[0].provider,'codex');
+  assert.equal(talks[0].mode,'edit');
+  assert.equal(talks[0].halt.step,'Isolated tests');
+  assert.match(talks[0].halt.output,/not ok 3 - renders the board/);
+});
+
+test('live test serves the checked commit and Esc stops it',async t=>{
+  const events=[];
+  const {app}=await pipelineFixture(t,{dir:'/workspace/x',container:'issue-dispatcher-agent-codex'},async()=>'ok',{
+    liveTest:async(source,{onStage})=>{
+      events.push(['start',source]);onStage('Starting npm run dev');
+      return {url:'http://127.0.0.1:5123/',browser:'Chromium',reopen:async()=>'Chromium',log:async()=>'VITE ready',stop:async()=>events.push(['stop'])};
     }});
-  await app.refresh();await app.key('u');await app.key('P');
-  const screen=app.render(100,24);
-  assert.match(screen,/Run security checks/);
-  assert.doesNotMatch(screen,/Run tests/);
-  assert.deepEqual(calls,[]);
-  await app.key('\r');
-  assert.deepEqual(calls,['security']);
-  assert.match(app.render(100,24),/Checks complete/);
+  await app.key('u');
+  assert.match(text(app.render(100,24)),/\[b\] Live test/);
+  await app.key('b');
+  for(let i=0;i<20&&!/Serving/.test(text(app.render(100,30)));i++)await new Promise(resolve=>setTimeout(resolve,5));
+  const frame=text(app.render(100,30));
+  assert.match(frame,/Live test · #30 · proposal/);
+  assert.match(frame,/Serving proposal at http:\/\/127\.0\.0\.1:5123\//);
+  assert.match(frame,/throwaway Chromium profile/);
+  assert.match(frame,/VITE ready/);
+  assert.match(frame,/Stop and push/);
+  assert.deepEqual(events[0],['start',{kind:'checkout',container:'issue-dispatcher-agent-codex',dir:'/workspace/x',sha:'proposal1'}]);
+  await app.key('\x1b');
+  for(let i=0;i<20&&events.length<2;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.deepEqual(events[1],['stop']);
+  assert.doesNotMatch(text(app.render(100,24)),/Serving/);
 });

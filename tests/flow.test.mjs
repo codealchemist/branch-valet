@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {flowLines,flowSummary,workflowSteps,duration} from '../src/flow.mjs';
+import {screen} from '../src/dashboard.mjs';
+
+test('flow lines show each step with its status, activity and elapsed time',()=>{
+  const steps=[
+    {name:'Security checks',status:'passed',started:1000,ended:13000,detail:'No blocking findings'},
+    {name:'Isolated tests',status:'running',started:1000,detail:'Running npm test'},
+    {name:'Push and comment',status:'pending'}
+  ];
+  const lines=flowLines(steps,{styled:false,now:66000,frame:'*'});
+  assert.deepEqual(lines,[
+    ' ✓  Security checks   No blocking findings · 0:12',' │',
+    ' *  Isolated tests    Running npm test · 1:05',' │',
+    ' ○  Push and comment  waiting']);
+  assert.equal(flowSummary(steps.map((s,i)=>({...s,short:['Security','Tests','Push'][i]})),{frame:'*'}),'✓ Security ─ * Tests ─ ○ Push');
+  assert.equal(duration(3725000),'62:05');
+});
+
+test('workflow stages map onto the implementation pipeline, including holds',()=>{
+  const status=state=>workflowSteps(state).map(s=>s.status).join(' ');
+  assert.equal(status({stage:'Security scan · inspecting changes and Git hooks'}),'running pending pending pending');
+  assert.equal(status({stage:'Self-review'}),'passed running pending pending');
+  assert.equal(status({stage:'Verification 2/3'}),'passed passed running pending');
+  assert.equal(status({stage:'Published'}),'passed passed passed passed');
+  assert.equal(status({stage:'Pushed by agent'}),'passed passed passed passed');
+  assert.equal(status({stage:'Security review',held:true,pending:{items:[]}}),'held pending pending pending');
+  assert.equal(status({stage:'Awaiting user review',held:true,events:[{name:'Implementation'},{name:'Self-review'}]}),'passed failed pending pending');
+  assert.deepEqual(workflowSteps({}),[]);
+});
+
+test('the screen writer repaints only changed rows and redraws fully after a reset or resize',()=>{
+  const writes=[],terminal=screen(text=>writes.push(text));
+  terminal.paint('a\nb\nc',10,3);
+  assert.match(writes[0],/\x1b\[2J/);
+  assert.equal(terminal.paint('a\nb\nc',10,3),0);
+  assert.equal(writes.length,1);
+  terminal.paint('a\nB\nc',10,3);
+  assert.equal(writes[1],'\x1b[2;1H\x1b[2KB\x1b[0m');
+  terminal.paint('a\nB\nc',12,3);
+  assert.match(writes[2],/\x1b\[2J/);
+  terminal.reset();terminal.paint('a\nB\nc',12,3);
+  assert.match(writes[3],/\x1b\[2J/);
+});

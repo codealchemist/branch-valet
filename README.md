@@ -11,7 +11,7 @@ The npm package, Docker resources and local state paths still use `issue-dispatc
 
 ## Quick start
 
-Use macOS or Linux, Node.js 20+, npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
+Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
 
 Run these commands from the `branch-valete` directory. The examples assume `horizon-shelter` is a sibling directory. Replace `../horizon-shelter` with the path to a Git checkout that `gh repo view` recognizes.
 
@@ -44,8 +44,8 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 ## From issue to merge
 
 1. In Issue Dispatcher, press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
-2. The agent works on `agent/issue-N`, pushes its changes, opens or updates the PR and moves the issue to `status:in-review`.
-3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** to edit, run tests and submit a verified PR update.
+2. The agent commits on `agent/issue-N`. After the security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR and moves the issue to `status:in-review`.
+3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests, push to the PR branch and comment when you ask. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **f** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **r** for another review.
 5. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs.
 
@@ -53,7 +53,7 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 
 | Trigger | What happens | What happens next |
 | --- | --- | --- |
-| Issue Dispatcher with Auto Send on | The other provider inspects the issue branch in a separate checkout and posts a PR comment. | It can return the issue to `status:ready` for fixes. `review:complete` records a successful review process exit, not a GitHub approval. |
+| Issue Dispatcher with Auto Send on | The other provider inspects the issue branch in a separate checkout with read-only access and ends with a verdict. The dispatcher posts it as an advisory PR comment. | Requested changes return the issue to `status:ready`. `review:complete` records a posted review, not a GitHub approval. |
 | PR Dispatcher **r** with Claude or Codex | The provider analyzes the description and diff. The host immediately submits `APPROVE` or `REQUEST_CHANGES` as `codealchemist[bot]`. | You choose whether to discuss, send back or merge. A formal decision alone does not requeue the issue. |
 | PR Dispatcher **r** with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
 
@@ -72,8 +72,12 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | **p** / **s** | Pause dispatch / stop work | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
 | **D** / **f** | — | Discuss reviews / send back for fixes |
-| **t** / **g** | **g** shows the workflow | Run tests / refresh |
-| **G** | — | Show the send-back workflow |
+| **t** | — | Run tests |
+| **g** | Workflow with a step diagram | Refresh |
+| **G** | — | Workflow with a step diagram |
+| **U** | Review security findings or package requests | Same |
+| **u** | — | Review an unpushed edit and run the push pipeline (**P**) |
+| **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
 | **l** | Edit issue labels | Set author, reviewer or tester |
 | **e** | Last task output | Local reports for this revision |
 | **L** | — | Persistent PR logs |
@@ -88,7 +92,7 @@ In the issue label picker, toggle with **Space** or **Enter**, press **a** to ap
 
 The [launcher configuration](tools/agent-sandbox/dispatcher.config.json) controls issue polling, list size and commands keyed by exact agent labels. Issue tasks use `args`, `discussionArgs` or `reviewArgs`. BranchValete passes arguments directly to the launcher. Supported substitutions depend on the action and include `{tooling}`, `{project}`, `{repo}`, `{issue}`, `{title}`, `{url}`, `{prompt}`, `{model}` and `{pr}`.
 
-For implementation, the host uses `GH_TOKEN`, then `GITHUB_TOKEN`, then the GitHub CLI login. Use a repository-scoped credential with read/write access to Contents, Issues and Pull requests, including permission to create labels. Protect the default branch. Formal PR reviews use a separate App credential on the host. See [security architecture](docs/security-architecture.md).
+**GitHub access.** You approve and merge every PR yourself. Agents only read GitHub: discussions and reviews get a short-lived [App](docs/pr-dispatcher.md#github-app-setup) token for the repository with read access to code, issues and PRs. The host makes every write (pushes, PRs, labels, comments) after its security checks and tests, as the `codealchemist` App with short-lived write tokens renewed every 30 minutes. Grant the App **Contents**, **Issues** and **Pull requests → Read and write**, and never **Workflows**. The App posts reviews as advisory comments and never approves or merges. If the App is unavailable, host writes fall back to `GH_TOKEN`, `GITHUB_TOKEN` or the GitHub CLI login, and both console headers show `writes personal login`. Protect the default branch with a ruleset that requires a reviewed PR and allows no bypass. See [security architecture](docs/security-architecture.md).
 
 ## CPU and RAM
 
@@ -101,6 +105,7 @@ Machine shows host CPU and used/total RAM. Agents shows shared Claude and Codex 
 Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quotes, tables and code blocks. Set `NO_COLOR=1` for plain styling. PR diffs, diagnostic logs and raw test output keep literal formatting. Rendering leaves published Markdown unchanged.
 
 - **Issue output** — Press **e** for the latest work, review or discussion output. Press **r** to reload. The viewer reads the last 64 KiB of an owner-only temporary log. Logs survive restarts until the OS removes them. Check the final message even after a successful exit.
+- **Images in discussions** — In issue and edit discussions, press **Ctrl+\\** to view screenshots and renders the agent shares. See [viewing images](docs/pr-dispatcher.md#interactive-discussion).
 - **PR output** — Press **L** for [persistent event logs](docs/pr-dispatcher.md#diagnose-failed-work) or **e** for the current session’s report. Retry failed publication before closing the console. Logs can contain sensitive data, including echoed issue discussion input.
 
 ## Further reading
@@ -126,12 +131,13 @@ Run `sh tools/agent-sandbox/tests/gate-smoke.sh` with the sandbox image availabl
 
 ## Security and package decisions
 
-Both work launchers pause on findings. Select the task and press **U**. Pending decisions survive a restart. Press **Esc** to leave a request pending. Review the displayed revision, package names, exact versions, dev/runtime scope and agent-provided reasons. Treat these reasons and code snippets as untrusted text.
+Both work launchers pause on findings. Select the task and press **U**. Both consoles use the same screen and menu, with ←/→ and **Enter** or the shortcut keys. Pending decisions survive a restart. Press **Esc** to leave a request pending. Review the displayed revision, package names, exact versions, dev/runtime scope and agent-provided reasons. Treat these reasons and code snippets as untrusted text.
 
 | Status | Controls |
 | --- | --- |
-| Risk [U] | Page Up and Page Down scroll through findings. **A** accepts this set of findings. **N** asks for changes and opens a message field. |
-| Deps [U] | **A** selects all. Use the arrows and **Space** to select individual packages, then **Enter**. Selecting none declines all. |
+| Risk [U] | One changed file per row with its findings and diff below. **↑/↓** choose a file, **v** opens the full diff, **o** opens it in Sublime Text, **i** asks Claude or Codex for an independent analysis, **f** flags the file. **A** accepts all findings. **N** sends the flagged files back with your instructions. **D** declines and opens an edit discussion with the author to fix the problem in place. A decision is saved only by pressing **y** on the confirmation. |
+| Deps [U] | One package per row with its reason below. **A** approves all. Use the arrows and **Space** to select individual packages, then **Enter** and **y** to confirm. Selecting none declines all. **D** declines and opens an edit discussion instead. |
+| Held | Work stopped for another reason, such as failed verification. **D** in the issue menu opens a discussion with the author's provider that starts from the reason and the last verification output. Resume with **w** afterwards. |
 | Resume | A decision was saved. If the automatic launch was unavailable, use **w** for issue work or **f** with the same provider for PR fixes. |
 
 If any package is declined, type instructions and press **Enter**. For example, “Use String.padStart for alignment and omit the optional chart.” Press **y** to confirm and resume the original provider. A changed checkout or base invalidates the pending decision. Approval covers direct packages and their npm-resolved transitives. The isolated installer uses exact direct versions, ignores lifecycle scripts, and receives only manifests. New high or critical audit findings require separate review before installation. The agent receives the updated manifests and installed modules. Pauses consume no test repair attempts.

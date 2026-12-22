@@ -80,7 +80,9 @@ export function github(repo, run=gh, reviewer) {
       const app=role==='review'?await reviewer():null;
       const now=await verify(pr,role,provider);
       if(route(now,roleKey(role)).join()!==provider)throw Error('PR assignment changed.');
-      if(role==='review')await app.post(pr.number,pr.headRefOid,event,body);
+      // The owner approves and merges every PR. The App's review is a comment;
+      // its first line ("**Claude review · APPROVE**") carries the recommendation.
+      if(role==='review')await app.post(pr.number,pr.headRefOid,'COMMENT',body+'\n\n_Advisory review. The owner approves and merges._');
       else await api('pulls/'+pr.number+'/reviews','-X','POST','-f','event=COMMENT','-f','commit_id='+pr.headRefOid,'-f','body='+body);
       return event;
     }

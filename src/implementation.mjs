@@ -1,6 +1,6 @@
-import {publishDiscussion,readPublication,terminalAnswer,withPublicationCommit} from './discussion-publish.mjs';
 import {collectNote,handoffContext,prNoteSources,writerGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
+import {viewImages,handleShortcuts,terminalArgs,clearPreviews,leaseSlug} from './image-viewer.mjs';
 import {describeFinding} from './advisories.mjs';
 import {resources,agentExec} from './resource-scheduler.mjs';
 import {createHash} from 'node:crypto';
@@ -13,6 +13,7 @@ import {fileURLToPath} from 'node:url';
 import {runTests} from './pr-workers.mjs';
 import {gh} from './pr-github.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
+import {useAppForWrites} from './pr-app.mjs';
 
 const exec=promisify(execFile);
 const [container,image,key,action,provider,repo,n,prompt,head,initialHead]=process.argv.slice(2);
@@ -21,6 +22,9 @@ let expected=initialHead;
 const pr=action==='pr-work',branch=pr?head:'agent/issue-'+n;
 const edit=pr&&process.env.DISPATCH_PR_EDIT;
 const store=workflow(repo,n,pr);
+// Pushes, PRs, labels and comments from this runner act as the App, renewed
+// for long runs. Without the App they use the credential the launcher passed.
+await useAppForWrites(repo,{onStatus:status=>{if(status.error)console.error('GitHub writes use the launcher credential · '+status.error);}});
 const label=repo+(pr?' PR #':' issue #')+n;
 const onWait=reason=>console.error('Waiting for resources: '+reason);
 const dir='/workspace/'+key+'/issue-'+n+'-work';
@@ -78,20 +82,26 @@ async function inspect(sha,state,stage,submission){
   const trusted=state.authorized?.base===base?state.authorized.pair:original;
   validateChange(trusted,manifests);
   stage('Security scan · inspecting changes and Git hooks');
-  const diff=await git('diff','--no-ext-diff','--no-textconv','--no-renames','--unified=0',base,sha,'--');
-  const findings=alerts(diff,original,manifests);
-  const hooks=await run('docker',[...docker,'sh','-ec',String.raw`
-    git config --get-all core.hooksPath || test "$?" = 1
-    if [ -d .git/hooks ]; then
-      find .git/hooks -maxdepth 1 ! -name '*.sample' \( -type l -o -type f -executable \) -print
-    fi
-  `]);
-  if(hooks)findings.push('Local Git hook configuration or executable hooks — '+hooks);
-
+  const findings=await scanRange(base,sha,original,manifests);
   const scan=fingerprint([base,findings]);
   if(findings.length&&scan!==state.acceptedScan)pause('security',{...context,scan},findings);
   if(submission)await checkAudit(state,stage,context);
   if(submission?.packages)pause('dependencies',context,submission.packages);
+}
+// Script, hook and dependency findings for the commits between from and to.
+async function scanRange(from,to,before,after){
+  const [diff,hooks]=await Promise.all([
+    git('diff','--no-ext-diff','--no-textconv','--no-renames','--unified=0',from,to,'--'),
+    run('docker',[...docker,'sh','-ec',String.raw`
+    git config --get-all core.hooksPath || test "$?" = 1
+    if [ -d .git/hooks ]; then
+      find .git/hooks -maxdepth 1 ! -name '*.sample' \( -type l -o -type f -executable \) -print
+    fi
+  `])
+  ]);
+  const findings=alerts(diff,before,after);
+  if(hooks)findings.push('Local Git hook configuration or executable hooks — '+hooks);
+  return findings;
 }
 async function checkAudit(state,stage,context){
   const result=await checkSecurity(manifests,{baseline:await readPair(base),image,cache:state.security,label,onWait,stage});
@@ -179,12 +189,11 @@ async function implement(repair,stage,state){
   const message=(edit?prompt:repair||prompt.slice(0,45000)+feedback)+
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Use blender-job --check SCRIPT to validate Blender models or blender-job SCRIPT --pull art/out to export assets. '+
-    'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text or screenshot. Work locally without GitHub credentials. Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
+    'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text or screenshot. '+(edit?'':'Work locally without GitHub credentials. ')+'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
-    instructions+(edit?' For an explicit update request, follow the in-session publication protocol above. For deferred review of a local commit, put its summary in .git/dispatcher-ready. Never push directly.':
+    instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it.':
       '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. If blocked, omit that file. Never push.')+
     (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
-  let sessionPublished=false,publicationDraft;
   await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json']);
   instructions='';
   await resources.run('agent',{label,container,onWait:reason=>stage('Waiting for '+provider+' · '+reason)},async job=>{
@@ -192,65 +201,22 @@ async function implement(repair,stage,state){
     let args=entry('turn',message);
     if(edit){
       if(repair)console.error('Previous verification failed. See workflow history (G) for diagnostics.');
+      // A read-only App token lets gh read this repository, its issues and PRs.
+      // It sits in a private gh config for this session only.
+      const access=await agentGitHub(job.id);
       const cli=provider==='claude'?['claude','--dangerously-skip-permissions','--',message]:
         ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c',
-          'sandbox_workspace_write.writable_roots='+JSON.stringify([dir+'/.git']),message];
-      args=['exec','-it','-w',dir,container,...cli];
+          'sandbox_workspace_write.writable_roots='+JSON.stringify([dir+'/.git']),
+          ...(access?['-c','sandbox_workspace_write.network_access=true']:[]),message];
+      args=['exec','-it',...(access?['-e','GH_CONFIG_DIR='+access]:[]),'-e','GH_NO_UPDATE_NOTIFIER=1','-e','GH_PROMPT_DISABLED=1','-w',dir,container,...cli];
     }
     const finishBrowser=browserSession(container,dir,job.id);
-    const interactivePublish=edit&&process.stdin.isTTY&&process.stdout.isTTY;
-    if(interactivePublish)console.log('Discussion · Ctrl+] to preview a prepared PR update or comment.');
+    const interactive=edit&&process.stdin.isTTY&&process.stdout.isTTY;
+    if(interactive)console.log('Discussion · Ctrl+\\ to view shared images · exit the agent CLI to return.');
     const command=agentExec(args,job.id);
-    const task=interactivePublish?spawn('python3',[fileURLToPath(new URL('./discussion-terminal.py',import.meta.url)),'docker',...command],
-      {stdio:['inherit','inherit','inherit','pipe','pipe']}):spawn('docker',command,{stdio:'inherit'});
-    let publication;
-    if(interactivePublish){
-      task.stdio[4].on('error',()=>{});
-      task.stdio[3].on('data',()=>{
-        if(publication)return;
-        publication=(async()=>{
-          try{
-            const request=await readPublication(container,job.id);
-            const result=await publishDiscussion({
-              request,repo,number:n,branch,expected,lease:job.id,state,guard,
-              prepare:async use=>{
-                if(await git('rev-parse','HEAD')!==request.commit||await git('branch','--show-current')!==branch||
-                   await git('status','--porcelain'))throw Error('Commit the requested changes on the PR branch first.');
-                publicationDraft=request;
-                return withPublicationCommit({container,dir,repo,branch,expected,sha:request.commit},use);
-              },
-              check:async()=>{
-                const progress=name=>{stage(name);console.log(name);};
-                await inspect(request.commit,state,progress,{ready:true});
-                progress('Running isolated tests');
-                const result=await verify(request.commit,await readPair(request.commit));
-                if(!result.ok)throw Error('Tests failed. '+String(result.log).slice(-2000));
-              },
-              post:body=>gh(['pr','comment',n,'-R',repo,'--body',body]),
-              save:()=>{
-                if(state.discussionPublication.pushed&&expected!==request.commit){
-                  state.proposal={sha:request.commit,base,expected,branch,provider,dir,container,summary:request.comment,
-                    security:true,tests:true,pushed:true};
-                  sessionPublished=true;
-                  expected=request.commit;
-                }
-                store.save(state);
-              }
-            });
-            if(result.published)sessionPublished=true;
-            console.log(result.message);
-          }catch(e){
-            console.error('Publication stopped.',String(e.message).replace(/[\p{Cc}\p{Cf}]/gu,' ').slice(0,2000));
-            if(e.pending)console.error('Use Review Update → Security to inspect the findings before publication.');
-          }finally{
-            await terminalAnswer('Press Enter to return to the discussion.');
-          }
-        })().catch(e=>console.error(e.message)).finally(()=>{
-          publication=null;
-          if(task.stdio[4].writable)task.stdio[4].write('1');
-        });
-      });
-    }
+    const task=interactive?spawn('python3',terminalArgs(command),{stdio:['inherit','inherit','inherit','pipe','pipe']}):
+      spawn('docker',command,{stdio:'inherit'});
+    const shortcuts=interactive?handleShortcuts(task,{images:()=>viewImages({container,lease:job.id})}):null;
     let busy=false;
     const timer=setInterval(async()=>{
       if(busy)return;
@@ -265,13 +231,22 @@ async function implement(repair,stage,state){
         task.once('error',reject);
         task.once('close',code=>code===0?resolve():reject(Error('Agent exited '+code)));
       });
-      if(publication)await publication;
+      if(shortcuts)await shortcuts();
       if(edit)await collectNote(container,job.id,repo,n,true,provider);
-    }finally{clearInterval(timer);await finishBrowser();}
+    }finally{
+      clearInterval(timer);await finishBrowser();
+      if(interactive)await clearPreviews(container,job.id);
+      if(edit)await run('docker',['exec',container,'rm','-rf','--',ghConfig(job.id)]).catch(()=>{});
+    }
   });
   const ready=await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>'');
   const raw=await run('docker',[...docker,'sh','-ec','if test -f .git/dispatcher-dependencies.json; then cat .git/dispatcher-dependencies.json; fi']);
-  if(edit&&!raw&&(!ready||sessionPublished)&&await git('rev-parse','HEAD')===expected)return sessionPublished?{published:true}:null;
+  if(edit){
+    // The agent cannot push, so a moved PR head means someone else pushed.
+    const [{headRefOid:remote},local]=await Promise.all([view(),git('rev-parse','HEAD')]);
+    if(remote!==expected)throw Error('PR head moved to '+remote+' outside this session. Refresh before continuing.');
+    if(!raw&&!ready&&local===expected)return null;
+  }
   if(await git('branch','--show-current')!==branch||await git('status','--porcelain'))throw Error('Expected a clean committed task branch.');
   const sha=await git('rev-parse','HEAD');
   if(raw)await inspect(sha,state,stage,{packages:requests(JSON.parse(raw))});
@@ -281,19 +256,39 @@ async function implement(repair,stage,state){
   await git('merge-base','--is-ancestor',pr?expected:base,'HEAD');
   if(!/^[a-f0-9]{40}$/.test(sha)||sha===(pr?expected:base))throw Error('No implementation commit.');
   if(edit){
-    state.proposal={sha,base,expected,branch,provider,dir,container,summary:(publicationDraft?.commit===sha?publicationDraft.comment:ready)||await git('log','-1','--format=%s',sha)};
+    state.proposal={sha,base,expected,branch,provider,dir,container,requested:Boolean(ready),summary:ready||await git('log','-1','--format=%s',sha)};
     return null;
   }
   await inspect(sha,state,stage,{ready:true});
   return sha;
 }
-async function publish(sha,savedSummary,onPushed){
+const ghConfig=lease=>'/tmp/dispatcher-gh-'+leaseSlug(lease);
+// Writes the edit discussion's App token into a private gh config. The token
+// travels on stdin, never in a command line. Returns the config directory.
+async function agentGitHub(lease){
+  const token=process.env.DISPATCH_AGENT_GH_TOKEN;
+  if(!token||!/^[A-Za-z0-9_]+$/.test(token)){
+    console.error('GitHub access · none in this session. '+(process.env.DISPATCH_AGENT_GH_ERROR||'No repository token.')+' Commits still open in Review update.');
+    return null;
+  }
+  const dir=ghConfig(lease);
+  const task=exec('docker',['exec','-i',container,'sh','-ec','umask 077; mkdir -p "$1"; cat > "$1/hosts.yml"','write',dir],{timeout:30000});
+  task.child.stdin.end('github.com:\n    oauth_token: '+token+'\n    git_protocol: https\n    user: '+(process.env.DISPATCH_AGENT_GH_LOGIN||'app')+'\n');
+  await task;
+  console.error('GitHub access · '+process.env.DISPATCH_AGENT_GH_LOGIN+' · read-only · code, issues and PRs of '+repo+' · expires '+
+    new Date(process.env.DISPATCH_AGENT_GH_EXPIRES).toLocaleTimeString());
+  return dir;
+}
+async function publish(sha,savedSummary,onPushed,progress=()=>{}){
+  progress('Checking PR revision');
   if(await guard()!==base||await git('rev-parse','HEAD')!==sha)throw Error('Revision changed during verification.');
   const summary=typeof savedSummary==='string'?savedSummary:await run('docker',[...docker,'cat','.git/dispatcher-ready']);
   const body=summary.slice(0,30000)+'\n\nDispatcher verification passed for '+sha+'.';
+  progress('Pushing '+sha.slice(0,8)+' to '+branch);
   await run('docker',['exec','-e','GH_TOKEN','-w',dir,container,'git','-c','core.hooksPath=/dev/null','push',
     'https://github.com/'+repo+'.git',sha+':refs/heads/'+branch]);
   onPushed?.();
+  progress('Posting the summary comment');
   const existing=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
   if(existing)await gh(['pr','comment',String(existing),'-R',repo,'--body',body]);
   else await gh(['pr','create','-R',repo,'--head',branch,'--base',baseName,'--title',(await git('log','-1','--format=%s',sha)).slice(0,200),'--body',body+'\n\nFixes #'+n]);
@@ -304,7 +299,9 @@ async function proposalAction(action){
   if(!proposal||proposal.sha!==process.env.DISPATCH_PROPOSAL_SHA||proposal.provider!==provider)throw Error('Proposal changed');
   const {sha}=proposal;
   base=proposal.base;
-  if(action==='security')console.log('Checking PR revision and working tree');
+  // The console shows lines with this prefix as the current pipeline step.
+  const step=line=>console.log('::stage '+line);
+  step('Checking PR revision and working tree');
   await guard();
   if(await git('rev-parse','HEAD')!==sha||await git('status','--porcelain'))throw Error('Checkout changed. Reopen edit mode.');
   if(action==='security'){
@@ -319,23 +316,28 @@ async function proposalAction(action){
       state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...(pending.audit||[])])];
       delete state.pending;delete state.decision;state.held=false;state.reason='';
     }
-    try{await inspect(sha,state,console.log,{ready:true});proposal.security=true;state.stage='Proposal security passed';}
+    try{
+      await inspect(sha,state,step,{ready:true});proposal.security=true;state.stage='Proposal security passed';
+      console.log('No blocking security findings for '+sha.slice(0,8)+'.'+(state.security?.summary?'\n'+state.security.summary:''));
+    }
     catch(error){if(error.pending){state.pending={...error.pending,origin:'proposal'};delete state.decision;state.provider=provider;state.held=true;state.stage='Security review';}throw error;}
     finally{store.save(state);}
   }else if(action==='tests'){
     delete proposal.tests;store.save(state);
+    step('Checking package manifests');
     const pair=await readPair(sha);
     validateChange(state.authorized?.base===base?state.authorized.pair:await readPair(base),pair);
-    const result=await verify(sha,pair);
+    const result=await verify(sha,pair,step);
     proposal.tests=result.ok;store.save(state);
     console.log(result.log);
     if(!result.ok)throw Error('Tests failed');
   }else if(action==='push'){
     if(!proposal.security||!proposal.tests)throw Error('Run security checks and tests before pushing.');
-    await publish(sha,proposal.summary,()=>{proposal.pushed=true;store.save(state);});
+    await publish(sha,proposal.summary,()=>{proposal.pushed=true;store.save(state);},step);
+    console.log('Pushed '+sha+' to '+branch+' and posted the summary comment.');
   }else throw Error('Unknown proposal action');
 }
-const verify=(sha,pair)=>runTests(repo,{baseRefOid:base,label},()=>{},['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],pair);
+const verify=(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],pair);
 resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>process.env.DISPATCH_PROPOSAL_ACTION?proposalAction(process.env.DISPATCH_PROPOSAL_ACTION):verifyLoop(store,{provider,resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
     try{return await implement(...args);}catch(error){if(edit&&error.pending)error.pending.origin='edit';throw error;}
   },publish,

@@ -1,4 +1,5 @@
 export const local = ['claude','codex'];
+export const providerName = name => name.charAt(0).toUpperCase()+name.slice(1);
 export const reviewers = [...local,'copilot'];
 export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human']};
 export const roleKey = role => role==='review'?'reviewer':'tester';

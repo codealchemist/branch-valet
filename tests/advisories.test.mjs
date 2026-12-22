@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {combine,compare,describeFinding,npmAdvisories} from '../src/advisories.mjs';
-import {approvalView} from '../src/approvals.mjs';
+import {approvalView} from '../src/review-screen.mjs';
 import {securityChecks} from '../src/security.mjs';
 
 function fixture(version='1.0.0',integrity='abc',dev=false){

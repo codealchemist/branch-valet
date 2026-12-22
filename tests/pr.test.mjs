@@ -205,7 +205,9 @@ test('formal reviews use only the App, tests still use gh',async()=>{
  }}));
  for(const event of ['APPROVE','REQUEST_CHANGES']){
    assert.equal(await api.review(pr,'body','review','claude',event),event);
-   assert.deepEqual(posts.at(-1),[pr.number,pr.headRefOid,event,'body']);
+   const [number,head,posted,text]=posts.at(-1);
+   assert.deepEqual([number,head,posted],[pr.number,pr.headRefOid,'COMMENT']);
+   assert.equal(text,'body\n\n_Advisory review. The owner approves and merges._');
  }
  failure=true;
  await assert.rejects(api.review(pr,'body','review','claude','APPROVE'),/Forbidden/);
@@ -258,7 +260,7 @@ test('invalid decision cannot post and failed publication can be retried',async(
  assert.equal(posts,1);
  app.key('\x1b');assert.match(app.render(120,30),/not posted/);
  app.key('e');app.key('1');app.key('P');await app.key('y');
- assert.equal(posts,2);assert.match(app.render(120,30),/changes/);
+ assert.equal(posts,2);assert.match(app.render(120,30),/advisory fixes/);
 });
 
 test('send back defaults to the implementation agent and overrides last one run',async()=>{
@@ -343,4 +345,22 @@ test('re-review reloads private discussion notes and current GitHub feedback at 
  assert.equal(inputs[1].inline[0].body,'Check this line');
  assert.equal(posts.length,2);
  assert.doesNotMatch(posts.join(' '),/Inspect far zoom|roof.png/);
+});
+test('polling keeps the selected PR details on screen and skips repaints when nothing changed',async()=>{
+ let release,paints=0,body='details';
+ const pr=make();
+ const git={list:async()=>[pr],view:async()=>{await new Promise(resolve=>{release=resolve;});return {...pr,body};}};
+ const app=createConsole({repo,git,paint(){paints++;},open(){},quit(){}});
+ const first=app.refresh();await new Promise(resolve=>setImmediate(resolve));release();await first;
+ const shown=app.s.details;
+ const second=app.refresh();await new Promise(resolve=>setImmediate(resolve));
+ assert.match(stripVTControlCharacters(app.render(100,30)),/#28 · Fix review screen/);
+ assert.doesNotMatch(app.render(100,30),/Loading details/);
+ const before=paints;release();await second;
+ assert.equal(app.s.details,shown);
+ assert.equal(paints-before,1);
+ body='edited description';
+ const third=app.refresh();await new Promise(resolve=>setImmediate(resolve));release();await third;
+ assert.notEqual(app.s.details,shown);
+ assert.match(stripVTControlCharacters(app.render(100,40)),/edited description/);
 });
