@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {stripVTControlCharacters as plain} from 'node:util';
-import {draftStore,editable,findTodo,issueBody,markTodo,parseDraft,parseEdited,parseTodo} from '../src/todo.mjs';
-import {analysisArgs,todoAgent} from '../src/todo-agent.mjs';
-import {createTodoConsole} from '../src/todo-console.mjs';
+import {editable,issueBody,markTodo,parseDraft,parseEdited,parseItems,parseTodo} from '../src/issue-drafts.mjs';
+import {analysisArgs,draftAgent} from '../src/draft-agent.mjs';
+import {draftSources,findFiles,inspect} from '../src/draft-sources.mjs';
+import {createNewIssuesView} from '../src/new-issues-view.mjs';
 
 const source=`# Project
 
@@ -50,8 +51,7 @@ test('top-level bullets become items with their nested lines, state and section'
 });
 
 test('marking adds the number after the opening paragraph and changes nothing else',t=>{
-  const {dir,file}=folder(t,source.replaceAll('\n','\r\n'));
-  assert.equal(findTodo(dir),file);
+  const {file}=folder(t,source.replaceAll('\n','\r\n'));
   const [first]=parseTodo(readFileSync(file,'utf8'));
   // An unrelated edit made while the issue was being created is kept.
   writeFileSync(file,readFileSync(file,'utf8')+'- New idea\r\n');
@@ -80,7 +80,7 @@ test('an edited draft keeps the text exactly as it will be posted',()=>{
 test('agents get a read-only toolset, no token and the prompt on stdin',async()=>{
   for(const provider of ['claude','codex'])assert.doesNotMatch(analysisArgs(provider,'/workspace/x').join(' '),/TOKEN|skip-permissions|Write|Bash|workspace-write/);
   const calls=[];
-  const agent=todoAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),checkout:async(...args)=>calls.push(args),
+  const agent=draftAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),checkout:async(...args)=>calls.push(args),
     schedule:async(kind,options,run)=>run({id:'job'}),run:async(args,input)=>{calls.push([args,input]);return JSON.stringify(draft());}});
   await agent.prepare('claude');
   assert.equal((await agent.analyze('claude',{item:{text:'secret todo'},others:[],issues:[]})).title,'Add door sound');
@@ -90,7 +90,7 @@ test('agents get a read-only toolset, no token and the prompt on stdin',async()=
 
 test('a discussion returns the draft it left and always removes its folder',async()=>{
   const calls=[];
-  const agent=todoAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),checkout:async()=>{},schedule:async(kind,options,run)=>run({id:'job'}),
+  const agent=draftAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),checkout:async()=>{},schedule:async(kind,options,run)=>run({id:'job'}),
     launch:async(file,args)=>{calls.push(['launch',...args]);},run:async(args)=>{calls.push(args);return args.includes('node')?JSON.stringify(draft({title:'Better'})):'';}});
   assert.equal((await agent.discuss('claude',{text:'x'},draft())).title,'Better');
   assert.equal(calls.at(-1)[2],'rm');
@@ -99,7 +99,7 @@ test('a discussion returns the draft it left and always removes its folder',asyn
 test('a discussion that ends with an error keeps a changed draft and reports an unchanged one',async()=>{
   const run=change=>{
     let file='';
-    return todoAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),checkout:async()=>{},schedule:async(kind,options,go)=>go({id:'job'}),
+    return draftAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),checkout:async()=>{},schedule:async(kind,options,go)=>go({id:'job'}),
       launch:async()=>{if(change)file=JSON.stringify(draft({title:'Agreed'}));throw Error('Interactive command exited with 130');},
       run:async(args,input)=>{if(args.includes('write'))file=input;return args.includes('node')?file:'';}}).discuss('claude',{text:'x'},draft());
   };
@@ -107,20 +107,23 @@ test('a discussion that ends with an error keeps a changed draft and reports an 
   await assert.rejects(run(false),/exited with 130/);
 });
 
-function fixture(t,{text='- Add sound\n- Dark mode\n',results={},existing=[],fail}={}){
-  const {dir,file}=folder(t,text),created=[],calls=[];
-  const deps={repo:'o/r',store:draftStore('o/r',file,join(dir,'state')),load:()=>parseTodo(readFileSync(file,'utf8')),mark:(id,n)=>markTodo(file,id,n),
+function fixture(t,{text='- Add sound\n- Dark mode\n',results={},existing=[],fail,found=[],start=sources=>file=>sources.addList(file)}={}){
+  const {dir,file}=folder(t,text),created=[],calls=[],sources=draftSources('o/r',join(dir,'.state'));
+  start(sources)(file);
+  const deps={repo:'o/r',sources,files:query=>findFiles(dir,query),inspect,created:()=>calls.push('created'),
     agent:{prepare:async()=>{calls.push('prepare');},analyze:async(provider,{item})=>{
       calls.push(item.text);const result=results[item.text]||draft({title:'Issue: '+item.text});
       if(result instanceof Error)throw result;return result;},
+      extract:async(provider,{name})=>{calls.push('extract '+name);return found;},
       discuss:async(provider,item,before)=>({...before,title:'Discussed',questions:[]})},
     issues:async()=>existing,create:async issue=>{if(fail===issue.title)throw Error('HTTP 502');created.push(issue);return {number:100+created.length,url:'u'};},
     editText:async value=>value.replace(/^# .*/,'# Edited title'),open(){}};
-  const app=createTodoConsole(deps);
-  return {app,file,created,calls,deps,screen:(w=110,h=40)=>plain(app.render(w,h)),press:async(...keys)=>{for(const key of keys){app.key(key);await settle();}}};
+  const app=createNewIssuesView(deps);
+  return {app,dir,file,created,calls,deps,sources,screen:(w=110,h=40)=>plain(app.render(w,h)),press:async(...keys)=>{let last;for(const key of keys){last=app.key(key);await settle();}return last;}};
 }
+const nothing=()=>()=>{};
 
-test('analyze, accept and confirm create the issues and mark todo.md',async t=>{
+test('analyze, accept and confirm create the issues and mark the file',async t=>{
   const {app,file,created,calls,press,screen}=fixture(t);
   await press('a');assert.match(screen(),/before accepting/);
   await press('A');
@@ -136,7 +139,8 @@ test('analyze, accept and confirm create the issues and mark todo.md',async t=>{
   assert.match(created[0].body,/## Acceptance criteria\n\n- \[ \] Sound plays/);
   assert.equal(readFileSync(file,'utf8'),'- Add sound (#101)\n- Dark mode (#102)\n');
   assert.equal(app.rows().length,0);
-  assert.match(screen(),/2 already issues[\s\S]*Nothing left[\s\S]*Created #101, #102\./);
+  assert.equal(calls.at(-1),'created','the issue list is refreshed');
+  assert.match(screen(),/2 in the file already have issues[\s\S]*No new issues yet[\s\S]*Created #101, #102\./);
 });
 
 test('labels are only added when chosen, and skipped items create nothing',async t=>{
@@ -176,11 +180,11 @@ test('an open issue with the same title is never created twice',async t=>{
 });
 
 test('a failed creation keeps what was created and can be continued later',async t=>{
-  const {deps,file,created,press,screen}=fixture(t,{fail:'Issue: Dark mode'});
+  const {deps,dir,file,created,press,screen}=fixture(t,{fail:'Issue: Dark mode'});
   await press('A','a','a','s','y');
   assert.match(screen(),/Created #101, then stopped at "Issue: Dark mode": HTTP 502/);
   assert.equal(readFileSync(file,'utf8'),'- Add sound (#101)\n- Dark mode\n');
-  const [row]=createTodoConsole(deps).rows();
+  const [row]=createNewIssuesView({...deps,sources:draftSources('o/r',join(dir,'.state'))}).rows();
   assert.deepEqual([row.entry.decision,row.entry.draft.title,created.length],['accepted','Issue: Dark mode',1]);
 });
 
@@ -204,6 +208,99 @@ test('every action stays visible and frames fit the terminal',async t=>{
     assert.equal(lines.length,h);
     assert.ok(lines.every(line=>line.length<=w));
     assert.doesNotMatch(lines.join('\n'),/\b(?:wor|who|sta) *\n/);
-    for(const label of ['Accept','Skip','Edit','Discuss','Labels','Analyze again','Quit'])assert.ok(lines.join('\n').includes(label),label+' at '+w);
+    for(const label of ['Accept','Skip','Edit','Discuss','Labels','Analyze again','Write one','Import from a file','Remove todo.md','Issue list'])assert.ok(lines.join('\n').includes(label),label+' at '+w);
   }
+});
+
+test('a typed idea is drafted, or only added, and disappears once its issue exists',async t=>{
+  const {app,created,calls,press,screen}=fixture(t,{start:nothing});
+  assert.match(screen(),/No new issues yet/);
+  await press('n','\r');assert.match(screen(),/Type the idea first/);
+  await press('Add q sound','s','\x7f','\x1b','n');
+  assert.match(screen(),/Add q sound▌/,'the text survives Esc');
+  await press('\r');
+  assert.deepEqual(calls,['prepare','Add q sound']);
+  assert.match(screen(),/○ decide +ready +Issue: Add q sound[\s\S]*Your idea/);
+  await press('n','Line one\rline two','\t');
+  assert.deepEqual([app.rows()[1].text,calls.length],['Line one\nline two',2]);
+  await press('\x1b[A','a','s','y');
+  assert.deepEqual([created.length,app.rows().length],[1,1]);
+  await press('X');assert.match(screen(),/Press X again/);
+  await press('X');assert.equal(app.rows().length,0);
+});
+
+test('a bullet list is offered as such and an agent can read it instead',async t=>{
+  const {app,press,screen,file}=fixture(t,{start:nothing});
+  await press('i');assert.match(screen(),/> todo\.md/);
+  await press('\r');assert.match(screen(),/todo\.md has 2 open bullets[\s\S]*Suggested: 1[\s\S]*‹ \[1\]/);
+  await press('\r');
+  assert.deepEqual(app.rows().map(row=>row.text),['Add sound','Dark mode']);
+  writeFileSync(file,'- Add sound\n- New one\n');
+  app.opened();
+  assert.deepEqual(app.rows().map(row=>row.text),['Add sound','New one'],'the list follows the file');
+  await press('i','\r');assert.match(screen(),/already in the list/);
+  await press('X','X','i','\r','2');
+  assert.match(screen(),/found no work in todo\.md/);
+  rmSync(file);
+});
+
+test('issues found in notes keep the file unchanged and can be skipped before drafting',async t=>{
+  const notes='Meeting notes\n\nWe want sound.\n- a side remark\n';
+  const {app,dir,created,calls,press,screen}=fixture(t,{start:nothing,found:[{text:'Add sound',section:'Audio'},{text:'Buy cake',section:''},{text:'Dark mode',section:''}]});
+  writeFileSync(join(dir,'notes.txt'),notes);
+  await press('i','note','\r');assert.match(screen(),/Suggested: 2/);
+  await press('\r');
+  assert.match(screen(),/Found 3 possible issues in notes\.txt/);
+  assert.match(screen(),/From notes\.txt · Audio/);
+  await press('\x1b[B','x','A');
+  assert.deepEqual(calls,['extract notes.txt','prepare','Add sound','Dark mode']);
+  await press('\x1b[A','\x1b[A','a','a','s','y');
+  assert.equal(created.length,2);
+  assert.equal(readFileSync(join(dir,'notes.txt'),'utf8'),notes);
+  assert.deepEqual(app.rows().map(row=>row.text),['Buy cake']);
+});
+
+test('closing the view leaves the analysis running, and it can be stopped',async t=>{
+  let finish;
+  const {app,deps,press}=fixture(t),stopped=[];
+  deps.agent.analyze=()=>new Promise(resolve=>{finish=()=>resolve(draft({title:'Late'}));});
+  await press('A');
+  assert.equal(await press('\x1b'),'close');
+  assert.deepEqual([app.running(),app.provider()],[true,'claude']);
+  finish();await settle();finish();await settle();
+  assert.deepEqual([app.running(),app.provider(),app.waiting()],[false,null,2]);
+  app.opened();
+  assert.equal(await press('q'),'close');
+  const other=fixture(t);
+  let fail;
+  other.deps.agent.analyze=()=>new Promise((_,reject)=>{fail=reject;});
+  const running=createNewIssuesView({...other.deps,stop:async provider=>{stopped.push(provider);fail(Error('stopped'));}});
+  running.key('A');await settle();
+  await running.halt();await settle();
+  assert.deepEqual([stopped,running.running(),running.rows().some(row=>row.entry.error)],[['claude'],false,false]);
+});
+
+test('project files are found by name and other folders by path',t=>{
+  const {dir}=folder(t);
+  for(const name of ['docs','node_modules','.git'])mkdirSync(join(dir,name));
+  for(const name of ['docs/plan notes.md','node_modules/readme.md','.git/x.md','docs/a.png','b.txt'])writeFileSync(join(dir,name),'x');
+  const names=(query,...rest)=>findFiles(dir,query,...rest).map(file=>file.label);
+  assert.deepEqual(names(''),['todo.md','b.txt','docs/plan notes.md']);
+  assert.deepEqual(names('plan'),['docs/plan notes.md']);
+  assert.deepEqual(names('./'),['./b.txt','./todo.md','./docs/','./node_modules/']);
+  assert.deepEqual(names('~/docs/pl',dir),['~/docs/plan notes.md']);
+  assert.equal(findFiles(dir,join(dir,'docs/plan\\ notes.md '))[0].path,join(dir,'docs/plan notes.md'),'a dropped path');
+  assert.throws(()=>inspect(join(dir,'docs')),/Choose a file/);
+  writeFileSync(join(dir,'bin.txt'),Buffer.from([0,1,255]));
+  assert.throws(()=>inspect(join(dir,'bin.txt')),/not a text file/);
+});
+
+test('the list an agent finds is bounded, and the file travels on stdin',async()=>{
+  assert.deepEqual(parseItems('Here: {"items":[{"text":" A\\u001b[31m ","section":"S\\nx"},{"text":""},{"x":1}]}'),[{text:'A [31m',section:'S x'}]);
+  assert.equal(parseItems(JSON.stringify({items:Array(90).fill({text:'x'})})).length,60);
+  assert.throws(()=>parseItems('none'),/readable list/);
+  let asked;
+  const agent=draftAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),ask:async(...args)=>{asked=args;return '{"items":[{"text":"Do it"}]}';}});
+  assert.deepEqual(await agent.extract('codex',{name:'n.txt',text:'secret'}),[{text:'Do it',section:''}]);
+  assert.equal(asked[0],'codex');assert.match(asked[1],/"content":"secret"/);assert.doesNotMatch(asked[2],/secret/);
 });

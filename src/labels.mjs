@@ -1,4 +1,4 @@
-// Standard issue labels, shared by the Issue and Todo consoles.
+// Standard issue labels, shared by issue work and new issues.
 export const labelDefinitions=[
   {name:'agent:claude',color:'6F42C1',description:'Route work to the local Claude agent.',manual:true},
   {name:'agent:codex',color:'1F6FEB',description:'Route work to the local Codex agent.',manual:true},

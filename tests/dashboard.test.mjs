@@ -105,3 +105,9 @@ test('an issue in review offers an independent review by the other provider',()=
  s.runners.clear();s.issues=[issue(codex,'status:ready')];
  assert.equal(review(),undefined);
 });
+
+test('new issues open from the issue list',()=>{
+ s.runners.clear();s.menuMode='main';s.issues=[];
+ const item=menuRows().flat().find(entry=>entry.shortcut==='n');
+ assert.equal(item.label,'New issues');
+});

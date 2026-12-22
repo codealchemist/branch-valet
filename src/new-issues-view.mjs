@@ -1,11 +1,12 @@
-// Todo console: one row per todo item, with the issue preview below. An agent
-// drafts each issue, you accept, edit, discuss or skip it, and only a confirmed
-// submit creates anything on GitHub.
+// New issues, inside the Issues console: type an idea or import a file, and get
+// one row per possible issue with its preview below. An agent drafts each issue,
+// you accept, edit, discuss or skip it, and only a confirmed submit creates
+// anything on GitHub. Drafting continues while the view is closed.
 import stringWidth from 'string-width';
 import {color,fitWidth as fit,footerRow,loadingFrame,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
 import {markdown,textLines} from './markdown.mjs';
 import {clean,local,providerName} from './pr-model.mjs';
-import {editable,issueBody,parseEdited} from './todo.mjs';
+import {editable,issueBody,parseEdited} from './issue-drafts.mjs';
 
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
 const pad=(text,cells)=>{const line=fit(text,cells);return line+' '.repeat(Math.max(0,cells-stringWidth(line)));};
@@ -13,12 +14,13 @@ const firstLine=text=>text.split('\n')[0];
 const VERDICT={create:'ready',unclear:'has questions',split:'split it',duplicate:'duplicate?',done:'already done?'};
 const errorText=error=>clean(error.stderr||error.message).replace(/\s+/g,' ').trim().slice(0,400);
 
-// deps: {repo, load(): items, mark(id,numbers), store, agent, issues(), create({title,body,labels}), editText(text), open(url), stop(provider), paint()}
-export function createTodoConsole({repo,load,mark,store,agent,issues,create,editText,open,stop=async()=>{},paint=()=>{}}){
-  const s={items:[],entries:store.read(),provider:'claude',index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',queue:[],active:null,stopping:false};
+const BACK='Issue list';
+// deps: {repo, sources, files(query), inspect(path), agent, issues(), create({title,body,labels}), created(), editText(text), open(url), stop(provider), paint()}
+export function createNewIssuesView({repo,sources,files,inspect,agent,issues,create,created=()=>{},editText,open,stop=async()=>{},paint=()=>{}}){
+  const s={items:[],entries:sources.read(),provider:'claude',index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',queue:[],active:null,stopping:false,extracting:null,idea:'',query:'',found:[],pick:0,file:null};
   let page=8;
 
-  const save=()=>store.save(s.entries);
+  const save=()=>sources.save();
   const note=text=>{s.notice=text;paint();};
   // Items with an issue or a check mark leave the list. A split item shows its parts.
   function rows(){
@@ -38,8 +40,10 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
   }
   function reload(){
     const id=current()?.id;
-    s.items=load();
+    const {items,problems}=sources.load();
+    s.items=items;
     s.index=Math.max(0,rows().findIndex(row=>row.id===id));
+    if(problems.length)s.notice=problems.join(' ');
   }
   const pending=id=>s.active?.id===id||s.queue.some(job=>job.id===id);
   const accepted=()=>rows().filter(row=>row.entry.decision==='accepted'&&!row.entry.issue);
@@ -117,7 +121,7 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
   // Saves a changed draft. It needs a new decision.
   function revise(id,draft,message){
     const row=find(id);
-    if(!row)return note('The todo item changed meanwhile. The draft was not saved.');
+    if(!row)return note('The item changed meanwhile. The draft was not saved.');
     update(row,{draft,decision:undefined,error:undefined});
     s.scroll=0;s.notice=message;
   }
@@ -145,12 +149,12 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
     delete s.entries[row.item.id];save();reload();
     s.notice='Joined again as one item.';
   }
-  // Writes the issue numbers to todo.md once nothing is left to decide for the item.
+  // Records the issue numbers once nothing is left to decide for the item.
   function settle(item){
     const entry=s.entries[item.id],parts=entry?.parts||[entry];
     const numbers=parts.filter(part=>part?.issue).map(part=>part.issue.number);
     if(!numbers.length||parts.some(part=>!part.issue&&part.decision!=='skipped'))return false;
-    if(!mark(item.id,numbers)){s.notice='Created '+numbers.map(n=>'#'+n).join(', ')+', but the item changed in todo.md. Add the number there yourself.';return false;}
+    if(!sources.mark(item,numbers)){s.notice='Created '+numbers.map(n=>'#'+n).join(', ')+', but the item changed in '+item.source.name+'. Add the number there yourself.';return false;}
     reload();
     return true;
   }
@@ -172,29 +176,94 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
       }
       let issue;
       try{issue=await create({title:draft.title,body:issueBody(draft),labels:labelsFor(row.entry.route)});}
-      catch(error){throw Error((made.length?'Created '+made.map(n=>'#'+n).join(', ')+', then stopped at "'+draft.title+'": ':'')+errorText(error));}
+      catch(error){if(made.length)created();throw Error((made.length?'Created '+made.map(n=>'#'+n).join(', ')+', then stopped at "'+draft.title+'": ':'')+errorText(error));}
       known.set(title,issue.number);made.push(issue.number);
       update(row,{issue,error:undefined});
       settle(row.item);
     }
     s.index=Math.min(s.index,Math.max(0,rows().length-1));
+    if(made.length)created();
     const left=s.notice.startsWith('Created ')?' '+s.notice:'';
     s.notice=(made.length?'Created '+made.map(n=>'#'+n).join(', ')+'.':'No issues created.')+(held.length?' '+count(held.length,'item')+' held back: same title as an open issue.':'')+left;
   });
 
-  function choose(mode){s.mode=mode;s.column=0;s.notice='';}
+  function choose(mode){s.mode=mode;s.column=s.scroll=0;s.notice='';}
+  const select=test=>{s.index=Math.max(0,rows().findIndex(test));s.scroll=0;};
+
+  // A typed idea. Enter drafts it, Tab only adds it.
+  function addIdea(draftIt){
+    if(!s.idea.trim())return note('Type the idea first.');
+    const id=sources.addIdea(s.idea.trim());
+    s.idea='';choose('list');reload();select(row=>row.id===id);
+    if(draftIt)void analyze([current()]);
+    else s.notice='Added. Press r to let '+providerName(s.provider)+' analyze it, or e to write it yourself.';
+  }
+  function search(query){s.query=query;s.pick=0;s.scroll=0;s.found=files(query);}
+  function pickFile(){
+    const file=s.found[s.pick];
+    if(!file)return note('No text file matches. Type part of its name, or a path that starts with / or ~.');
+    if(file.dir)return search(file.label);
+    try{
+      const known=sources.idOf(file.path);
+      if(rows().some(row=>row.item.source.id===known)){
+        choose('list');reload();
+        select(row=>row.item.source.id===known);
+        return note(file.label+' is already in the list. To read it again from scratch, press X first.');
+      }
+      s.file={...file,...inspect(file.path)};
+    }catch(error){return note(file.label+' · '+errorText(error));}
+    if(!s.file.open)return void extract();
+    choose('how');s.column=s.file.list?0:1;
+  }
+  function addList(){
+    const {path,label,open}=s.file,id=sources.addList(path);
+    choose('list');reload();select(row=>row.item.source.id===id);
+    s.notice='Added '+count(open,'item')+' from '+label+'. Press A to analyze them all, or r for one.';
+  }
+  const extract=()=>{
+    const {path,label,text}=s.file,{provider}=s;
+    choose('list');
+    return exclusive('Reading '+label,async()=>{
+      s.extracting=provider;
+      try{
+        const items=await agent.extract(provider,{name:label,text},phase=>{s.working=phase;paint();});
+        if(!items.length){s.notice=providerName(provider)+' found no work in '+label+'.';return;}
+        const id=sources.addNotes(path,items);
+        reload();select(row=>row.item.source.id===id);
+        s.notice='Found '+count(items.length,'possible issue')+' in '+label+'. Skip what you do not want with x, then press A to analyze the rest.';
+      }finally{s.extracting=null;}
+    });
+  };
+  // Takes a source and its drafts off the list. Files are not touched.
+  let removing='';
+  function removeSource({source}){
+    const own=rows().filter(row=>row.item.source.id===source.id);
+    if(own.some(row=>pending(row.id)))return note('Wait for the analysis of its items.');
+    if(removing!==source.id){
+      removing=source.id;
+      return note('This removes '+(source.kind==='idea'?'this idea':count(own.length,'item')+' of '+source.name)+' and '+(own.length===1?'its draft':'their drafts')+' from the list. '+(source.kind==='idea'?'':'The file stays. ')+'Press X again to continue.');
+    }
+    removing='';
+    sources.remove(source.id);reload();
+    s.notice='Removed.';
+  }
   function buttons(){
     const back={shortcut:'Esc',label:'Back',action:()=>choose('list')};
+    if(s.mode==='idea')return [{shortcut:'\r',key:'Enter',label:'Draft with '+providerName(s.provider),action:()=>addIdea(true)},{shortcut:'\t',key:'Tab',label:'Only add',action:()=>addIdea(false)},back];
+    if(s.mode==='file')return [{shortcut:'\r',key:'Enter',label:'Import',action:pickFile},{shortcut:'\t',key:'Tab',label:'Complete',action:()=>{const file=s.found[s.pick];if(file)search(file.label);}},back];
+    if(s.mode==='how')return [{shortcut:'1',label:'One issue per bullet · '+s.file.open,action:addList},{shortcut:'2',label:'Let '+providerName(s.provider)+' find the issues',action:()=>void extract()},{...back,action:()=>choose('file')}];
     const row=current();
     if(s.mode==='confirm')return [{shortcut:'y',explicit:true,label:'Create '+count(accepted().length,'issue')+' on GitHub',action:()=>void submit()},back];
     if(s.mode==='route')return [['','No labels'],['claude','Claude, ready to start'],['codex','Codex, ready to start']].map(([route,label],i)=>
       ({shortcut:String(i+1),label,action:()=>{update(row,{route:route||undefined});choose('list');}})).concat(back);
     if(s.mode==='discuss')return local.map((name,i)=>({shortcut:String(i+1),label:providerName(name),action:()=>{choose('list');void discuss(row,name);}})).concat(back);
-    const quit={shortcut:'q',label:'Quit',action:leave};
-    const refresh={shortcut:'g',label:'Reload',action:()=>{reload();s.notice='Reloaded todo.md.';}};
-    if(!row)return [refresh,quit];
+    const add=[{shortcut:'n',label:'Write one',action:()=>choose('idea')},{shortcut:'i',label:'Import from a file',action:()=>{choose('file');search('');}}];
+    const which={shortcut:'p',label:'Agent: '+providerName(s.provider),action:()=>{s.provider=local[(local.indexOf(s.provider)+1)%local.length];}};
+    const quit={shortcut:'Esc',label:BACK,action:()=>'close'};
+    if(!row)return [...add,which,quit];
+    const discard={shortcut:'X',label:'Remove '+(row.item.source.kind==='idea'?'idea':row.item.source.name),action:()=>removeSource(row.item)};
     const {entry}=row,todo=rows().filter(other=>!other.entry.draft&&!other.entry.decision&&!other.entry.issue&&!pending(other.id));
-    if(entry.issue)return [{shortcut:'o',label:'Open on GitHub',action:()=>open(entry.issue.url)},refresh,quit];
+    if(entry.issue)return [{shortcut:'o',label:'Open on GitHub',action:()=>open(entry.issue.url)},...add,quit];
     const busy=pending(row.id);
     return [
       ...(todo.length?[{shortcut:'A',label:'Analyze all · '+todo.length,action:()=>void analyze(todo)}]:[]),
@@ -210,19 +279,22 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
       ]),
       ...(accepted().length?[{shortcut:'s',label:'Create '+count(accepted().length,'issue'),action:()=>choose('confirm')}]:[]),
       {shortcut:'\t',key:'Tab',label:s.reading?'Choose item':'Read',action:()=>{s.reading=!s.reading;}},
-      {shortcut:'p',label:'Agent: '+providerName(s.provider),action:()=>{s.provider=local[(local.indexOf(s.provider)+1)%local.length];}},
-      refresh,quit
+      ...add,which,discard,quit
     ];
   }
-  let leaving=false;
-  function leave(){
-    if(s.working)return note(s.working+' first.');
-    if(!s.active)return 'quit';
-    if(!leaving){leaving=true;return note('An analysis is running. Press q again to stop it and quit. Finished drafts are saved.');}
-    s.stopping=true;s.queue=[];
-    const {provider}=s.active;
-    Promise.resolve().then(()=>stop(provider)).catch(()=>{}).finally(()=>api.onQuit?.());
-    return note('Stopping the analysis…');
+  // Text input for the idea and the file search. Returns true when it used the key.
+  function typing(k){
+    const idea=s.mode==='idea',value=idea?s.idea:s.query,set=next=>{s.notice='';idea?s.idea=next.slice(0,4000):search(next.slice(0,1000));};
+    if(k==='\x7f'||k==='\b')set([...value].slice(0,-1).join(''));
+    else if(k==='\x15')set('');
+    else if(k==='\x17')set(value.replace(/\S+\s*$/,''));
+    else if(!idea&&/^\x1b\[[AB]$/.test(k))s.pick=Math.max(0,Math.min(s.found.length-1,s.pick+(k.endsWith('A')?-1:1)));
+    else if(['\r','\t','\x1b'].includes(k))return false;
+    else if(!k.startsWith('\x1b')){
+      const text=clean(k.replaceAll('\r\n','\n').replaceAll('\r','\n'));
+      set(value+(idea?text:text.replaceAll('\n',' ')));
+    }
+    return true;
   }
 
   function stateOf({id,entry}){
@@ -246,8 +318,28 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
       if(accepted().some(row=>row.entry.route))out.push('',...textLines('With Auto Send on, issues with status:ready start on the next poll.',cells));
       return out;
     }
+    if(s.mode==='idea'){
+      head('What should be done?');
+      out.push('',...textLines(s.idea+'▌',cells),'',...textLines('A rough idea is enough. The agent reads the code and drafts the title, description and acceptance criteria. You can paste several lines.',cells).map(line=>color(line,'90')));
+      return out;
+    }
+    if(s.mode==='file'){
+      head('Import from a file');
+      out.push(...textLines('Name or path: '+s.query+'▌',cells),'');
+      if(!s.found.length)out.push(...textLines(s.query?'No text file matches.':'No text files in this project. Type a path that starts with / or ~.',cells));
+      const size=Math.max(3,page-5),first=Math.max(0,Math.min(s.pick-Math.floor(size/2),s.found.length-size));
+      s.found.slice(first,first+size).forEach((file,i)=>out.push(first+i===s.pick?color(pad('> '+clean(file.label),cells),'30;103'):'  '+clean(file.label)));
+      return out;
+    }
+    if(s.mode==='how'){
+      head(s.file.label+' has '+count(s.file.open,'open bullet'));
+      out.push('',...textLines('1  One issue per bullet. The list stays linked to the file: new bullets show up here, and each bullet gets its issue number, such as (#12), once the issue exists.',cells),
+        '',...textLines('2  '+providerName(s.provider)+' reads the whole file and lists the issues it finds. Best for notes. The file is never changed.',cells),
+        '',color('Suggested: '+(s.file.list?'1':'2'),'32'));
+      return out;
+    }
     const row=current();
-    if(!row)return ['Nothing left to turn into issues.','',...textLines('Add bullets to todo.md and press g to reload.',cells)];
+    if(!row)return ['No new issues yet.','',...textLines('n  Write one: type a rough idea and let an agent draft the issue, or write it yourself.',cells),...textLines('i  Import from a file: a todo list, meeting notes or any other text. Each possible issue becomes a row here.',cells),'',...textLines('Nothing is created on GitHub until you confirm it.',cells)];
     const {entry,text}=row,{draft}=entry;
     if(entry.error)out.push(...textLines(entry.error,cells).map(line=>color(line,'31')),'');
     if(s.active?.id===row.id)out.push(color(loadingFrame()+' '+providerName(s.active.provider)+' · '+s.active.phase,'33'),'');
@@ -265,7 +357,7 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
       out.push('');head('Issue preview'+(draft.edited?' · edited by you':'')+(entry.route?' · '+labelsFor(entry.route).join(' · '):''));
       out.push(...textLines(draft.title,cells).map(line=>color(line,'1')),'',...markdown(issueBody(draft)||'(no description)',cells),'');
     }
-    head('Your todo'+(row.item.section?' · '+clean(row.item.section):''));
+    head((row.item.source.kind==='idea'?'Your idea':'From '+clean(row.item.source.name))+(row.item.section?' · '+clean(row.item.section):''));
     out.push(...markdown(text,cells));
     return out;
   }
@@ -274,25 +366,32 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
     s.column=Math.min(s.column,items.length-1);
     const rendered=items.map((item,i)=>menuButton({shortcut:item.key||item.shortcut,label:item.label},i===s.column));
     const list=rows(),drafts=list.filter(row=>row.entry.draft&&!row.entry.decision&&!row.entry.issue).length;
-    const hint=s.mode==='confirm'?'y create · ↑↓ scroll · Esc back':s.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Esc choose item':
+    const hint=s.mode==='confirm'?'y create · ↑↓ scroll · Esc back':s.mode==='idea'?'Ctrl+U clear · Ctrl+W delete word · Esc back':s.mode==='file'?'Type to search, or type or drop a path · ↑↓ file · Esc back':s.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Esc choose item':
       s.mode!=='list'?'←→ move   Enter select   Esc back':'↑↓ item   Tab read   ←→ move   Enter select   PgUp/PgDn preview';
-    const progress=s.working?loadingFrame()+' '+s.working+'…':s.active?loadingFrame()+' '+s.active.phase+(s.queue.length?' · '+s.queue.length+' queued':''):'';
+    const progress=s.working?loadingFrame()+' '+s.working+'…':s.active?loadingFrame()+' '+providerName(s.active.provider)+' · '+s.active.phase+(s.queue.length?' · '+s.queue.length+' queued':''):'';
     const status=[progress,s.notice||(progress?'':accepted().length+' accepted · '+drafts+' to decide · '+list.filter(row=>!row.entry.draft&&!row.entry.decision&&!row.entry.issue).length+' to analyze')].filter(Boolean).join(' · ');
-    const path=['Todo to issues',...({confirm:['Create'],route:['Labels'],discuss:['Discuss with']}[s.mode]||[])];
+    const path=['New issues',...({confirm:['Create'],route:['Labels'],discuss:['Discuss with'],idea:['Write one'],file:['Import from a file'],how:['Import from a file']}[s.mode]||[])];
     return [menuDivider(cells,path),...wrapButtons(rendered,cells,stringWidth),hint,status].map((line,i,lines)=>footerRow(fit(line,cells),cells,i===lines.length-1));
   }
 
   const api={
-    s,rows,reload,
+    s,rows,note,
+    // Rereads linked files each time the view opens.
+    opened(){s.reading=false;s.notice='';if(!s.working)s.mode='list';reload();},
+    // The provider this view is using, if any.
+    provider:()=>s.active?.provider||s.extracting,
+    creating:()=>s.working.startsWith('Creating'),
+    waiting:()=>rows().filter(row=>row.entry.draft&&!row.entry.decision&&!row.entry.issue).length,
+    async halt(){const provider=api.provider();s.stopping=true;s.queue=[];if(provider)await stop(provider);},
     running:()=>Boolean(s.active||s.working),
     render(cells,height){
       cells=Math.max(20,cells);height=Math.max(8,height);
       const list=rows();
       s.index=Math.max(0,Math.min(s.index,list.length-1));
-      const linked=s.items.filter(item=>item.issues.length).length,done=s.items.filter(item=>item.done&&!item.issues.length).length;
-      const out=[color(fit(['Todo to issues  '+repo,count(list.length,'item'),...(linked?[linked+' already issues']:[]),...(done?[done+' checked off']:[])].join('  |  '),cells),'1;36')];
+      const linked=s.items.filter(item=>item.source.kind==='list').filter(item=>item.issues.length).length,done=s.items.filter(item=>item.done&&!item.issues.length).length;
+      const out=[color(fit(['New issues  '+repo,count(list.length,'item'),...(linked?[linked+' in the file already have issues']:[]),...(done?[done+' checked off']:[])].join('  |  '),cells),'1;36')];
       const bottom=footer(cells),space=height-1-bottom.length;
-      const size=s.mode==='confirm'?0:Math.min(list.length,Math.max(1,Math.floor((space-3)/3)));
+      const size=['confirm','idea','file','how'].includes(s.mode)?0:Math.min(list.length,Math.max(1,Math.floor((space-3)/3)));
       if(size){
         const agentCells=cells>=70?16:0,textCells=cells-2-14-agentCells;
         const cols=(state,agentText,text)=>pad(state,14)+(agentCells?pad(agentText,agentCells):'')+pad(text,textCells);
@@ -315,27 +414,27 @@ export function createTodoConsole({repo,load,mark,store,agent,issues,create,edit
     },
     key(k){
       if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))api.key(arrow);return;}
-      if(k==='\x03')k='q';
-      if(k!=='q')leaving=false;
+      if(s.mode==='idea'||s.mode==='file')if(typing(k))return;
+      if(k==='q')k='\x1b';
+      if(k!=='X')removing='';
       if(k!=='r'&&k!=='\r')replacing='';
       const scroll=s.reading||s.mode==='confirm';
       if(k==='\x1b[5~'||k==='\x1b[6~'||k===' '){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-page:page));return;}
       if(k==='\x1b[H'||k==='\x1b[F'){s.scroll=k==='\x1b[H'?0:Infinity;return;}
-      if(k==='\x1b'&&s.mode==='list'){s.reading=false;return;}
+      if(k==='\x1b'&&s.mode==='list'&&s.reading){s.reading=false;return;}
       if(['\x1b[A','k','\x1b[B','j'].includes(k)){
         const step=k==='\x1b[A'||k==='k'?-1:1;
         if(scroll)s.scroll=Math.max(0,s.scroll+step);
         else if(s.mode==='list'){s.index=Math.max(0,Math.min(rows().length-1,s.index+step));s.scroll=0;s.notice='';}
         return;
       }
-      if(k==='q'&&s.mode!=='list')return choose('list');
       const items=buttons();
       if(k==='\x1b[D'||k==='\x1b[C'){s.column=(s.column+(k==='\x1b[D'?items.length-1:1))%items.length;return;}
       const item=k==='\r'?items[s.column]:items.find(x=>x.shortcut===k||(k==='\x1b'&&x.shortcut==='Esc'));
       if(!item){if(k==='a'&&s.mode==='list'&&current()&&!current().entry.draft&&!pending(current().id))decide('accepted');return;}
       // Creating issues needs its own key, never Enter or key repeat.
       if(k==='\r'&&item.explicit){s.notice='Press y to confirm.';return;}
-      if(s.working&&item.shortcut!=='q'&&item.shortcut!=='\t')return note(s.working+' is in progress.');
+      if(s.working&&item.shortcut!=='Esc'&&item.shortcut!=='\t')return note(s.working+' is in progress.');
       return item.action();
     }
   };

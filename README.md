@@ -1,12 +1,11 @@
 # BranchValete
 
-BranchValete coordinates Claude, Codex and GitHub Copilot across GitHub issues and pull requests. Use three terminal consoles to plan issues, assign work, discuss changes, run tests and review feedback. **You decide when to merge.**
+BranchValete coordinates Claude, Codex and GitHub Copilot across GitHub issues and pull requests. Use two terminal consoles to plan issues, assign work, discuss changes, run tests and review feedback. **You decide when to merge.**
 
 | Console | Launch from the BranchValete checkout | Use it for |
 | --- | --- | --- |
-| Issue Dispatcher | `npm run issues -- ../horizon-shelter` | Queue issues, resume implementation, discuss work and schedule independent reviews. |
+| Issue Dispatcher | `npm run issues -- ../horizon-shelter` | [Create issues](docs/new-issues.md) from ideas or files, queue them, resume implementation, discuss work and schedule independent reviews. |
 | [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
-| [Todo to issues](docs/todo.md) | `npm run todos -- ../horizon-shelter` | Turn a local `todo.md` into issues: an agent drafts each one, you accept, edit or discuss it first. |
 
 The npm package, Docker resources and local state paths still use `issue-dispatcher`.
 
@@ -38,7 +37,7 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 
 ## From issue to merge
 
-1. In Issue Dispatcher, press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
+1. In Issue Dispatcher, press **n** to [draft new issues](docs/new-issues.md) from an idea or a file, or use existing ones. Press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR and moves the issue to `status:in-review`.
 3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **f** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **r** for another review.
@@ -83,6 +82,7 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | **g** | Workflow with a step diagram | Refresh |
 | **G** | Pull request of the issue: steps, next action and history. **o** then opens the PR on GitHub | Flow: completed steps, history and next actions of the PR |
 | **x** | — | Fix conflicts with the base branch, rerun the checks and push |
+| **n** | New issues: write one or import from a file | — |
 | **U** | Review security findings or package requests, or compare diverged versions | Same |
 | **v** | Independent review of an issue in review, by the other provider | — |
 | **u** | — | Review an unpushed edit and run the push pipeline (**P**) |
@@ -120,7 +120,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 ## Further reading
 
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
-- [Todo guide](docs/todo.md) covers drafting issues from a local `todo.md`.
+- [New issues](docs/new-issues.md) covers drafting issues from ideas, todo lists and notes.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by Issue Dispatcher.
 - [Agent sandbox](tools/agent-sandbox/README.md) covers persistent volumes, sign-in, runtime policies and screenshots.

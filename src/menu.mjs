@@ -15,7 +15,6 @@ if (!stdin.isTTY || !stdout.isTTY) {
 const options = [
   { label: 'Issues', key: 'i', script: 'dispatcher.mjs' },
   { label: 'Pull requests', key: 'p', script: 'pr-dispatcher.mjs' },
-  { label: 'Todo to issues', key: 't', script: 'todo-dispatcher.mjs' },
 ];
 let selected = 0;
 function draw() {
@@ -26,7 +25,7 @@ function draw() {
     const row = `  ${option.key.toUpperCase()}  ${option.label}`.padEnd(width - 2);
     lines.push(i === selected ? `\x1b[30;43m${row}\x1b[0m` : row);
   });
-  lines.push('', '↑/↓ or j/k move   Enter or → select   i/p/t choose   q quit');
+  lines.push('', '↑/↓ or j/k move   Enter or → select   i/p choose   q quit');
   stdout.write(lines.join('\n'));
 }
 function launch() {

@@ -16,6 +16,7 @@ import {usage} from "./pr-runtime.mjs";
 import {issueContext} from "./issue-context.mjs";
 import {issuePrs} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
+import {newIssues} from "./new-issues.mjs";
 import {labelDefinitions} from "./labels.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -59,10 +60,26 @@ function wrapText(value,width){
  }return out;
 }
 
+// New issues opens over the issue list. Its agents keep drafting while it is closed.
+let drafts=null;
+async function inTerminal(run){
+ s.discussion=true;suspendTerminal();animate(false);process.stdout.write("\x1b[?25h\x1b[2J\x1b[H");
+ try{return await run();}finally{s.discussion=false;resumeTerminal();draw();}
+}
+function openDrafts(){
+ try{drafts||=newIssues({repo:s.repo,project,paint:draw,inTerminal,created:()=>void poll()});drafts.opened();}
+ catch(e){return msg("New issues: "+e.message);}
+ s.drafting=true;draw();
+}
+const draftingWith=agent=>drafts?.provider()===runtimeProvider(agent);
+function draftsLabel(){
+ if(drafts?.running())return "New issues · drafting";
+ const waiting=drafts?.waiting();return "New issues"+(waiting?" · "+waiting+" to decide":"");
+}
 function msg(x){s.msg=x;s.msgUntil=Date.now()+6000;draw();}
 function openIssueApproval(number){
  const store=workflow(s.repo,number),state=store.read();
- if(s.approval||!state.pending||state.decision)return false;
+ if(s.approval||s.drafting||!state.pending||state.decision)return false;
  s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;draw();return true;
 }
 function currentIssue(){return s.issues[s.sel];}
@@ -144,7 +161,7 @@ function menuRows(){
   const runner=[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status));
   const activity=latestRunnerForAgent(agent);
   return [
-   [{label:"Start containers",shortcut:"1",disabled:busy||(up&&proxyUp),action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:busy||(!up&&!proxyUp)||runner,action:()=>setContainerPower(agent,"stop")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
+   [{label:"Start containers",shortcut:"1",disabled:busy||(up&&proxyUp),action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:busy||(!up&&!proxyUp)||runner||draftingWith(agent),action:()=>setContainerPower(agent,"stop")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
    [{label:"Open shell",shortcut:"4",disabled:!up,action:()=>openContainerShell(agent)},{label:"Agent activity",shortcut:"5",disabled:!activity?.logfile,action:()=>viewAgentActivity(agent)},loginButton(agent),backButton],
    containerItems()
   ];
@@ -153,6 +170,7 @@ function menuRows(){
  const keys="1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
  const agentItems=agents.map((agent,i)=>({label:agent.replace(/^agent:/,""),shortcut:keys[i]||"",action:()=>{s.pendingAgent=agent;s.menuMode="agent-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();}}));
  const fixed=[
+  {label:draftsLabel(),shortcut:"n",action:openDrafts},
   {label:"Stats",shortcut:"m",action:()=>{s.menuMode="stats";s.menuRow=0;s.menuIndexes=[0,0,0];draw();}},
   {label:"Labels",shortcut:"l",action:openLabels},
   {label:"Poll",shortcut:"r",action:manualPoll},
@@ -164,8 +182,8 @@ function menuRows(){
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...reviewButtons(),...prButtons(),...agentItems,...fixed.slice(0,3)],
-  [...fixed.slice(3)],
+  [...haltButtons(),workButton(),...reviewButtons(),...prButtons(),...agentItems,...fixed.slice(1,4)],
+  [fixed[0],...fixed.slice(4)],
   containerItems()
  ];
 }
@@ -249,9 +267,10 @@ function draw(){
  const w=process.stdout.columns||120,h=process.stdout.rows||30;
  if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning){animate(false);return;}
  // Another program used the terminal, so the next frame starts from a clear screen.
+ if(s.drafting){animate(drafts.running());terminal.paint(drafts.render(w,h),w,h);return;}
  if(s.approval){animate(s.approval.running?.());terminal.paint(s.approval.render(w,h),w,h);return;}
  const active=[...s.runners.values()].filter(x=>["running","stopping","discussing","reviewing"].includes(x.status));
- const running=Boolean(pendingCommands||active.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
+ const running=Boolean(pendingCommands||drafts?.running()||active.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
  const a=[color((running?loadingFrame()+" ":"")+"Issue Dispatcher  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
  "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  g graph · U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
@@ -281,7 +300,7 @@ function draw(){
    a.push(row.padEnd(w));
   }
  }else{
-  if(!s.issues.length)a.push("   No open issues. Use Poll now to refresh.");
+  if(!s.issues.length)a.push("   No open issues. Press n to create some.");
   for(let i=start;i<Math.min(s.issues.length,start+listRows);i++){
    const q=s.issues[i],st=find(q,"status:");
    const progress=workflow(s.repo,q.number).read();
@@ -386,6 +405,7 @@ function latestRunnerForAgent(agent){return [...s.runners.values()].filter(r=>r.
 async function setContainerPower(agent,action){
  if(s.containerOps.has(agent))return;
  if(action==="stop"&&[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status)))return msg("Stop the active agent task before stopping its containers.");
+ if(action==="stop"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting new issues.");
  if(action==="start"){
   const ok=await startRuntimeContainer(agent);if(ok){msg(agent+" containers started.");if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
  }
@@ -757,7 +777,16 @@ function runCodexSetup(){
  child.on("error",e=>finish(null,e.message));
  child.on("exit",code=>finish(code,null));
 }
-function quit(){cleanup();process.exit(0);}
+// Unfinished drafting is stopped first, so no agent keeps running unattended.
+let quitting=0;
+function quit(){
+ const say=text=>s.drafting?drafts.note(text):msg(text),exit=()=>{cleanup();process.exit(0);};
+ if(drafts?.creating())return say("Wait until the issues are created.");
+ if(!drafts?.provider())return exit();
+ if(Date.now()-quitting>6000){quitting=Date.now();return say("An agent is still drafting new issues. Press again to stop it and quit. Finished drafts are saved.");}
+ say("Stopping the agent…");
+ Promise.race([drafts.halt(),new Promise(resolve=>setTimeout(resolve,8000))]).catch(()=>{}).finally(exit);
+}
 function runMenuItem(item){
  if(item.disabled)return msg(item.reason||"Action unavailable.");
  const result=item.action();
@@ -776,6 +805,7 @@ function key(k){
  frameStates.clear();
  if(s.discussion||s.containerShellRunning)return;
  if(k==="\u0003"){quit();return;}
+ if(s.drafting){if(drafts.key(k)==="close")s.drafting=false;draw();return;}
  if(s.approval){
   try{
    const result=s.approval.key(k);
