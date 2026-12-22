@@ -40,12 +40,12 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 1. In Issue Dispatcher, press **n** to [draft new issues](docs/new-issues.md) from an idea or a file, or use existing ones. Press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
 3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
-4. Add instructions on GitHub with **o**. Use **f** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **r** for another review.
-5. Follow the PR from its issue: the **PR** column in Issue Dispatcher shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, Tests, Push, Review). The selected issue shows the next step, and **g** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs. After the merge, Issue Dispatcher marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
+4. Add instructions on GitHub with **o**. Use **R** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
+5. Follow the PR from its issue: the **PR** column in Issue Dispatcher shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, Tests, Push, Review). The selected issue shows the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs. After the merge, Issue Dispatcher marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
 ### When versions diverge
 
-Issue work and PR work (**f**, **x**, **D → e**) use separate checkouts of the same branch. A checkout that is only behind catches up before the agent starts. If it and GitHub both have new commits, the work stops before the agent starts. Press **U** to compare them:
+Issue work and PR work (**R**, **x**, **D → e**) use separate checkouts of the same branch. A checkout that is only behind catches up before the agent starts. If it and GitHub both have new commits, the work stops before the agent starts. Press **U** to compare them:
 
 - **c** switches the diff: ours against theirs, what ours changed, what theirs changed. **l** lists the commits of each side. **o** opens the diff in Sublime Text.
 - **m** merges both. The agent resolves conflicts.
@@ -60,8 +60,8 @@ Choices need **y**. Every choice keeps GitHub's commits in the history, so nothi
 | Trigger | What happens | What happens next |
 | --- | --- | --- |
 | Issue Dispatcher **v**, or Auto Send on | The other provider inspects the issue branch in a separate checkout without GitHub access and ends with a verdict. The dispatcher posts it as an advisory review of that commit, which PR Dispatcher shows like its own. | Requested changes return the issue to `status:ready`. Press **w** to send it back, or let Auto Send do it. `review:complete` records a posted review, not a GitHub approval. |
-| PR Dispatcher **r** with Claude or Codex | The provider analyzes the description and diff. The host immediately posts its `APPROVE` or `REQUEST_CHANGES` recommendation as an advisory comment under your GitHub account. | You choose whether to discuss, send back or merge. The recommendation alone does not requeue the issue. |
-| PR Dispatcher **r** with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
+| PR Dispatcher **v** with Claude or Codex | The provider analyzes the description and diff. The host immediately posts its `APPROVE` or `REQUEST_CHANGES` recommendation as an advisory comment under your GitHub account. | You choose whether to discuss, send back or merge. The recommendation alone does not requeue the issue. |
+| PR Dispatcher **v** with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
 
 For manual control over review and revision, turn off Auto Send before the issue enters review. PR Dispatcher blocks a new review while a linked issue has `review:pending`. See the [architecture and session lifecycle](issue_agent_orchestration_flow.md).
 
@@ -73,18 +73,17 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | --- | --- | --- |
 | **w** | Start or resume implementation | Start assigned review or test |
 | **d** | Same as **w** | View diff |
-| **r** | Poll GitHub | Start review or re-review |
+| **r** | Refresh from GitHub | Refresh from GitHub |
 | **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
 | **p** / **s** | Pause dispatch / stop work | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
-| **D** / **f** | — | Discuss reviews / send back for fixes |
+| **D** / **R** | — | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
-| **g** | Flow of the issue: every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Refresh |
-| **G** | Same as **g** | Flow: completed steps, history and next actions of the PR |
+| **f** | Flow of the issue: every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR: completed steps, history and next actions |
 | **x** | — | Fix conflicts with the base branch, rerun the checks and push |
 | **n** | New issues: write one or import from a file | — |
 | **U** | Review security findings or package requests, or compare diverged versions | Same |
-| **v** | Independent review of an issue in review, by the other provider | — |
+| **v** | Independent review of an issue in review, by the other provider | Start review or re-review |
 | **u** | — | Review an unpushed edit and run the push pipeline (**P**) |
 | **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
 | **l** | Edit issue labels | Set author, reviewer or tester |
@@ -133,7 +132,7 @@ Restart any outdated provider containers from the console after updating the san
 
 The host checks the submitted commit in a clean offline Docker container. Standalone npm projects need a v2 or v3 lockfile with integrity-pinned public registry packages. The runner uses `npm run check` when available. Otherwise it runs optional typechecking, required `npm test` and an optional build. Unsupported projects and unrecognized lockfile edits require manual review. No unverified branch is published by these launchers.
 
-The first two failed checks return diagnostics to the original implementation session. Failure three holds the task for user review. Infrastructure errors have a separate retry budget and timeouts stop for investigation. Issue work stays in progress with automatic recovery disabled for held tasks. Inspect the history with **g**, discuss with the agent and use **w** to resume. In PR Dispatcher use **G** and confirm **f** again with the original provider. An explicit restart after exhaustion grants three fresh checks. The dispatcher also pauses after two automatic review rework cycles.
+The first two failed checks return diagnostics to the original implementation session. Failure three holds the task for user review. Infrastructure errors have a separate retry budget and timeouts stop for investigation. Issue work stays in progress with automatic recovery disabled for held tasks. Inspect the history with **f**, discuss with the agent and use **w** to resume. In PR Dispatcher use **f** and confirm **R** again with the original provider. An explicit restart after exhaustion grants three fresh checks. The dispatcher also pauses after two automatic review rework cycles.
 
 The workflow view shows observed stages and recent diagnostics. Development stages depend on agent reports. Verification and publication come from the host. State survives restart in `~/.issue-dispatcher/verification` with separate issue and PR records. Treat this directory as private because it includes test output. The gate governs the bundled work launchers only. Manual pushes, interactive credentials and other clients require separate repository controls.
 
@@ -148,7 +147,7 @@ Both work launchers pause on findings. Select the task and press **U**. Both con
 | Risk [U] | An agent's short summary of the whole run, then one flagged file per row with your decision, the reason and the agent's verdict. The selected file's rules and diff are below, with ⚑ on matching lines. **a** accepts the file, **x** rejects it, **A** accepts the rest and **s** submits. **Tab** moves the arrows into the diff, **v** opens it full screen and **o** opens it in Sublime Text. **i** asks Claude or Codex about one file or repeats the summary. Rejected files go back to the author with your instructions. Accepted files stay accepted in the next review while their content is unchanged. **D** declines and opens an edit discussion with the author to fix the problem in place. A decision is saved only by pressing **y** on the confirmation. |
 | Deps [U] | One package per row with its reason below. **A** approves all. Use the arrows and **Space** to select individual packages, then **Enter** and **y** to confirm. Selecting none declines all. **D** declines and opens an edit discussion instead. |
 | Held | Work stopped for another reason, such as failed verification. **D** in the issue menu opens a discussion with the author's provider that starts from the reason and the last verification output. Resume with **w** afterwards. |
-| Resume | A decision was saved. If the automatic launch was unavailable, use **w** for issue work or **f** with the same provider for PR fixes. |
+| Resume | A decision was saved. If the automatic launch was unavailable, use **w** for issue work or **R** with the same provider for PR fixes. |
 
 If any package is declined, type instructions and press **Enter**. For example, “Use String.padStart for alignment and omit the optional chart.” Press **y** to confirm and resume the original provider. A changed checkout or base invalidates the pending decision. Approval covers direct packages and their npm-resolved transitives. The isolated installer uses exact direct versions, ignores lifecycle scripts, and receives only manifests. New high or critical audit findings require separate review before installation. The agent receives the updated manifests and installed modules. Pauses consume no test repair attempts.
 
@@ -193,7 +192,7 @@ Changes to either manifest, including transitive versions and integrity values, 
 
 ### Reading the dependency comparison
 
-Open the flow, **g** in Issue Dispatcher or **G** in PR Dispatcher, to see the security summary. **U** shows the outstanding decisions for a paused task. Use the arrow keys or Page Up and Page Down to inspect all the details. Findings include affected versions, advisory IDs, severity, available CVSS scores, direct or transitive scope, parent dependencies, reported fix versions and scanner sources.
+Open the flow with **f** in either console to see the security summary. **U** shows the outstanding decisions for a paused task. Use the arrow keys or Page Up and Page Down to inspect all the details. Findings include affected versions, advisory IDs, severity, available CVSS scores, direct or transitive scope, parent dependencies, reported fix versions and scanner sources.
 
 | Result | Meaning |
 | --- | --- |

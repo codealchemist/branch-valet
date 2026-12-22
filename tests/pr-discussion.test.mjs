@@ -286,8 +286,8 @@ test('commits pushed after the last review explain the next step and show every 
   const {app}=await pipelineFixture(t,{pushed:true},async()=>'ok',consoleFor(current));
   const frame=text(app.render(100,40));
   assert.match(frame,/needs re-review/);
-  assert.match(frame,/r Re-review · b Live test · head proposal is on GitHub, nothing to push · last reviewed 0ldrevie/);
-  for(const label of ['[u] Review update','[r] Re-review','[b] Live test','[o] Open GitHub'])assert.ok(frame.includes(label),label);
+  assert.match(frame,/v Re-review · b Live test · head proposal is on GitHub, nothing to push · last reviewed 0ldrevie/);
+  for(const label of ['[u] Review update','[v] Re-review','[b] Live test','[o] Open GitHub'])assert.ok(frame.includes(label),label);
   assert.equal(frame.split('\n').length,40);
   await app.key('u');
   const update=text(app.render(100,40));
@@ -343,7 +343,7 @@ test('the PR list and flow view show completed steps and history',async t=>{
   assert.match(frame,/S T P R/);
   assert.match(frame,/> 30 .*✓ ✓ ✓ ○/);
   assert.match(frame,/✓ Security ─ ✓ Tests ─ ✓ Push ─ ○ Review ─ ○ Merge/);
-  await app.key('G');
+  await app.key('f');
   frame=text(app.render(120,40));
   assert.match(frame,/Needs re-review · last review covered 0ldrevie/);
   assert.ok(frame.indexOf('Isolated tests passed')<frame.indexOf('GitHub review · CHANGES_REQUESTED'));
@@ -365,10 +365,10 @@ function mergingPipeline(calls){
 test('the flow view fixes conflicts, reruns the checks and pushes the merged commit',async t=>{
   const calls=[];
   const {app}=await pipelineFixture(t,{sha:'head',pushed:true,security:true,tests:true},mergingPipeline(calls),consoleFor(conflicting));
-  await app.key('G');
+  await app.key('f');
   let frame=text(app.render(120,40));
   assert.match(frame,/✗\s+Merge\s+Conflicts with master · x Fix conflicts/);
-  for(const label of ['[x] Fix conflicts','[r] Re-review','[b] Live test','[o] Open GitHub'])assert.ok(frame.includes(label),label);
+  for(const label of ['[x] Fix conflicts','[v] Re-review','[b] Live test','[o] Open GitHub'])assert.ok(frame.includes(label),label);
   await app.key('x');
   assert.match(text(app.render(120,40)),/\[1\] Claude · author/);
   await app.key('1');
@@ -408,11 +408,29 @@ test('a merge that needs a decision halts, and retry starts with the merge',asyn
 
 test('diff and logs opened from the flow return to it',async t=>{
   const {app}=await pipelineFixture(t,{pushed:true},async()=>'ok',{...consoleFor(conflicting),git:{list:async()=>[conflicting],view:async()=>conflicting,diff:async()=>'+x'}});
-  await app.key('G');
+  await app.key('f');
   for(const key of ['d','L']){
     await app.key(key);
     assert.doesNotMatch(text(app.render(120,40)),/History · newest first/);
     app.key('\x1b');
     assert.match(text(app.render(120,40)),/History · newest first/);
   }
+});
+
+test('the shortcuts match the Issues console, also inside the flow',async t=>{
+  const current={...conflicting,mergeable:'MERGEABLE'};
+  let lists=0;
+  const {app}=await pipelineFixture(t,{pushed:true},async()=>'ok',{...consoleFor(current),git:{list:async()=>{lists++;return [current];},view:async()=>current}});
+  const frame=()=>text(app.render(160,40));
+  const labels=['[r] Refresh','[f] Flow','[v] Re-review'];
+  for(const label of labels)assert.ok(frame().includes(label),label);
+  const before=lists;
+  await app.key('r');
+  assert.equal(lists,before+1,'r refreshes and never starts a review');
+  assert.equal(app.running(),false);
+  app.key('f');assert.ok(app.s.overlay.flow);
+  await app.key('r');assert.equal(lists,before+2);assert.ok(app.s.overlay.flow,'the flow stays open');
+  app.key('f');assert.equal(app.s.overlay,null);
+  for(const old of ['g','G']){app.key(old);assert.equal(app.s.overlay,null);}
+  assert.equal(lists,before+2);
 });

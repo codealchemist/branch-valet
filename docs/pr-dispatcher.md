@@ -11,15 +11,15 @@ Starting this console leaves the issue queue and Auto Send setting unchanged. Th
 
 ## Find unattended work
 
-Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The latter means every review predates the current PR head: the new commits are already on GitHub, so there is nothing to push. Press **r** to re-review or **b** to live test. Unattended means the console found no recorded review, open request, pending linked issue review or active local PR task. Someone may still be reviewing privately. Drafts support inspection and discussion. Reviews, tests and fixes require an open, non-draft PR. CI, GitHub's review decision, local test results and review comments are independent. A missing CI result never counts as a pass.
+Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The latter means every review predates the current PR head: the new commits are already on GitHub, so there is nothing to push. Press **v** to re-review or **b** to live test. Unattended means the console found no recorded review, open request, pending linked issue review or active local PR task. Someone may still be reviewing privately. Drafts support inspection and discussion. Reviews, tests and fixes require an open, non-draft PR. CI, GitHub's review decision, local test results and review comments are independent. A missing CI result never counts as a pass.
 
 | Key | Action |
 | --- | --- |
 | m | Toggle machine, agent and container stats |
 | a | Follow active review and test progress for the selected PR |
-| r | Start a review with automatic publication, choosing a provider if unassigned |
+| v | Start a review with automatic publication, choosing a provider if unassigned |
 | D | Discuss reviews interactively with Claude or Codex |
-| f | Send a reviewed PR back to Claude or Codex for fixes |
+| R | Send a reviewed PR back to Claude or Codex for fixes |
 | t | Choose Claude or Codex to interpret an isolated npm test run |
 | w | Choose work already assigned by a reviewer or tester label |
 | l | Set one reviewer, tester or author label on this PR |
@@ -27,15 +27,15 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 | d / e | Inspect the diff or this session's local reports |
 | P then y | Post a test comment or retry a failed review decision |
 | c / C | Manage shared Claude / Codex containers |
-| o / g / q | Open on GitHub, refresh or quit |
+| o / r / q | Open on GitHub, refresh or quit |
 | Tab / Shift+Tab, ←/→, Enter | Navigate action rows, select and activate |
 | PgUp / PgDn, Esc | Scroll details and return one level |
 | ↑/↓, Space, Home / End | Scroll an open view such as a diff, log or flow |
 | Tab, n / p | In a changed files list, switch between choosing a file and reading its diff, or open the next or previous file |
-| G | Flow of the PR: steps completed, history and next actions |
+| f | Flow of the PR: steps completed, history and next actions |
 | x | Fix conflicts with the base branch, rerun the checks and push |
 
-**See what happened with a PR.** The **S T P R** columns show Security, Tests, Push and Review for the newest commit: ✓ passed, ✗ failed or changes requested, ! needs your decision, ▶ running, ○ waiting, – no record for this commit. The selected PR shows the same steps by name. Press **G** for the reason behind each step and a history that merges console events, agent runs, linked issue runs and GitHub reviews. **Address feedback** appears below Review when there are findings to fix. It shows who is working on them and the current step, whether you sent the PR back, opened an edit discussion or reran its issue, and then the result until the next review. Results of older commits never count for the current one. The next actions (fix conflicts, re-review, live test, diff, logs and GitHub) work from this view.
+**See what happened with a PR.** The **S T P R** columns show Security, Tests, Push and Review for the newest commit: ✓ passed, ✗ failed or changes requested, ! needs your decision, ▶ running, ○ waiting, – no record for this commit. The selected PR shows the same steps by name. Press **f** for the reason behind each step and a history that merges console events, agent runs, linked issue runs and GitHub reviews. **Address feedback** appears below Review when there are findings to fix. It shows who is working on them and the current step, whether you sent the PR back, opened an edit discussion or reran its issue, and then the result until the next review. Results of older commits never count for the current one. The next actions (fix conflicts, re-review, send back, live test, diff, logs and GitHub) work from this view.
 
 **Fix conflicts.** When GitHub reports conflicts, press **x** on the PR or in its flow. Choose the agent, then **P** to push when everything passes or **h** to hold the result in Review update. The pipeline merges the current base branch, asks the agent to resolve only the conflicted files, then runs the security checks, the isolated tests and the push. Nothing is rebased or force-pushed. The security checks compare with the merged base tip read from GitHub, so commits already in the base branch are not reported again. **Diff** and **Files** in Review update show only what differs from Git's automatic merge, which is how each conflict was resolved. If the agent needs a decision, the pipeline halts with its question: use **D** to answer in a discussion or **r** to retry. An unfinished merge is kept and continued.
 
@@ -43,9 +43,9 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 
 **After the merge.** The console removes the agents' checkouts of merged PRs at startup and when a PR leaves the list. A checkout with unsaved or unpublished work is kept, and the console says so.
 
-**Send back is not a review.** **f** asks an agent to fix review feedback. If there is nothing to fix, the console shows the agent's explanation, and the status stays **needs re-review** until **r** runs a new review.
+**Send back is not a review.** **R** asks an agent to fix review feedback. If there is nothing to fix, the console shows the agent's explanation, and the status stays **needs re-review** until **v** runs a new review.
 
-On a Codex PR without a reviewer, press **r**, then **3** to request Copilot. With `reviewer:copilot` already assigned, **r** or Enter on **Review · copilot** sends the request immediately and may consume Copilot allowance. To switch reviewers or resolve duplicate assignments, use **l → Reviewer** before starting the review.
+On a Codex PR without a reviewer, press **v**, then **3** to request Copilot. With `reviewer:copilot` already assigned, **v** or Enter on **Review · copilot** sends the request immediately and may consume Copilot allowance. To switch reviewers or resolve duplicate assignments, use **l → Reviewer** before starting the review.
 
 Use **l** to change labels without starting work. Each dispatch records `reviewer:<provider>` or `tester:<provider>` on the PR before requesting the job. A label describes assignment, even if the subsequent request fails. No automatic retries. Check the request status and error before trying again.
 
@@ -55,7 +55,7 @@ Select a PR and press **Shift+D**. Press **Enter** for the highlighted provider 
 
 Each discussion starts a fresh interactive CLI session with the PR description, reviews, conversation and inline comments, diff and current local reports. The host loads a snapshot before opening the discussion. By default the CLI runs in a temporary directory with Claude restricted to Read or Codex in read-only mode. BranchValete passes no GitHub credentials to this CLI and removes the temporary snapshot on exit. An issue discussion instead uses the implementation workspace and can make changes. The provider may retain conversation history. Read-only discussion does not publish a decision or send changes back.
 
-For an open, non-draft PR from this repository with no pending review request, press **Shift+D**, **e**, then **1** for Claude or **2** for Codex. Edit mode uses the selected provider’s persistent PR fixes checkout and the same dependency and security checks as **f**. Ask the agent to try edits and run tests.
+For an open, non-draft PR from this repository with no pending review request, press **Shift+D**, **e**, then **1** for Claude or **2** for Codex. Edit mode uses the selected provider’s persistent PR fixes checkout and the same dependency and security checks as **R**. Ask the agent to try edits and run tests.
 
 **Update the PR from the discussion.** The edit agent has no GitHub access: the snapshot includes the PR, its linked issues, reviews and comments. Reopen the discussion to refresh it. When you ask it to update the PR, it runs the project checks, commits and writes a summary to `.git/dispatcher-ready`, then asks you to exit. The console opens Review update and starts the push pipeline right away: security checks, isolated tests, then the host pushes and posts the summary as the PR comment. Commits without a summary open in Review update for you to run. If the PR head moved during the session, the console stops and asks you to refresh. Failures in a fix job offer **D**.
 
@@ -68,13 +68,13 @@ For an open, non-draft PR from this repository with no pending review request, p
 
 ## Review and follow-up
 
-**r** asks Claude or Codex for a review that the console posts as an advisory comment under your GitHub account. Its first line carries the recommendation, and the row shows **advisory OK** or **advisory fixes**. The console never approves or merges: you approve and merge every PR yourself. Copilot controls its own reviews.
+**v** asks Claude or Codex for a review that the console posts as an advisory comment under your GitHub account. Its first line carries the recommendation, and the row shows **advisory OK** or **advisory fixes**. The console never approves or merges: you approve and merge every PR yourself. Copilot controls its own reviews.
 
 ### Read the result and send work back
 
 The row shows the latest decision on the current head. Later comments leave that decision visible. **New commits** means the previous review is out of date. The details pane shows GitHub’s overall decision and review bodies, newest first. **Not posted** means you should check **e** for the local report. If publication failed, press **L** for the error and check GitHub for an existing review. Press **e**, choose the report, then **P** and **y** to retry. A malformed decision requires a new review.
 
-Use **o** to discuss findings on GitHub, add instructions or merge an approved PR yourself. The tool never merges. To request changes on an open, reviewed, same-repository PR, press **f**. If the PR and linked issue labels identify a single Claude or Codex author, **Enter** selects that original agent. Otherwise choose a provider. **1** always selects Claude and **2** always selects Codex. Confirm with **y**. An override applies only to this run. The dispatcher supplies review feedback to a separate PR session. It verifies local commits before pushing fixes to the existing branch. Press **G** to inspect the workflow. After three failures, inspect the diagnostics and explicitly send back again to resume. Keep the implementation agent and next reviewer independent. Labels stay unchanged. Discussion transcripts are not included in the handoff. Put any additional instructions in a GitHub comment first. Use **r** when you want another review.
+Use **o** to discuss findings on GitHub, add instructions or merge an approved PR yourself. The tool never merges. To request changes on an open, reviewed, same-repository PR, press **R**. If the PR and linked issue labels identify a single Claude or Codex author, **Enter** selects that original agent. Otherwise choose a provider. **1** always selects Claude and **2** always selects Codex. Confirm with **y**. An override applies only to this run. The dispatcher supplies review feedback to a separate PR session. It verifies local commits before pushing fixes to the existing branch. Press **f** to inspect the workflow. After three failures, inspect the diagnostics and explicitly send back again to resume. Keep the implementation agent and next reviewer independent. Labels stay unchanged. Discussion transcripts are not included in the handoff. Put any additional instructions in a GitHub comment first. Use **r** when you want another review.
 
 ## Diagnose failed work
 

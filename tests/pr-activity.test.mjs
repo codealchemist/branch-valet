@@ -36,13 +36,13 @@ test('Docker stats sample names are restricted and parse only used memory',async
 test('active review offers activity and independent testing, then reports and re-review',async()=>{
   const started=pause(),finish=pause();
   const {app,screen}=await setup({analyze:()=>{started.resolve();return finish.promise;}});
-  const work=app.key('r');await started.promise;
+  const work=app.key('v');await started.promise;
   assert.match(screen(),/Claude #7 review/);
   assert.match(screen(),/Claude shared.*CPU 13.5%.*RAM 150MiB/);
   assert.match(screen(),/\[a\] Activity/);
   assert.match(screen(),/\[t\] Test/);
-  assert.match(screen(),/\[r\] Review · claude · busy/);
-  await app.key('r');
+  assert.match(screen(),/\[v\] Review · claude · busy/);
+  await app.key('v');
   assert.match(app.s.message,/already running/);
   assert.equal(app.s.busy.size,1);
   assert.doesNotMatch(screen(),/\[l\] Labels|\[e\] Reports/);
@@ -54,7 +54,7 @@ test('active review offers activity and independent testing, then reports and re
   app.key('\x1b');
   finish.resolve('APPROVE\nDone');await work;
   assert.match(screen(),/\[e\] Reports/);
-  assert.match(screen(),/\[r\] Re-review/);
+  assert.match(screen(),/\[v\] Re-review/);
   assert.doesNotMatch(screen(),/\[a\] Activity/);
 });
 test('parallel review and test show both providers and isolated worker usage',async()=>{
@@ -75,13 +75,13 @@ test('parallel review and test show both providers and isolated worker usage',as
 test('draft and pending PRs restrict actions. A completed Copilot review allows re-review',async()=>{
   const {pr,app,screen}=await setup();
   pr.isDraft=true;
-  assert.doesNotMatch(screen(),/\[(r|t|w|e)\]/);
+  assert.doesNotMatch(screen(),/\[(v|R|t|w|e)\]/);
   pr.isDraft=false;pr.legacyPending=true;
   assert.match(screen(),/\[a\] Activity/);
-  assert.match(screen(),/\[r\] Review · claude · busy/);
+  assert.match(screen(),/\[v\] Review · claude · busy/);
   pr.legacyPending=false;
   app.s.pending.add('7/abcd/1234');
-  assert.match(screen(),/\[r\] Review · claude · busy/);
+  assert.match(screen(),/\[v\] Review · claude · busy/);
   pr.reviews=[{author:{login:'copilot-pull-request-reviewer[bot]'},commit:{oid:'abcd'},state:'COMMENTED'}];
   await app.refresh();
   assert.match(screen(),/Re-review/);

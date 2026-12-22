@@ -52,11 +52,11 @@ The [label guide](docs/labels.md) covers issue and PR routing. Repositories can 
 
 | Action | Inputs and execution | Result |
 | --- | --- | --- |
-| **r** Review | A fresh local CLI analyzes the title, description and diff. No PR checkout is made for this analysis. | The host validates a leading decision and nonempty report, rechecks head, base and assignment, then posts an advisory review comment. Copilot requests follow GitHub’s own review flow. |
+| **v** Review | A fresh local CLI analyzes the title, description and diff. No PR checkout is made for this analysis. | The host validates a leading decision and nonempty report, rechecks head, base and assignment, then posts an advisory review comment. Copilot requests follow GitHub’s own review flow. |
 | **t** Test | The host fetches base manifests and the PR archive. A networked installer prepares dependencies for a separate offline test worker. The selected provider interprets the output. | A local test report can be published as a comment with **e**, select report, **P**, **y**. The log attachment stays local. |
 | **D** Discuss | The host stages a fresh temporary snapshot of the PR, diff, reviews, conversation, inline comments and local report text. It hands the terminal to the chosen provider. | A read-only discussion returns to the console on exit. The snapshot is removed. The conversation does not update GitHub or the implementation session. |
 | **D → e** Edit | The chosen provider works in its persistent PR checkout without GitHub access. | Commits open in Review update. When the agent marks them ready, the pipeline runs security checks, tests, then the host pushes and comments. |
-| **f** Send back | The chosen provider uses a dedicated persistent PR checkout in the sandbox. It checks the same-repository branch against the selected commit and supplies the GitHub feedback. | After the checks pass, the host pushes fixes to the existing branch and posts a summary. No automatic re-review or merge follows. |
+| **R** Send back | The chosen provider uses a dedicated persistent PR checkout in the sandbox. It checks the same-repository branch against the selected commit and supplies the GitHub feedback. | After the checks pass, the host pushes fixes to the existing branch and posts a summary. No automatic re-review or merge follows. |
 
 The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and recognized Copilot authors. Reviewers and testers must differ from the identified author. A send-back override does not change routing labels. If someone else implemented fixes, check the next reviewer manually.
 

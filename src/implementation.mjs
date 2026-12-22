@@ -266,7 +266,7 @@ async function implement(repair,stage,state){
     stage(phase);
     let args=entry(message);
     if(edit){
-      if(repair)console.error('Previous verification failed. See workflow history (G) for diagnostics.');
+      if(repair)console.error('Previous verification failed. See the flow (f) for diagnostics.');
       const cli=provider==='claude'?['claude','--dangerously-skip-permissions','--',message]:
         ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c',
           'sandbox_workspace_write.writable_roots='+JSON.stringify([dir+'/.git']),

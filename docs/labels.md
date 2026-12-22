@@ -54,4 +54,4 @@ On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:huma
 
 The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. An assignment label alone never launches a PR job.
 
-**D** starts a discussion with the assigned local reviewer highlighted when available. **f** defaults to the identified local author for follow-up work. Neither action changes labels. A manual provider override lasts for that run. After an override, verify the next reviewer is independent of the person or agent who made the fixes.
+**D** starts a discussion with the assigned local reviewer highlighted when available. **R** defaults to the identified local author for follow-up work. Neither action changes labels. A manual provider override lasts for that run. After an override, verify the next reviewer is independent of the person or agent who made the fixes.

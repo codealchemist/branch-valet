@@ -15,7 +15,7 @@ test('failed publication and retry survive restart and logs reload with redactio
  const git={list:async()=>[pr],view:async()=>pr,verify:async()=>pr,diff:async()=>'+private diff',
    review:async()=>{throw Error('Current grant read. Bearer sample-secret-value');}};
  const start=()=>createConsole({repo,git,paint(){},log:prLog(repo,dir),analyze:async()=>'APPROVE\nprivate review'});
- const app=start();await app.refresh();await app.key('r');
+ const app=start();await app.refresh();await app.key('v');
  app.key('\x1b');app.key('e');app.key('1');app.key('P');await app.key('y');
  const fresh=start();await fresh.refresh();fresh.key('L');
  const text=fresh.s.overlay.text;

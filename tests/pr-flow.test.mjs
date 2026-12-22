@@ -33,7 +33,7 @@ const begun=[event(3,'fix','Addressing reviews and comments'),event(2,'fix','Che
 
 test('feedback appears below Review only when there is something to address',()=>{
   assert.equal(prSteps({pr})[3].children,undefined);
-  assert.deepEqual([feedback({}).status,feedback({}).detail],['pending','Not started · f Send back']);
+  assert.deepEqual([feedback({}).status,feedback({}).detail],['pending','Not started · R Send back']);
   const approved={...reviewed,reviews:[...reviewed.reviews,{state:'APPROVED',submittedAt:at(5),commit:{oid:pr.headRefOid}}]};
   assert.equal(feedback({pr:approved,log:[event(4,'fix','New head headsha12345')]}),undefined);
 });

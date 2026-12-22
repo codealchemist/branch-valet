@@ -62,8 +62,8 @@ test('keyboard routes, nested back, review request deduplication',async()=>{
  const {app,calls}=setup();
  await app.refresh();app.key('j');assert.equal(app.s.index,1);app.key('k');
  app.key('l');app.key('1');app.key('\x1b');assert.equal(app.s.menus.length,1);app.key('\x1b');
- app.key('r');await app.key('3');assert.deepEqual(calls,['reviewer:copilot','copilot']);
- app.key('r');await app.key('3');assert.match(app.s.message,/already/);
+ app.key('v');await app.key('3');assert.deepEqual(calls,['reviewer:copilot','copilot']);
+ app.key('v');await app.key('3');assert.match(app.s.message,/already/);
  assert.equal(calls.length,2);
  assert.ok(app.render(90,24).includes('Fix review screen'));
  assert.equal(clean('hi\x1b[31m').includes('\x1b'),false);
@@ -128,7 +128,7 @@ test('Labels assigns without launching, then Enter on Review starts that reviewe
  assert.equal(app.s.reports.size,0);
  app.key('\x1b[C');
  const screen=stripVTControlCharacters(app.render(42,16));
- assert.match(screen,/‹ \[r\] Review · claude ›/);
+ assert.match(screen,/‹ \[v\] Review · claude ›/);
  assert.equal(screen.split('\n').length,16);
  assert.ok(screen.split('\n').every(line=>line.length<=42));
  await app.key('\r');
@@ -144,19 +144,19 @@ test('Review shortcut uses the assigned reviewer only and guards against stale l
  const {app,pr,calls}=setup();
  pr.labels=[{name:'tester:claude'},{name:'reviewer:copilot'}];
  await app.refresh();
- await app.key('r');
+ await app.key('v');
  assert.deepEqual(calls,['copilot']);
- await app.key('r');
+ await app.key('v');
  assert.match(app.s.message,/already/);
  pr.labels.push({name:'reviewer:claude'});
- await app.key('r');
+ await app.key('v');
  assert.match(app.s.message,/duplicate/);
  assert.deepEqual(calls,['copilot']);
 
  const stale=setup({verify:async p=>({...p,labels:[{name:'reviewer:copilot'}]})});
  stale.pr.labels=[{name:'reviewer:claude'}];
  await stale.app.refresh();
- await stale.app.key('r');
+ await stale.app.key('v');
  assert.match(stale.app.s.message,/Assignment changed/);
  assert.deepEqual(stale.calls,[]);
  assert.equal(stale.app.s.reports.size,0);
@@ -233,11 +233,11 @@ test('send back confirms the provider and checks the revision again',async()=>{
  const app=createConsole({repo,paint(){},git:{list:async()=>[pr],view:async()=>({...pr,headRefOid:head})},
    rework:async(provider,fresh)=>calls.push([provider,fresh.headRefName])});
  await app.refresh();
- app.key('f');app.key('2');assert.equal(calls.length,0);
+ app.key('R');app.key('2');assert.equal(calls.length,0);
  await app.key('y');assert.deepEqual(calls,[['codex','feature']]);
  assert.match(app.render(120,30),/Nothing to fix/);
  app.key('\x1b');
- app.key('f');app.key('1');head='changed';await app.key('y');
+ app.key('R');app.key('1');head='changed';await app.key('y');
  assert.equal(calls.length,1);
  assert.match(app.s.message,/changed/);
 });
@@ -253,9 +253,9 @@ test('invalid decision cannot post and failed publication can be retried',async(
      return event;
    }
  }});
- await app.refresh();await app.key('r');
+ await app.refresh();await app.key('v');
  assert.equal(posts,0);
- app.key('\x1b');output='REQUEST_CHANGES\nFix line 5';await app.key('r');
+ app.key('\x1b');output='REQUEST_CHANGES\nFix line 5';await app.key('v');
  assert.equal(posts,1);
  app.key('\x1b');assert.match(app.render(120,30),/not posted/);
  app.key('e');app.key('1');app.key('P');await app.key('y');
@@ -269,12 +269,12 @@ test('send back defaults to the implementation agent and overrides last one run'
    rework:async provider=>calls.push(provider)});
  await app.refresh();
  for(const key of ['\r','1','\r']){
-   app.key('f');
+   app.key('R');
    assert.match(app.render(120,30),/Codex · original/);
    app.key(key);await app.key('y');app.key('\x1b');
  }
  pr.owners=['claude'];
- app.key('f');app.key('\r');await app.key('y');
+ app.key('R');app.key('\r');await app.key('y');
  assert.deepEqual(calls,['codex','claude','codex','claude']);
 });
 

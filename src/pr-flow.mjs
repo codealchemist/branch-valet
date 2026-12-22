@@ -99,7 +99,7 @@ function feedbackStep({pr,state,issues,log,jobs,now}){
   const attempt=[fromPr(),...issues.map(fromIssue)].filter(item=>item&&item.time>=(item.ended?latest:first))
     .sort((a,b)=>(a.ended?1:0)-(b.ended?1:0)||b.time-a.time)[0];
   if(attempt)return {name:'Address feedback',...pickStep(attempt),ended:undefined};
-  return ['changes','advisory fixes'].includes(reviewState(pr))?{name:'Address feedback',status:'pending',detail:'Not started · f Send back'}:null;
+  return ['changes','advisory fixes'].includes(reviewState(pr))?{name:'Address feedback',status:'pending',detail:'Not started · R Send back'}:null;
 }
 
 // jobs: [[provider,job]]. pipeline: the current push pipeline of this PR, if any.

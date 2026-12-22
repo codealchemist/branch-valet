@@ -192,7 +192,7 @@ function menuRows(){
   {label:draftsLabel(),shortcut:"n",action:openDrafts},
   {label:"Stats",shortcut:"m",action:()=>{s.menuMode="stats";s.menuRow=0;s.menuIndexes=[0,0,0];draw();}},
   {label:"Labels",shortcut:"l",action:openLabels},
-  {label:"Poll",shortcut:"r",action:manualPoll},
+  {label:"Refresh",shortcut:"r",action:manualPoll},
   {label:"Auto "+(s.autoDispatch?"On 🚀":"Off"),shortcut:"a",active:s.autoDispatch,action:toggleAutoDispatch},
   {label:s.paused?"Resume":"Pause",shortcut:"p",action:()=>{s.paused=!s.paused;msg("Dispatch "+(s.paused?"paused.":"resumed."));}},
   {label:"Stop",shortcut:"s",action:stop},
@@ -209,7 +209,7 @@ function menuRows(){
 // A halted issue offers its decision and a discussion that fixes the problem in place.
 const canDiscuss=provider=>Array.isArray(cfg.agentCommands?.["agent:"+provider]?.discussionArgs);
 const openPr=()=>currentIssue()&&linkedPrs().of(currentIssue().number)[0];
-const flowButton=()=>({label:"Flow",shortcut:"g",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("g")});
+const flowButton=()=>({label:"Flow",shortcut:"f",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("f")});
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
  return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),state,auto:s.autoDispatch,
@@ -332,7 +332,7 @@ function draw(){
    a.push(i===s.sel?color(row.padEnd(w),"30;103"):color(row,statusColor));
   }
  }
- const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · g to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
+ const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · f to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
  a.push(color(rule.slice(0,ruleStart)+caption+rule.slice(ruleStart+caption.length),"90"));
  // Keep active work for the selected issue visible above its details.
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
@@ -342,7 +342,7 @@ function draw(){
  }
  if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:"));
-  if(link){a.push(clip("  "+link.flow+"   g Flow",w));if(link.next)a.push(color(clip("  Next: "+link.next,w),"1;36"));}
+  if(link){a.push(clip("  "+link.flow+"   f Flow",w));if(link.next)a.push(color(clip("  Next: "+link.next,w),"1;36"));}
  }
  const detailAvailable=Math.max(1,h-a.length-bottomLines),maxScroll=Math.max(0,detailLines.length-detailAvailable);
  s.detailScroll=Math.max(0,Math.min(s.detailScroll,maxScroll));
@@ -362,8 +362,8 @@ function draw(){
 async function repo(){return (await exec("gh",["repo","view","--json","nameWithOwner","--jq",".nameWithOwner"],{cwd:project,timeout:15000})).stdout.trim();}
 let lastManualPoll=0;
 function manualPoll(){
- if(s.polling)return msg("Poll in progress.");
- if(Date.now()-lastManualPoll<5000)return msg("Wait five seconds between manual polls.");
+ if(s.polling)return msg("Refresh in progress.");
+ if(Date.now()-lastManualPoll<5000)return msg("Wait five seconds between refreshes.");
  lastManualPoll=Date.now();void refreshContainerStatuses();void poll();
 }
 async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();try{
@@ -558,7 +558,7 @@ async function launchWorkCore(agent,issueNumber,resume=false,manual=false){
  if(s.paused)return msg("Dispatch is paused.");
  if(activeRunner(agent))return msg(agent+" is already handling an issue.");
  const work=workState(labels(q),Object.keys(cfg.agentCommands),agent);
- if(work.reason||work.resume!==resume)return msg(work.reason||"Issue status changed. Poll again.");
+ if(work.reason||work.resume!==resume)return msg(work.reason||"Issue status changed. Refresh first.");
  if(s.containerStates[agent]?.outdated&&s.containerStates[agent].agent==="running")return msg("Restart the outdated "+agent+" container before launching.");
  const spec=cfg.agentCommands&&cfg.agentCommands[agent];
  if(!spec||typeof spec.command!=="string"||!Array.isArray(spec.args))return msg("No work command configured for "+agent+".");
@@ -571,7 +571,7 @@ async function launchWorkCore(agent,issueNumber,resume=false,manual=false){
  }
  const d=await readIssue(q);if(!d)return;
  const live=workState(labels(d),Object.keys(cfg.agentCommands),agent);
- if(d.state!=="OPEN"||live.reason||live.resume!==resume||find(d,"agent:")!==find(q,"agent:"))return msg("Issue changed. Poll again.");
+ if(d.state!=="OPEN"||live.reason||live.resume!==resume||find(d,"agent:")!==find(q,"agent:"))return msg("Issue changed. Refresh first.");
  const oldAgents=(d.labels||[]).map(x=>x.name).filter(x=>x.startsWith("agent:")&&x!==agent);
  const add=["status:in-progress",agent],remove=["status:ready","review:pending","review:complete",...oldAgents];
  if(!resume){try{await exec("gh",["issue","edit",String(q.number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")],{cwd:project,timeout:20000});}
@@ -683,7 +683,7 @@ function haltContext(number){
 }
 function fixInDiscussion(number){
  const index=s.issues.findIndex(q=>q.number===number);
- if(index<0)return Promise.resolve(msg("Issue #"+number+" is no longer listed. Poll again."));
+ if(index<0)return Promise.resolve(msg("Issue #"+number+" is no longer listed. Refresh first."));
  if(index!==s.sel)selectIssue(index);
  const provider=workflow(s.repo,number).read().provider;
  return discuss("agent:"+provider);
@@ -863,7 +863,7 @@ function key(k){
  if((k==="J"||s.jobsView&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
   s.jobsView=!s.jobsView;s.flow=false;s.detailScroll=0;draw();void sample();return;
  }
- if((k==="G"||k==="g"||s.flow&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
+ if((k==="f"||s.flow&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
   if(!currentIssue())return msg("Select an issue first.");
   s.flow=!s.flow;s.jobsView=false;s.detailScroll=0;draw();return;
  }
