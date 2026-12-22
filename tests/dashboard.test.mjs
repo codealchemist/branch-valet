@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
 import {dashboard as s,key,menuRows,footerLines,statusFor} from '../src/dispatcher.mjs';
 import {containerLabel,workState,fitButtons} from '../src/dashboard.mjs';
 const esc='\x1b',claude='agent:claude',codex='agent:codex';
@@ -129,4 +132,25 @@ test('turning Auto on needs a confirmation, turning it off does not',t=>{
  assert.deepEqual([s.autoDispatch,s.menuMode,saved],[true,'main',[true]]);
  key('a');
  assert.deepEqual([s.autoDispatch,saved],[false,[true,false]]);
+});
+
+test('unchecking a label removes it, and only changes are sent',async t=>{
+ const dir=fs.mkdtempSync(join(tmpdir(),'labels-')),log=join(dir,'log'),path=process.env.PATH;
+ t.after(()=>{process.env.PATH=path;fs.rmSync(dir,{recursive:true,force:true});});
+ // The list still answers with the old labels, like a poll that started earlier.
+ const old=JSON.stringify([{number:32,title:'x',url:'u',updatedAt:'1',assignees:[],labels:[{name:claude},{name:codex},{name:'status:ready'}]}]);
+ fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\ncase "$1 $2" in "issue edit") echo "$@" >> "'+log+'";; "issue list") echo \''+old+'\';; *) echo "[]";; esac\n',{mode:0o755});
+ fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});
+ process.env.PATH=dir+':'+path;
+ s.autoDispatch=false;s.repo='o/r';s.sel=0;s.issues=JSON.parse(old);
+ const names=[claude,codex,'priority:high'];
+ const open=()=>{s.labelPicker={names,before:new Set([claude,codex]),checked:new Set([claude,codex]),index:0,issue:32,focus:'options'};};
+ open();key('a');
+ assert.equal(s.labelPicker,null);assert.equal(s.msg,'No label changes.');
+ open();
+ for(const k of [' ','j','j',' ','a'])key(k);
+ for(let i=0;i<100&&!/^#32: /.test(s.msg);i++)await wait(50);
+ assert.equal(s.msg,'#32: added priority:high · removed agent:claude.');
+ assert.equal(fs.readFileSync(log,'utf8'),'issue edit 32 --repo o/r --add-label priority:high --remove-label agent:claude\n');
+ assert.deepEqual(s.issues[0].labels.map(x=>x.name||x),[codex,'status:ready','priority:high']);
 });

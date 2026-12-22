@@ -727,14 +727,24 @@ async function openLabels(){
  const q=currentIssue();if(!q)return msg("Select an issue first.");
  try{
   const list=await ensureStandardLabels();
-  const current=new Set(labels(q).filter(isManuallyAssignable));s.labelPicker={names:list.map(x=>x.name).filter(isManuallyAssignable),checked:current,index:0,issue:q.number,focus:"options"};s.menuIndexes=[0,0,0];s.menuRow=0;
+  const current=new Set(labels(q).filter(isManuallyAssignable));s.labelPicker={names:list.map(x=>x.name).filter(isManuallyAssignable),before:new Set(current),checked:current,index:0,issue:q.number,focus:"options"};s.menuIndexes=[0,0,0];s.menuRow=0;
   s.menuMode="labels";draw();
  }catch(e){msg("Could not list labels: "+clip(e.stderr||e.message,70));}
 }
+// Sends only what you changed, so labels changed elsewhere meanwhile are kept.
 async function applyLabels(){
  const p=s.labelPicker;if(!p)return;
- const add=[...p.checked].filter(isManuallyAssignable);if(!add.length){cancelLabels();return msg("No manual labels selected.");}
- try{await exec("gh",["issue","edit",String(p.issue),"--repo",s.repo,"--add-label",add.join(",")],{cwd:project,timeout:20000});cancelLabels();await poll();msg("Labels applied to #"+p.issue+".");}
+ const add=[...p.checked].filter(x=>!p.before.has(x)),remove=[...p.before].filter(x=>!p.checked.has(x));
+ if(!add.length&&!remove.length){cancelLabels();return msg("No label changes.");}
+ const args=["issue","edit",String(p.issue),"--repo",s.repo];
+ if(add.length)args.push("--add-label",add.join(","));if(remove.length)args.push("--remove-label",remove.join(","));
+ try{
+  await exec("gh",args,{cwd:project,timeout:20000});cancelLabels();await poll();
+  // A poll that started earlier can still carry the old labels.
+  const q=s.issues.find(x=>x.number===p.issue);
+  if(q){q.labels=[...labels(q).filter(x=>!remove.includes(x)&&!add.includes(x)),...add];if(currentIssue()===q)syncIssueDetails(q);}
+  msg("#"+p.issue+": "+[...(add.length?["added "+add.join(", ")]:[]),...(remove.length?["removed "+remove.join(", ")]:[])].join(" · ")+".");
+ }
  catch(e){msg("Could not apply labels: "+clip(e.stderr||e.message,70));}
 }
 function cancelLabels(){s.labelPicker=null;mainMenu();}
