@@ -3,6 +3,7 @@ import {browserSession} from './browser-session.mjs';
 // Host launcher for Issue Dispatcher review and interactive discussion.
 import {spawn} from 'node:child_process';
 import {resources,agentExec} from './resource-scheduler.mjs';
+import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-viewer.mjs';
 
 const [provider,repo,issue,...args]=process.argv.slice(2);
 const container='issue-dispatcher-agent-'+provider;
@@ -14,13 +15,21 @@ const launch=()=>resources.run('agent',{container,label,onWait},async job=>{
   const discussion=args[index+1]==='discuss';
   if(discussion)args[index+4]+='\n'+writerGuide+handoffContext(repo,[{number:issue,pr:false}]);
   if(args[index+1]==='review')args[index+4]+='\n'+reviewEvidenceGuide+handoffContext(repo,prNoteSources(repo,args[index+5],[{number:issue}]));
+  // Interactive discussions get Ctrl+\ for images the agent shares.
+  const viewer=discussion&&process.stdin.isTTY;
+  if(viewer)console.error('Discussion · Ctrl+\\ to view shared images.');
+  let shortcuts;
   try{await new Promise((resolve,reject)=>{
-  const child=spawn('docker',agentExec(args,job.id),{stdio:'inherit'});
+  const command=agentExec(args,job.id);
+  const child=viewer?spawn('python3',terminalArgs(command),{stdio:['inherit','inherit','inherit','pipe','pipe']}):
+    spawn('docker',command,{stdio:'inherit'});
+  if(viewer)shortcuts=handleShortcuts(child,{images:()=>viewImages({container,lease:job.id})});
   child.once('error',reject);
   child.once('close',code=>{process.exitCode=code??1;resolve();});
   });
+  if(shortcuts)await shortcuts();
   if(discussion&&!process.exitCode)await collectNote(container,job.id,repo,issue,false,provider);
-  }finally{await finishBrowser();}
+  }finally{await finishBrowser();if(viewer)await clearPreviews(container,job.id);}
 });
 const index=args.indexOf('/usr/local/bin/agent-entrypoint');
 if(args[index+1]==='discuss'){

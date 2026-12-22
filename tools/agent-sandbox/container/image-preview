@@ -2,19 +2,49 @@
 """Preview a local screenshot or render in the discussion terminal."""
 import argparse
 import os
+import re
 import shutil
 import sys
+import tempfile
+import time
+from pathlib import Path
 
 from PIL import Image, ImageOps
+
+SHARE_ROOT = Path("/tmp/dispatcher-previews")
+SHARE_LIMIT = 30
+SHARE_EDGE = 2560
+
+
+def load(path):
+    with Image.open(path, formats=("PNG", "JPEG", "WEBP")) as source:
+        if source.width * source.height > 24_000_000:
+            raise ValueError("Image exceeds the 24 megapixel preview limit")
+        return ImageOps.exif_transpose(source).convert("RGBA")
+
+
+def share(path):
+    """Re-encode the image as a metadata-free PNG the dispatcher can display."""
+    lease = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("DISPATCH_LEASE", ""))[:64] or "default"
+    folder = SHARE_ROOT / lease
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    image = load(path)
+    image.thumbnail((SHARE_EDGE, SHARE_EDGE), Image.Resampling.LANCZOS)
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(path).stem).strip("-")[:48] or "image"
+    name = "%d-%s.png" % (time.time_ns() // 1_000_000, stem)
+    with tempfile.NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False) as handle:
+        image.save(handle, "PNG")
+    os.replace(handle.name, folder / name)
+    for old in sorted(folder.glob("*.png"))[:-SHARE_LIMIT]:
+        old.unlink(missing_ok=True)
+    print("Shared %s (%dx%d). Tell the user to press Ctrl+\\ in the discussion to view it." % (name, *image.size))
 
 
 def preview(path, plain):
     columns, lines = shutil.get_terminal_size((72, 25))
-    with Image.open(path, formats=("PNG", "JPEG", "WEBP")) as source:
-        if source.width * source.height > 24_000_000:
-            raise ValueError("Image exceeds the 24 megapixel preview limit")
-        image = ImageOps.exif_transpose(source).convert("RGBA")
-    image.thumbnail((min(columns or 72, 96), max(2, min(lines - 3, 32) * 2)), Image.Resampling.LANCZOS)
+    image = load(path)
+    image.thumbnail((min(columns or 72, 96 if plain else columns or 72), max(2, min(lines - 3, 32 if plain else lines) * 2)),
+                    Image.Resampling.LANCZOS)
     background = Image.new("RGB", image.size, "#202020")
     background.paste(image, mask=image.getchannel("A"))
     pixels = background.load()
@@ -35,9 +65,16 @@ def preview(path, plain):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image")
-    parser.add_argument("--plain", action="store_true", help="Print a preview suitable for a chat code block")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plain", action="store_true", help="Print a preview suitable for a chat code block")
+    mode.add_argument("--color", action="store_true", help="Print a color preview even without a terminal")
+    mode.add_argument("--share", action="store_true", help="Share the image with the user's discussion viewer (Ctrl+\\)")
     args = parser.parse_args()
     try:
-        preview(args.image, args.plain or not sys.stdout.isatty() or "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb")
+        if args.share:
+            share(args.image)
+        else:
+            plain = args.plain or (not args.color and (not sys.stdout.isatty() or "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb"))
+            preview(args.image, plain)
     except (ValueError, OSError, Image.DecompressionBombError) as error:
         parser.exit(1, f"Cannot preview image: {error}\n")
