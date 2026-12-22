@@ -10,6 +10,19 @@ export async function gh(args) {
   } catch(e) { throw Error([e.stderr,e.stdout].filter(Boolean).join(' ').trim() || 'GitHub CLI request failed.'); }
 }
 
+export async function issueTitle(gh,repo,issue){
+  const {title}=JSON.parse(await gh(['issue','view',String(issue),'-R',repo,'--json','title']));
+  if(!title?.trim())throw Error('Could not read the title of issue #'+issue+'.');
+  return title;
+}
+// A PR of an issue always carries the issue's title. PRs from other branches
+// have no title here and keep their own.
+export async function publishPr(gh,{repo,existing,issue,title,branch,base,body}){
+  if(!existing)return gh(['pr','create','-R',repo,'--head',branch,'--base',base,'--title',title,'--body',body+'\n\nFixes #'+issue]);
+  if(title)await gh(['pr','edit',String(existing),'-R',repo,'--title',title]);
+  await gh(['pr','comment',String(existing),'-R',repo,'--body',body]);
+}
+
 export function github(repo, run=gh) {
   const json=async args=>JSON.parse(await run(args));
   const api=(path,...args)=>run(['api','repos/'+repo+'/'+path,...args]);

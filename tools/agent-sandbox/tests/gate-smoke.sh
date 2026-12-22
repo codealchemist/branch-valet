@@ -16,6 +16,7 @@ case "$*" in
  *contents/package-lock*) cat "$HOME_FIXTURE/package-lock.json";;
  *contents/package.json*) cat "$HOME_FIXTURE/package.json";;
  "pr list "*) echo '[]';;
+ "issue view 8 "*) echo '{"title":"Fixture issue title"}';;
  "pr create "*|"issue edit "*) echo "$*" >> "$HOME_FIXTURE/publication";;
  *) echo "unexpected gh request" >&2; exit 1;;
 esac
@@ -111,5 +112,5 @@ if [ -n "${CI_TEST:-}" ]; then
   done
 fi
 PATH="$tmp/bin:$PATH" node "$base/src/implementation.mjs" "$name" "$image" sample work claude demo/sample 8 fixture
-grep -q 'pr create' "$tmp/publication"
+grep -q 'pr create .*--title Fixture issue title --body' "$tmp/publication"
 test "$(git -C "$tmp/remote" show agent/issue-8:attempt)" = 3

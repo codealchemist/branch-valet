@@ -11,7 +11,7 @@ import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {runTests} from './pr-workers.mjs';
-import {gh} from './pr-github.mjs';
+import {gh,issueTitle,publishPr} from './pr-github.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
 import {reconcile} from './divergence.mjs';
@@ -338,13 +338,15 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   if(await guard()!==prBase||await git('rev-parse','HEAD')!==sha)throw Error('Revision changed during verification.');
   const summary=typeof savedSummary==='string'?savedSummary:await run('docker',[...docker,'cat','.git/dispatcher-ready']);
   const body=summary.slice(0,30000)+'\n\nDispatcher verification passed for '+sha+'.';
+  // Read before the push, so a failed lookup leaves nothing half published.
+  const issue=pr?/^agent\/issue-(\d+)$/.exec(branch)?.[1]:n;
+  const title=issue&&await issueTitle(gh,repo,issue);
   progress('Pushing '+sha.slice(0,8)+' to '+branch);
   await transport.push({sha,branch,base,expected:pr?expected:undefined,approved:store.read().acceptedCi});
   onPushed?.();
   progress('Posting the summary comment');
   const existing=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
-  if(existing)await gh(['pr','comment',String(existing),'-R',repo,'--body',body]);
-  else await gh(['pr','create','-R',repo,'--head',branch,'--base',baseName,'--title',(await git('log','-1','--format=%s',sha)).slice(0,200),'--body',body+'\n\nFixes #'+n]);
+  await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body});
   if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
 }
 // Merges the latest base branch into the PR and saves the result as a local
