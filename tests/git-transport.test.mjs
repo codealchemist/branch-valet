@@ -94,6 +94,18 @@ test('a review checks out the PR head and discards what an earlier review left',
   assert.equal(await git(dir,'status','--porcelain'),'');
 });
 
+test('a read checkout is always a clean copy of the default branch',async t=>{
+  const {root,remote,seed,git,commit,at}=await setup(t);
+  const dir=join(root,'workspace','analysis'),transport=at(dir);
+  await transport.checkout({kind:'read',number:0});
+  writeFileSync(join(dir,'a.txt'),'scribble\n');writeFileSync(join(dir,'left.txt'),'x');
+  const next=await commit(seed,{'c.txt':'c\n'},'newer');
+  await git(seed,'push','-q',remote,'main');
+  await transport.checkout({kind:'read',number:0});
+  assert.equal(await git(dir,'rev-parse','HEAD'),next);
+  assert.equal(await git(dir,'status','--porcelain'),'');
+});
+
 test('CI files need an approval of their exact content before a push',async t=>{
   const {remote,dir,git,commit,base,transport}=await setup(t);
   await transport.checkout({kind:'work',number:7});

@@ -12,6 +12,8 @@ function safe(value){
 function wrap(text,width,literal=false){
   return wrapAnsi(text.replaceAll('\t','    '),width,{hard:true,trim:!literal,wordWrap:!literal}).split('\n');
 }
+// Plain prose wrapped between words.
+export const textLines=(value,width)=>wrap(safe(value),Math.max(1,width));
 export function literalLines(value,width){
   return wrap(safe(value),Math.max(1,width),true);
 }

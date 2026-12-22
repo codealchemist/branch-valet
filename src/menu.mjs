@@ -15,6 +15,7 @@ if (!stdin.isTTY || !stdout.isTTY) {
 const options = [
   { label: 'Issues', key: 'i', script: 'dispatcher.mjs' },
   { label: 'Pull requests', key: 'p', script: 'pr-dispatcher.mjs' },
+  { label: 'Todo to issues', key: 't', script: 'todo-dispatcher.mjs' },
 ];
 let selected = 0;
 function draw() {
@@ -25,7 +26,7 @@ function draw() {
     const row = `  ${option.key.toUpperCase()}  ${option.label}`.padEnd(width - 2);
     lines.push(i === selected ? `\x1b[30;43m${row}\x1b[0m` : row);
   });
-  lines.push('', '↑/↓ or j/k move   Enter or → select   i Issues   p Pull requests   q quit');
+  lines.push('', '↑/↓ or j/k move   Enter or → select   i/p/t choose   q quit');
   stdout.write(lines.join('\n'));
 }
 function launch() {
@@ -41,8 +42,7 @@ function onKey(key) {
   if (key === '\u0003' || key === 'q') { stdout.write('\x1b[2J\x1b[H'); stdin.setRawMode(false); process.exit(0); }
   if (key === '\u001b[A' || key === 'k') selected = (selected + options.length - 1) % options.length;
   else if (key === '\u001b[B' || key === 'j') selected = (selected + 1) % options.length;
-  else if (key === 'i') selected = 0;
-  else if (key === 'p') selected = 1;
+  else if (options.some(option => option.key === key)) selected = options.findIndex(option => option.key === key);
   else if (key === '\r' || key === '\u001b[C') return launch();
   else return;
   draw();

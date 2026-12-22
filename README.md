@@ -1,11 +1,12 @@
 # BranchValete
 
-BranchValete coordinates Claude, Codex and GitHub Copilot across GitHub issues and pull requests. Use two terminal consoles to assign work, discuss changes, run tests and review feedback. **You decide when to merge.**
+BranchValete coordinates Claude, Codex and GitHub Copilot across GitHub issues and pull requests. Use three terminal consoles to plan issues, assign work, discuss changes, run tests and review feedback. **You decide when to merge.**
 
 | Console | Launch from the BranchValete checkout | Use it for |
 | --- | --- | --- |
 | Issue Dispatcher | `npm run issues -- ../horizon-shelter` | Queue issues, resume implementation, discuss work and schedule independent reviews. |
 | [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
+| [Todo to issues](docs/todo.md) | `npm run todos -- ../horizon-shelter` | Turn a local `todo.md` into issues: an agent drafts each one, you accept, edit or discuss it first. |
 
 The npm package, Docker resources and local state paths still use `issue-dispatcher`.
 
@@ -106,6 +107,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 ## Further reading
 
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
+- [Todo guide](docs/todo.md) covers drafting issues from a local `todo.md`.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by Issue Dispatcher.
 - [Agent sandbox](tools/agent-sandbox/README.md) covers persistent volumes, sign-in, runtime policies and screenshots.

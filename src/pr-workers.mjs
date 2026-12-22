@@ -32,7 +32,7 @@ timeout -k 5 600 "$@"
   return ['exec','-i','--workdir','/tmp',container(provider),'sh','-c',session,'pr-session',...cmd];
 }
 
-async function docker(args,input='',timeout=620000) {
+export async function docker(args,input='',timeout=620000) {
   const task=exec('docker',args,{timeout,maxBuffer:4<<20});
   task.child.stdin.on('error',()=>{});
   task.child.stdin.end(input);

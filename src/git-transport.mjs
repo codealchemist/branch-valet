@@ -49,6 +49,10 @@ if [ "$kind" = pr-work ]; then
     git switch -q --no-track -c "$branch" "$expected"
   fi
   git merge-base --is-ancestor "$expected" HEAD || fail "PR workspace diverged"
+elif [ "$kind" = read ]; then
+  # Disposable copy of the default branch. Nothing in it is kept.
+  git checkout -q --force --detach "refs/remotes/origin/$default"
+  git clean -qfd
 elif [ "$kind" = review ]; then
   if git show-ref --verify --quiet "refs/heads/review/pr-$number"; then git switch -q "review/pr-$number"
   else git switch -q --no-track -c "review/pr-$number" "refs/remotes/origin/pr-$number"; fi
@@ -80,7 +84,7 @@ export function gitTransport({repo,container,dir,run=exec,root=process.env.DISPA
     await host('-c','protocol.ext.allow=always','push','-q','--force',peer+'receive-pack .',space+'heads/*:refs/remotes/origin/*',
       ...(pr?[space+'pull/'+Number(pr)+':refs/remotes/origin/pr-'+Number(pr)]:[]));
   }
-  // kind: work or discuss (issue branch), pr-work (PR branch at expected) or review (PR head).
+  // kind: read (disposable default branch), work or discuss (issue branch), pr-work (PR branch at expected) or review (PR head).
   async function checkout({kind,number,branch='agent/issue-'+number,expected='',edit=false}){
     await sync(kind==='review'?number:null);
     const name=/^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(await host('ls-remote','--symref',url,'HEAD'))?.[1];
