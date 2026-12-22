@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {stripVTControlCharacters as plain} from 'node:util';
 import {editable,issueBody,markTodo,parseDraft,parseEdited,parseItems,parseTodo} from '../src/issue-drafts.mjs';
-import {analysisArgs,draftAgent} from '../src/draft-agent.mjs';
+import {analysisArgs,codexTurn,draftAgent} from '../src/draft-agent.mjs';
 import {draftSources,findFiles,inspect} from '../src/draft-sources.mjs';
 import {createNewIssuesView} from '../src/new-issues-view.mjs';
 
@@ -78,13 +78,14 @@ test('an edited draft keeps the text exactly as it will be posted',()=>{
 });
 
 test('agents get a read-only toolset, no token and the prompt on stdin',async()=>{
-  for(const provider of ['claude','codex'])assert.doesNotMatch(analysisArgs(provider,'/workspace/x').join(' '),/TOKEN|skip-permissions|Write|Bash|workspace-write/);
+  for(const provider of ['claude','codex'])assert.doesNotMatch(analysisArgs(provider,'/workspace/x',{id:'i',resume:true}).join(' '),/TOKEN|skip-permissions|Write|Bash|workspace-write/);
   const calls=[];
   const agent=draftAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),checkout:async(...args)=>calls.push(args),
     schedule:async(kind,options,run)=>run({id:'job'}),run:async(args,input)=>{calls.push([args,input]);return JSON.stringify(draft());}});
-  await agent.prepare('claude');
-  assert.equal((await agent.analyze('claude',{item:{text:'secret todo'},others:[],issues:[]})).title,'Add door sound');
-  assert.match(calls[0][1],/-todo\/analysis$/);
+  const session=agent.session('claude',2);
+  await session.prepare();
+  assert.equal((await session.analyze({item:{text:'secret todo'},others:[],issues:[]})).title,'Add door sound');
+  assert.match(calls[0][1],/-todo\/analysis-2$/);
   assert.match(calls[1][1],/secret todo/);assert.doesNotMatch(calls[1][0].join(' '),/secret todo/);
 });
 
@@ -111,9 +112,9 @@ function fixture(t,{text='- Add sound\n- Dark mode\n',results={},existing=[],fai
   const {dir,file}=folder(t,text),created=[],calls=[],sources=draftSources('o/r',join(dir,'.state'));
   start(sources)(file);
   const deps={repo:'o/r',sources,files:query=>findFiles(dir,query),inspect,created:()=>calls.push('created'),
-    agent:{prepare:async()=>{calls.push('prepare');},analyze:async(provider,{item})=>{
+    agent:{session:(provider,slot)=>({prepare:async()=>{calls.push('prepare');},close:async()=>{},analyze:async({item})=>{
       calls.push(item.text);const result=results[item.text]||draft({title:'Issue: '+item.text});
-      if(result instanceof Error)throw result;return result;},
+      if(result instanceof Error)throw result;return result;}}),
       extract:async(provider,{name})=>{calls.push('extract '+name);return found;},
       discuss:async(provider,item,before)=>({...before,title:'Discussed',questions:[]})},
     issues:async()=>existing,create:async issue=>{if(fail===issue.title)throw Error('HTTP 502');created.push(issue);return {number:100+created.length,url:'u'};},
@@ -194,7 +195,7 @@ test('one failed analysis does not stop the others, but a failed setup does',asy
   assert.match(one.screen(),/! problem[\s\S]*Provider returned nonsense/);
   assert.equal(one.app.rows()[1].entry.draft.title,'Issue: Dark mode');
   const two=fixture(t);
-  two.deps.agent.prepare=async()=>{throw Error('Sign in to claude first');};
+  two.deps.agent.session=()=>({prepare:async()=>{throw Error('Sign in to claude first');},close:async()=>{}});
   await two.press('A');
   assert.deepEqual(two.calls,[]);
   assert.match(two.screen(),/Sign in to claude first/);
@@ -263,21 +264,21 @@ test('issues found in notes keep the file unchanged and can be skipped before dr
 test('closing the view leaves the analysis running, and it can be stopped',async t=>{
   let finish;
   const {app,deps,press}=fixture(t),stopped=[];
-  deps.agent.analyze=()=>new Promise(resolve=>{finish=()=>resolve(draft({title:'Late'}));});
+  deps.agent.session=()=>({prepare:async()=>{},close:async()=>{},analyze:()=>new Promise(resolve=>{finish=()=>resolve(draft({title:'Late'}));})});
   await press('A');
   assert.equal(await press('\x1b'),'close');
-  assert.deepEqual([app.running(),app.provider()],[true,'claude']);
+  assert.deepEqual([app.running(),app.providers()],[true,['claude']]);
   finish();await settle();finish();await settle();
-  assert.deepEqual([app.running(),app.provider(),app.waiting()],[false,null,2]);
+  assert.deepEqual([app.running(),app.providers(),app.waiting()],[false,[],2]);
   app.opened();
   assert.equal(await press('q'),'close');
   const other=fixture(t);
   let fail;
-  other.deps.agent.analyze=()=>new Promise((_,reject)=>{fail=reject;});
-  const running=createNewIssuesView({...other.deps,stop:async provider=>{stopped.push(provider);fail(Error('stopped'));}});
+  other.deps.agent.session=()=>({prepare:async()=>{},close:async()=>{stopped.push('closed');},analyze:()=>new Promise((_,reject)=>{fail=reject;})});
+  const running=createNewIssuesView({...other.deps,stop:async()=>{stopped.push('stop');if(stopped.length>1)fail(Error('stopped'));}});
   running.key('A');await settle();
-  await running.halt();await settle();
-  assert.deepEqual([stopped,running.running(),running.rows().some(row=>row.entry.error)],[['claude'],false,false]);
+  await running.halt();
+  assert.deepEqual([stopped,running.running(),running.rows().some(row=>row.entry.error)],[['stop','stop','closed'],false,false]);
 });
 
 test('project files are found by name and other folders by path',t=>{
@@ -303,4 +304,50 @@ test('the list an agent finds is bounded, and the file travels on stdin',async()
   const agent=draftAgent('o/r',{state:async()=>({agent:'running',proxy:'running',auth:true}),ask:async(...args)=>{asked=args;return '{"items":[{"text":"Do it"}]}';}});
   assert.deepEqual(await agent.extract('codex',{name:'n.txt',text:'secret'}),[{text:'Do it',section:''}]);
   assert.equal(asked[0],'codex');assert.match(asked[1],/"content":"secret"/);assert.doesNotMatch(asked[2],/secret/);
+});
+
+test('one agent handles a file in order, and at most two agents draft at once',async t=>{
+  const {app,sources,deps,press,screen}=fixture(t),log=[],open=[];
+  sources.addIdea('Idea one');sources.addIdea('Idea two');
+  deps.agent.session=(provider,slot)=>{
+    log.push(provider+' '+slot);
+    return {prepare:async()=>{},close:async()=>{log.push('close '+slot);},analyze:({item})=>new Promise(resolve=>{log.push(slot+' '+item.text);open.push(()=>resolve(draft({title:item.text})));})};
+  };
+  app.opened();
+  await press('A');
+  assert.deepEqual(log,['claude 1','claude 2','1 Add sound','2 Idea one']);
+  assert.match(screen(150),/Claude · todo\.md · .*1 queued {2}\| {2}Claude · Your idea .*1 more waiting *\nAnalyzing 4 items/);
+  await press('p');
+  open.shift()();await settle();
+  assert.equal(log.at(-1),'1 Dark mode','the same session continues with the file');
+  await press('D','2');
+  assert.match(screen(),/Two agents are drafting already/);
+  await press('r');
+  assert.match(screen(150),/todo\.md stays with Claude until it is done/);
+  open.shift()();await settle();
+  assert.deepEqual(log.slice(-3),['close 2','claude 2','2 Idea two']);
+});
+
+test('a session continues in both CLIs, restarts after a failure and is deleted at the end',async()=>{
+  assert.deepEqual(codexTurn('{"type":"thread.started","thread_id":"t1"}\nnoise\n{"item":{"type":"agent_message","text":"a"}}\n{"item":{"type":"agent_message","text":"b"}}'),{id:'t1',message:'b'});
+  for(const provider of ['claude','codex']){
+    const turns=[],removed=[],kinds=[];
+    let broken=false;
+    const session=draftAgent('o/r',{schedule:async(kind,options,go)=>{kinds.push(kind);return go({id:'job'});},run:async(args,input)=>{
+      if(args.includes('forget')){removed.push(args.at(-1));return '';}
+      turns.push({resume:args.includes('--resume')||args.includes('resume'),input});
+      if(broken)throw Error('failed');
+      return provider==='claude'?JSON.stringify(draft()):'{"type":"thread.started","thread_id":"t'+turns.length+'"}\n'+JSON.stringify({item:{type:'agent_message',text:JSON.stringify(draft())}});
+    }}).session(provider,1);
+    const input={item:{text:'x'},others:['other item'],issues:[]};
+    await session.analyze(input);await session.analyze(input);
+    broken=true;await assert.rejects(session.analyze(input));
+    broken=false;await session.analyze(input);
+    await session.close();await session.close();
+    assert.deepEqual(turns.map(turn=>turn.resume),[false,true,true,false]);
+    assert.match(turns[0].input,/other item/);
+    assert.match(turns[1].input,/next item of the same file/);assert.doesNotMatch(turns[1].input,/other item/);
+    assert.equal(new Set(removed).size,2);
+    assert.deepEqual([...new Set(kinds)],['draft']);
+  }
 });

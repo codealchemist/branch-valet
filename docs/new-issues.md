@@ -19,7 +19,7 @@ A file without bullets goes straight to the agent. **X** takes an idea or a file
 
 ## Review and create
 
-1. **Analyze.** **A** analyzes every new item, **r** only the selected one. The agent reads the code and drafts a title, description and acceptance criteria. It also says when an item has open questions, looks finished, duplicates an issue or should be split. **p** switches between Claude and Codex. Items run one at a time, and you can review drafts as they arrive.
+1. **Analyze.** **A** analyzes every new item, **r** only the selected one. The agent reads the code and drafts a title, description and acceptance criteria. It also says when an item has open questions, looks finished, duplicates an issue or should be split. **p** switches between Claude and Codex. You can review drafts as they arrive.
 2. **Refine.** **D** opens a discussion with the agent about the draft. It updates the draft, which you see when you exit. The first discussion per repository asks whether to trust the folder: it is the disposable copy inside the container. **e** opens the draft in `$VISUAL`, `$EDITOR` or `vi`. **S** splits an item into the suggested parts and **J** undoes that. Changing a draft clears its acceptance.
 3. **Decide.** **a** accepts and **x** skips. **l** adds labels: an agent and `status:ready`. Without it the issue gets no labels. With Auto Send on, a ready issue starts on the next poll.
 4. **Create.** **s** lists the accepted issues and **y** creates them. Nothing is created before that. Open questions are not copied into the issue. The issue list refreshes right away.
@@ -27,7 +27,9 @@ A file without bullets goes straight to the agent. **X** takes an idea or a file
 ## Good to know
 
 - Agents read the default branch **on GitHub**. Local or unpushed changes are not visible to them.
-- Each provider does one job at a time. Drafting and issue work of the same provider take turns.
+- Drafting has its own limit of **two agents at once**, across both providers. It never waits for issue or PR work, and issue and PR work never waits for it. Reading an imported file and discussing a draft count towards the two.
+- One agent handles a whole file, item by item and in the same session, so it remembers the code it read and its earlier drafts. Two files or ideas can be drafted side by side. Items you add to a file that is being drafted join the same agent. The session is deleted when the file is done.
+- Docker memory is the one thing all agents share. If it runs short, a draft waits and says so.
 - Drafts and decisions are saved in `~/.issue-dispatcher/drafts`, so you can quit and continue later. Changing a bullet's text makes it a new item without a draft.
 - An open issue with exactly the same title is never created twice. The item is held back so you can rename or skip it. The check covers the latest 200 issues.
 - If GitHub fails halfway, created issues are kept and the remaining ones stay accepted. Press **s** to continue.

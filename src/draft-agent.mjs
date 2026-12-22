@@ -8,11 +8,28 @@ import {agentExec,resources} from './resource-scheduler.mjs';
 import {repoKey} from './task-output.mjs';
 import {analysisPrompt,discussionPrompt,extractionPrompt,parseDraft,parseItems} from './issue-drafts.mjs';
 
-export function analysisArgs(provider,dir){
-  return ['exec','-i','-w',dir,container(provider),'timeout','-k','5','900',...(provider==='claude'?
-    ['claude','-p','--tools','Read,Grep,Glob','--no-session-persistence']:
-    ['codex','exec','--ephemeral','--sandbox','read-only','-'])];
+// One turn of a read-only session. session.resume continues an earlier turn.
+export function analysisArgs(provider,dir,{id,resume=false}){
+  const start=['exec','-i','-w',dir,container(provider),'timeout','-k','5','900'];
+  if(provider==='claude')return [...start,'claude','-p','--tools','Read,Grep,Glob',resume?'--resume':'--session-id',id];
+  // Prints events. Only the session id, messages and errors leave the container.
+  return [...start,'bash','-c','set -o pipefail; codex exec "$@" | grep -E \'"type":"(thread.started|agent_message|error|turn.failed)"\'','codex',
+    '--sandbox','read-only','-c','approval_policy="never"',...(resume?['resume','--json',id]:['--json']),'-'];
 }
+export function codexTurn(text){
+  let id,message='';
+  for(const line of String(text).split('\n')){
+    let event;
+    try{event=JSON.parse(line);}catch{continue;}
+    if(event?.type==='thread.started')id=event.thread_id;
+    if(event?.item?.type==='agent_message')message=event.item.text;
+  }
+  return {id,message};
+}
+const forget={
+  claude:'find /home/agent/.claude/projects -depth -name "$1*" -exec rm -rf {} +',
+  codex:'codex delete "$1" --force'
+};
 // Fixed reader: no links, no pipes, bounded size. The agent controls the file.
 const reader=`
 const fs=require('node:fs'),c=fs.constants;
@@ -36,31 +53,51 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
     }
     if(!now.auth)throw Error('Sign in to '+provider+' first: press Esc for the issue list, then '+(provider==='claude'?'c':'C')+' and 6.');
   }
-  // One preparation per batch, so every item is read against the same code.
-  async function prepare(provider,name,onStage=()=>{}){
-    await ready(provider,onStage);
-    onStage('Updating the code copy');
-    await checkout(provider,folder(name));
-  }
   return {
     // Lists the work in a file. The agent gets the text only, not the code.
-    async extract(provider,{name,text},onStage=()=>{}){
+    async extract(provider,{name,text},onStage=()=>{},signal){
       await ready(provider,onStage);
       onStage('Finding the issues in '+name);
-      return parseItems(await ask(provider,extractionPrompt({repo,name,text}),repo+' reading notes',reason=>onStage('Waiting · '+reason)));
+      return parseItems(await ask(provider,extractionPrompt({repo,name,text}),repo+' reading notes',{kind:'draft',signal,onWait:reason=>onStage('Waiting · '+reason)}));
     },
-    prepare:(provider,onStage)=>prepare(provider,'analysis',onStage),
-    async analyze(provider,input,onStage=()=>{}){
-      const prompt=analysisPrompt({repo,...input});
-      return schedule('agent',{container:container(provider),label:repo+' issue draft',onWait:reason=>onStage('Waiting · '+reason)},async job=>{
-        onStage('Reading the code');
-        return parseDraft(await run(agentExec(analysisArgs(provider,folder('analysis')),job.id),prompt,920000));
-      });
+    // One agent works through the items of one source in order and remembers them.
+    // slot: 1 or 2, so parallel sessions never share a code copy.
+    session(provider,slot,signal){
+      const dir=folder(slot===1?'analysis':'analysis-'+slot);
+      let id=null;
+      async function close(){
+        const old=id;id=null;
+        if(old)await run(['exec',container(provider),'sh','-c',forget[provider],'forget',old],'',20000).catch(()=>{});
+      }
+      return {
+        close,
+        async prepare(onStage=()=>{}){
+          await ready(provider,onStage);
+          onStage('Updating the code copy');
+          await checkout(provider,dir);
+        },
+        async analyze(input,onStage=()=>{}){
+          const next=Boolean(id);
+          return schedule('draft',{container:container(provider),label:repo+' issue draft',signal,onWait:reason=>onStage('Waiting · '+reason)},async job=>{
+            onStage(next?'Next item, same session':'Reading the code');
+            if(!next&&provider==='claude')id=randomUUID();
+            try{
+              const text=await run(agentExec(analysisArgs(provider,dir,{id,resume:next}),job.id),analysisPrompt({repo,...input,next}),920000);
+              if(provider==='claude')return parseDraft(text);
+              const turn=codexTurn(text);
+              id=turn.id||id;
+              return parseDraft(turn.message);
+            }catch(error){await close();throw error;} // The next item starts a new session.
+          });
+        }
+      };
     },
     // Returns the draft the discussion left behind.
     async discuss(provider,item,draft){
       const say=text=>console.error(text+'…');
-      await prepare(provider,'discussion',say);
+      await ready(provider,say);
+      say('Updating the code copy');
+      await checkout(provider,folder('discussion'));
       let failure;
       const name=container(provider),dir='/tmp/draft-'+randomUUID(),file=dir+'/draft.json',code=folder('discussion');
       await run(['exec',name,'mkdir','-m','700',dir]);
@@ -70,7 +107,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
         const prompt=discussionPrompt({repo,item,dir});
         const cli=provider==='claude'?['claude','--dangerously-skip-permissions','--',prompt]:
           ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c','sandbox_workspace_write.writable_roots='+JSON.stringify([dir]),prompt];
-        await schedule('agent',{container:name,label:repo+' draft discussion',onWait:reason=>say('Waiting for resources: '+reason)},
+        await schedule('draft',{container:name,label:repo+' draft discussion',onWait:reason=>say('Waiting for resources: '+reason)},
           job=>launch('docker',agentExec(['exec','-it','-w',code,name,...cli],job.id))).catch(error=>{failure=error;});
         // Ctrl+C can end the agent with an error. Agreed changes still count.
         const after=await run(['exec',name,'node','-e',reader,file],'',10000);

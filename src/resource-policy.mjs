@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 export function policy(config){
   for(const value of [config.budgetMiB,config.headroomMiB])
     if(!Number.isSafeInteger(value)||value<0)throw Error('Invalid scheduler memory budget');
-  for(const kind of ['agent','installer','scanner','test','blender','updater']){
+  for(const kind of ['agent','draft','installer','scanner','test','blender','updater']){
     const entry=config.workers[kind];
     if(!Number.isSafeInteger(entry?.limit)||entry.limit<1||
        !Number.isSafeInteger(entry.mib)||entry.mib<1||entry.mib>config.budgetMiB)
@@ -45,7 +45,9 @@ export function plan(config,sample,jobs){
     const reserved=peers.reduce((sum,x)=>sum+x.mib,0);
     const needed=Math.max(0,mib-Math.max(0,(sample.memory[container]||0)-reserved));
     job.reason='';
-    if(peers.some(x=>!job.reviewTarget||!x.reviewTarget||x.reviewTarget===job.reviewTarget))job.reason='Worker in use';
+    // Drafting new issues has its own limit. It shares a provider's container with
+    // issue and PR work, and neither waits for the other.
+    if(kind!=='draft'&&peers.some(x=>x.kind!=='draft'&&(!job.reviewTarget||!x.reviewTarget||x.reviewTarget===job.reviewTarget)))job.reason='Worker in use';
     else if(kind!=='workspace'){
       if(active.filter(x=>x.kind===kind).length>=config.workers[kind].limit)
         job.reason=kind+' limit';

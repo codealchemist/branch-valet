@@ -71,7 +71,7 @@ function openDrafts(){
  catch(e){return msg("New issues: "+e.message);}
  s.drafting=true;draw();
 }
-const draftingWith=agent=>drafts?.provider()===runtimeProvider(agent);
+const draftingWith=agent=>Boolean(drafts?.providers().includes(runtimeProvider(agent)));
 function draftsLabel(){
  if(drafts?.running())return "New issues · drafting";
  const waiting=drafts?.waiting();return "New issues"+(waiting?" · "+waiting+" to decide":"");
@@ -782,9 +782,9 @@ let quitting=0;
 function quit(){
  const say=text=>s.drafting?drafts.note(text):msg(text),exit=()=>{cleanup();process.exit(0);};
  if(drafts?.creating())return say("Wait until the issues are created.");
- if(!drafts?.provider())return exit();
+ if(!drafts?.providers().length)return exit();
  if(Date.now()-quitting>6000){quitting=Date.now();return say("An agent is still drafting new issues. Press again to stop it and quit. Finished drafts are saved.");}
- say("Stopping the agent…");
+ say("Stopping the drafts…");
  Promise.race([drafts.halt(),new Promise(resolve=>setTimeout(resolve,8000))]).catch(()=>{}).finally(exit);
 }
 function runMenuItem(item){

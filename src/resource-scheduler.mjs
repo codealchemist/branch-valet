@@ -46,10 +46,15 @@ export async function cancelAgent(pid,provider){
   const job=registry().read().jobs.find(j=>j.kind==='agent'&&j.running&&j.pid===pid&&j.container==='issue-dispatcher-agent-'+provider);
   if(job)await agentProcesses(job,'stop');
 }
+// Stops every draft of this console.
+export async function cancelDrafts(pid){
+  const jobs=registry().read().jobs.filter(j=>j.kind==='draft'&&j.running&&j.pid===pid);
+  await Promise.all(jobs.map(job=>agentProcesses(job,'stop')));
+}
 async function orphanActive(job,sample){
   if(!job.running||job.kind==='workspace')return false;
   if(!Object.hasOwn(sample.memory,job.container))return false;
-  return job.kind!=='agent'||Boolean(await agentProcesses(job,'check'));
+  return !['agent','draft'].includes(job.kind)||Boolean(await agentProcesses(job,'check'));
 }
 
 export function scheduler({store=registry(),config=defaults,probe=measure,live=alive,

@@ -10,7 +10,7 @@ import {labelDefinitions} from './labels.mjs';
 import {createNewIssuesView} from './new-issues-view.mjs';
 import {gh} from './pr-github.mjs';
 import {interactive} from './pr-runtime.mjs';
-import {cancelAgent} from './resource-scheduler.mjs';
+import {cancelDrafts} from './resource-scheduler.mjs';
 
 const exec=promisify(execFile);
 // Sends the text on stdin, so it never appears in the process list.
@@ -46,5 +46,5 @@ export function newIssues({repo,project,paint,inTerminal,created}){
     issues:async()=>JSON.parse(await gh(['issue','list','-R',repo,'--state','all','--limit','200','--json','number,title,state'])),
     create:issue=>createIssue(repo,issue),
     open:url=>{spawn('gh',['issue','view',url,'--web'],{stdio:'ignore'}).on('error',()=>{});},
-    stop:provider=>cancelAgent(process.pid,provider)});
+    stop:()=>cancelDrafts(process.pid)});
 }

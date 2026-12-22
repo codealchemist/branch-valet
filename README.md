@@ -165,6 +165,7 @@ The default admission budget is the smaller of 6144 MiB and Docker's reported RA
 | Job | Parallel slots | Estimated MiB per job |
 | --- | ---: | ---: |
 | Agent turns, discussions and local reviews | 2 total, either provider can review two different PRs | 1024 |
+| Drafting [new issues](docs/new-issues.md) | 2 total, independent of the row above | 384 |
 | Package resolution and installation | 1 | 640 |
 | OSV scan or npm audit | 1 | 1024 |
 | Verification and PR tests | 2 | 1024 |

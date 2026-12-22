@@ -105,9 +105,9 @@ export async function analyze(provider,pr,role,diff,logs='',discussion,onStage=(
 }
 
 // One-shot question to a provider with no tools, used for security analysis.
-export async function consult(provider,prompt,label,onWait){
+export async function consult(provider,prompt,label,{kind='agent',...options}={}){
   if(Buffer.byteLength(prompt)>350000)throw Error('Analysis input exceeds 350 KB.');
-  const report=await resources.run('agent',{container:container(provider),label,onWait},
+  const report=await resources.run(kind,{container:container(provider),label,...options},
     job=>docker(agentExec(providerArgs(provider),job.id),prompt));
   if(!report.trim())throw Error('Provider returned an empty report.');
   return clean(report.trim());

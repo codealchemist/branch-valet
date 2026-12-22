@@ -126,3 +126,10 @@ test('queued jobs keep their order while an independent class makes progress',()
   plan(defaults,sample(),jobs);
   assert.deepEqual(jobs.filter(j=>j.running).map(j=>j.container),['two','test']);
 });
+
+test('drafting has its own limit and never waits for or blocks agent work on the same provider',()=>{
+  const jobs=[job('agent','codex'),job('draft','codex'),job('draft','codex'),job('draft','claude'),job('agent','claude'),job('agent','codex')];
+  plan(defaults,sample(),jobs);
+  assert.deepEqual(jobs.map(x=>Boolean(x.running)),[true,true,true,false,true,false]);
+  assert.deepEqual([jobs[3].reason,jobs[5].reason],['draft limit','Worker in use']);
+});
