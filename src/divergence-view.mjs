@@ -90,7 +90,7 @@ export function divergenceView(store,tools){
         (compared.conflicts.length?count(compared.conflicts.length,'file')+' in conflict':'no conflicts expected'),cells));
       const items=buttons();column=Math.min(column,items.length-1);
       const rendered=items.map((item,i)=>menuButton({shortcut:item.key||item.shortcut,label:item.label},i===column));
-      const hint=mode==='confirm'?'y confirm · Esc back':mode==='commits'||reading?'↑↓ scroll   Space/PgDn PgUp page   Esc '+(reading&&mode==='list'?'choose file':'back'):'↑↓ file   Tab read diff   c compare   ←→ move   Enter select   Esc decide later';
+      const hint=mode==='confirm'?'y confirm · Esc back':mode==='commits'||reading?'↑↓ scroll   Space/PgDn PgUp page   Esc '+(reading&&mode==='list'?'choose file':'back'):'↑↓ file   Tab read diff   Wheel scroll   c compare   ←→ move   Enter select   Esc decide later';
       const bottom=[menuDivider(cells,['Versions',...(mode==='list'?[]:[mode==='confirm'?'Confirm':'Commits'])]),...wrapButtons(rendered,cells,stringWidth),hint,notice||'Nothing changes until you confirm a choice.']
         .map((line,i,lines)=>footerRow(fit(line,cells),cells,i===lines.length-1));
       const files=mode==='list'&&compared?compared.files:[],space=height-out.length-bottom.length;
@@ -113,6 +113,7 @@ export function divergenceView(store,tools){
       while(out.length<height-bottom.length)out.push('');
       return [...out,...bottom].slice(0,height).join('\n');
     },
+    wheel(lines){scroll=Math.max(0,scroll+lines);},
     key(k){
       if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))this.key(arrow);return;}
       if(k==='\x1b[5~'||k==='\x1b[6~'||k===' '){scroll=Math.max(0,scroll+(k==='\x1b[5~'?-page:page));return;}

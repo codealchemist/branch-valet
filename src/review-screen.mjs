@@ -276,7 +276,7 @@ export function approvalView(store,tools={}){
     const hint=mode==='note'?(security?'Optional: ':'')+'Type instructions for '+provider+' · Enter continue · Esc cancel':
       mode==='confirm'?'y confirm · Esc back':
       mode==='viewer'||reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Esc '+(mode==='viewer'?'back':'choose file'):
-      '↑↓ '+(security?'file   Tab read diff':'package')+'   ←→ move   Enter select   PgUp/PgDn details   Esc decide later';
+      '↑↓ '+(security?'file   Tab read diff':'package')+'   Wheel scroll   ←→ move   Enter select   PgUp/PgDn details   Esc decide later';
     const status=mode==='note'?'Instructions › '+message.slice(-Math.max(1,cells-20))+'█':
       notice||(mode==='confirm'?(confirm==='approve'?'Accept '+(security?'all findings':'all packages')+' for '+p.sha.slice(0,10)+'.':
         'Send back to '+provider+' · '+instructions().slice(0,cells-20)):security?marked('accepted').length+' accepted · '+marked('rejected').length+' rejected · '+undecided().length+' to decide':selected.size+' of '+p.items.length+' packages selected');
@@ -351,8 +351,9 @@ export function approvalView(store,tools={}){
       while(out.length<height-bottom.length)out.push('');
       return [...out,...bottom].slice(0,height).join('\n');
     },
+    wheel(lines){scroll=Math.max(0,scroll+lines);},
     key(k){
-      // Mouse wheels and fast key repeat can deliver several arrows at once.
+      // Fast key repeat can deliver several arrows at once.
       if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))this.key(arrow);return;}
       if(mode==='note'){
         if(k==='\x1b'){mode='list';message='';return;}

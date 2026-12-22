@@ -10,6 +10,7 @@ import {duration} from "./flow.mjs";
 import {markdown} from "./markdown.mjs";
 import {capture,lastOutput,taskPath,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {loadingAnimation, loadingFrame, containerLabel, workState, fitButtons, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
+import {withWheel} from "./wheel.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
 import {resourceStats} from "./resource-stats.mjs";
@@ -339,6 +340,7 @@ function draw(){
  if(!interactive||!process.stdout.isTTY)return;
  const w=process.stdout.columns||120,h=process.stdout.rows||30;
  if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning){animate(false);return;}
+ terminal.wheel(!s.drafting&&(s.review?s.review.app.scrolls():s.approval));
  // Another program used the terminal, so the next frame starts from a clear screen.
  if(s.drafting){animate(drafts.running());terminal.paint(drafts.render(w,h),w,h);return;}
  if(s.review){animate(s.review.app.running());terminal.paint(s.review.app.render(w,h),w,h);return;}
@@ -966,12 +968,19 @@ function key(k){
  if(k==="d"&&s.menuMode==="main"){workAsAssigned();return;}
  draw();
 }
+// Diffs, reviews and decisions scroll with the wheel. The issue list leaves it to the terminal.
+function wheel(lines){
+ if(s.discussion||s.containerShellRunning||s.drafting)return;
+ if(s.review)return s.review.app.wheel(lines);
+ if(s.approval){s.approval.wheel(lines);draw();}
+}
+const onInput=withWheel(key,wheel);
 let pt,mt,ct;
 // Hands the terminal to another program (shell, discussion, setup) and back.
 // Resuming resets the screen writer so the next frame repaints every row.
-function suspendTerminal(){clearInterval(pt);clearInterval(mt);clearInterval(ct);process.stdin.removeListener("data",key);process.stdin.setRawMode(false);process.stdin.pause();}
-function resumeTerminal(){process.stdin.setRawMode(true);process.stdin.resume();process.stdin.on("data",key);terminal.reset();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);}
-function cleanup(){animate(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);for(const r of s.runners.values())if(["running","reviewing","discussing","stopping"].includes(r.status))try{if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");}catch{}if(process.stdin.isTTY){process.stdin.setRawMode(false);process.stdin.pause();}process.stdout.write("\x1b[?25h\n");}
+function suspendTerminal(){terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);process.stdin.removeListener("data",onInput);process.stdin.setRawMode(false);process.stdin.pause();}
+function resumeTerminal(){process.stdin.setRawMode(true);process.stdin.resume();process.stdin.on("data",onInput);terminal.reset();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);}
+function cleanup(){animate(false);terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);for(const r of s.runners.values())if(["running","reviewing","discussing","stopping"].includes(r.status))try{if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");}catch{}if(process.stdin.isTTY){process.stdin.setRawMode(false);process.stdin.pause();}process.stdout.write("\x1b[?25h\n");}
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 export {linkedPrs,reviews,reviewAgain,s as dashboard,key,menuRows,footerLines,statusFor};
 if(interactive){
@@ -980,7 +989,7 @@ if(!process.stdin.isTTY||!process.stdout.isTTY){console.error("Interactive TTY r
 try{await ensureStandardLabels();}catch(e){console.error("Could not create or list standard issue labels. Ensure the GitHub credentials can write repository labels.\n"+(e.stderr||e.message));process.exit(1);}
 const handleShutdown=()=>{if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)return;cleanup();process.exit(0);};
 process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);
-process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding("utf8");process.stdin.on("data",key);
+process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding("utf8");process.stdin.on("data",onInput);process.once("exit",()=>terminal.wheel(false));
 // Shows drafts saved earlier on the New issues button. Opening the view reports problems.
 try{loadDrafts();}catch{}
 s.cleanPrs=true;draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);

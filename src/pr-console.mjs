@@ -907,7 +907,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     ].filter(row=>row.length);
   }
   function key(k){
-    // Mouse wheels and fast key repeat can deliver several arrows at once.
+    // Fast key repeat can deliver several arrows at once.
     if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))key(arrow);return;}
     if(k==='\x03')return quit();
     home();
@@ -953,6 +953,14 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     }catch(err){fail(err);}
     finally{invoking=null;}
   }
+  // The wheel scrolls the open view, also while the arrows choose a file.
+  const scrolls=()=>Boolean(s.approval||s.overlay||fileView());
+  function wheel(lines){
+    if(!scrolls())return;
+    if(s.approval)s.approval.wheel(lines);
+    else s.scroll=Math.max(0,s.scroll+lines);
+    paint();
+  }
   function render(width,height){
     if(s.approval)return s.approval.render(Math.max(1,width),height);
     const pr=selected(),d=s.details;
@@ -974,7 +982,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const actions=wrapped.length<=Math.max(rows.length,Math.floor(height/4))?wrapped:
       buttonRows.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
     const files=fileView();
-    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
+    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
       field(s.message||(embed?'':'Manual dispatch · labels alone do not start jobs'),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
     const out=[color(field((running()?loadingFrame()+' ':'')+(embed?embed.heading:'PR Dispatcher  '+repo+'  |  '+s.prs.length+' open')+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
@@ -1085,5 +1093,5 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     while(out.length<height-footer.length)out.push('');
     return [...out,...footer].slice(-height).map(line=>fitWidth(line,width)).join('\n');
   }
-  return {s,key,render,refresh,dispatch,poll,sample,running};
+  return {s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running};
 }

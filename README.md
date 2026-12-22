@@ -79,6 +79,8 @@ For manual control over review and revision, turn off Auto Send before the issue
 
 Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In PR Dispatcher, **↑/↓**, **Space** and **Home/End** also scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
 
+The mouse wheel or trackpad scrolls diffs, reviews and decision screens in both consoles, also while the arrows choose a file. To select text in these views, hold **Option** in iTerm2 and VS Code, **Fn** in Terminal or **Shift** in most others.
+
 | Key | Issue Dispatcher | PR Dispatcher |
 | --- | --- | --- |
 | **w** | Start or resume implementation | Start assigned review or test |

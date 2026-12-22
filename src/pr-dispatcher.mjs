@@ -10,6 +10,7 @@ import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
 import {login,status,ready,control,usage,rework} from './pr-runtime.mjs';
 import {analyze,runTests,discuss} from './pr-workers.mjs';
 import {loadingAnimation,screen} from './dashboard.mjs';
+import {withWheel} from './wheel.mjs';
 import {clean} from './pr-model.mjs';
 
 async function main(){
@@ -34,7 +35,9 @@ async function main(){
   function paint(){
     animate(!ended&&!suspended&&app.running());
     const width=process.stdout.columns||100,height=process.stdout.rows||28;
-    if(!ended&&!suspended)terminal.paint(app.render(width,height),width,height);
+    if(ended||suspended)return;
+    terminal.paint(app.render(width,height),width,height);
+    terminal.wheel(app.scrolls());
   }
   function quit(){
     if(suspended)return;
@@ -43,7 +46,7 @@ async function main(){
   }
   function cleanup(){
     if(ended)return;
-    ended=true;animate(false);
+    ended=true;animate(false);terminal.wheel(false);
     clearInterval(timer);clearInterval(poll);clearInterval(metrics);
     process.stdin.setRawMode(false);
     process.stdin.pause();
@@ -59,18 +62,19 @@ async function main(){
   }
   async function inTerminal(run){
     if(suspended)throw Error('Terminal already in use.');
-    suspended=true;
-    process.stdin.off('data',app.key);process.stdin.setRawMode(false);process.stdin.pause();
+    suspended=true;terminal.wheel(false);
+    process.stdin.off('data',onInput);process.stdin.setRawMode(false);process.stdin.pause();
     process.stdout.write('\x1b[?25h\x1b[?1049l');
     try{await run();}
     finally{
       process.stdout.write('\x1b[?1049h\x1b[?25l');
-      process.stdin.setRawMode(true);process.stdin.on('data',app.key);process.stdin.resume();
+      process.stdin.setRawMode(true);process.stdin.on('data',onInput);process.stdin.resume();
       suspended=false;terminal.reset();paint();
     }
   }
   const talk=(...args)=>inTerminal(()=>discuss(...args));
   const app=createConsole({repo,talk,cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:github(repo,gh),rework,analyze,runTests,paint,quit,open});
+  const onInput=withWheel(app.key,app.wheel);
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);
   app.poll();
@@ -80,7 +84,7 @@ async function main(){
   process.on('SIGINT',quit);
   process.stdout.on('resize',paint);
   process.stdin.setRawMode(true);process.stdin.setEncoding('utf8');
-  process.stdin.on('data',app.key);process.stdin.resume();
+  process.stdin.on('data',onInput);process.stdin.resume();
   process.stdout.write('\x1b[?1049h\x1b[?25l');
   scheduleUpdates(message=>{app.s.message=message;paint();});
   await app.refresh();

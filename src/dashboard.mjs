@@ -1,5 +1,6 @@
 import stringWidth from 'string-width';
 import {stripVTControlCharacters} from 'node:util';
+import {wheelMode} from './wheel.mjs';
 const spinnerFrames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 const frameMs=150;
 export const loadingFrame=()=>spinnerFrames[Math.floor(Date.now()/frameMs)%spinnerFrames.length];
@@ -113,8 +114,10 @@ export function menuDivider(width,parents){
 // polling and animation never clear the whole screen. Call reset() after
 // another program used the terminal.
 export function screen(write=text=>process.stdout.write(text)){
- let last=[],size="";
+ let last=[],size="",wheel=false;
  return {
+  // Turn it off before another program uses the terminal and on exit.
+  wheel(on){if(Boolean(on)!==wheel){wheel=Boolean(on);write(wheelMode(wheel));}},
   paint(frame,width,height){
    const lines=frame.split("\n"),key=width+"x"+height;
    let out="";
