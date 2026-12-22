@@ -1,0 +1,86 @@
+// Open PRs of an issue and how far they are, for the Issues console. Uses the
+// same steps and history as the PR console.
+import {color} from './dashboard.mjs';
+import {flowIcons,flowLines,flowSummary} from './flow.mjs';
+import {prLog} from './pr-log.mjs';
+import {awaitingUpdate,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
+import {clean,reviewState} from './pr-model.mjs';
+import {textLines} from './markdown.mjs';
+import {workflow} from './workflow.mjs';
+
+// A PR belongs to the issues it closes, or to the issue its agent branch names.
+export function linkPrs(prs){
+  const map=new Map();
+  for(const pr of [...prs].sort((a,b)=>b.number-a.number)){
+    const numbers=new Set((pr.closingIssuesReferences||[]).map(ref=>ref.number));
+    const own=!pr.isCrossRepository&&/^agent\/issue-(\d+)$/.exec(pr.headRefName||'');
+    if(own)numbers.add(Number(own[1]));
+    for(const number of numbers)map.set(number,[...(map.get(number)||[]),pr]);
+  }
+  return map;
+}
+
+// Step details name keys of the PR console, which mean something else here.
+const withoutKey=text=>text?.replace(/ · [a-zA-Z](?: [A-Z][\w ]*)?$/,'');
+const inPrs=(key,text)=>text+' · '+key+' in the PR console';
+
+export function nextForIssue(pr,state,steps,status){
+  const [,tests,,review,merge]=steps;
+  if(state.pending&&!state.decision)return inPrs('U','Decide how the PR work continues');
+  if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
+  if(pr.isDraft)return 'Mark the draft ready on GitHub';
+  if(merge.status==='failed')return inPrs('x','Fix the conflicts');
+  if(tests.status==='failed')return inPrs('D','Fix the failing tests');
+  if(review.status==='failed')return status==='status:ready'?'Send it back to its agent · w':inPrs('f','Send it back for fixes');
+  if(review.status==='running'||tests.status==='running')return '';
+  if(review.status==='passed')return 'Approve and merge on GitHub · G, then o';
+  const again=reviewState(pr)==='new commits'?'Review the new commits':'Get an independent review';
+  return status==='status:in-review'?again+' · v':inPrs('r',again);
+}
+
+// store(number,pr) returns the saved workflow state.
+export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,number,pr).read(),now=Date.now}={}){
+  let map=null,cache=new Map();
+  const safe=(read,fallback)=>{try{return read();}catch{return fallback;}};
+  // Saved records are read again after two seconds, not on every frame.
+  function info(pr){
+    const saved=cache.get(pr.number);
+    if(saved&&now()-saved.time<2000)return saved;
+    const state=safe(()=>store(pr.number,true),{});
+    const source={pr,state,log:safe(()=>log.read(pr.number),[]),
+      issues:(pr.closingIssuesReferences||[]).flatMap(ref=>safe(()=>[{...store(ref.number,false),number:ref.number}],[]))};
+    const steps=prSteps(source).map(step=>({...step,detail:withoutKey(step.detail)}));
+    const entry={time:now(),state,steps,events:prTimeline(source)};
+    cache.set(pr.number,entry);
+    return entry;
+  }
+  const of=number=>map?.get(number)||[];
+  return {
+    set(prs){map=linkPrs(prs);cache=new Map();},
+    of,
+    // Table cell: "#31 ✓ ✓ ✓ ○", with "+1" when more PRs are open.
+    cell(number,icons=true){
+      const [pr,...more]=of(number);
+      if(!pr)return map?'—':'';
+      return ('#'+pr.number+(more.length?'+'+more.length:'')).padEnd(icons?7:0)+(icons?flowIcons(info(pr).steps.slice(0,4)):'');
+    },
+    summary(number,status){
+      const pr=of(number)[0];
+      if(!pr)return null;
+      const {steps,state}=info(pr);
+      return {flow:'PR #'+pr.number+'  '+flowSummary(steps,{frame:'▶'}),next:nextForIssue(pr,state,steps,status)};
+    },
+    lines(number,status,columns){
+      if(!map)return ['Loading pull requests…'];
+      if(!of(number).length)return ['No open pull request for this issue. The agent opens one when its work passes the checks.'];
+      return of(number).flatMap((pr,i)=>{
+        const {steps,state,events}=info(pr),next=nextForIssue(pr,state,steps,status);
+        return [...(i?['']:[]),color('PR #'+pr.number+' · '+clean(pr.title).replace(/\s+/g,' ').slice(0,columns-20),'1;36'),
+          clean(pr.headRefName+' → '+pr.baseRefName+' · '+pr.changedFiles+' file'+(pr.changedFiles===1?'':'s')+' +'+pr.additions+' -'+pr.deletions),pr.url,'',
+          ...flowLines(steps,{width:columns}),'',
+          ...(next?[...textLines('Next: '+next.replace('G, then o','o'),columns).map(line=>color(line,'1;36')),'']:[]),
+          color('History · newest first','1;36'),...timelineLines(events,columns)];
+      });
+    }
+  };
+}

@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {stripVTControlCharacters as plain} from 'node:util';
+import {issuePrs,linkPrs} from '../src/issue-prs.mjs';
+import {github} from '../src/pr-github.mjs';
+
+const head='a'.repeat(40);
+const pr=(number,extra={})=>({number,title:'Fix it',url:'https://example.invalid/'+number,headRefOid:head,headRefName:'agent/issue-7',baseRefName:'main',
+  changedFiles:1,additions:2,deletions:1,reviews:[],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[],...extra});
+const verdict=(decision,sha=head)=>({state:'COMMENTED',commit:{oid:sha},submittedAt:'2026-12-22T10:00:00Z',body:'**Claude review · '+decision+'** · x'});
+const passed={history:[{sha:head,result:'Passed'}],events:[{name:'Published',time:Date.parse('2026-12-22T09:00:00Z')}],provider:'codex'};
+function links(prs,{issue=passed,state={}}={}){
+  const result=issuePrs('o/r',{log:{read:()=>[]},store:(number,isPr)=>isPr?state:issue});
+  result.set(prs);return result;
+}
+
+test('PRs are linked by closing reference or agent branch, never by a fork branch',()=>{
+  const map=linkPrs([pr(1),pr(2,{headRefName:'topic',closingIssuesReferences:[{number:7},{number:8}]}),pr(3,{isCrossRepository:true}),pr(4,{headRefName:'other'})]);
+  assert.deepEqual([...map].map(([issue,prs])=>[issue,prs.map(x=>x.number)]),[[7,[2,1]],[8,[2]]]);
+});
+
+test('a row shows the PR and the steps of its newest commit',()=>{
+  const unset=issuePrs('o/r',{log:{read:()=>[]},store:()=>({})});
+  assert.equal(unset.cell(7),'','not loaded yet');
+  const list=links([pr(31,{closingIssuesReferences:[{number:7}],reviews:[verdict('REQUEST_CHANGES')]})]);
+  assert.equal(list.cell(7),'#31    ✓ ✓ ✓ ✗');
+  assert.equal(list.cell(7,false),'#31');
+  assert.equal(list.cell(8),'—');
+  assert.equal(links([pr(31),pr(30)]).cell(7,false),'#31+1');
+});
+
+test('the next step names the key that works in this console',()=>{
+  const next=(extra,status='status:in-review',more)=>links([pr(31,extra)],more).summary(7,status).next;
+  assert.match(next({}),/independent review · v$/);
+  assert.match(next({reviews:[verdict('APPROVE','b'.repeat(40))]}),/new commits · v$/);
+  assert.match(next({reviews:[verdict('APPROVE')]}),/merge on GitHub · G, then o$/);
+  assert.match(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready'),/ · w$/);
+  assert.match(next({reviews:[verdict('REQUEST_CHANGES')]}),/f in the PR console/);
+  assert.match(next({mergeable:'CONFLICTING'}),/x in the PR console/);
+  assert.match(next({},undefined,{state:{pending:{kind:'security',items:['x']}}}),/U in the PR console/);
+  assert.equal(next({legacyPending:true}),'');
+});
+
+test('the PR view shows steps and history without keys of the other console',()=>{
+  const list=links([pr(31,{mergeable:'CONFLICTING',closingIssuesReferences:[{number:7}],reviews:[verdict('APPROVE')]})]);
+  const text=plain(list.lines(7,'status:in-review',100).join('\n'));
+  assert.match(text,/PR #31 · Fix it\nagent\/issue-7 → main · 1 file \+2 -1/);
+  assert.match(text,/✗ +Merge +Conflicts with main\n/);
+  assert.match(text,/GitHub review · APPROVE[\s\S]*codex issue #7 +Published/);
+  assert.match(plain(links([pr(31,{reviews:[verdict('APPROVE')]})]).lines(7,'status:in-review',100).join('\n')),/Next: Approve and merge on GitHub · o\n/);
+  assert.match(list.lines(9,'',100)[0],/No open pull request/);
+});
+
+test('the PR list reuses issues the caller already read',async()=>{
+  const calls=[];
+  const result=await github('o/r',async args=>{calls.push(args[0]);return JSON.stringify([pr(1,{closingIssuesReferences:[{number:7}]})]);})
+    .list([{number:7,labels:[{name:'agent:codex'},{name:'review:pending'}]}]);
+  assert.deepEqual([calls,result[0].owners,result[0].legacyPending],[['pr'],['codex'],true]);
+});

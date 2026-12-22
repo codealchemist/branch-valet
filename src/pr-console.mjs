@@ -8,7 +8,7 @@ import {markdown,literalLines} from './markdown.mjs';
 import {stripVTControlCharacters} from 'node:util';
 import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
-import {awaitingUpdate,prSteps,prTimeline} from './pr-flow.mjs';
+import {awaitingUpdate,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
 import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision} from './pr-model.mjs';
 import {diagnostic} from './pr-log.mjs';
@@ -89,15 +89,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(next)lines.push(...literalLines(next,columns).map(line=>color(line,'1;36')),'');
     lines.push(color('History · newest first','1;36'));
     const events=prTimeline({pr,state,...historyOf(pr)});
-    let day='';
-    for(const event of events.slice(0,80)){
-      const time=new Date(event.time),date=time.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
-      if(date!==day)lines.push(color(day=date,'90'));
-      const line='  '+time.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})+'  '+event.who.padEnd(18)+'  '+event.text;
-      lines.push(event.tone?color(shorten(line,columns),event.tone):shorten(line,columns));
-    }
-    if(!events.length)lines.push('No recorded events yet.');
-    if(events.length>80)lines.push(color((events.length-80)+' older events not shown.','90'));
+    lines.push(...timelineLines(events,columns));
     if(state.stage)lines.push('',color('Latest agent run','1;36'),...literalLines(graph(state,{timeline:false}),columns));
     return lines;
   }

@@ -21,10 +21,11 @@ export function github(repo, run=gh) {
     pr.legacyPending=pr.closingIssuesReferences.some(ref=>names(issues.get(ref.number)||{}).includes('review:pending'));
     return pr;
   };
-  async function list(){
+  // known: open issues with labels, when the caller has just read them.
+  async function list(known){
     const [prs,issues]=await Promise.all([
       json(['pr','list','-R',repo,'--state','open','--limit','100','--json',fields]),
-      json(['issue','list','-R',repo,'--state','open','--limit','200','--json','number,labels'])
+      known||json(['issue','list','-R',repo,'--state','open','--limit','200','--json','number,labels'])
     ]);
     const byId=new Map(issues.map(i=>[i.number,i]));
     return prs.map(pr=>item(pr,byId));

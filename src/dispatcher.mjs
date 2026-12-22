@@ -14,6 +14,8 @@ import {cancelAgent} from "./resource-scheduler.mjs";
 import {resourceStats} from "./resource-stats.mjs";
 import {usage} from "./pr-runtime.mjs";
 import {issueContext} from "./issue-context.mjs";
+import {issuePrs} from "./issue-prs.mjs";
+import {github} from "./pr-github.mjs";
 import {labelDefinitions} from "./labels.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +36,16 @@ try{const saved=JSON.parse(fs.readFileSync(localStatePath,"utf8"));if(typeof sav
 const s={repo:"",issues:[],sel:0,paused:false,autoDispatch:cfg.autoDispatch===true,launching:false,autoScheduling:false,recovered:false,polling:false,last:"starting",error:"",runners:new Map(),sessionIssues:new Set(),recoveryIssues:new Set(),containerStates:{},containerOps:new Set(),containerTasks:new Map(),containerDetails:null,msg:"",msgUntil:0,menuIndexes:[0,0,0],menuRow:0,menuMode:"main",pendingAgent:"",labelPicker:null,errorViewer:null,errorLoading:false,issueDetails:null,detailsFor:null,detailsVersion:null,detailsLoading:false,detailScroll:0,detailRequest:0,detailCache:new Map(),discussion:false,codexAuthReady:null,codexSetupRunning:false,claudeAuthReady:null,claudeSetupRunning:false};
 const stats=resourceStats(["Machine"],interactive?usage:null,draw);
 const sample=()=>stats.sample();
+// Open PRs linked to the listed issues. Read after each poll, without delaying it.
+let prs=null,loadingPrs=false;
+const linkedPrs=()=>prs||=issuePrs(s.repo);
+async function loadPrs(){
+ if(loadingPrs)return;
+ loadingPrs=true;
+ try{linkedPrs().set(await github(s.repo).list(s.issues.map(q=>({number:q.number,labels:labels(q).map(name=>({name}))}))));}
+ catch(e){s.error="PRs: "+clip(e.message,70);}
+ finally{loadingPrs=false;draw();}
+}
 const labels=q=>(q.labels||[]).map(x=>typeof x==="string"?x:x.name);
 const manualLabels=new Set(labelDefinitions.filter(x=>x.manual).map(x=>x.name));
 const isManuallyAssignable=name=>manualLabels.has(name);
@@ -148,17 +160,22 @@ function menuRows(){
   {label:s.paused?"Resume":"Pause",shortcut:"p",action:()=>{s.paused=!s.paused;msg("Dispatch "+(s.paused?"paused.":"resumed."));}},
   {label:"Stop",shortcut:"s",action:stop},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
-  {label:"Open",shortcut:"o",action:openIssue},
+  {label:s.prView&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...reviewButtons(),...agentItems,...fixed.slice(0,3)],
+  [...haltButtons(),workButton(),...reviewButtons(),...prButtons(),...agentItems,...fixed.slice(0,3)],
   [...fixed.slice(3)],
   containerItems()
  ];
 }
 // A halted issue offers its decision and a discussion that fixes the problem in place.
 const canDiscuss=provider=>Array.isArray(cfg.agentCommands?.["agent:"+provider]?.discussionArgs);
+const openPr=()=>currentIssue()&&linkedPrs().of(currentIssue().number)[0];
+function prButtons(){
+ const pr=openPr();
+ return pr?[{label:s.prView?"Issue details":"PR #"+pr.number,shortcut:"G",action:()=>key("G")}]:[];
+}
 // Independent review on request, also with Auto Send off.
 function reviewerFor(q){
  const agents=Object.keys(cfg.agentCommands||{}).filter(agent=>Array.isArray(cfg.agentCommands[agent].reviewArgs)&&!labels(q).includes(agent));
@@ -238,12 +255,12 @@ function draw(){
  animate(running);
  const a=[color((running?loadingFrame()+" ":"")+"Issue Dispatcher  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
  "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  g graph · U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
- color("─".repeat(Math.min(w,160)),"90"),color("   #  STATUS          ASSIGNMENT      AGENT        ISSUE","1;36")];
+ color("─".repeat(Math.min(w,160)),"90"),color("   #  STATUS          ASSIGNMENT      AGENT        "+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE","1;36")];
  const footer=footerLines(),bottomLines=footer.length+1;
  a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
  const selected=currentIssue(),detailWidth=Math.max(1,w-2);
- const detailLines=s.jobsView?wrapText(stats.queue(),detailWidth):s.graph&&selected?wrapText([latestRunner(selected.number)?.status==="reviewing"?"Independent review running":"",graph(workflow(s.repo,selected.number).read())].filter(Boolean).join("\n"),detailWidth):s.containerDetails?[
+ const detailLines=s.jobsView?wrapText(stats.queue(),detailWidth):s.prView&&selected?linkedPrs().lines(selected.number,find(selected,"status:"),detailWidth):s.graph&&selected?wrapText([latestRunner(selected.number)?.status==="reviewing"?"Independent review running":"",graph(workflow(s.repo,selected.number).read())].filter(Boolean).join("\n"),detailWidth):s.containerDetails?[
   "Container details: "+s.containerDetails.agent,"",
   ...wrapText(s.containerDetails.text,detailWidth)
  ]:s.errorLoading?["Loading agent output…"]:s.errorViewer?[
@@ -268,18 +285,22 @@ function draw(){
   for(let i=start;i<Math.min(s.issues.length,start+listRows);i++){
    const q=s.issues[i],st=find(q,"status:");
    const progress=workflow(s.repo,q.number).read();
-   const row=(i===s.sel?">":" ")+String(q.number).padStart(5)+"  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+clip(progress.held?approvalStatus(progress):latestRunner(q.number)?.status==="running"&&progress.stage?progress.stage:statusFor(q).state,11).padEnd(11)+" "+clip(q.title,Math.max(8,w-51));
+   const row=(i===s.sel?">":" ")+String(q.number).padStart(5)+"  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+clip(progress.held?approvalStatus(progress):latestRunner(q.number)?.status==="running"&&progress.stage?progress.stage:statusFor(q).state,11).padEnd(11)+"  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+clip(q.title,Math.max(8,w-(w>=100?70:59)));
    const statusColor=st==="status:ready"?"32":st==="status:in-progress"?"33":st==="status:in-review"?"36":st==="status:done"?"90":"37";
    a.push(i===s.sel?color(row.padEnd(w),"30;103"):color(row,statusColor));
   }
  }
- const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.graph?" Workflow · g to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
+ const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.prView?" Pull request · G to return ":s.graph?" Workflow · g to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
  a.push(color(rule.slice(0,ruleStart)+caption+rule.slice(ruleStart+caption.length),"90"));
  // Keep active work for the selected issue visible above its details.
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
   if(r.issue!==selected.number||!["running","stopping","reviewing"].includes(r.status))continue;
   const stage=r.kind==="work"?issueState(r.issue).stage:r.kind==="review"?"Independent review of PR #"+r.pr:"";
   a.push(color(clip("  "+loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · "+stage:"")+" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output",w),"1;33"));
+ }
+ if(selected&&!s.prView&&!s.graph&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
+  const link=linkedPrs().summary(selected.number,find(selected,"status:"));
+  if(link){a.push(clip("  "+link.flow+"   G PR",w));if(link.next)a.push(color(clip("  Next: "+link.next,w),"1;36"));}
  }
  const detailAvailable=Math.max(1,h-a.length-bottomLines),maxScroll=Math.max(0,detailLines.length-detailAvailable);
  s.detailScroll=Math.max(0,Math.min(s.detailScroll,maxScroll));
@@ -305,7 +326,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
  const previous=currentIssue()?.number;s.issues=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number);const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+ if(!s.error){void loadPrs();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
 function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.agent===agent)&&["running","stopping","discussing","reviewing"].includes(x.status));}
 async function readIssue(q){
@@ -677,7 +698,7 @@ function stop(){
  const q=currentIssue(),r=q&&[...s.runners.values()].find(x=>x.issue===q.number&&["running","reviewing","discussing"].includes(x.status));if(!r)return msg("No local agent active for selected issue.");
  try{r.status="stopping";cancelAgent(r.pid,runtimeProvider(r.agent)).catch(e=>msg("Agent cancellation: "+e.message));if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");msg("Stop requested.");setTimeout(()=>{if(r.status==="stopping")try{if(process.platform!=="win32")process.kill(-r.pid,"SIGKILL");else r.child.kill("SIGKILL");}catch{}},5000).unref();}catch(e){r.status=r.kind==="review"?"reviewing":"running";msg(e.message);}
 }
-function openIssue(){const q=currentIssue();if(!q)return;const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",q.url]:[q.url],{stdio:"ignore",detached:true}).unref();}
+function openIssue(){const q=s.prView&&openPr()||currentIssue();if(!q)return;const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",q.url]:[q.url],{stdio:"ignore",detached:true}).unref();}
 async function checkClaudeAuth(){
  if(!Object.hasOwn(cfg.agentCommands||{},"agent:claude")){s.claudeAuthReady=true;return true;}
  try{
@@ -771,9 +792,13 @@ function key(k){
   return;
  }
  if((k==="J"||s.jobsView&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
-  s.jobsView=!s.jobsView;s.graph=false;s.detailScroll=0;draw();void sample();return;
+  s.jobsView=!s.jobsView;s.graph=s.prView=false;s.detailScroll=0;draw();void sample();return;
  }
- if(k==="g")s.jobsView=false;
+ if((k==="G"||s.prView&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
+  if(!s.prView&&!openPr())return msg("No open pull request for this issue.");
+  s.prView=!s.prView;s.jobsView=s.graph=false;s.detailScroll=0;draw();return;
+ }
+ if(k==="g")s.jobsView=s.prView=false;
  if((k==="g"||s.graph&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){s.graph=!s.graph;s.detailScroll=0;draw();return;}
  if(s.labelPicker){
   if(k==="\u001b"||k==="q"){cancelLabels();return;}

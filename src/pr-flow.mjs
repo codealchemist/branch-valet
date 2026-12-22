@@ -2,6 +2,7 @@
 // happened along the way. Built from the saved workflow state, the PR log and
 // GitHub, so it survives console restarts.
 import {pendingText} from './approvals.mjs';
+import {color,fitWidth} from './dashboard.mjs';
 import {ci,clean,providerName,reviewState} from './pr-model.mjs';
 
 const MISSING='No record for this commit';
@@ -105,4 +106,19 @@ export function prTimeline({pr,state={},issues=[],log=[]}){
     who:clean(event.who),text:clean(event.text).replace(/\s+/g,' '),
     tone:/fail|halted|error|REQUEST_CHANGES|CHANGES_REQUESTED|exited (?!0\b)/i.test(event.text)?'31':
       /passed|pushed|published|posted|APPROVE|exited 0\b/i.test(event.text)?'32':undefined}));
+}
+
+// The history grouped by day.
+export function timelineLines(events,columns,limit=80){
+  const lines=[];
+  let day='';
+  for(const event of events.slice(0,limit)){
+    const time=new Date(event.time),date=time.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+    if(date!==day)lines.push(color(day=date,'90'));
+    const line=fitWidth('  '+time.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})+'  '+event.who.padEnd(18)+'  '+event.text,columns);
+    lines.push(event.tone?color(line,event.tone):line);
+  }
+  if(!events.length)lines.push('No recorded events yet.');
+  if(events.length>limit)lines.push(color((events.length-limit)+' older events not shown.','90'));
+  return lines;
 }

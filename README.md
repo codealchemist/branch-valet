@@ -42,7 +42,7 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 2. The agent commits on `agent/issue-N`. After the security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR and moves the issue to `status:in-review`.
 3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **f** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **r** for another review.
-5. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs. After the merge, Issue Dispatcher marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
+5. Follow the PR from its issue: the **PR** column in Issue Dispatcher shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, Tests, Push, Review). The selected issue shows the next step, and **G** opens the full flow and history. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs. After the merge, Issue Dispatcher marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
 ### When versions diverge
 
@@ -81,7 +81,7 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | **D** / **f** | — | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **g** | Workflow with a step diagram | Refresh |
-| **G** | — | Flow: completed steps, history and next actions of the PR |
+| **G** | Pull request of the issue: steps, next action and history. **o** then opens the PR on GitHub | Flow: completed steps, history and next actions of the PR |
 | **x** | — | Fix conflicts with the base branch, rerun the checks and push |
 | **U** | Review security findings or package requests, or compare diverged versions | Same |
 | **v** | Independent review of an issue in review, by the other provider | — |
