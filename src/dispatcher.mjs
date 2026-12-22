@@ -1,10 +1,11 @@
 #!/usr/bin/env node
+import {issueFlowLines} from './issue-flow.mjs';
 import {scheduleUpdates} from './security.mjs';
 import {pendingLabel,pendingText,status as approvalStatus} from './approvals.mjs';
 import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
 import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
-import {workflow,graph} from "./workflow.mjs";
+import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
 import {markdown} from "./markdown.mjs";
 import {capture,lastOutput,taskPath,reviewBlock,reviewVerdict} from "./task-output.mjs";
@@ -196,11 +197,11 @@ function menuRows(){
   {label:s.paused?"Resume":"Pause",shortcut:"p",action:()=>{s.paused=!s.paused;msg("Dispatch "+(s.paused?"paused.":"resumed."));}},
   {label:"Stop",shortcut:"s",action:stop},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
-  {label:s.prView&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
+  {label:s.flow&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...reviewButtons(),...prButtons(),...agentItems,...fixed.slice(1,4)],
+  [...haltButtons(),workButton(),...reviewButtons(),flowButton(),...agentItems,...fixed.slice(1,4)],
   [fixed[0],...fixed.slice(4)],
   containerItems()
  ];
@@ -208,9 +209,13 @@ function menuRows(){
 // A halted issue offers its decision and a discussion that fixes the problem in place.
 const canDiscuss=provider=>Array.isArray(cfg.agentCommands?.["agent:"+provider]?.discussionArgs);
 const openPr=()=>currentIssue()&&linkedPrs().of(currentIssue().number)[0];
-function prButtons(){
- const pr=openPr();
- return pr?[{label:s.prView?"Issue details":"PR #"+pr.number,shortcut:"G",action:()=>key("G")}]:[];
+const flowButton=()=>({label:"Flow",shortcut:"G",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("G")});
+function flowView(q,width){
+ const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
+ return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),state,auto:s.autoDispatch,
+  canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),
+  running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
+  prs:linkedPrs().of(q.number),prsLoaded:linkedPrs().loaded(),prNext:linkedPrs().summary(q.number,find(q,"status:"))?.next,prLines:linkedPrs().lines(q.number,find(q,"status:"),width)},width);
 }
 // Independent review on request, also with Auto Send off.
 function reviewerFor(q){
@@ -291,13 +296,13 @@ function draw(){
  const running=Boolean(pendingCommands||drafts?.running()||active.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
  const a=[color((running?loadingFrame()+" ":"")+"Issue Dispatcher  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
- "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  g graph · U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
+ "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  G flow · U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
  color("─".repeat(Math.min(w,160)),"90"),color("   #  STATUS          ASSIGNMENT      AGENT        "+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE","1;36")];
  const footer=footerLines(),bottomLines=footer.length+1;
  a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
  const selected=currentIssue(),detailWidth=Math.max(1,w-2);
- const detailLines=s.jobsView?wrapText(stats.queue(),detailWidth):s.prView&&selected?linkedPrs().lines(selected.number,find(selected,"status:"),detailWidth):s.graph&&selected?wrapText([latestRunner(selected.number)?.status==="reviewing"?"Independent review running":"",graph(workflow(s.repo,selected.number).read())].filter(Boolean).join("\n"),detailWidth):s.containerDetails?[
+ const detailLines=s.jobsView?wrapText(stats.queue(),detailWidth):s.flow&&selected?flowView(selected,detailWidth):s.containerDetails?[
   "Container details: "+s.containerDetails.agent,"",
   ...wrapText(s.containerDetails.text,detailWidth)
  ]:s.errorLoading?["Loading agent output…"]:s.errorViewer?[
@@ -327,7 +332,7 @@ function draw(){
    a.push(i===s.sel?color(row.padEnd(w),"30;103"):color(row,statusColor));
   }
  }
- const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.prView?" Pull request · G to return ":s.graph?" Workflow · g to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
+ const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · G to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
  a.push(color(rule.slice(0,ruleStart)+caption+rule.slice(ruleStart+caption.length),"90"));
  // Keep active work for the selected issue visible above its details.
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
@@ -335,9 +340,9 @@ function draw(){
   const stage=r.kind==="work"?issueState(r.issue).stage:r.kind==="review"?"Independent review of PR #"+r.pr:"";
   a.push(color(clip("  "+loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · "+stage:"")+" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output",w),"1;33"));
  }
- if(selected&&!s.prView&&!s.graph&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
+ if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:"));
-  if(link){a.push(clip("  "+link.flow+"   G PR",w));if(link.next)a.push(color(clip("  Next: "+link.next,w),"1;36"));}
+  if(link){a.push(clip("  "+link.flow+"   G Flow",w));if(link.next)a.push(color(clip("  Next: "+link.next,w),"1;36"));}
  }
  const detailAvailable=Math.max(1,h-a.length-bottomLines),maxScroll=Math.max(0,detailLines.length-detailAvailable);
  s.detailScroll=Math.max(0,Math.min(s.detailScroll,maxScroll));
@@ -752,7 +757,7 @@ function stop(){
  const q=currentIssue(),r=q&&[...s.runners.values()].find(x=>x.issue===q.number&&["running","reviewing","discussing"].includes(x.status));if(!r)return msg("No local agent active for selected issue.");
  try{r.status="stopping";cancelAgent(r.pid,runtimeProvider(r.agent)).catch(e=>msg("Agent cancellation: "+e.message));if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");msg("Stop requested.");setTimeout(()=>{if(r.status==="stopping")try{if(process.platform!=="win32")process.kill(-r.pid,"SIGKILL");else r.child.kill("SIGKILL");}catch{}},5000).unref();}catch(e){r.status=r.kind==="review"?"reviewing":"running";msg(e.message);}
 }
-function openIssue(){const q=s.prView&&openPr()||currentIssue();if(!q)return;const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",q.url]:[q.url],{stdio:"ignore",detached:true}).unref();}
+function openIssue(){const q=s.flow&&openPr()||currentIssue();if(!q)return;const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",q.url]:[q.url],{stdio:"ignore",detached:true}).unref();}
 async function checkClaudeAuth(){
  if(!Object.hasOwn(cfg.agentCommands||{},"agent:claude")){s.claudeAuthReady=true;return true;}
  try{
@@ -856,14 +861,12 @@ function key(k){
   return;
  }
  if((k==="J"||s.jobsView&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
-  s.jobsView=!s.jobsView;s.graph=s.prView=false;s.detailScroll=0;draw();void sample();return;
+  s.jobsView=!s.jobsView;s.flow=false;s.detailScroll=0;draw();void sample();return;
  }
- if((k==="G"||s.prView&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
-  if(!s.prView&&!openPr())return msg("No open pull request for this issue.");
-  s.prView=!s.prView;s.jobsView=s.graph=false;s.detailScroll=0;draw();return;
+ if((k==="G"||k==="g"||s.flow&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
+  if(!currentIssue())return msg("Select an issue first.");
+  s.flow=!s.flow;s.jobsView=false;s.detailScroll=0;draw();return;
  }
- if(k==="g")s.jobsView=s.prView=false;
- if((k==="g"||s.graph&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){s.graph=!s.graph;s.detailScroll=0;draw();return;}
  if(s.labelPicker){
   if(k==="\u001b"||k==="q"){cancelLabels();return;}
   if(k==="a"){applyLabels();return;}

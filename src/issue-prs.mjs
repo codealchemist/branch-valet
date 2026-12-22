@@ -58,6 +58,7 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
   return {
     set(prs){map=linkPrs(prs);cache=new Map();},
     of,
+    loaded:()=>Boolean(map),
     // Table cell: "#31 ✓ ✓ ✓ ○", with "+1" when more PRs are open.
     cell(number,icons=true){
       const [pr,...more]=of(number);
@@ -71,14 +72,13 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
       return {flow:'PR #'+pr.number+'  '+flowSummary(steps,{frame:'▶'}),next:nextForIssue(pr,state,steps,status)};
     },
     lines(number,status,columns){
-      if(!map)return ['Loading pull requests…'];
-      if(!of(number).length)return ['No open pull request for this issue. The agent opens one when its work passes the checks.'];
       return of(number).flatMap((pr,i)=>{
         const {steps,state,events}=info(pr),next=nextForIssue(pr,state,steps,status);
         return [...(i?['']:[]),color('PR #'+pr.number+' · '+clean(pr.title).replace(/\s+/g,' ').slice(0,columns-20),'1;36'),
           clean(pr.headRefName+' → '+pr.baseRefName+' · '+pr.changedFiles+' file'+(pr.changedFiles===1?'':'s')+' +'+pr.additions+' -'+pr.deletions),pr.url,'',
           ...flowLines(steps,{width:columns}),'',
-          ...(next?[...textLines('Next: '+next.replace('G, then o','o'),columns).map(line=>color(line,'1;36')),'']:[]),
+          // The flow shows the next step of the first pull request at the top.
+          ...(i&&next?[...textLines('Next: '+next.replace('G, then o','o'),columns).map(line=>color(line,'1;36')),'']:[]),
           color('History · newest first','1;36'),...timelineLines(events,columns)];
       });
     }

@@ -21,12 +21,12 @@ export function workflow(repo,number,pr=false,root=process.env.DISPATCH_STATE_DI
   }
   return {read,save,dir};
 }
-export function graph(state,{timeline=true}={}){
+export function graph(state,{timeline=true,diagram=true}={}){
   const {history,stage,failures}=state;
   if(!stage)return 'No implementation recorded yet.';
   const elapsed=Math.floor((Date.now()-state.updated)/1000);
   const lines=[state.provider+' · '+(state.held?'Awaiting user review':stage)+(state.held||stage==='Published'?'':' · '+elapsed+'s'),
-    '',...flowLines(workflowSteps(state),{styled:false,frame:'▶'}),'',
+    '',...(diagram?[...flowLines(workflowSteps(state),{styled:false,frame:'▶'}),'']:[]),
     'Verification failures  '+failures+'/3',state.reason||''];
   if(state.security){
     lines.push(state.security.summary);

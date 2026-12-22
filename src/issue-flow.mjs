@@ -1,0 +1,49 @@
+// The whole path of one issue: ready, agent work, pull request, review, merge.
+import {color} from './dashboard.mjs';
+import {flowLines,workflowSteps} from './flow.mjs';
+import {textLines} from './markdown.mjs';
+import {graph} from './workflow.mjs';
+
+const WORK=['Prepare and security','Implementation','Verification','Publication'];
+const name=agent=>agent.replace(/^agent:/,'').replace(/^./,c=>c.toUpperCase());
+
+// What to do now, with the key that does it. Empty while an agent works.
+export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss}){
+  if(running)return '';
+  if(state.pending&&!state.decision)return 'Decide how the work continues · U';
+  if(state.held)return (canDiscuss?'Fix it with the agent · D, or continue the work · w':'Continue the work · w');
+  const agents=labels.filter(x=>x.startsWith('agent:')),has=status=>labels.includes('status:'+status);
+  if(agents.length>1)return agents.length+' agents are assigned: '+agents.map(name).join(' and ')+'. Keep one · l';
+  if(work.state==='not ready')return (agents.length?'Mark it ready':'Mark it ready and choose an agent')+' · l';
+  if(has('in-review')&&!hasPr)return 'In review, but it has no open pull request. Check it on GitHub · o';
+  if(hasPr&&!has('ready')&&!has('in-progress'))return (prNext||'').replace('G, then o','o');
+  if(work.reason)return work.reason;
+  if(work.resume)return 'Resume the work · w';
+  if(auto&&work.agent)return 'Auto starts it on the next poll, or start it now · w';
+  return (state.stage?'Send it back to its agent':work.agent?'Start '+name(work.agent):'Choose an agent and start')+' · w';
+}
+
+export function issueFlowLines(input,columns){
+  const {number,title,labels,work,state,running,prs,prsLoaded,prLines}=input,hasPr=prs.length>0;
+  const next=nextStep({...input,hasPr}),started=Boolean(state.stage),agents=labels.filter(x=>x.startsWith('agent:'));
+  const inWork=['status:in-progress','status:in-review'].some(x=>labels.includes(x));
+  const blocked=agents.length>1||work.state==='conflict',ready=labels.includes('status:ready')||inWork;
+  const steps=[
+    {name:'Ready',status:blocked?'failed':ready||started?'passed':'pending',
+      detail:blocked?(agents.length>1?'more than one agent assigned':work.reason):!ready&&!started?'not marked ready yet':agents.length?name(agents[0]):'no agent chosen yet'},
+    ...(started?workflowSteps(state):WORK.map(step=>inWork?{name:step,status:'skipped',detail:'no record on this computer'}:{name:step,status:'pending'})),
+    hasPr?{name:'Pull request',status:'passed',detail:prs.map(pr=>'#'+pr.number).join(', ')+' open'}:
+      {name:'Pull request',status:'pending',detail:prsLoaded?'opens when the work passes the checks':'loading'},
+    // An open pull request shows these with their details below.
+    ...(hasPr?[]:[{name:'Review',status:'pending'},{name:'Merge',status:'pending',detail:'you merge on GitHub'}])
+  ];
+  const heading=text=>color(text,'1;36');
+  const details=started?['',heading('Agent work'),...textLines(graph(state,{diagram:false}),columns)]:[];
+  const pull=hasPr?['',...prLines]:[];
+  return [heading(('#'+number+' · '+title).slice(0,columns)),
+    ...(running?[color(running,'1;33')]:[]),
+    ...(next?textLines('Next: '+next,columns).map(line=>heading(line)):[]),'',
+    ...flowLines(steps,{width:columns,frame:'▶'}),
+    // Whatever needs attention comes first.
+    ...(running||state.held||!hasPr?[...details,...pull]:[...pull,...details])];
+}

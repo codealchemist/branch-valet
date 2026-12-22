@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {stripVTControlCharacters as plain} from 'node:util';
+import {issueFlowLines,nextStep} from '../src/issue-flow.mjs';
+import {workState} from '../src/dashboard.mjs';
+import {dashboard as s,key,menuRows} from '../src/dispatcher.mjs';
+
+const providers=['agent:claude','agent:codex'];
+const input=(labels,extra={})=>({number:32,title:'Robot',labels,work:workState(labels,providers),state:{history:[]},running:'',auto:false,canDiscuss:true,prs:[],prsLoaded:true,prLines:[],...extra});
+const show=(labels,extra)=>plain(issueFlowLines(input(labels,extra),100).join('\n'));
+
+test('every issue shows its whole path and what is missing',()=>{
+  const both=show(['agent:claude','agent:codex','status:ready']);
+  assert.match(both,/Next: 2 agents are assigned: Claude and Codex\. Keep one · l/);
+  assert.match(both,/✗ +Ready +more than one agent[\s\S]*○ +Implementation[\s\S]*○ +Pull request[\s\S]*○ +Review[\s\S]*○ +Merge/);
+  assert.match(show([]),/Next: Mark it ready and choose an agent · l/);
+  assert.match(show(['agent:codex']),/Next: Mark it ready · l/);
+  assert.match(show(['agent:codex','status:ready']),/Next: Start Codex · w[\s\S]*✓ +Ready +Codex/);
+  assert.match(show(['agent:codex','status:ready'],{auto:true}),/Auto starts it on the next poll/);
+  assert.match(show(['agent:codex','status:in-review']),/no open pull request[\s\S]*– +Implementation +no record on this computer/);
+  assert.match(show(['status:ready']),/Choose an agent and start · w/);
+});
+test('a stopped step names its reason and key, a running one asks for nothing',()=>{
+  const state={provider:'codex',stage:'Security review',held:true,failures:1,history:[],updated:1,events:[],reason:'Risky script',pending:{kind:'security',items:[1]}};
+  const held=show(['agent:codex','status:in-progress'],{state});
+  assert.match(held,/Next: Decide how the work continues · U[\s\S]*! +Prepare and security +Security review[\s\S]*Agent work[\s\S]*Risky script/);
+  assert.match(nextStep(input(['agent:codex','status:in-progress'],{state:{...state,pending:undefined}})),/· D, or continue the work · w/);
+  const busy=show(['agent:codex','status:in-progress'],{running:'codex · running',state:{...state,held:false,pending:undefined,stage:'Implementation'}});
+  assert.match(busy,/codex · running[\s\S]*▶ +Implementation/);assert.doesNotMatch(busy,/Next:/);
+});
+test('an open pull request follows the work with its own steps',()=>{
+  const state={provider:'codex',stage:'Published',failures:0,history:[],updated:1,events:[]};
+  const text=show(['agent:codex','status:in-review'],{state,prs:[{number:40}],prNext:'Approve and merge on GitHub · G, then o',prLines:['PR #40 · Robot']});
+  assert.match(text,/✓ +Publication[\s\S]*✓ +Pull request +#40 open[\s\S]*PR #40 · Robot[\s\S]*Agent work/);
+  assert.match(text,/^#32 · Robot\nNext: Approve and merge on GitHub · o\n/);
+});
+test('G opens the flow without a pull request and highlights its button',()=>{
+  s.runners.clear();s.labelPicker=null;s.menuMode='main';s.sel=0;s.issues=[{number:32,title:'x',labels:['status:ready']}];
+  const button=()=>menuRows().flat().find(item=>item.shortcut==='G');
+  assert.deepEqual([button().label,button().active],['Flow',false]);
+  for(const k of ['G','g']){key(k);assert.equal(button().active,true);key('\x1b');assert.equal(button().active,false);}
+});

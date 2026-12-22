@@ -47,8 +47,11 @@ test('the PR view shows steps and history without keys of the other console',()=
   assert.match(text,/PR #31 · Fix it\nagent\/issue-7 → main · 1 file \+2 -1/);
   assert.match(text,/✗ +Merge +Conflicts with main\n/);
   assert.match(text,/GitHub review · APPROVE[\s\S]*codex issue #7 +Published/);
-  assert.match(plain(links([pr(31,{reviews:[verdict('APPROVE')]})]).lines(7,'status:in-review',100).join('\n')),/Next: Approve and merge on GitHub · o\n/);
-  assert.match(list.lines(9,'',100)[0],/No open pull request/);
+  const approved=number=>pr(number,{reviews:[verdict('APPROVE')]});
+  const both=plain(links([approved(30),approved(31)]).lines(7,'status:in-review',100).join('\n'));
+  assert.match(both,/PR #31[\s\S]*PR #30[\s\S]*Next: Approve and merge on GitHub · o\n/);
+  assert.equal(both.match(/Next:/g).length,1,'the flow shows the step of the newest one at the top');
+  assert.deepEqual(list.lines(9,'',100),[]);
 });
 
 test('the PR list reuses issues the caller already read',async()=>{

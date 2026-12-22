@@ -94,6 +94,7 @@ export function menuButton(item,selected,rowIsSetup=false){
  if(rowIsSetup)return color((selected?"‹ ":"  ")+text+(selected?" ›":"  "),item.ready?"35;107":"97;45");
  if(item.disabled)return color(selected?"‹ "+text+" ›":"  "+text+"  ",selected?"30;47":"38;5;250");
  if(item.editLaunch)return selected?color("‹ "+text+" ›","30;105"):color("  "+text+"  ","97;45");
+ if(selected&&item.active)return color("‹ "+text+" ›","1;97;105");
  if(selected)return color("‹ "+text+" ›","30;103");
  if(item.active)return color("  "+text+"  ","30;105");
  return "  "+text+"  ";
