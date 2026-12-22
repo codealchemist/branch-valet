@@ -34,8 +34,11 @@ test('the next step names the key that works in this console',()=>{
   assert.match(next({}),/independent review · v$/);
   assert.match(next({reviews:[verdict('APPROVE','b'.repeat(40))]}),/new commits · v$/);
   assert.match(next({reviews:[verdict('APPROVE')]}),/merge on GitHub · f, then o$/);
-  assert.match(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready'),/ · w$/);
-  assert.match(next({reviews:[verdict('REQUEST_CHANGES')]}),/R in the PR console/);
+  assert.equal(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready'),'Read the review · V, or send it back to its agent · w');
+  assert.match(next({reviews:[verdict('REQUEST_CHANGES')]}),/V, then D to fix it$/);
+  const edited={state:{proposal:{sha:'edit',expected:head}}};
+  assert.match(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready',edited),/push the local update · V, then u$/);
+  assert.deepEqual([links([pr(31)],edited).unpushed(7),links([pr(31)]).unpushed(7)],[true,false]);
   assert.match(next({mergeable:'CONFLICTING'}),/x in the PR console/);
   assert.match(next({},undefined,{state:{pending:{kind:'security',items:['x']}}}),/U in the PR console/);
   assert.equal(next({legacyPending:true}),'');

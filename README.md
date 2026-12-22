@@ -55,6 +55,16 @@ Issue work and PR work (**R**, **x**, **D → e**) use separate checkouts of the
 
 Choices need **y**. Every choice keeps GitHub's commits in the history, so nothing is force-pushed, and the security checks and tests still run. If either side moves after you decide, you are asked again.
 
+### Read a review and act on it
+
+Once a PR has a review, press **V** in either console. The view shows every review, newest first, with its commit, then the inline comments and the conversation.
+
+- **o** opens it in Sublime Text and **g** opens the PR on GitHub. **d** shows the diff.
+- **D** discusses it with an agent. The discussion is read-only unless you choose **e** for edit mode.
+- When you ask the agent to update the PR and exit, the security checks, the isolated tests and the push run right away, with every step on screen. Commits it leaves unpushed wait under **u** Review update.
+
+In Issue Dispatcher, a push from this view returns the issue to `status:in-review` and clears `review:complete`, so the next review covers the new commits. While an edit is open or waiting to be pushed, Auto Send leaves the issue alone. With Auto Send on, requested changes go back to the agent right away, so turn it off if you want to read reviews first.
+
 ### Choose a review path
 
 | Trigger | What happens | What happens next |
@@ -77,7 +87,8 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
 | **p** / **s** | Pause dispatch / stop work | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
-| **D** / **R** | — | Discuss reviews / send back for fixes |
+| **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
+| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **f** | Flow of the issue: every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR: completed steps, history and next actions |
 | **x** | — | Fix conflicts with the base branch, rerun the checks and push |

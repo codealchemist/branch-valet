@@ -13,7 +13,10 @@ import {loadingAnimation, loadingFrame, containerLabel, workState, fitButtons, c
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
 import {resourceStats} from "./resource-stats.mjs";
-import {usage} from "./pr-runtime.mjs";
+import {usage,ready,rework} from "./pr-runtime.mjs";
+import {createConsole} from "./pr-console.mjs";
+import {analyze,runTests,discuss as discussPr} from "./pr-workers.mjs";
+import {prLog} from "./pr-log.mjs";
 import {issueContext} from "./issue-context.mjs";
 import {issuePrs} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
@@ -39,14 +42,13 @@ const s={repo:"",issues:[],sel:0,paused:false,autoDispatch:cfg.autoDispatch===tr
 const stats=resourceStats(["Machine"],interactive?usage:null,draw);
 const sample=()=>stats.sample();
 // Open PRs linked to the listed issues. Read after each poll, without delaying it.
-let prs=null,loadingPrs=false;
+let prs=null,loadingPrs=null;
 const linkedPrs=()=>prs||=issuePrs(s.repo);
-async function loadPrs(){
- if(loadingPrs)return;
- loadingPrs=true;
+const loadPrs=()=>loadingPrs||=readPrs();
+async function readPrs(){
  try{linkedPrs().set(await github(s.repo).list(s.issues.map(q=>({number:q.number,labels:labels(q).map(name=>({name}))}))));}
  catch(e){s.error="PRs: "+clip(e.message,70);}
- finally{loadingPrs=false;draw();}
+ finally{loadingPrs=null;draw();}
 }
 const labels=q=>(q.labels||[]).map(x=>typeof x==="string"?x:x.name);
 const manualLabels=new Set(labelDefinitions.filter(x=>x.manual).map(x=>x.name));
@@ -64,6 +66,7 @@ function wrapText(value,width){
 // New issues opens over the issue list. Its agents keep drafting while it is closed.
 let drafts=null;
 async function inTerminal(run){
+ if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)throw Error("Terminal already in use.");
  s.discussion=true;suspendTerminal();animate(false);process.stdout.write("\x1b[?25h\x1b[2J\x1b[H");
  try{return await run();}finally{s.discussion=false;resumeTerminal();draw();}
 }
@@ -79,8 +82,52 @@ const draftsLabel=()=>["New issues",drafts?.summary()].filter(Boolean).join(" ·
 function msg(x,ms=6000){s.msg=x;s.msgUntil=Date.now()+ms;draw();}
 function openIssueApproval(number){
  const store=workflow(s.repo,number),state=store.read();
- if(s.approval||s.drafting||!state.pending||state.decision)return false;
+ if(s.approval||s.drafting||s.review||!state.pending||state.decision)return false;
  s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;draw();return true;
+}
+// The review of an issue's PR opens over the issue list. It is the PR console for
+// that one PR, so discussions, checks and pushes work the same in both.
+const ACTIVE=["running","stopping","discussing","reviewing"],reviews=new Map();
+const prWork=number=>[...reviews.values()].some(view=>view.issue===number&&view.app.s.busy.size)?"Its pull request is being worked on. V shows it.":"";
+function reviewView(issue,pr){
+ if(reviews.has(pr.number))return reviews.get(pr.number);
+ const git=github(s.repo),view={issue};
+ let said="";
+ const paint=()=>{
+  // Work that goes on after leaving the view reports in the message line.
+  const text=view.app?.s.message;
+  if(text&&text!==said&&s.review!==view&&!s.discussion){said=text;return msg("PR #"+pr.number+" · "+text);}
+  said=text;draw();
+ };
+ view.app=createConsole({repo:s.repo,paint,quit,log:prLog(s.repo),analyze,runTests,rework,open:item=>openUrl(item.url),
+  git:{...git,list:async()=>[await git.view(pr.number)]},
+  talk:(...args)=>inTerminal(()=>discussPr(...args)),
+  ready:async provider=>{
+   if(ACTIVE.includes(latestRunner(issue)?.status))throw Error("Issue #"+issue+" has an active agent. Wait for it or stop it first.");
+   return ready(provider);
+  },
+  embed:{heading:"Issue Dispatcher  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
+   close(){s.review=null;draw();},
+   reviewRequest(){
+    const button=reviewButtonFor(s.issues.find(q=>q.number===issue));
+    return button&&{title:button.label,reason:button.reason,action:()=>{s.review=null;return button.action();}};
+   },
+   pushed:()=>reviewAgain(issue)}});
+ reviews.set(pr.number,view);
+ return view;
+}
+function openReview(){
+ const q=currentIssue(),pr=openPr();if(!q||!pr)return;
+ const view=reviewView(q.number,pr);
+ if(!view.app.s.prs.length||!view.app.s.busy.size)view.app.s.prs=[pr];
+ s.review=view;draw();return view.app.refresh();
+}
+// Fixes pushed from the review go back to review instead of to the agent.
+async function reviewAgain(number){
+ const q=s.issues.find(x=>x.number===number),status=q&&find(q,"status:");
+ if(status==="status:ready")await changeReviewLabels(q,["status:in-review"],["status:ready","review:complete"]);
+ else if(status==="status:in-review")await changeReviewLabels(q,[],["review:complete"]);
+ void loadPrs();
 }
 function currentIssue(){return s.issues[s.sel];}
 // Turning Auto on starts agents, so it asks first. Turning it off never asks.
@@ -88,7 +135,7 @@ function toggleAutoDispatch(){
  if(s.autoDispatch)return setAutoDispatch(false);
  s.menuMode="auto";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
 }
-const autoReady=(q,agent)=>!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
+const autoReady=(q,agent)=>!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
  (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
 function autoQuestion(){
  const agents=Object.keys(cfg.agentCommands||{}),list=items=>items.slice(0,4).join(", ")+(items.length>4?" and "+(items.length-4)+" more":"");
@@ -111,6 +158,7 @@ function statusFor(q, requested) {
  if(["running","stopping","discussing","reviewing"].includes(runner?.status))
   return {...work,state:runner.status,reason:"This issue already has an active agent."};
  if(work.reason)return work;
+ if(prWork(q.number))return {...work,reason:prWork(q.number)};
  const agent=work.agent,state=s.containerStates[agent];
  if(s.paused)work.reason="Dispatch paused. Press p in the main menu to resume.";
  else if(s.launching)work.reason="Preparing another launch.";
@@ -201,7 +249,7 @@ function menuRows(){
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...reviewButtons(),flowButton(),...agentItems,...fixed.slice(1,4)],
+  [...haltButtons(),workButton(),...readReviewButton(),...reviewButtons(),flowButton(),...agentItems,...fixed.slice(1,4)],
   [fixed[0],...fixed.slice(4)],
   containerItems()
  ];
@@ -222,12 +270,14 @@ function reviewerFor(q){
  const agents=Object.keys(cfg.agentCommands||{}).filter(agent=>Array.isArray(cfg.agentCommands[agent].reviewArgs)&&!labels(q).includes(agent));
  return agents.find(agent=>!activeRunner(agent))||agents[0];
 }
-function reviewButtons(){
- const q=currentIssue();if(!q||find(q,"status:")!=="status:in-review")return [];
- const agent=reviewerFor(q);if(!agent)return [];
+const readReviewButton=()=>openPr()?.reviews.length?[{label:"Read review",shortcut:"V",action:openReview}]:[];
+const reviewButtons=()=>[reviewButtonFor(currentIssue())].filter(Boolean);
+function reviewButtonFor(q){
+ if(!q||find(q,"status:")!=="status:in-review")return null;
+ const agent=reviewerFor(q);if(!agent)return null;
  const reason=["running","stopping","discussing","reviewing"].includes(latestRunner(q.number)?.status)?"This issue already has an active agent.":
-  s.paused?"Dispatch paused. Press p to resume.":s.launching?"Preparing another launch.":activeRunner(agent)?agent+" is busy.":"";
- return [{label:(labels(q).includes("review:complete")?"Review again":"Review")+" · "+runtimeProvider(agent),shortcut:"v",disabled:!!reason,reason,action:()=>reviewIssue(q,agent)}];
+  prWork(q.number)?prWork(q.number):s.paused?"Dispatch paused. Press p to resume.":s.launching?"Preparing another launch.":activeRunner(agent)?agent+" is busy.":"";
+ return {label:(labels(q).includes("review:complete")?"Review again":"Review")+" · "+runtimeProvider(agent),shortcut:"v",disabled:!!reason,reason,action:()=>reviewIssue(q,agent)};
 }
 async function reviewIssue(q,agent){
  s.launching=true;msg("Looking up the pull request of issue #"+q.number+"…");
@@ -291,6 +341,7 @@ function draw(){
  if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning){animate(false);return;}
  // Another program used the terminal, so the next frame starts from a clear screen.
  if(s.drafting){animate(drafts.running());terminal.paint(drafts.render(w,h),w,h);return;}
+ if(s.review){animate(s.review.app.running());terminal.paint(s.review.app.render(w,h),w,h);return;}
  if(s.approval){animate(s.approval.running?.());terminal.paint(s.approval.render(w,h),w,h);return;}
  const active=[...s.runners.values()].filter(x=>["running","stopping","discussing","reviewing"].includes(x.status));
  const running=Boolean(pendingCommands||drafts?.running()||active.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
@@ -370,7 +421,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
  const previous=currentIssue()?.number;s.issues=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number);const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){void loadPrs();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+ if(!s.error){void loadPrs();void s.review?.app.refresh();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
 function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.agent===agent)&&["running","stopping","discussing","reviewing"].includes(x.status));}
 async function readIssue(q){
@@ -588,6 +639,8 @@ function maybeAutoDispatch(){
  if(!s.autoDispatch||s.paused||s.launching||s.autoScheduling)return;
  s.autoScheduling=true;s.launching=true;
  (async()=>{
+  // Edits waiting to be pushed keep their issue out of Auto Send.
+  if(!linkedPrs().loaded())await loadPrs();
   if(!s.recovered){
    s.recovered=true;
    for(const q of s.issues){
@@ -598,7 +651,7 @@ function maybeAutoDispatch(){
   const agents=Object.keys(cfg.agentCommands||{});
   const waitingReview=new Set();
   for(const q of s.issues){
-   if(find(q,"status:")!=="status:in-review"||labels(q).includes("review:complete")||labels(q).includes("review:pending"))continue;
+   if(find(q,"status:")!=="status:in-review"||labels(q).includes("review:complete")||labels(q).includes("review:pending")||prWork(q.number)||linkedPrs().unpushed(q.number))continue;
    const route=labels(q).find(x=>x.startsWith("agent:")&&Object.hasOwn(cfg.agentCommands||{},x));
    const reviewer=agents.find(x=>x!==route);
    if(!route||!reviewer)continue;
@@ -666,7 +719,7 @@ async function launchReview(agent,issueNumber,pr){
   const posted=r.status==="finished"?await postReview(q,pr,agent,r,context.head):null;
   if(posted===false)r.status="failed";
   if(r.status==="finished")await changeReviewLabels(q,["review:complete"],["review:pending"]);else await changeReviewLabels(q,[],["review:pending"]);
-  draw();msg("PR #"+pr.number+" review "+r.status+(posted?" · "+posted:"")+" · e for output");});
+  draw();if(posted)void loadPrs();msg("PR #"+pr.number+" review "+r.status+(posted?" · "+posted+" · V to read it":" · e for output"));});
  msg("Started "+agent+" review of PR #"+pr.number+" for issue #"+q.number+".");return true;
 }
 // Explains why the dispatcher halted this issue so a discussion can fix it.
@@ -700,6 +753,8 @@ async function discuss(agent){
  let context;
  try{context=await issueContext(s.repo,q.number,(await findOpenPullRequest(q.number))?.number);}catch(e){return msg("Could not read issue #"+q.number+": "+clip(e.stderr||e.message,200));}
  const prompt=makePrompt(q,d,agent,"discuss")+haltContext(q.number)+context.text,v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,model:labels(q).find(x=>x.startsWith("model:"))?.slice(6)||""};
+ if(s.discussion)return;
+ if(prWork(q.number))return msg(prWork(q.number));
  mainMenu();s.discussion=true;suspendTerminal();
  process.stdout.write("\x1b[?25h\n--- Discuss issue #"+q.number+" with "+agent+" (exit the agent CLI to return) ---\nPreparing the checkout…\n");
  const child=spawn(runtimeCommand(agent),spec.discussionArgs.map(x=>fill(x,v)),{cwd:project,stdio:["inherit","pipe","pipe"]});
@@ -757,7 +812,8 @@ function stop(){
  const q=currentIssue(),r=q&&[...s.runners.values()].find(x=>x.issue===q.number&&["running","reviewing","discussing"].includes(x.status));if(!r)return msg("No local agent active for selected issue.");
  try{r.status="stopping";cancelAgent(r.pid,runtimeProvider(r.agent)).catch(e=>msg("Agent cancellation: "+e.message));if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");msg("Stop requested.");setTimeout(()=>{if(r.status==="stopping")try{if(process.platform!=="win32")process.kill(-r.pid,"SIGKILL");else r.child.kill("SIGKILL");}catch{}},5000).unref();}catch(e){r.status=r.kind==="review"?"reviewing":"running";msg(e.message);}
 }
-function openIssue(){const q=s.flow&&openPr()||currentIssue();if(!q)return;const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",q.url]:[q.url],{stdio:"ignore",detached:true}).unref();}
+function openIssue(){const q=s.flow&&openPr()||currentIssue();if(q)openUrl(q.url);}
+function openUrl(url){const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",url]:[url],{stdio:"ignore",detached:true}).unref();}
 async function checkClaudeAuth(){
  if(!Object.hasOwn(cfg.agentCommands||{},"agent:claude")){s.claudeAuthReady=true;return true;}
  try{
@@ -819,8 +875,9 @@ function runCodexSetup(){
 // Unfinished drafting is stopped first, so no agent keeps running unattended.
 let quitting=0;
 function quit(){
- const say=text=>s.drafting?drafts.note(text):msg(text),exit=()=>{cleanup();process.exit(0);};
+ const say=text=>{if(s.drafting)return drafts.note(text);if(s.review)s.review.app.s.message=text;msg(text);},exit=()=>{cleanup();process.exit(0);};
  if(drafts?.creating())return say("Wait until the issues are created.");
+ if([...reviews.values()].some(view=>view.app.s.busy.size))return say("Wait for the pull request work to finish before closing.");
  if(!drafts?.providers().length)return exit();
  if(Date.now()-quitting>6000){quitting=Date.now();return say("An agent is still drafting new issues. Press again to stop it and quit. Finished drafts are saved.");}
  say("Stopping the drafts…");
@@ -845,6 +902,7 @@ function key(k){
  if(s.discussion||s.containerShellRunning)return;
  if(k==="\u0003"){quit();return;}
  if(s.drafting){if(drafts.key(k)==="close")s.drafting=false;draw();return;}
+ if(s.review)return s.review.app.key(k);
  if(s.approval){
   try{
    const result=s.approval.key(k);
@@ -915,7 +973,7 @@ function suspendTerminal(){clearInterval(pt);clearInterval(mt);clearInterval(ct)
 function resumeTerminal(){process.stdin.setRawMode(true);process.stdin.resume();process.stdin.on("data",key);terminal.reset();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);}
 function cleanup(){animate(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);for(const r of s.runners.values())if(["running","reviewing","discussing","stopping"].includes(r.status))try{if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");}catch{}if(process.stdin.isTTY){process.stdin.setRawMode(false);process.stdin.pause();}process.stdout.write("\x1b[?25h\n");}
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
-export {s as dashboard,key,menuRows,footerLines,statusFor};
+export {linkedPrs,reviews,reviewAgain,s as dashboard,key,menuRows,footerLines,statusFor};
 if(interactive){
 try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
 if(!process.stdin.isTTY||!process.stdout.isTTY){console.error("Interactive TTY required.");process.exit(2);}

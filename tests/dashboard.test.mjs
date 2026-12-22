@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {dashboard as s,key,menuRows,footerLines,statusFor} from '../src/dispatcher.mjs';
+import {dashboard as s,key,linkedPrs,menuRows,footerLines,reviewAgain,reviews,statusFor} from '../src/dispatcher.mjs';
 import {containerLabel,workState,fitButtons} from '../src/dashboard.mjs';
 const esc='\x1b',claude='agent:claude',codex='agent:codex';
 const issue=(...labels)=>({number:42,labels});
@@ -153,4 +153,32 @@ test('unchecking a label removes it, and only changes are sent',async t=>{
  assert.equal(s.msg,'#32: added priority:high · removed agent:claude.');
  assert.equal(fs.readFileSync(log,'utf8'),'issue edit 32 --repo o/r --add-label priority:high --remove-label agent:claude\n');
  assert.deepEqual(s.issues[0].labels.map(x=>x.name||x),[codex,'status:ready','priority:high']);
+});
+
+test('a reviewed PR can be read, and work on it blocks its issue',t=>{
+ t.after(()=>{reviews.clear();linkedPrs().set([]);s.issues=[];});
+ s.runners.clear();s.menuMode='main';s.sel=0;s.paused=false;s.launching=false;s.issues=[issue(codex,'status:ready')];
+ const read=()=>menuRows()[0].find(item=>item.shortcut==='V');
+ const pr={number:36,headRefName:'agent/issue-42',headRefOid:'a',reviews:[]};
+ linkedPrs().set([pr]);assert.equal(read(),undefined);
+ linkedPrs().set([{...pr,reviews:[{state:'COMMENTED',body:'x'}]}]);assert.equal(read().label,'Read review');
+ assert.ok(!statusFor(s.issues[0]).reason);
+ const busy=new Map([['claude',{role:'discussion'}]]);
+ reviews.set(36,{issue:42,app:{s:{busy}}});
+ assert.match(statusFor(s.issues[0]).reason,/pull request is being worked on/);
+ s.issues=[issue(codex,'status:in-review')];
+ assert.match(menuRows()[0].find(item=>item.shortcut==='v').reason,/being worked on/);
+ busy.clear();
+ assert.equal(menuRows()[0].find(item=>item.shortcut==='v').disabled,false);
+});
+
+test('fixes pushed from the review return the issue to review',async t=>{
+ const dir=fs.mkdtempSync(join(tmpdir(),'review-labels-')),log=join(dir,'log'),path=process.env.PATH;
+ t.after(()=>{process.env.PATH=path;s.issues=[];fs.rmSync(dir,{recursive:true,force:true});});
+ fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\ncase "$1 $2" in "issue edit") echo "$@" >> "'+log+'";; *) echo "[]";; esac\n',{mode:0o755});
+ process.env.PATH=dir+':'+path;s.repo='o/r';
+ s.issues=[{number:42,labels:[codex,'status:ready','review:complete']}];
+ await reviewAgain(42);
+ assert.deepEqual(s.issues[0].labels,[codex,'status:in-review']);
+ assert.match(fs.readFileSync(log,'utf8'),/--add-label status:in-review --remove-label status:ready,review:complete/);
 });
