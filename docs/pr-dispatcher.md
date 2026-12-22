@@ -109,7 +109,7 @@ npm run prs -- ../horizon-shelter login claude
 npm run prs -- ../horizon-shelter login codex
 ```
 
-Each local review or test analysis starts a fresh ephemeral CLI session in a temporary directory inside the shared provider container. It shares the agent's home, settings, workspace access, resource limits and proxy. No issue conversation is resumed and no GitHub token is passed to the review command. A fresh session does not provide container isolation from issue work. Stop affects both consoles. The runtime checks for active processes before stopping or replacing an agent. Avoid changing shared containers during work in either console.
+Each local review or test analysis starts a fresh ephemeral CLI session in a temporary directory inside the shared provider container. It shares the agent's home, settings, workspace access, resource limits and proxy. No issue conversation is resumed and no GitHub token is passed to the review command. A fresh session does not provide container isolation from issue work. Stop affects both consoles. The runtime checks for active processes before stopping or replacing an agent. If only leftover processes remain, such as a forgotten shell, the console names them and offers **Force stop** (**y**). A task of an open console is never stopped this way. Codex's own background service does not count as active. Avoid changing shared containers during work in either console.
 
 ## Review and test limits
 

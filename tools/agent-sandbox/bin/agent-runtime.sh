@@ -3,7 +3,7 @@ set -eu
 
 tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 image=${AGENT_SANDBOX_IMAGE:-issue-dispatcher-agent-sandbox:local}
-action=${1:?Usage: agent-runtime.sh status|start|stop|work|pr-work|discuss|review|cleanup|list AGENT ...}
+action=${1:?Usage: agent-runtime.sh status|start|stop|force-stop|work|pr-work|discuss|review|cleanup|list AGENT ...}
 agent=${2:?Agent must be claude or codex}
 case "$agent" in claude|codex) ;; *) echo "Agent must be claude or codex" >&2; exit 2 ;; esac
 
@@ -58,32 +58,9 @@ ensure_networks() {
 
 # Both consoles can launch docker exec sessions. Never interrupt another
 # console's active work when stopping or replacing the shared runtime.
+# Exits 3 when only leftover processes remain. force-stop ignores those.
 require_idle() {
-  node --input-type=module -e '
-    const {registry,alive}=await import(process.argv[1]);
-    const provider=process.argv[2];
-    if(registry().read().jobs.some(j=>alive(j.pid)&&(j.provider===provider||j.container==="issue-dispatcher-agent-"+provider))){
-      console.error(provider+" has scheduled work. Wait for the shared jobs queue to clear.");
-      process.exit(1);
-    }' "$tool_dir/../../src/resource-registry.mjs" "$agent"
-  if [ "$(docker container inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)" = running ]; then
-    # A connected Blender relay waits for the lifetime of the dispatcher.
-    # Filter only its exact command line. Never send process arguments to the host.
-    processes=$(docker exec "$container" node -e '
-      const fs=require("node:fs");
-      for (const pid of fs.readdirSync("/proc")) {
-        if (!/^\d+$/.test(pid) || +pid===1 || +pid===process.pid) continue;
-        try {
-          const args=fs.readFileSync("/proc/"+pid+"/cmdline","utf8");
-          if (!args && /^State:\s+Z/m.test(fs.readFileSync("/proc/"+pid+"/status","utf8"))) continue;
-          if (args!=="/usr/bin/python3\0-I\0/opt/dispatcher/blender-relay.py\0") console.log(pid);
-        } catch(e) { if (e.code!=="ENOENT") throw e; }
-      }')
-    if [ -n "$processes" ]; then
-      echo "$agent has active processes. Wait for shared tasks and shells to finish." >&2
-      exit 1
-    fi
-  fi
+  node "$tool_dir/../../src/runtime-idle.mjs" "$agent" "$@"
 }
 
 ensure_instance() {
@@ -174,8 +151,8 @@ if [ "$action" = start ]; then
   fi
   echo "Started reusable $agent agent container $container."; exit 0
 fi
-if [ "$action" = stop ]; then
-  require_idle
+if [ "$action" = stop ] || [ "$action" = force-stop ]; then
+  if [ "$action" = force-stop ]; then require_idle force; else require_idle; fi
   docker stop --time 2 "$container" "$proxy" >/dev/null 2>&1 || true
   echo "Stopped $agent agent container; issue sessions remain in Docker volumes."; exit 0
 fi

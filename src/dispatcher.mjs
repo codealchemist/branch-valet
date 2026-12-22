@@ -112,11 +112,12 @@ function workButton(agent,shortcut="w"){
 }
 let parentMenu;
 function back(){
+ if(s.forceStop){s.forceStop=null;s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();return;}
  if(!parentMenu)return mainMenu();
  Object.assign(s,parentMenu);parentMenu=null;s.msgUntil=0;draw();
 }
 function mainMenu(){
- parentMenu=null;s.msgUntil=0;
+ parentMenu=null;s.forceStop=null;s.msgUntil=0;
  s.menuMode="main";s.menuIndexes=[0,0,0];s.menuRow=0;draw();
 }
 const backButton={label:"Back",shortcut:"Esc",action:back};
@@ -159,6 +160,7 @@ function menuRows(){
   const agent=s.pendingAgent,state=s.containerStates[agent]||{},up=state.agent==="running",proxyUp=state.proxy==="running",busy=s.containerOps.has(agent);
   const runner=[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status));
   const activity=latestRunnerForAgent(agent);
+  if(s.forceStop)return [[backButton,{label:"Force stop",shortcut:"y",disabled:busy,action:()=>{s.forceStop=null;s.menuIndexes=[0,0,0];setContainerPower(agent,"force-stop");}}]];
   return [
    [{label:"Start containers",shortcut:"1",disabled:busy||(up&&proxyUp),action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:busy||(!up&&!proxyUp)||runner||draftingWith(agent),action:()=>setContainerPower(agent,"stop")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
    [{label:"Open shell",shortcut:"4",disabled:!up,action:()=>openContainerShell(agent)},{label:"Agent activity",shortcut:"5",disabled:!activity?.logfile,action:()=>viewAgentActivity(agent)},loginButton(agent),backButton],
@@ -328,6 +330,7 @@ function draw(){
  const focus=menuRows()[s.menuRow]?.[s.menuIndexes[s.menuRow]];
  const hint=s.containerDetails||s.errorLoading||s.errorViewer?"Esc returns to the previous menu.":
   s.labelPicker?"Esc cancels label changes.":
+  s.forceStop?s.forceStop+". Stop anyway?":
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
   focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":"Press w to choose a local agent.");
  a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
@@ -399,18 +402,22 @@ async function refreshContainerStatus(agent){
 async function refreshContainerStatuses(){await Promise.all([refreshBlender(),...Object.keys(cfg.agentCommands||{}).map(refreshContainerStatus)]);draw();}
 function openContainerMenu(agent){
  if(s.menuMode!=="container-mode")parentMenu={menuMode:s.menuMode,pendingAgent:s.pendingAgent,menuRow:s.menuRow,menuIndexes:s.menuIndexes};
- s.pendingAgent=agent;s.menuMode="container-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();if(!interactive)return;refreshContainerStatus(agent).then(state=>{if(state.agent==="running"){if(agent==="agent:claude")return checkClaudeAuth();if(agent==="agent:codex")return checkCodexAuth();}}).then(draw);}
+ s.forceStop=null;s.pendingAgent=agent;s.menuMode="container-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();if(!interactive)return;refreshContainerStatus(agent).then(state=>{if(state.agent==="running"){if(agent==="agent:claude")return checkClaudeAuth();if(agent==="agent:codex")return checkCodexAuth();}}).then(draw);}
 function latestRunnerForAgent(agent){return [...s.runners.values()].filter(r=>r.agent===agent).at(-1);}
 async function setContainerPower(agent,action){
  if(s.containerOps.has(agent))return;
- if(action==="stop"&&[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status)))return msg("Stop the active agent task before stopping its containers.");
- if(action==="stop"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting new issues.");
+ if(action!=="start"&&[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status)))return msg("Stop the active agent task before stopping its containers.");
+ if(action!=="start"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting new issues.");
  if(action==="start"){
   const ok=await startRuntimeContainer(agent);if(ok){msg(agent+" containers started.");if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
  }
  s.containerOps.add(agent);s.containerStates[agent]={...(s.containerStates[agent]||{}),operation:"stopping"};draw();
- try{await exec(runtimeCommand(agent),["stop",runtimeProvider(agent)],{cwd:project,timeout:300000});msg(agent+" containers stopped.");}
- catch(e){msg("Could not "+action+" "+agent+" containers: "+clip(e.stderr||e.message,90));}
+ try{await exec(runtimeCommand(agent),[action,runtimeProvider(agent)],{cwd:project,timeout:300000});msg(agent+" containers stopped.");}
+ catch(e){
+  // Only leftover processes are in the way, not a task.
+  if(e.code===3&&action==="stop"&&s.menuMode==="container-mode"&&s.pendingAgent===agent){s.forceStop=clip(e.stderr.trim(),140);s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;}
+  else msg("Could not stop "+agent+" containers: "+clip(e.stderr||e.message,140));
+ }
  finally{s.containerOps.delete(agent);await refreshContainerStatus(agent);draw();}
 }
 async function startRuntimeContainer(agent){

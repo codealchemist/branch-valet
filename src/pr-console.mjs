@@ -160,6 +160,10 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     try{
       await manage(provider,action);
       show(provider+' · '+action+' finished');
+    }catch(error){
+      // Only leftover processes are in the way, not a task.
+      if(action!=='stop'||error.code!==3)throw error;
+      push(clean(error.stderr).trim()+'. Stop anyway?',[pick('y','Force stop',()=>{back();return operate(provider,'force-stop');})]);
     }finally{
       await check(provider);
       s.busy.delete(provider);paint();

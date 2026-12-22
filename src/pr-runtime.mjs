@@ -65,7 +65,7 @@ export async function control(provider,action){
     }
     return rows.join('\n\n');
   }
-  if(!['start','stop'].includes(action))throw Error('Unknown action');
+  if(!['start','stop','force-stop'].includes(action))throw Error('Unknown action');
   await runtime(action,provider);
 }
 
