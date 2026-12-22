@@ -10,11 +10,13 @@ import {repoKey} from './task-output.mjs';
 
 const exec=promisify(execFile);
 // Prints "keep" for unsaved changes, stashes or commits on any local branch that
-// neither the PR nor GitHub has. Backups of versions you replaced do not count.
+// neither the PR nor GitHub has. The arguments
+// are all commits of the PR: this checkout may never have seen the newest one. Backups of versions you replaced do not count.
 const check=`cd "$1" || exit 1
 [ -z "$(git status --porcelain)" ] && [ -z "$(git stash list)" ] || { echo keep; exit 0; }
-published=$2
-git cat-file -e "$2^{commit}" 2>/dev/null || published=
+shift
+published=
+for sha; do if git cat-file -e "$sha^{commit}" 2>/dev/null; then published="$published $sha"; fi; done
 [ -z "$(git rev-list -n 1 HEAD --branches --not --remotes=origin $published)" ] || echo keep`;
 
 export {check as unpublishedCheck};
@@ -30,12 +32,12 @@ export async function cleanMergedPrs(repo,{run=exec,github=gh,jobs=()=>registry(
     }
   }
   for(const [number,places] of found){
-    const pr=JSON.parse(await github(['pr','view',String(number),'-R',repo,'--json','state,headRefOid']));
+    const pr=JSON.parse(await github(['pr','view',String(number),'-R',repo,'--json','state,headRefOid,commits']));
     if(pr.state!=='MERGED')continue;
     for(const {provider,dir} of places){
       const name=container(provider);
       if(jobs().some(job=>job.container==='workspace:'+dir))continue;
-      const {stdout}=await run('docker',['exec',name,'sh','-c',check,'check',dir,pr.headRefOid],{timeout:15000});
+      const {stdout}=await run('docker',['exec',name,'sh','-c',check,'check',dir,pr.headRefOid,...(pr.commits||[]).map(commit=>commit.oid)],{timeout:15000});
       if(stdout.trim()){kept.push({number,provider});continue;}
       await run('docker',['exec','-e','AGENT_NAME='+provider,'-e','REPO_URL=https://github.com/'+repo+'.git',name,'/usr/local/bin/agent-entrypoint','cleanup',key,String(number)],{timeout:30000});
       removed.push({number,provider});
