@@ -11,26 +11,33 @@ export function duration(ms){
 }
 
 // steps: [{name, status, detail, started, ended}] where status is pending,
-// running, passed, failed, held or skipped.
+// running, passed, failed, held or skipped. children are shown below their step.
 export function flowLines(steps,{width=80,now=Date.now(),styled=true,frame=loadingFrame()}={}){
   const paint=(text,tone)=>styled?color(text,tone):text;
-  const nameWidth=Math.min(24,Math.max(...steps.map(step=>step.name.length),4)+2);
+  const nameWidth=Math.min(24,Math.max(...steps.flatMap(step=>[step.name.length,...(step.children||[]).map(child=>child.name.length+2)]),4)+2);
   const lines=[];
-  steps.forEach((step,i)=>{
+  function describe(step,indent){
     const status=step.status||'pending';
     const icon=status==='running'?frame:ICONS[status]||'○';
     const time=step.started?' · '+duration((step.ended||now)-step.started):'';
     const detail=(step.detail||WORDS[status])+(status==='pending'||status==='skipped'?'':time);
-    const text=(' '+icon+'  '+step.name.padEnd(nameWidth)+detail).slice(0,width);
-    lines.push(paint(text,status==='running'?'1;'+TONES.running:TONES[status]));
-    if(i<steps.length-1)lines.push(paint(' │',status==='passed'?TONES.passed:TONES.pending));
+    const text=(icon+(indent?' ':'  ')+step.name.padEnd(nameWidth-(indent?2:0))+detail).slice(0,Math.max(0,width-(indent?6:1)));
+    return paint(text,status==='running'?'1;'+TONES.running:TONES[status]);
+  }
+  steps.forEach((step,i)=>{
+    const last=i===steps.length-1,tone=step.status==='passed'?TONES.passed:TONES.pending;
+    lines.push(' '+describe(step));
+    step.children?.forEach((child,n)=>lines.push(paint((last?'  ':' │')+'  '+(n<step.children.length-1?'├':'└')+' ',tone)+describe(child,true)));
+    if(!last)lines.push(paint(' │',tone));
   });
   return lines;
 }
 
-// One-line summary such as "✓ Security ─ ⠋ Tests ─ ○ Push".
+// One-line summary such as "✓ Security ─ ⠋ Tests ─ ○ Push". Active children
+// follow their step in parentheses.
 export function flowSummary(steps,{frame=loadingFrame()}={}){
-  return steps.map(step=>(step.status==='running'?frame:ICONS[step.status||'pending'])+' '+(step.short||step.name)).join(' ─ ');
+  const one=step=>(step.status==='running'?frame:ICONS[step.status||'pending'])+' '+(step.short||step.name);
+  return steps.map(step=>[one(step),...(step.children||[]).filter(child=>['running','held'].includes(child.status)).map(child=>'('+one(child)+')')].join(' ')).join(' ─ ');
 }
 
 // Status icons only, for table columns.

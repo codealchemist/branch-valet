@@ -43,3 +43,12 @@ test('the screen writer repaints only changed rows and redraws fully after a res
   terminal.reset();terminal.paint('a\nB\nc',12,3);
   assert.match(writes[3],/\x1b\[2J/);
 });
+
+test('children appear below their step, and in the summary while active',()=>{
+  const steps=[{name:'Review',status:'failed',detail:'Changes requested',children:[{name:'Address feedback',status:'running',detail:'Claude · Implementation'}]},{name:'Merge',status:'pending'}];
+  assert.deepEqual(flowLines(steps,{styled:false,frame:'*'}),[
+    ' ✗  Review              Changes requested',' │  └ * Address feedback  Claude · Implementation',' │',
+    ' ○  Merge               waiting']);
+  assert.ok(flowLines(steps,{styled:false,frame:'*',width:30}).every(line=>line.length<=30));
+  assert.equal(flowSummary(steps,{frame:'*'}),'✗ Review (* Address feedback) ─ ○ Merge');
+});

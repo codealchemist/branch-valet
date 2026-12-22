@@ -28,6 +28,7 @@ export function nextForIssue(pr,state,steps,status){
   const [,tests,,review,merge]=steps;
   if(state.pending&&!state.decision)return inPrs('U','Decide how the PR work continues');
   if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
+  if(review.children?.some(step=>step.status==='running'))return '';
   if(pr.isDraft)return 'Mark the draft ready on GitHub';
   if(merge.status==='failed')return inPrs('x','Fix the conflicts');
   if(tests.status==='failed')return inPrs('D','Fix the failing tests');
@@ -49,7 +50,8 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
     const state=safe(()=>store(pr.number,true),{});
     const source={pr,state,log:safe(()=>log.read(pr.number),[]),
       issues:(pr.closingIssuesReferences||[]).flatMap(ref=>safe(()=>[{...store(ref.number,false),number:ref.number}],[]))};
-    const steps=prSteps(source).map(step=>({...step,detail:withoutKey(step.detail)}));
+    const plain=step=>({...step,detail:withoutKey(step.detail),...(step.children?{children:step.children.map(plain)}:{})});
+    const steps=prSteps(source).map(plain);
     const entry={time:now(),state,steps,events:prTimeline(source)};
     cache.set(pr.number,entry);
     return entry;

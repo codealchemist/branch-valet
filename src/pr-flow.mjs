@@ -35,15 +35,82 @@ function reviewStep(pr,local,reports){
   }[state]||{status:'pending',detail:'Not reviewed yet'};
 }
 
+const QUIET=2*60*60*1000;
+
+// Work on review feedback, from either console: a fix or edit discussion of the
+// PR, or a new run of its issue. Returns null when there is nothing to address.
+// jobs lists the live jobs of this console; without it only the records tell.
+function feedbackStep({pr,state,issues,log,jobs,now}){
+  const times=(pr.reviews||[]).filter(review=>review.state!=='PENDING').map(review=>Date.parse(review.submittedAt)).filter(Number.isFinite);
+  if(!times.length)return null;
+  const first=Math.min(...times),latest=Math.max(...times);
+  // Tool output often precedes the line that states the failure.
+  const line=text=>{
+    const lines=String(text||'').split('\n').map(item=>item.trim()).filter(item=>item&&!/^(npm notice|added \d+)/.test(item));
+    return clean(lines.find(item=>/fail|error|exited/i.test(item))||lines[0]||'');
+  };
+  const quiet=(who,started,updated)=>now-updated>QUIET?
+    {status:'held',detail:who+' · no update for '+Math.floor((now-updated)/3600000)+' h, it may have stopped'}:null;
+  const stopped=(who,run,reason,key)=>run.pending&&!run.decision?{status:'held',detail:who+' · paused for your decision'+key}:
+    {status:'failed',detail:who+' · '+(line(run.held&&run.reason)||reason)};
+
+  function fromPr(){
+    const events=log.map(parseLog).filter(event=>['fix','discussion','pipeline'].includes(event.role));
+    const live=jobs?.find(([,job])=>job.role==='fix'||job.role==='discussion'&&/ edit$/.test(job.phase||''));
+    const event=events[0];
+    const isEdit=item=>item.role==='discussion'&&item.message==='Interactive discussion · edit';
+    const talking=event&&isEdit(event);
+    // Fixes from an edit discussion reach the PR through Review update.
+    const pushed=events.findIndex(item=>item.role==='pipeline'&&item.message==='Push and comment passed');
+    const edited=pushed<0?-1:events.findIndex((item,i)=>i>pushed&&isEdit(item)),fixed=events.findIndex(item=>item.role==='fix');
+    if(!live&&!talking&&edited>=0&&(fixed<0||edited<fixed))
+      return {status:'passed',detail:providerName(events[edited].provider)+' pushed fixes from a discussion',time:events[edited].time,ended:true};
+    const fix=talking?event:events.find(item=>item.role==='fix');
+    if(!live&&!fix)return null;
+    const who=providerName(live?live[0]:fix.provider);
+    // The start is the first event after the previous attempt.
+    let started=live?live[1].started:fix.time;
+    if(!live)for(const item of events.slice(events.indexOf(fix)+1)){
+      if(item.role!==fix.role||/^(Finished|New head|Failed|Discussion ended)/.test(item.message))break;
+      started=item.time;
+    }
+    const ended=!live&&/^(Finished without|New head|Failed during)/.exec(fix.message)?.[1];
+    if(ended){
+      const result=ended==='New head'?{status:'passed',detail:who+' pushed fixes · '+short(fix.message.slice(9))}:
+        ended==='Finished without'?{status:'passed',detail:who+' found nothing to change'}:
+        stopped(who,state,line(fix.message),' · U');
+      return {...result,time:started,ended:true};
+    }
+    if(!live&&jobs)return {status:'failed',detail:who+' · stopped before finishing',time:started,ended:true};
+    const phase=live?.[1].role==='discussion'||talking?'edit discussion':
+      state.updated>=started&&state.stage?state.stage:live?live[1].phase:fix.message;
+    return {...(!live&&quiet(who,started,Math.max(fix.time,state.updated||0))||{status:'running',detail:who+' · '+phase,started}),time:started};
+  }
+  function fromIssue(run){
+    const started=run.events?.findLast(event=>event.name==='Dependencies')?.time;
+    if(!started||!run.stage)return null;
+    const who=providerName(run.provider||'agent')+' on issue #'+run.number;
+    if(run.stage==='Published'||/pushed by agent/i.test(run.stage))return {status:'passed',detail:who+' pushed fixes',time:started,ended:true};
+    if(/ended without/.test(run.stage))return null;
+    if(run.held)return {...stopped(who,run,run.stage,''),time:started,ended:true};
+    return {...(quiet(who,started,run.updated||started)||{status:'running',detail:who+' · '+run.stage,started}),time:started};
+  }
+  // A finished attempt only answers the reviews that came before it.
+  const attempt=[fromPr(),...issues.map(fromIssue)].filter(item=>item&&item.time>=(item.ended?latest:first))
+    .sort((a,b)=>(a.ended?1:0)-(b.ended?1:0)||b.time-a.time)[0];
+  if(attempt)return {name:'Address feedback',...pickStep(attempt),ended:undefined};
+  return ['changes','advisory fixes'].includes(reviewState(pr))?{name:'Address feedback',status:'pending',detail:'Not started · f Send back'}:null;
+}
+
 // jobs: [[provider,job]]. pipeline: the current push pipeline of this PR, if any.
-export function prSteps({pr,state={},issues=[],reports,log=[],jobs=[],pipeline}){
+export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=Date.now()}){
   const p=state.proposal;
   const local=awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid);
   const sha=local?p.sha:pr.headRefOid;
   const proposal=p?.sha===sha?p:null;
   const runs=[state,...issues].flatMap(item=>item.history||[]).filter(run=>run.sha===sha);
   const verified=runs.some(run=>run.result==='Passed');
-  const job=role=>jobs.find(([,item])=>item.role===role);
+  const job=role=>jobs?.find(([,item])=>item.role===role);
   const live=id=>{
     const step=pipeline&&pipeline.p.sha===sha&&!pipeline.done&&pipeline.steps.find(item=>item.id===id);
     return step&&['running','failed','held'].includes(step.status)?step:null;
@@ -81,11 +148,12 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs=[],pipeline})
     local&&p.onto?{status:'pending',detail:'Conflicts are fixed in local update '+short(sha)+' · push it first'}:
     pr.mergeable==='CONFLICTING'?{status:'failed',detail:'Conflicts with '+(pr.baseRefName||'the base branch')+' · x Fix conflicts'}:
     {status:'pending',detail:'You approve and merge on GitHub'};
+  const feedback=feedbackStep({pr,state,issues,log,jobs,now});
   return [
     {name:'Security checks',short:'Security',...pickStep(security())},
     {name:'Tests',short:'Tests',...pickStep(tests())},
     {name:'Push',short:'Push',...pickStep(push)},
-    {name:'Review',short:'Review',...pickStep(review())},
+    {name:'Review',short:'Review',...pickStep(review()),...(feedback?{children:[feedback]}:{})},
     {name:'Merge',short:'Merge',...pickStep(merge)}
   ];
 }
