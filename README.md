@@ -27,7 +27,7 @@ After starting a provider for the first time, run `npm run security:setup` from 
 
 ### Start the issue queue
 
-**Issue Dispatcher creates missing standard labels on startup. Auto Send defaults to off** in the [included configuration](tools/agent-sandbox/dispatcher.config.json). Start work with **w**, or press **a** to turn Auto Send on. Eligible work can then start on the next poll. A saved value in `.dispatcher-state.json` overrides the configuration across repositories using this checkout.
+**Issue Dispatcher creates missing standard labels on startup. Auto Send defaults to off** in the [included configuration](tools/agent-sandbox/dispatcher.config.json). Start work with **w**, or press **a**, then **y**, to turn Auto Send on. The console first shows which issues are waiting to start. Eligible work can then start on the next poll. A saved value in `.dispatcher-state.json` overrides the configuration across repositories using this checkout.
 
 ```sh
 npm run issues -- ../horizon-shelter
@@ -74,7 +74,7 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | **w** | Start or resume implementation | Start assigned review or test |
 | **d** | Same as **w** | View diff |
 | **r** | Poll GitHub | Start review or re-review |
-| **a** | Toggle and save Auto Send | View activity |
+| **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
 | **p** / **s** | Pause dispatch / stop work | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
 | **D** / **f** | — | Discuss reviews / send back for fixes |

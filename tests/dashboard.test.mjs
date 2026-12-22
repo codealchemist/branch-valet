@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {dashboard as s,key,menuRows,footerLines,statusFor} from '../src/dispatcher.mjs';
 import {containerLabel,workState,fitButtons} from '../src/dashboard.mjs';
 const esc='\x1b',claude='agent:claude',codex='agent:codex';
@@ -110,4 +111,22 @@ test('new issues open from the issue list',()=>{
  s.runners.clear();s.menuMode='main';s.issues=[];
  const item=menuRows().flat().find(entry=>entry.shortcut==='n');
  assert.equal(item.label,'New issues');
+});
+
+test('turning Auto on needs a confirmation, turning it off does not',t=>{
+ const saved=[];
+ t.mock.method(fs,'writeFileSync',(_,text)=>{saved.push(JSON.parse(text).autoDispatch);});
+ t.mock.method(fs,'renameSync',()=>{});
+ s.runners.clear();s.issues=[];s.autoDispatch=false;s.menuMode='main';
+ for(const keys of [['a','\r'],['a',esc],['a','a',esc]]){
+  for(const k of keys)key(k);
+  assert.deepEqual([s.autoDispatch,s.menuMode,saved.length],[false,'main',0],'not turned on by '+JSON.stringify(keys));
+ }
+ key('a');
+ assert.deepEqual(menuRows()[0].map(item=>item.label),['Back','Turn Auto on']);
+ assert.match(footerLines()[0],/Turn Auto on/);
+ key('y');
+ assert.deepEqual([s.autoDispatch,s.menuMode,saved],[true,'main',[true]]);
+ key('a');
+ assert.deepEqual([s.autoDispatch,saved],[false,[true,false]]);
 });

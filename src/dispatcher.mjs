@@ -82,8 +82,22 @@ function openIssueApproval(number){
  s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;draw();return true;
 }
 function currentIssue(){return s.issues[s.sel];}
+// Turning Auto on starts agents, so it asks first. Turning it off never asks.
 function toggleAutoDispatch(){
- const next=!s.autoDispatch,temp=localStatePath+".tmp";
+ if(s.autoDispatch)return setAutoDispatch(false);
+ s.menuMode="auto";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
+}
+const autoReady=(q,agent)=>!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
+ (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
+function autoQuestion(){
+ const agents=Object.keys(cfg.agentCommands||{}),list=items=>items.slice(0,4).join(", ")+(items.length>4?" and "+(items.length-4)+" more":"");
+ const work=s.issues.flatMap(q=>agents.filter(agent=>autoReady(q,agent)).map(agent=>"#"+q.number+" "+runtimeProvider(agent)));
+ const reviews=s.issues.filter(q=>find(q,"status:")==="status:in-review"&&!labels(q).includes("review:complete")&&agents.some(agent=>labels(q).includes(agent))).map(q=>"#"+q.number);
+ const now=[...(work.length?["work on "+list(work)]:[]),...(reviews.length?["review "+list(reviews)]:[])].join(" · ");
+ return "Turn Auto on? Agents start work and reviews without asking. "+(s.paused?"Paused, so nothing starts until you resume. ":"")+(now?"Waiting: "+now:"Nothing is waiting now.");
+}
+function setAutoDispatch(next){
+ const temp=localStatePath+".tmp";
  try{fs.writeFileSync(temp,JSON.stringify({autoDispatch:next},null,2)+"\n",{mode:0o600});fs.renameSync(temp,localStatePath);}
  catch(e){try{fs.rmSync(temp,{force:true});}catch{}return msg("Could not save Auto Send preference: "+e.message);}
  s.autoDispatch=next;msg("Automatic sending "+(s.autoDispatch?"enabled.":"disabled."));if(s.autoDispatch)maybeAutoDispatch();
@@ -137,6 +151,9 @@ function menuRows(){
   {label:"Apply labels",shortcut:"a",action:applyLabels},
   {label:"Cancel",shortcut:"Esc",action:cancelLabels}
  ],[],[]];
+ if(s.menuMode==="auto")return [
+  [backButton,{label:"Turn Auto on",shortcut:"y",action:()=>{mainMenu();setAutoDispatch(true);}}],[],containerItems()
+ ];
  if(s.menuMode==="stats")return [
   stats.options().map(item=>({label:item.title,shortcut:item.key,action:()=>{item.toggle();draw();void sample();}})),
   [backButton],containerItems()
@@ -228,7 +245,7 @@ function haltButtons(){
 }
 function menuPath(){
  const name=agent=>agent.replace(/^agent:/,"").replace(/^./,c=>c.toUpperCase());
- const parent=mode=>mode.menuMode==="stats"?["Stats"]:mode.menuMode==="agent-mode"?[name(mode.pendingAgent)]:
+ const parent=mode=>mode.menuMode==="auto"?["Turn Auto on"]:mode.menuMode==="stats"?["Stats"]:mode.menuMode==="agent-mode"?[name(mode.pendingAgent)]:
   mode.menuMode==="work-agent"?[workButton().label]:mode.menuMode==="labels"?["Labels"]:[];
  if(s.labelPicker)return ["Labels"];
  if(s.menuMode!=="container-mode")return parent(s);
@@ -330,6 +347,7 @@ function draw(){
  const focus=menuRows()[s.menuRow]?.[s.menuIndexes[s.menuRow]];
  const hint=s.containerDetails||s.errorLoading||s.errorViewer?"Esc returns to the previous menu.":
   s.labelPicker?"Esc cancels label changes.":
+  s.menuMode==="auto"?autoQuestion():
   s.forceStop?s.forceStop+". Stop anyway?":
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
   focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":"Press w to choose a local agent.");
@@ -585,7 +603,7 @@ function maybeAutoDispatch(){
   }
   for(const agent of agents){
    if(activeRunner(agent)||waitingReview.has(agent))continue;
-   const q=s.issues.find(issue=>!workflow(s.repo,issue.number).read().held&&labels(issue).filter(x=>x.startsWith("agent:")).length===1&&labels(issue).includes(agent)&&(labels(issue).includes("status:ready")||(find(issue,"status:")==="status:in-progress"&&s.recoveryIssues.has(issue.number))));
+   const q=s.issues.find(issue=>autoReady(issue,agent));
    if(q){const resume=find(q,"status:")==="status:in-progress";s.recoveryIssues.delete(q.number);await launchWorkCore(agent,q.number,resume);}
   }
  })().catch(e=>{s.error=clip(e.stderr||e.message,90);draw();}).finally(()=>{s.launching=false;s.autoScheduling=false;});
