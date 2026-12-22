@@ -238,6 +238,8 @@ test('send back confirms the provider and checks the revision again',async()=>{
  await app.refresh();
  app.key('f');app.key('2');assert.equal(calls.length,0);
  await app.key('y');assert.deepEqual(calls,[['codex','feature']]);
+ assert.match(app.render(120,30),/Nothing to fix/);
+ app.key('\x1b');
  app.key('f');app.key('1');head='changed';await app.key('y');
  assert.equal(calls.length,1);
  assert.match(app.s.message,/changed/);
@@ -272,7 +274,7 @@ test('send back defaults to the implementation agent and overrides last one run'
  for(const key of ['\r','1','\r']){
    app.key('f');
    assert.match(app.render(120,30),/Codex · original/);
-   app.key(key);await app.key('y');
+   app.key(key);await app.key('y');app.key('\x1b');
  }
  pr.owners=['claude'];
  app.key('f');app.key('\r');await app.key('y');

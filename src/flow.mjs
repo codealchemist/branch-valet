@@ -33,6 +33,9 @@ export function flowSummary(steps,{frame=loadingFrame()}={}){
   return steps.map(step=>(step.status==='running'?frame:ICONS[step.status||'pending'])+' '+(step.short||step.name)).join(' ─ ');
 }
 
+// Status icons only, for table columns.
+export const flowIcons=steps=>steps.map(step=>step.status==='running'?'▶':ICONS[step.status||'pending']).join(' ');
+
 const PHASES=[
   {name:'Prepare and security',match:/Dependenc|manifest|Security|OSV|audit|Installing|Resolving|Checking PR|Waiting for resources/i},
   {name:'Implementation',match:/Implementation|Development tests|Self-review|Simplification|Repair|Interactive|Discussion/i},
@@ -52,7 +55,7 @@ export function workflowSteps(state){
   return PHASES.map((phase,i)=>({
     name:phase.name,
     status:done||i<index?'passed':i>index?'pending':
-      state.held?(state.pending&&!state.decision?'held':'failed'):'running',
+      state.held?(state.pending&&!state.decision?'held':'failed'):/^Nothing to fix|ended without/.test(state.stage)?'skipped':'running',
     detail:i===index&&!done?state.stage:undefined
   }));
 }

@@ -67,8 +67,8 @@ test('security acceptance and rejection use a distinct confirmation',()=>{
   store.save({...store.read(),pending:{id:'scan',sha:'abcdef',kind:'security',items:['npm script changed']}});
   const view=approvalView(store);
   assert.match(view.render(100,20),/npm script changed/);
-  view.key('N');view.key('Restore the original script');view.key('\r');
+  view.key('x');view.key('s');view.key('Restore the original script');view.key('\r');
   assert.equal(view.key('y'),'saved');
   assert.deepEqual(store.read().decision.allowed,[]);
-  assert.equal(store.read().decision.message,'Restore the original script');
+  assert.equal(store.read().decision.message,'Rejected files: package.json. Restore the original script');
 });

@@ -33,7 +33,7 @@ npm run prs -- ../horizon-shelter check-app
 
 ### Start the issue queue
 
-**Issue Dispatcher creates missing standard labels on startup. Auto Send defaults to on** in the [included configuration](tools/agent-sandbox/dispatcher.config.json). Eligible work can start on the first poll. For a manual first launch, set `autoDispatch` to `false` before starting. A saved value in `.dispatcher-state.json` overrides the configuration across repositories using this checkout.
+**Issue Dispatcher creates missing standard labels on startup. Auto Send defaults to off** in the [included configuration](tools/agent-sandbox/dispatcher.config.json). Start work with **w**, or press **a** to turn Auto Send on. Eligible work can then start on the next poll. A saved value in `.dispatcher-state.json` overrides the configuration across repositories using this checkout.
 
 ```sh
 npm run issues -- ../horizon-shelter
@@ -61,7 +61,7 @@ For manual control over review and revision, turn off Auto Send before the issue
 
 ## Keyboard reference
 
-Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details.
+Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In PR Dispatcher, **↑/↓**, **Space** and **Home/End** also scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
 
 | Key | Issue Dispatcher | PR Dispatcher |
 | --- | --- | --- |
@@ -74,7 +74,8 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | **D** / **f** | — | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **g** | Workflow with a step diagram | Refresh |
-| **G** | — | Workflow with a step diagram |
+| **G** | — | Flow: completed steps, history and next actions of the PR |
+| **x** | — | Fix conflicts with the base branch, rerun the checks and push |
 | **U** | Review security findings or package requests | Same |
 | **u** | — | Review an unpushed edit and run the push pipeline (**P**) |
 | **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
@@ -119,7 +120,7 @@ Run the local Node test suite from this checkout with `node --test tests/*.test.
 
 ## Verification before publication
 
-Restart any outdated provider containers from the console after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews the diff and simplifies it. Both guides limit self-review to two passes, simplification to one and minor fixes to three. These are instructions to the model. The host enforces the verification budget.
+Restart any outdated provider containers from the console after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews its diff once, fixes the findings, simplifies the change once and reruns the checks. Both guides limit self-review to two passes, simplification to one and minor fixes to three. These are instructions to the model. The host enforces the verification budget.
 
 The host checks the submitted commit in a clean offline Docker container. Standalone npm projects need a v2 or v3 lockfile with integrity-pinned public registry packages. The runner uses `npm run check` when available. Otherwise it runs optional typechecking, required `npm test` and an optional build. Unsupported projects and unrecognized lockfile edits require manual review. No unverified branch is published by these launchers.
 
@@ -135,7 +136,7 @@ Both work launchers pause on findings. Select the task and press **U**. Both con
 
 | Status | Controls |
 | --- | --- |
-| Risk [U] | One changed file per row with its findings and diff below. **↑/↓** choose a file, **v** opens the full diff, **o** opens it in Sublime Text, **i** asks Claude or Codex for an independent analysis, **f** flags the file. **A** accepts all findings. **N** sends the flagged files back with your instructions. **D** declines and opens an edit discussion with the author to fix the problem in place. A decision is saved only by pressing **y** on the confirmation. |
+| Risk [U] | An agent's short summary of the whole run, then one flagged file per row with your decision, the reason and the agent's verdict. The selected file's rules and diff are below, with ⚑ on matching lines. **a** accepts the file, **x** rejects it, **A** accepts the rest and **s** submits. **Tab** moves the arrows into the diff, **v** opens it full screen and **o** opens it in Sublime Text. **i** asks Claude or Codex about one file or repeats the summary. Rejected files go back to the author with your instructions. Accepted files stay accepted in the next review while their content is unchanged. **D** declines and opens an edit discussion with the author to fix the problem in place. A decision is saved only by pressing **y** on the confirmation. |
 | Deps [U] | One package per row with its reason below. **A** approves all. Use the arrows and **Space** to select individual packages, then **Enter** and **y** to confirm. Selecting none declines all. **D** declines and opens an edit discussion instead. |
 | Held | Work stopped for another reason, such as failed verification. **D** in the issue menu opens a discussion with the author's provider that starts from the reason and the last verification output. Resume with **w** afterwards. |
 | Resume | A decision was saved. If the automatic launch was unavailable, use **w** for issue work or **f** with the same provider for PR fixes. |

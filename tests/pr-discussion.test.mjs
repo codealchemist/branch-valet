@@ -107,7 +107,7 @@ test('security pause opens the decision screen, defers, and resumes the original
   const item={...pr,isCrossRepository:false,headRefName:'topic'};
   const store=workflow(item.repo,item.number,true);
   const calls=[];
-  const app=createConsole({repo:item.repo,paint(){},git:{
+  const app=createConsole({repo:item.repo,paint(){},reviewTools:()=>({target:'PR #30',paint(){}}),git:{
     list:async()=>[item],view:async()=>item,diff:async()=>'',discussion:async()=>({})
   },talk:async(provider,_pr,_context,mode)=>{
     calls.push([provider,mode]);
@@ -276,4 +276,143 @@ test('live test serves the checked commit and Esc stops it',async t=>{
   for(let i=0;i<20&&events.length<2;i++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.deepEqual(events[1],['stop']);
   assert.doesNotMatch(text(app.render(100,24)),/Serving/);
+});
+
+const reviewed=[{state:'CHANGES_REQUESTED',body:'fix',commit:{oid:'0ldreview'}}];
+const consoleFor=current=>({git:{list:async()=>[current],view:async()=>current},talk(){},rework(){},log:{read:()=>[],record(){}},liveTest:async()=>assert.fail()});
+
+test('commits pushed after the last review explain the next step and show every action',async t=>{
+  const current={...pr,title:'Topic',isCrossRepository:false,headRefName:'topic',headRefOid:'proposal1',reviews:reviewed};
+  const {app}=await pipelineFixture(t,{pushed:true},async()=>'ok',consoleFor(current));
+  const frame=text(app.render(100,40));
+  assert.match(frame,/needs re-review/);
+  assert.match(frame,/r Re-review · b Live test · head proposal is on GitHub, nothing to push · last reviewed 0ldrevie/);
+  for(const label of ['[u] Review update','[r] Re-review','[b] Live test','[o] Open GitHub'])assert.ok(frame.includes(label),label);
+  assert.equal(frame.split('\n').length,40);
+  await app.key('u');
+  const update=text(app.render(100,40));
+  assert.match(update,/\[b\] Live test/);
+  assert.doesNotMatch(update,/Run checks and push/);
+});
+
+test('an unpushed local update points to Review update',async t=>{
+  const {app}=await pipelineFixture(t,{expected:'head'},async()=>'ok');
+  assert.match(text(app.render(100,40)),/Local update proposal is not pushed yet · u Review update/);
+});
+
+test('a short file list ends at a divider and the diff fills the remaining rows',async t=>{
+  const diff=Array.from({length:80},(_,i)=>'+line '+i).join('\n');
+  const {app}=await pipelineFixture(t,{},async(_app,_store,_pr,_p,action)=>action==='files'?['a.js','b.js']:diff);
+  await app.key('u');await app.key('f');
+  const lines=text(app.render(100,40)).split('\n');
+  const last=lines.findIndex(line=>line.trim()==='b.js');
+  assert.match(lines[last+1],/^─ Diff · a\.js · 1–\d+ of 80 ─+$/);
+  assert.match(lines[last+2],/\+line 0/);
+  const footer=lines.findIndex((line,i)=>i>last+1&&line.startsWith('─'));
+  assert.equal(lines.slice(last+2,footer).filter(line=>/\+line \d+/.test(line)).length,footer-last-2);
+  assert.equal(lines.length,40);
+});
+
+test('Tab moves the arrows into the diff so all of it can be read',async t=>{
+  const diff='diff --git a/a.js b/a.js\n@@ -0,0 +1,80 @@\n'+Array.from({length:80},(_,i)=>'+line '+(i+1)).join('\n');
+  const {app}=await pipelineFixture(t,{},async(_app,_store,_pr,_p,action)=>action==='files'?['a.js','b.js']:diff);
+  await app.key('u');await app.key('f');
+  assert.match(text(app.render(100,30)),/Diff · a\.js · \+80 −0 · 1–/);
+  await app.key('\t');app.render(100,30);
+  app.key('\x1b[B\x1b[B\x1b[B');
+  let frame=text(app.render(100,30));
+  assert.match(frame,/> a\.js/);
+  assert.doesNotMatch(frame,/\+ line 1 /);
+  assert.match(frame,/ 3 \+ line 3/);
+  app.key('\x1b[F');
+  assert.match(text(app.render(100,30)),/80 \+ line 80/);
+  await app.key('n');
+  assert.match(text(app.render(100,30)),/> b\.js/);
+  app.key('\x1b');
+  assert.match(text(app.render(100,30)),/\[Tab\] Read diff/);
+  app.key('\x1b');
+  assert.match(text(app.render(100,30)),/Review update/);
+});
+
+test('the PR list and flow view show completed steps and history',async t=>{
+  const current={...pr,title:'Topic',isCrossRepository:false,headRefName:'topic',headRefOid:'proposal1',
+    reviews:[{...reviewed[0],submittedAt:'2026-12-21T02:00:00Z',author:{login:'bert'}}]};
+  const {app}=await pipelineFixture(t,{pushed:true,security:true,tests:true},async()=>'ok',{...consoleFor(current),
+    log:{read:()=>['2026-12-22T02:00:00.000Z · claude · pipeline · head · Isolated tests passed'],record(){}}});
+  let frame=text(app.render(120,40));
+  assert.match(frame,/S T P R/);
+  assert.match(frame,/> 30 .*✓ ✓ ✓ ○/);
+  assert.match(frame,/✓ Security ─ ✓ Tests ─ ✓ Push ─ ○ Review ─ ○ Merge/);
+  await app.key('G');
+  frame=text(app.render(120,40));
+  assert.match(frame,/Needs re-review · last review covered 0ldrevie/);
+  assert.ok(frame.indexOf('Isolated tests passed')<frame.indexOf('GitHub review · CHANGES_REQUESTED'));
+});
+
+const conflicting={...pr,title:'Topic',isCrossRepository:false,headRefName:'topic',baseRefName:'master',mergeable:'CONFLICTING',reviews:reviewed};
+function mergingPipeline(calls){
+  return async(app,store,_pr,proposal,action,_file,onStage)=>{
+    calls.push([action,proposal.provider,proposal.sha]);
+    onStage?.('working');
+    const state=store.read();
+    if(action==='sync')state.proposal={sha:'merged12',onto:'tip',expected:'head',provider:proposal.provider,branch:'topic'};
+    else state.proposal[action==='push'?'pushed':action]=true;
+    store.save(state);
+    return 'ok';
+  };
+}
+
+test('the flow view fixes conflicts, reruns the checks and pushes the merged commit',async t=>{
+  const calls=[];
+  const {app}=await pipelineFixture(t,{sha:'head',pushed:true,security:true,tests:true},mergingPipeline(calls),consoleFor(conflicting));
+  await app.key('G');
+  let frame=text(app.render(120,40));
+  assert.match(frame,/✗\s+Merge\s+Conflicts with master · x Fix conflicts/);
+  for(const label of ['[x] Fix conflicts','[r] Re-review','[b] Live test','[o] Open GitHub'])assert.ok(frame.includes(label),label);
+  await app.key('x');
+  assert.match(text(app.render(120,40)),/\[1\] Claude · author/);
+  await app.key('1');
+  assert.equal(calls.length,0);
+  await app.key('P');
+  assert.deepEqual(calls,[['sync','claude',undefined],['security','claude','merged12'],['tests','claude','merged12'],['push','claude','merged12']]);
+  frame=text(app.render(120,40));
+  assert.match(frame,/Fix conflicts · #30 · merged12/);
+  assert.match(frame,/✓\s+Merge base branch\s+Merged, conflicts resolved/);
+});
+
+test('a held conflict fix waits in Review update with its checks passed',async t=>{
+  const calls=[];
+  const {app}=await pipelineFixture(t,{sha:'head',pushed:true},mergingPipeline(calls),consoleFor(conflicting));
+  await app.key('x');await app.key('2');await app.key('h');
+  assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests']);
+  const frame=text(app.render(120,40));
+  assert.match(frame,/\[P\] Run checks and push/);
+  assert.match(frame,/✓ Security ─ ✓ Tests ─ ○ Push/);
+  app.key('\x1b');
+  assert.doesNotMatch(text(app.render(120,40)),/\[x\] Fix conflicts/);
+});
+
+test('a merge that needs a decision halts, and retry starts with the merge',async t=>{
+  const calls=[];let ask=true;
+  const merge=mergingPipeline(calls);
+  const {app}=await pipelineFixture(t,{sha:'head',pushed:true},async(...args)=>{
+    if(args[4]==='sync'&&ask){ask=false;throw Error('The merge is not finished. Which tier wins?');}
+    return merge(...args);
+  },consoleFor(conflicting));
+  await app.key('x');await app.key('1');await app.key('P');
+  assert.match(text(app.render(120,40)),/Halted at Merge base branch\s+The merge is not finished\. Which tier wins\?/);
+  assert.match(text(app.render(120,40)),/Fix in discussion/);
+  await app.key('r');
+  assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests','push']);
+});
+
+test('diff and logs opened from the flow return to it',async t=>{
+  const {app}=await pipelineFixture(t,{pushed:true},async()=>'ok',{...consoleFor(conflicting),git:{list:async()=>[conflicting],view:async()=>conflicting,diff:async()=>'+x'}});
+  await app.key('G');
+  for(const key of ['d','L']){
+    await app.key(key);
+    assert.doesNotMatch(text(app.render(120,40)),/History · newest first/);
+    app.key('\x1b');
+    assert.match(text(app.render(120,40)),/History · newest first/);
+  }
 });

@@ -33,7 +33,7 @@ flowchart TD
 
 ## Scheduling and coordination
 
-[Issue Dispatcher](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) enables Auto Send. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work.
+[Issue Dispatcher](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) leaves Auto Send off. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work.
 
 [PR Dispatcher](src/pr-dispatcher.mjs) polls up to 100 open PRs and 200 open issues every minute. It refreshes linked issues when a PR is selected. Assigning a PR label alone never starts a job. The [console](src/pr-console.mjs) tracks active tasks, pending Copilot requests, menus and reports in memory. The [GitHub adapter](src/pr-github.mjs) handles reads, label changes, requests and publication.
 

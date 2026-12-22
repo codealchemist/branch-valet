@@ -52,6 +52,16 @@ export function fitButtons(buttons, index, width, measure) {
   return line(first,last);
 }
 
+// Wrap whole buttons onto extra rows so no action is hidden.
+export function wrapButtons(buttons,width,measure){
+  const lines=[];
+  for(const button of buttons){
+    if(lines.length&&measure(lines.at(-1)+' '+button)<=width)lines[lines.length-1]+=' '+button;
+    else lines.push(button);
+  }
+  return lines;
+}
+
 const useColor=process.stdout.isTTY&&process.env.NO_COLOR===undefined&&process.env.TERM!=="dumb";
 
 
@@ -74,7 +84,7 @@ export function fitWidth(line,width,marker="…"){
 // Restore the footer palette after each individually styled button.
 export function footerRow(line,width,bottom=false){
  if(!useColor)return line;
- const palette=bottom?"\x1b[38;5;255;48;5;237m":"\x1b[38;5;255;48;5;236m";
+ const palette=bottom?"\x1b[38;5;214;48;5;233m":"\x1b[38;5;255;48;5;236m";
  line=fitWidth(line,width,"");
  return palette+line.replaceAll("\x1b[0m","\x1b[0m"+palette)+" ".repeat(width-stringWidth(line))+"\x1b[0m";
 }

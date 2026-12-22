@@ -6,8 +6,10 @@ import {startLiveTest} from './live-test.mjs';
 import {workflow,graph} from './workflow.mjs';
 import {markdown,literalLines} from './markdown.mjs';
 import {stripVTControlCharacters} from 'node:util';
-import {duration,flowLines,flowSummary} from './flow.mjs';
-import {loadingFrame,containerLabel,color,fitButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
+import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
+import {diffText,prettyDiff} from './diff-view.mjs';
+import {awaitingUpdate,prSteps,prTimeline} from './pr-flow.mjs';
+import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
 import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision} from './pr-model.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
@@ -35,22 +37,76 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
   const push=(title,items)=>{s.menus.push({title,items,parent:invoking?.title||title});s.column=s.row=0;paint();};
   const back=()=>{
     if(s.overlay?.live){stopLive();return;}
-    if(s.overlay){s.overlay=null;s.column=s.row=s.scroll=0;}
+    if(fileView()?.reading)return readDiff(false);
+    if(s.overlay){s.overlay=s.overlay.from||null;s.column=s.row=s.scroll=0;}
     else if(s.menus.length){if(fileView())s.scroll=0;s.menus.pop();s.column=s.row=0;}
     s.message='';paint();
   };
   const modal=(title,text,task,actions=[])=>{s.overlay={title,text,task,actions};s.column=s.row=s.scroll=0;paint();};
   const fail=err=>show('Error · '+diagnostic(err.message));
-  const logErrors=new Map();
+  const logErrors=new Map(),history=new Map();
   function record(pr,provider,role,message){
+    history.delete(pr.number);
     try{log?.record(pr,provider,role,message);}
     catch(err){logErrors.set(pr.number,'Log write failed · '+diagnostic(err.message));}
+  }
+  // Log and linked issue records, reread after each refresh or new event.
+  function historyOf(pr){
+    if(!history.has(pr.number)){
+      let events=[];
+      try{events=log?.read?.(pr.number)||[];}catch{}
+      const issues=(pr.closingIssuesReferences||[]).flatMap(ref=>{
+        try{return [{...workflow(repo,ref.number).read(),number:ref.number}];}catch{return [];}
+      });
+      history.set(pr.number,{log:events,issues});
+    }
+    return history.get(pr.number);
+  }
+  const stepsFor=(pr,state=workflow(repo,pr.number,true).read())=>prSteps({pr,state,...historyOf(pr),
+    reports:s.reports.get(revision(pr)),jobs:jobs(pr),pipeline:pipelines.get(pr.number)});
+  function showFlow(pr){
+    modal('Flow #'+pr.number+' · '+clean(pr.title).replaceAll('\n',' '),'');
+    s.overlay.flow=pr;
+  }
+  // The PR's next steps, available without leaving its flow. Actions that open
+  // no view of their own keep the flow on screen, so progress shows in it.
+  function flowActions(overlay){
+    const pr=s.prs.find(item=>item.number===overlay.flow.number);
+    if(!pr)return [];
+    return prActions(pr).filter(item=>'UxurbdLo'.includes(item.key)).map(item=>({...item,action:()=>{
+      if(item.key==='o')return item.action();
+      s.overlay=null;
+      const result=item.action();
+      if(!s.overlay&&!s.menus.length&&!s.approval)s.overlay=overlay;
+      const link=()=>{if(s.overlay&&s.overlay!==overlay&&['d','L'].includes(item.key))s.overlay.from=overlay;};
+      link();
+      return result?.then?result.then(link):result;
+    }}));
+  }
+  function journeyLines(pr,columns){
+    const state=workflow(repo,pr.number,true).read(),next=nextStep(pr,new Set(prActions(pr).map(item=>item.key)));
+    const lines=['',...flowLines(stepsFor(pr,state),{width:columns}),''];
+    if(next)lines.push(...literalLines(next,columns).map(line=>color(line,'1;36')),'');
+    lines.push(color('History · newest first','1;36'));
+    const events=prTimeline({pr,state,...historyOf(pr)});
+    let day='';
+    for(const event of events.slice(0,80)){
+      const time=new Date(event.time),date=time.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+      if(date!==day)lines.push(color(day=date,'90'));
+      const line='  '+time.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})+'  '+event.who.padEnd(18)+'  '+event.text;
+      lines.push(event.tone?color(shorten(line,columns),event.tone):shorten(line,columns));
+    }
+    if(!events.length)lines.push('No recorded events yet.');
+    if(events.length>80)lines.push(color((events.length-80)+' older events not shown.','90'));
+    if(state.stage)lines.push('',color('Latest agent run','1;36'),...literalLines(graph(state,{timeline:false}),columns));
+    return lines;
   }
   function logs(pr){
     const events=log.read(pr.number);
     if(logErrors.has(pr.number))events.unshift(logErrors.get(pr.number));
+    const from=s.overlay?.from;
     modal('Logs #'+pr.number+' · newest first',events.join('\n\n')||'No recorded events for this PR.');
-    s.overlay.reload=()=>logs(pr);
+    Object.assign(s.overlay,{from,reload:()=>logs(pr)});
   }
   const states={},requests={};
   async function check(provider){
@@ -145,7 +201,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     s.loading=true;paint();
     try{
       const prs=await git.list(),old=selected();
-      prs.forEach(reconcile);s.prs=prs;
+      prs.forEach(reconcile);s.prs=prs;history.clear();
       if (!prs.length || !old) s.column=s.row=0;
       s.index=Math.max(0,prs.findIndex(x=>x.number===old?.number));
       if(old&&(!selected()||!sameRevision(old,selected())||pending(old)!==pending(selected()))){closeMenu();s.scroll=0;}
@@ -157,20 +213,21 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
   }
   function move(delta){
     const view=fileView();
+    if(s.overlay||view?.reading){s.scroll=Math.max(0,s.scroll+delta);paint();return;}
     if(view){
       const index=Math.min(view.paths.length-1,Math.max(0,view.index+delta));
       if(index>=0&&index!==view.index)return selectFile(view,index);
       return;
     }
-    if(s.menus.length||s.overlay)return;
+    if(s.menus.length)return;
     s.index=Math.max(0,Math.min(s.prs.length-1,s.index+delta));
     s.row=s.column=s.scroll=0;s.message='';details().catch(fail);paint();
   }
-  async function checkedDiff(pr){
+  async function checkedDiff(pr,format=clean){
     const diff=await git.diff(pr);
     const fresh=await git.view(pr.number);
     if(!sameRevision(pr,fresh))throw Error('PR changed while fetching the diff. Refresh first.');
-    return clean(diff);
+    return format(diff);
   }
   function save(pr,role,entry){
     const id=revision(pr);
@@ -366,7 +423,6 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       return startDiscussion(pr,state.provider,'edit');
     return fix(pr,state.provider);
   }
-  const awaitingUpdate=(pr,proposal)=>proposal&&!proposal.pushed&&proposal.sha!==pr.headRefOid;
   async function fix(pr,provider){
     if(awaitingUpdate(pr,workflow(repo,pr.number,true).read().proposal)){
       proposalMenu(pr);
@@ -383,10 +439,13 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       if(!sameRevision(pr,fresh)||fresh.headRefName!==pr.headRefName||fresh.state!=='OPEN'||fresh.isDraft||
          fresh.isCrossRepository||pending(fresh)||!fresh.reviews.length)throw Error('PR changed or unavailable. Refresh first.');
       job.phase='Addressing reviews and comments';record(pr,provider,'fix',job.phase);paint();
-      await rework(provider,fresh);
+      const output=await rework(provider,fresh);
       const after=await git.view(pr.number);
       record(pr,provider,'fix',after.headRefOid===pr.headRefOid?'Finished without new commits':'New head '+after.headRefOid);
-      show('#'+pr.number+(after.headRefOid===pr.headRefOid?' · no new commits, check discussion':' · new commits, review again'));
+      if(after.headRefOid===pr.headRefOid&&selected()?.number===pr.number){
+        modal('Nothing to fix · #'+pr.number,providerName(provider)+' made no new commits. The review status stays as it is until a new review runs.\n\n'+(output?diagnostic(output):''),null,[newReview(pr)]);
+      }
+      show('#'+pr.number+(after.headRefOid===pr.headRefOid?' · no new commits · r Re-review to update the review status':' · new commits, review again'));
     }catch(err){
       record(pr,provider,'fix','Failed during '+job.phase+' · '+err.message);
       show('#'+pr.number+' · '+diagnostic(err.message));
@@ -463,6 +522,10 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
   function fileView(){
     return !s.overlay && s.menus.at(-1)?.files;
   }
+  // Arrow keys choose a file, or scroll its diff while reading.
+  function readDiff(reading){
+    fileView().reading=reading;s.column=s.row=0;s.message='';paint();
+  }
   async function selectFile(view,index){
     const request=++view.request;
     view.index=index;
@@ -470,7 +533,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     s.scroll=0;
     paint();
     let diff;
-    try{diff=clean(await view.load(view.paths[index]))||'No textual diff.';}
+    try{diff=diffText(await view.load(view.paths[index]))||'No textual diff.';}
     catch(err){diff=diagnostic(err.stderr||err.message);}
     if(view===fileView()&&request===view.request){view.diff=diff;paint();}
   }
@@ -482,25 +545,27 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     {id:'tests',name:'Isolated tests',short:'Tests',hint:'t Tests',done:'Tests passed'},
     {id:'push',name:'Push and comment',short:'Push',hint:'P Run checks and push',done:'Pushed and summary posted'}
   ];
+  const SYNC={id:'sync',name:'Merge base branch',short:'Merge base',done:'Merged, conflicts resolved'};
   // The latest pipeline per PR. A new update replaces the previous run and its log.
   const pipelines=new Map();
   const pipelineFor=(pr,p)=>{const flow=pipelines.get(pr.number);return flow?.p.sha===p.sha?flow:null;};
-  const passedBefore=(p,step)=>p.pushed||p[step.id];
+  const passedBefore=(p,step)=>step.id==='sync'?Boolean(p.onto):p.pushed||p[step.id];
   function pipelineSteps(pr,p){
     const flow=pipelineFor(pr,p);
     if(flow&&!flow.done)return flow.steps;
     return STEPS.map(step=>({...step,status:passedBefore(p,step)?'passed':'pending'}));
   }
+  const pipelineTitle=flow=>(flow.actions.includes('sync')?'Fix conflicts':'Push pipeline')+' · #'+flow.pr.number+' · '+(flow.p.sha||flow.pr.headRefOid).slice(0,8);
   function showPipeline(flow){
-    s.overlay={title:'Push pipeline · #'+flow.pr.number+' · '+flow.p.sha.slice(0,8),pipeline:flow};
+    s.overlay={title:pipelineTitle(flow),pipeline:flow};
     s.column=s.row=s.scroll=0;paint();
   }
   async function runPipeline(pr,p,actions){
     if(jobs(pr).length||occupied(p.provider))return show('Wait for active work to finish.');
-    const steps=STEPS.map(step=>{
+    const steps=(actions.includes('sync')?[SYNC,...STEPS]:STEPS).map(step=>{
       // A multi-step run skips checks that already passed for this commit.
       const passed=p.pushed||(step.id!=='push'&&actions.length>1&&passedBefore(p,step));
-      return {...step,status:passed?'passed':actions.includes(step.id)?'pending':'skipped',detail:passed?'Already passed for '+p.sha.slice(0,8):undefined};
+      return {...step,status:passed?'passed':actions.includes(step.id)?'pending':'skipped',detail:passed?(step.id==='sync'?step.done:'Already passed for '+p.sha.slice(0,8)):undefined};
     });
     const flow={pr,p,steps,actions,log:'',halt:null,done:false};
     pipelines.set(pr.number,flow);
@@ -514,10 +579,18 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
         flow.log='';job.phase=step.name;record(pr,p.provider,'pipeline',step.name+' started');
         show('Push pipeline · '+step.name+' running for #'+pr.number+'…');
         try{
+          if(step.id==='sync'&&ready)await ready(p.provider);
           flow.log=clean(await runProposal(pr,p,step.id,null,line=>{
             step.detail=clean(line).replace(/\s+/g,' ').slice(0,200);job.phase=step.name+' · '+step.detail;paint();
           }));
           Object.assign(step,{status:'passed',ended:Date.now(),detail:step.done});
+          if(step.id==='sync'){
+            // Later steps check and push the commit this merge produced.
+            const merged=workflow(repo,pr.number,true).read().proposal;
+            if(!merged?.onto||merged.expected!==pr.headRefOid)throw Error('The merge did not produce a local update.');
+            p=flow.p=merged;
+            if(s.overlay?.pipeline===flow)s.overlay.title=pipelineTitle(flow);
+          }
           record(pr,p.provider,'pipeline',step.name+' passed');
         }catch(error){
           step.ended=Date.now();
@@ -547,9 +620,32 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     }else if(flow.done)show('Pushed '+p.sha.slice(0,8)+' to '+p.branch+' · press r for a fresh review');
     else show('Pipeline halted at '+flow.halt.step+' · '+flow.halt.reason.split('\n')[0]);
   }
+  // Merges the base branch, with an agent resolving any conflicts, then runs
+  // the same checks and push as any other local update.
+  const conflicted=pr=>pr.mergeable==='CONFLICTING';
+  function canFixConflicts(pr,state){
+    return conflicted(pr)&&editable(pr)&&!state.pending&&!jobs(pr).length&&!(awaitingUpdate(pr,state.proposal)&&state.proposal.onto);
+  }
+  function fixConflicts(pr){
+    const saved=workflow(repo,pr.number,true).read().proposal,base=clean(pr.baseRefName||'the base branch');
+    // Unpushed commits live in one provider's checkout, so the merge starts there.
+    const own=awaitingUpdate(pr,saved)?saved.provider:null;
+    const preferred=own||(pr.owners.length===1?pr.owners[0]:null);
+    const available=local.filter(provider=>!occupied(provider)&&(!own||provider===own)).sort((a,b)=>Number(b===preferred)-Number(a===preferred));
+    if(!available.length)return show((own?providerName(own)+' is':'Both providers are')+' busy.');
+    const start=(provider,actions)=>{
+      closeMenu();
+      return runPipeline(pr,{provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},actions);
+    };
+    push('Fix conflicts of #'+pr.number+' with '+base,available.map(provider=>pick(String(local.indexOf(provider)+1),
+      providerName(provider)+(provider===own?' · has the unpushed update':provider===preferred?' · author':''),()=>push(providerName(provider)+' merges '+base+' into #'+pr.number+', then security checks and tests run',[
+        pick('P','Push when all pass',()=>start(provider,['sync','security','tests','push'])),
+        pick('h','Hold for my review before pushing',()=>start(provider,['sync','security','tests']))
+      ]))));
+  }
   function pipelineActions(flow){
     if(!flow||s.busy.get(flow.p.provider)?.role==='pipeline')return [];
-    const {pr,p}=flow;
+    const {p}=flow,pr=s.prs.find(item=>item.number===flow.pr.number)||flow.pr;
     if(flow.halt){
       const state=workflow(repo,pr.number,true).read();
       if(state.pending&&!state.decision)return [pick('U','Review findings',()=>openRequest(pr))];
@@ -663,14 +759,18 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
           if(result.length)await selectFile(files,0);
         }
         else if(action==='sublime')show(clean(result));
-        else modal(title+' · '+action,clean(result));
+        else{
+          modal(title+' · '+action,action==='diff'?diffText(result):clean(result));
+          s.overlay.diff=action==='diff';
+        }
       }catch(e){if(!openRequest(pr))modal(title,diagnostic(e.stderr||e.message));}
       finally{s.busy.delete(p.provider);paint();}
     };
     const flow=pipelineFor(pr,p);
     const items=[pick('d','Diff',()=>act('diff')),pick('o','Sublime',()=>act('sublime')),pick('f','Files',()=>act('files'))];
     if(flow)items.push(pick('p','Pipeline',()=>showPipeline(flow)));
-    if(!p.pushed)items.push(pick('b','Live test',()=>startLive(pr,{kind:'checkout',container:p.container,dir:p.dir,sha:p.sha},p)));
+    // A pushed update stays testable here while it is still the PR head.
+    if(!p.pushed||pr.headRefOid===p.sha)items.push(pick('b','Live test',()=>startLive(pr,{kind:'checkout',container:p.container,dir:p.dir,sha:p.sha},p)));
     if(pr.headRefOid===p.sha||p.pushed)items.push(newReview(pr));
     else items.push(pick('s','Security'+(p.security?' ✓':''),()=>act('security')),pick('t','Tests'+(p.tests?' ✓':''),()=>act('tests')),
       pick('P','Run checks and push',()=>act('all')));
@@ -688,6 +788,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       const flow=pipelineFor(pr,proposal);
       if(flow&&!flow.done&&!flow.halt)showPipeline(flow);
     }));
+    if(canFixConflicts(pr,state))actions.push(pick('x','Fix conflicts',()=>fixConflicts(pr)));
     if(rework&&!awaitingUpdate(pr,proposal)&&!running&&pr.state==='OPEN'&&!pr.isDraft&&!pr.isCrossRepository&&pr.reviews.length)
       actions.push(pick('f','Send back',()=>{
         const original=pr.owners.length===1?pr.owners[0]:null;
@@ -707,7 +808,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     if(runnableAssignments(pr).length)actions.push(pick('w','Assigned',()=>assigned(pr)));
     if(startable.includes('review')||locked(pr,'review')){
       const [reviewer]=route(pr,'reviewer');
-      const again=report?.review||['reviewed','approved','changes','advisory OK','advisory fixes'].includes(reviewState(pr));
+      const again=report?.review||['new commits','reviewed','approved','changes','advisory OK','advisory fixes'].includes(reviewState(pr));
       const title=(again?'Re-review':'Review')+(reviewer?' · '+reviewer:'');
       actions.push(reviewButton(pr,title,()=>choose(pr,'review')));
     }
@@ -716,20 +817,34 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     if(!running&&pr.state==='OPEN')actions.push(pick('l','Labels',()=>labels(pr)));
     if(log)actions.push(pick('L','Logs',()=>logs(pr)));
     if(pr.state==='OPEN'&&!pr.isCrossRepository)actions.push(pick('b','Live test',()=>startLive(pr,{kind:'pr',repo,sha:pr.headRefOid,base:pr.baseRefOid})));
-    actions.push(pick('G','Workflow',()=>{
-      modal('Workflow #'+pr.number,'');
-      s.overlay.workflow=workflow(repo,pr.number,true);
-      paint();
-    }),pick('d','Diff',async()=>modal('Diff #'+pr.number,await checkedDiff(pr))),pick('o','Open GitHub',()=>open(pr)));
+    actions.push(pick('G','Flow',()=>showFlow(pr)),pick('d','Diff',async()=>{
+      modal('Diff #'+pr.number,await checkedDiff(pr,diffText));s.overlay.diff=true;paint();
+    }),pick('o','Open GitHub',()=>open(pr)));
     return actions;
+  }
+  // Says where the newest commits are and which keys act on them.
+  function nextStep(pr,keys){
+    const p=workflow(repo,pr.number,true).read().proposal;
+    if(awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid))
+      return 'Local update '+p.sha.slice(0,8)+' is not pushed yet · u Review update to test and push it';
+    if(conflicted(pr))return (keys.has('x')?'x Fix conflicts · ':'')+'conflicts with '+clean(pr.baseRefName||'the base branch')+(reviewState(pr)==='new commits'?' · re-review after they are fixed':'');
+    if(reviewState(pr)!=='new commits')return '';
+    const reviewed=pr.reviews.findLast(x=>x.commit?.oid)?.commit.oid.slice(0,8);
+    return [...(keys.has('r')?['r Re-review']:[]),...(keys.has('b')?['b Live test']:[]),
+      'head '+pr.headRefOid.slice(0,8)+' is on GitHub, nothing to push',...(reviewed?['last reviewed '+reviewed]:[])].join(' · ');
   }
   function menu(){
     const pr=selected();
-    if(s.overlay)return [[...(s.overlay.live?liveActions():s.overlay.pipeline?pipelineActions(s.overlay.pipeline):s.overlay.actions||[]),...(s.overlay.reload?[pick('r','Reload',s.overlay.reload)]:[]),...(s.overlay.publish?[pick('P',s.overlay.decision||'Post comment',()=>{
+    if(s.overlay)return [[...(s.overlay.live?liveActions():s.overlay.flow?flowActions(s.overlay):s.overlay.pipeline?pipelineActions(s.overlay.pipeline):s.overlay.actions||[]),...(s.overlay.reload?[pick('r','Reload',s.overlay.reload)]:[]),...(s.overlay.publish?[pick('P',s.overlay.decision||'Post comment',()=>{
       const {publish:send,decision}=s.overlay;s.overlay=null;s.scroll=0;
       push('Post to GitHub?', [pick('y',decision||'Post public comment',()=>{closeMenu();return send();})]);
     })]:[]),pick('Esc','Back',back)]];
-    if(fileView())return [[pick('Esc','Back',back)]];
+    const view=fileView();
+    if(view){
+      const step=(key,title,delta)=>view.paths[view.index+delta]?[pick(key,title,()=>selectFile(view,view.index+delta))]:[];
+      return [[...(view.paths.length?[pick('Tab',view.reading?'Choose file':'Read diff',()=>readDiff(!view.reading))]:[]),
+        ...step('n','Next file',1),...step('p','Previous file',-1),pick('Esc','Back',back)]];
+    }
     if(s.menus.length)return [s.menus.at(-1).items,[pick('Esc','Back',back)]];
     return [
       pr?prActions(pr):[],
@@ -737,6 +852,8 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     ].filter(row=>row.length);
   }
   function key(k){
+    // Mouse wheels and fast key repeat can deliver several arrows at once.
+    if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))key(arrow);return;}
     if(k==='\x03')return quit();
     if(s.approval){
       try{
@@ -754,9 +871,11 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       return;
     }
     if(k==='\x1b')return back();
-    if(k==='\x1b[5~'||k==='\x1b[6~'){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-6:6));paint();return;}
+    if(k==='\x1b[5~'||k==='\x1b[6~'||(k===' '&&(s.overlay||fileView()))){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-1:1)*Math.max(1,(s.page||7)-1));paint();return;}
+    if((s.overlay||fileView())&&['\x1b[H','\x1b[F'].includes(k)){s.scroll=k==='\x1b[H'?0:Infinity;paint();return;}
     if(k==='\x1b[A'||k==='k')return move(-1);
     if(k==='\x1b[B'||k==='j')return move(1);
+    if(k==='\t'&&fileView()&&fileView().paths.length)return readDiff(!fileView().reading);
     const rows=menu();
     if(!s.overlay&&!s.menus.length&&k==='r'&&selected()&&!rows.flat().some(x=>x.key==='r')){
       const pr=selected(),assigned=route(pr,'reviewer');
@@ -787,15 +906,19 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const rows=menu();
     s.row=Math.min(s.row,rows.length-1);
     s.column=Math.min(s.column,rows[s.row].length-1);
-    const actions=rows.map((row,i)=>{
+    const buttonRows=rows.map((row,i)=>{
       const index=i===s.row?s.column:0;
       const buttons=row.map((item,j)=>menuButton({
         shortcut:item.key,disabled:item.disabled?.(),editLaunch:item.editLaunch,label:shorten(item.title+(item.disabled?.()?' · busy':''),Math.max(1,width-item.key.length-7))
       },i===s.row&&j===index));
-      return fitButtons(buttons,index,width,measure);
+      return {buttons,index};
     });
+    // Show every action when the terminal is tall enough, else one scrolling row each.
+    const wrapped=buttonRows.flatMap(({buttons})=>wrapButtons(buttons,width,measure));
+    const actions=wrapped.length<=Math.max(rows.length,Math.floor(height/4))?wrapped:
+      buttonRows.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
     const files=fileView();
-    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?'↑↓ file   PgUp/PgDn diff   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
+    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
       field(s.message||'Manual dispatch · labels alone do not start jobs',width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
     const out=[color(field((running()?loadingFrame()+' ':'')+'PR Dispatcher  '+repo+'  |  '+s.prs.length+' open  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated)+'  |  writes '+(writer().login?'as '+writer().login:'personal login'),width),'1;36')];
@@ -808,8 +931,8 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       }
       for(const line of stats.lines(height-footer.length-out.length-5))out.push(color(shorten(line,width),'36'));
     }
-    if(!s.overlay)out.push(rule,color(shorten(compact?'  #     REVIEWER    REVIEW          TITLE':
-      '  #     AUTHOR    REVIEWER     TESTER    CI       REVIEW          TITLE',width),'1;36'));
+    if(!s.overlay)out.push(rule,color(shorten(compact?'  #     REVIEWER    S T P R  REVIEW          TITLE':
+      '  #     AUTHOR    REVIEWER     TESTER    CI       S T P R  REVIEW          TITLE',width),'1;36'));
     const count=s.overlay?0:Math.max(0,Math.min(s.prs.length,Math.ceil((height-footer.length-out.length)/3),height-footer.length-out.length-2));
     const start=Math.max(0,Math.min(s.index-Math.floor(count/2),s.prs.length-count));
     for(const item of s.prs.slice(start,start+count)){
@@ -817,7 +940,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       const reports=s.reports.get(revision(item));
       const both=active.length>1||(pending(item)&&running?.[1].role==='test');
       const state=reviewState(item),review=reports?.review;
-      const held=approvalStatus(workflow(repo,item.number,true).read());
+      const saved=workflow(repo,item.number,true).read(),held=approvalStatus(saved);
       const status=held|| (both?'review + test':running?running[1].role+' · '+running[0]:
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
         review&&!review.published?'not posted [L]':
@@ -827,18 +950,22 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       const reviewer=route(item,'reviewer').join()||'—';
       const columns=compact?field(reviewer,12):field(item.owners.join('/')||'?',10)+
         field(reviewer,13)+field(route(item,'tester').join()||'—',10)+field(ci(item),9);
-      const row=(item===pr?'> ':'  ')+field(item.number,6)+columns+field(status==='changes'?'changes needed':status,16)+item.title;
+      const row=(item===pr?'> ':'  ')+field(item.number,6)+columns+field(flowIcons(stepsFor(item,saved).slice(0,4)),9)+field(status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,16)+item.title;
       const tone=running?'33':ci(item)==='failed'||['changes','advisory fixes','not posted [L]'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(field(row,width),item===pr?'30;103':tone));
     }
     const caption=field(' '+(s.overlay?.title||s.menus.at(-1)?.title||'PR details')+' ',width).trimEnd()+' ';
     const left=Math.max(0,Math.floor((width-caption.length)/2));
+    const captionAt=out.length;
     out.push(color(('─'.repeat(left)+caption+'─'.repeat(width)).slice(0,width),'90'));
     // Keep active work for the selected PR visible above its details.
     if(pr&&!s.overlay&&!fileView()){
+      if(!s.menus.length)out.push(shorten('  '+flowSummary(stepsFor(pr),{frame:'▶'})+'   G Flow',width));
       for(const [provider,job] of jobs(pr))out.push(color(shorten('  '+loadingFrame()+' '+providerName(provider)+' '+job.role+' · '+(job.phase||'Starting')+' · '+elapsed(job)+'   a Activity',width),'1;33'));
       if(pending(pr)&&!jobs(pr).length)out.push(color(shorten('  '+loadingFrame()+' '+(pr.legacyPending?'Issue Dispatcher review pending':'Copilot review requested · waiting for GitHub'),width),'1;33'));
+      const next=!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,new Set(rows.flat().map(item=>item.key)));
+      if(next)out.push(color(shorten('  '+next,width),'1;36'));
     }
     const report=pr&&s.reports.get(revision(pr));
     const task=s.overlay?.task;
@@ -848,25 +975,26 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const entry=s.overlay?.report;
     const space=Math.max(0,height-out.length-footer.length);
     if(files && space){
-      const listHeight=Math.max(1,Math.floor(space/2));
+      // Short lists take only the rows they need. The diff gets the rest.
+      const listHeight=Math.max(1,Math.min(files.paths.length,Math.floor(space/2)));
       const first=Math.max(0,Math.min(files.index-Math.floor(listHeight/2),files.paths.length-listHeight));
       const list=files.paths.slice(first,first+listHeight).map((path,i)=>{
         const active=first+i===files.index;
         const line=field((active?'> ':'  ')+path,width);
-        return active?color(line,'30;103'):line;
+        return active?color(line,files.reading?'1;36':'30;103'):line;
       });
       if(!list.length)list.push('No changed files.');
-      while(list.length<listHeight)list.push('');
       out.push(...list);
       if(files.paths.length && space>listHeight)
-        out.push(color(field('Diff · '+files.paths[files.index],width),'1;36'));
+        out.push('');
     }
-    const details=files?plain(files.diff):s.overlay?.live?liveLines(columns):s.overlay?.pipeline?pipelineLines(s.overlay.pipeline,columns):task?plain(activity(s.prs.find(x=>x.number===task.number)||task)):
+    const fileDiff=files&&prettyDiff(files.diff,columns,{header:false});
+    const details=files?fileDiff.lines:s.overlay?.flow?journeyLines(s.prs.find(x=>x.number===s.overlay.flow.number)||s.overlay.flow,columns):s.overlay?.diff?prettyDiff(s.overlay.text||'No textual diff.',columns).lines:s.overlay?.live?liveLines(columns):s.overlay?.pipeline?pipelineLines(s.overlay.pipeline,columns):task?plain(activity(s.prs.find(x=>x.number===task.number)||task)):
       entry?[
         ...(entry.decision?[...plain(s.overlay.text.split('\n')[0]),'']:[]),
         ...rich(entry.text),
         ...(entry.tests?['',...plain('Local test log (excluded from comment)\n'+entry.tests.log)]:[])
-      ]:s.overlay?plain(s.overlay.jobs?stats.queue():s.overlay.workflow?graph(s.overlay.workflow.read()):s.overlay.text):d?[
+      ]:s.overlay?plain(s.overlay.jobs?stats.queue():s.overlay.text):d?[
       ...plain([
       '#'+d.number+' · '+d.title,
       d.url+' · @'+d.author?.login+' · '+d.headRefName+' → '+d.baseRefName,
@@ -885,9 +1013,21 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     ]:plain(pr?'Loading details…':'No open pull requests');
     const remaining=Math.max(0,height-out.length-footer.length);
     s.scroll=Math.min(s.scroll,Math.max(0,details.length-remaining));
+    s.page=remaining;
+    // Say how much there is to read and where this page sits in it.
+    const position=details.length>remaining?(s.scroll+1)+'–'+Math.min(details.length,s.scroll+remaining)+' of '+details.length:'';
+    if(files&&files.paths.length&&space>1){
+      const suffix=(fileDiff.added||fileDiff.removed?' · +'+fileDiff.added+' −'+fileDiff.removed:'')+(position?' · '+position:'')+' ';
+      const path=shorten('─ Diff · '+clean(files.paths[files.index]).replaceAll('\n',' '),Math.max(1,width-suffix.length));
+      out[out.length-1]=color(fitWidth((path+suffix).padEnd(width,'─'),width),files.reading?'30;103':'1;36');
+    }else if(s.overlay&&position){
+      const title=shorten(' '+clean(s.overlay.title).replaceAll('\n',' '),Math.max(1,width-position.length-4))+' · '+position+' ';
+      const start=Math.max(0,Math.floor((width-title.length)/2));
+      out[captionAt]=color(('─'.repeat(start)+title+'─'.repeat(width)).slice(0,width),'90');
+    }
     out.push(...details.slice(s.scroll,s.scroll+remaining).map(line=>'  '+line));
     while(out.length<height-footer.length)out.push('');
-    return [...out,...footer].slice(-height).map(line=>measure(line)>width?shorten(stripVTControlCharacters(line),width):line).join('\n');
+    return [...out,...footer].slice(-height).map(line=>fitWidth(line,width)).join('\n');
   }
   return {s,key,render,refresh,dispatch,poll,sample,running};
 }

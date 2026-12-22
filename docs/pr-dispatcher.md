@@ -11,7 +11,7 @@ Starting this console leaves the issue queue and Auto Send setting unchanged. Th
 
 ## Find unattended work
 
-Select with ↑/↓ or j/k. Look for **unattended** or **new commits**. Unattended means the console found no recorded review, open request, pending linked issue review or active local PR task. Someone may still be reviewing privately. Drafts support inspection and discussion. Reviews, tests and fixes require an open, non-draft PR. CI, GitHub's review decision, local test results and review comments are independent. A missing CI result never counts as a pass.
+Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The latter means every review predates the current PR head: the new commits are already on GitHub, so there is nothing to push. Press **r** to re-review or **b** to live test. Unattended means the console found no recorded review, open request, pending linked issue review or active local PR task. Someone may still be reviewing privately. Drafts support inspection and discussion. Reviews, tests and fixes require an open, non-draft PR. CI, GitHub's review decision, local test results and review comments are independent. A missing CI result never counts as a pass.
 
 | Key | Action |
 | --- | --- |
@@ -30,6 +30,16 @@ Select with ↑/↓ or j/k. Look for **unattended** or **new commits**. Unattend
 | o / g / q | Open on GitHub, refresh or quit |
 | Tab / Shift+Tab, ←/→, Enter | Navigate action rows, select and activate |
 | PgUp / PgDn, Esc | Scroll details and return one level |
+| ↑/↓, Space, Home / End | Scroll an open view such as a diff, log or flow |
+| Tab, n / p | In a changed files list, switch between choosing a file and reading its diff, or open the next or previous file |
+| G | Flow of the PR: steps completed, history and next actions |
+| x | Fix conflicts with the base branch, rerun the checks and push |
+
+**See what happened with a PR.** The **S T P R** columns show Security, Tests, Push and Review for the newest commit: ✓ passed, ✗ failed or changes requested, ! needs your decision, ▶ running, ○ waiting, – no record for this commit. The selected PR shows the same steps by name. Press **G** for the reason behind each step and a history that merges console events, agent runs, linked issue runs and GitHub reviews. Results of older commits never count for the current one. The next actions (fix conflicts, re-review, live test, diff, logs and GitHub) work from this view.
+
+**Fix conflicts.** When GitHub reports conflicts, press **x** on the PR or in its flow. Choose the agent, then **P** to push when everything passes or **h** to hold the result in Review update. The pipeline merges the current base branch, asks the agent to resolve only the conflicted files, then runs the security checks, the isolated tests and the push. Nothing is rebased or force-pushed. The security checks compare with the merged base tip read from GitHub, so commits already in the base branch are not reported again. **Diff** and **Files** in Review update show only what differs from Git's automatic merge, which is how each conflict was resolved. If the agent needs a decision, the pipeline halts with its question: use **D** to answer in a discussion or **r** to retry. An unfinished merge is kept and continued.
+
+**Send back is not a review.** **f** asks an agent to fix review feedback. If there is nothing to fix, the console shows the agent's explanation, and the status stays **needs re-review** until **r** runs a new review.
 
 On a Codex PR without a reviewer, press **r**, then **3** to request Copilot. With `reviewer:copilot` already assigned, **r** or Enter on **Review · copilot** sends the request immediately and may consume Copilot allowance. To switch reviewers or resolve duplicate assignments, use **l → Reviewer** before starting the review.
 

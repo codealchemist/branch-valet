@@ -13,6 +13,9 @@ import {fileURLToPath} from 'node:url';
 import {runTests} from './pr-workers.mjs';
 import {gh} from './pr-github.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
+import {conflictPrompt,mergeBase} from './base-merge.mjs';
+import {awaitingUpdate} from './pr-flow.mjs';
+import {readable} from './task-output.mjs';
 import {useAppForWrites} from './pr-app.mjs';
 
 const exec=promisify(execFile);
@@ -33,7 +36,9 @@ const run=async (file,args)=>(await exec(file,args,{timeout:220000,maxBuffer:8<<
 const git=(...args)=>run('docker',[...docker,'git','-c','core.hooksPath=/dev/null',...args]);
 const view=async()=>JSON.parse(await gh(['pr','view',n,'-R',repo,'--json','state,headRefName,headRefOid,baseRefOid,baseRefName,isCrossRepository,isDraft,closingIssuesReferences']));
 const api=path=>gh(['api','repos/'+repo+'/'+path]);
-let base,baseName,feedback='',prepared=false;
+// base is what changes are compared with. prBase is the base GitHub reports for
+// the PR, which stays behind after the base branch is merged locally.
+let prBase,base,baseName,feedback='',prepared=false;
 let noteSources=[{number:n,pr}];
 const entry=(phase,message)=>['exec','-i','-e','AGENT_NAME='+provider,'-e','REPO_URL=https://github.com/'+repo+'.git',
   ...(edit?['-e','DISPATCH_PR_EDIT=1']:[]),
@@ -44,7 +49,7 @@ async function guard(){
   if(pr){
     const current=await view();
     if(current.state!=='OPEN'||current.isDraft||current.isCrossRepository||current.headRefOid!==expected||
-      current.headRefName!==branch||(edit&&current.baseRefOid!==edit)||(base&&current.baseRefOid!==base))throw Error('PR changed. Refresh before continuing.');
+      current.headRefName!==branch||(edit&&current.baseRefOid!==edit)||(prBase&&current.baseRefOid!==prBase))throw Error('PR changed. Refresh before continuing.');
     noteSources=prNoteSources(repo,n,current.closingIssuesReferences);
     baseName=current.baseRefName;
     return current.baseRefOid;
@@ -74,13 +79,23 @@ async function provision(pair,write,worker){
   `,'sh',deps,write?'yes':'no']);
 }
 const fingerprint=data=>createHash('sha256').update(JSON.stringify(data)).digest('hex');
+const isAncestor=(ancestor,commit)=>git('merge-base','--is-ancestor',ancestor,commit).then(()=>true,()=>false);
+// Tip of the base branch from GitHub. Refs in the checkout are writable by the agent.
+const baseTip=async()=>JSON.parse(await api('commits/'+encodeURIComponent(baseName))).sha;
+// Packages approved earlier stay approved while the base manifests are unchanged.
+async function trustedPair(state,original){
+  const {authorized}=state;
+  if(!authorized)return original;
+  if(authorized.base===base)return authorized.pair;
+  const before=await readPair(authorized.base).catch(()=>null);
+  return before&&before.every((text,i)=>text===original[i])?authorized.pair:original;
+}
 async function inspect(sha,state,stage,submission){
-  const context={sha,base,expected,branch,submission};
+  const context={sha,base,prBase,expected,branch,submission};
   stage('Checking package manifests');
   const original=await readPair(base);
   manifests=await readPair(sha);
-  const trusted=state.authorized?.base===base?state.authorized.pair:original;
-  validateChange(trusted,manifests);
+  validateChange(await trustedPair(state,original),manifests);
   stage('Security scan · inspecting changes and Git hooks');
   const findings=await scanRange(base,sha,original,manifests);
   const scan=fingerprint([base,findings]);
@@ -111,8 +126,11 @@ async function checkAudit(state,stage,context){
     comparison:result.summary},pending.map(describeFinding));
 }
 async function prepare(state,stage){
-  base=await guard();
+  base=prBase=await guard();
   const pending=state.pending,decision=state.decision;
+  // A local update that merged a newer base is compared with that base.
+  const onto=state.proposal?.onto;
+  if(pr&&onto&&state.proposal.provider===provider&&await isAncestor(base,onto)&&await isAncestor(onto,'HEAD'))base=onto;
   if(pending&&(pending.base!==base||pending.branch!==branch||pending.expected!==expected||
     pending.sha!==await git('rev-parse','HEAD')||await git('status','--porcelain')||
     await git('branch','--show-current')!==branch||decision.id!==pending.id)){
@@ -129,14 +147,14 @@ async function prepare(state,stage){
       state.acceptedScan=pending.scan;
       if(Array.isArray(pending.audit))state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...pending.audit])];
     }else{
-      instructions='Security changes declined. Fix these findings before testing or requesting packages: '+pending.items.join(' ').slice(0,4500)+' User instructions: '+decision.message;
+      instructions='Security changes declined. Fix these findings before testing or requesting packages: '+(decision.rejected||pending.items).join(' ').slice(0,4500)+' User instructions: '+decision.message;
       delete state.candidate;
     }
     delete state.pending;delete state.decision;
   }
   if(instructions){
     manifests=await readPair(sha);
-    validateChange(state.authorized?.base===base?state.authorized.pair:await readPair(base),manifests);
+    validateChange(await trustedPair(state,await readPair(base)),manifests);
   }else{
     await inspect(sha,state,stage,pending?.kind==='security'?pending.submission:null);
   }
@@ -157,7 +175,7 @@ async function prepare(state,stage){
     manifests=candidate.pair;instructions=candidate.instructions;write=true;
   }
   if(!rejected){
-    await checkAudit(state,stage,{sha,base,branch,expected});
+    await checkAudit(state,stage,{sha,base,prBase,branch,expected});
     stage('Installing dependencies');
     await resources.run('installer',{label,onWait},job=>provision(manifests,write,job.container));
   }
@@ -191,7 +209,7 @@ async function implement(repair,stage,state){
     'Use blender-job --check SCRIPT to validate Blender models or blender-job SCRIPT --pull art/out to export assets. '+
     'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text or screenshot. '+(edit?'':'Work locally without GitHub credentials. ')+'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
-    instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it.':
+    (edit||repair?'':finishingPass)+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it.':
       '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. If blocked, omit that file. Never push.')+
     (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
   await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json']);
@@ -254,14 +272,23 @@ async function implement(repair,stage,state){
     throw Error('Agent stopped without submitting. Inspect agent output before resuming.');
   }
   await git('merge-base','--is-ancestor',pr?expected:base,'HEAD');
+  // Feedback that is already addressed is a result, not a failure.
+  if(pr&&!edit&&sha===expected)return {published:true,stage:'Nothing to fix'};
   if(!/^[a-f0-9]{40}$/.test(sha)||sha===(pr?expected:base))throw Error('No implementation commit.');
   if(edit){
-    state.proposal={sha,base,expected,branch,provider,dir,container,requested:Boolean(ready),summary:ready||await git('log','-1','--format=%s',sha)};
+    // If the session merged the base branch, compare with that tip from now on.
+    const tip=await baseTip().catch(()=>null),onto=tip&&tip!==prBase&&await isAncestor(prBase,tip)&&await isAncestor(tip,sha)?tip:base===prBase?undefined:base;
+    state.proposal={sha,base:prBase,onto,expected,branch,provider,dir,container,requested:Boolean(ready),summary:ready||await git('log','-1','--format=%s',sha)};
     return null;
   }
   await inspect(sha,state,stage,{ready:true});
   return sha;
 }
+// Every new piece of work ends with one review and one simplification.
+const finishingPass='When the implementation is complete, finish in this order. '+
+  '1. Report "Self-review" and review your full diff against the base once, as a critical reviewer: correctness, regressions, missing tests, security. '+
+  '2. Fix the findings. 3. Report "Simplification" and simplify the changed code once without changing behavior: remove duplication, dead code and needless complexity. '+
+  '4. Rerun the project checks, commit and submit. Do not start another review round. List anything left open in the summary. ';
 const ghConfig=lease=>'/tmp/dispatcher-gh-'+leaseSlug(lease);
 // Writes the edit discussion's App token into a private gh config. The token
 // travels on stdin, never in a command line. Returns the config directory.
@@ -281,7 +308,7 @@ async function agentGitHub(lease){
 }
 async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   progress('Checking PR revision');
-  if(await guard()!==base||await git('rev-parse','HEAD')!==sha)throw Error('Revision changed during verification.');
+  if(await guard()!==prBase||await git('rev-parse','HEAD')!==sha)throw Error('Revision changed during verification.');
   const summary=typeof savedSummary==='string'?savedSummary:await run('docker',[...docker,'cat','.git/dispatcher-ready']);
   const body=summary.slice(0,30000)+'\n\nDispatcher verification passed for '+sha+'.';
   progress('Pushing '+sha.slice(0,8)+' to '+branch);
@@ -294,11 +321,40 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   else await gh(['pr','create','-R',repo,'--head',branch,'--base',baseName,'--title',(await git('log','-1','--format=%s',sha)).slice(0,200),'--body',body+'\n\nFixes #'+n]);
   if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
 }
+// Merges the latest base branch into the PR and saves the result as a local
+// update. The usual checks and push follow as separate pipeline steps.
+async function updateFromBase(){
+  const state=store.read(),previous=state.proposal;
+  const step=line=>console.log('::stage '+line);
+  if(!edit)throw Error('Missing PR base.');
+  if(state.pending)throw Error('Resolve the pending review with U first.');
+  const local=awaitingUpdate({headRefOid:expected},previous);
+  if(local&&previous.provider!==provider)throw Error('An unpushed update from '+previous.provider+' exists. Use '+previous.provider+' for this merge.');
+  step('Checking PR revision');
+  base=prBase=await guard();
+  await run('docker',entry('prepare','Prepare checkout'));
+  const onto=await baseTip();
+  await run('docker',['exec','-e','GH_TOKEN','-w',dir,container,'git','-c','core.hooksPath=/dev/null','fetch','origin',baseName]);
+  const {sha,files,summary}=await mergeBase({git,onto,expected,branch,baseName,step,resolve:async files=>
+    resources.run('agent',{label,container,onWait:reason=>step('Waiting for '+provider+' · '+reason)},async job=>{
+      step(provider+' is resolving '+(files.length?files.join(', '):'the merge'));
+      const task=exec('docker',agentExec(entry('turn',conflictPrompt({number:n,baseName,onto,branch,files})),job.id),{maxBuffer:64<<20});
+      task.child.stdin.end();
+      return readable((await task).stdout).trim().slice(-6000);
+    })});
+  const title='Merged '+baseName+' '+onto.slice(0,8)+' into the PR'+(files.length?' and resolved conflicts in '+files.join(', '):'')+'.';
+  Object.assign(state,{provider,held:false,reason:'',stage:'Proposal merged '+baseName,updated:Date.now(),proposal:{sha,base:prBase,onto,expected,branch,provider,dir,container,requested:false,
+    summary:[...(local?[previous.summary]:[]),title,summary].filter(Boolean).join('\n\n')}});
+  state.events=[...(state.events||[]),{time:state.updated,name:title}].slice(-100);
+  store.save(state);
+  console.log([title,summary].filter(Boolean).join('\n\n'));
+}
 async function proposalAction(action){
+  if(action==='sync')return updateFromBase();
   const state=store.read(), proposal=state.proposal;
   if(!proposal||proposal.sha!==process.env.DISPATCH_PROPOSAL_SHA||proposal.provider!==provider)throw Error('Proposal changed');
   const {sha}=proposal;
-  base=proposal.base;
+  prBase=proposal.base;base=proposal.onto||prBase;
   // The console shows lines with this prefix as the current pipeline step.
   const step=line=>console.log('::stage '+line);
   step('Checking PR revision and working tree');
@@ -326,7 +382,7 @@ async function proposalAction(action){
     delete proposal.tests;store.save(state);
     step('Checking package manifests');
     const pair=await readPair(sha);
-    validateChange(state.authorized?.base===base?state.authorized.pair:await readPair(base),pair);
+    validateChange(await trustedPair(state,await readPair(base)),pair);
     const result=await verify(sha,pair,step);
     proposal.tests=result.ok;store.save(state);
     console.log(result.log);

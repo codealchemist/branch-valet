@@ -64,13 +64,14 @@ export function pause(kind,context,items){
   error.pending={kind,id:randomUUID(),...context,items};
   throw error;
 }
-export function decide(store,id,selected,message){
+// rejected: the findings to fix, when the rest of a security change was accepted.
+export function decide(store,id,selected,message,rejected){
   const state=store.read(),p=state.pending;
   if(!state.held||!p||p.id!==id||state.decision)throw Error('Request changed. Reopen the workflow.');
   const allowed=p.items.filter((_,i)=>selected.has(i));
   if(allowed.length!==p.items.length&&!message.trim())throw Error('Provide instructions for declined items.');
   if(p.kind==='security'&&allowed.length&&allowed.length!==p.items.length)throw Error('Review the entire security change.');
-  state.decision={id,allowed,message:clean(message).slice(0,2000)};
+  state.decision={id,allowed,message:clean(message).slice(0,2000),...(rejected?.length?{rejected}:{})};
   state.decisions=[...(state.decisions||[]),{kind:p.kind,sha:p.sha,at:Date.now(),items:p.items,...state.decision}].slice(-30);
   state.reason='Decision saved. Resume with the original provider.';
   store.save(state);

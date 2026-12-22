@@ -20,7 +20,7 @@ export function workflow(repo,number,pr=false,root=process.env.DISPATCH_STATE_DI
   }
   return {read,save,dir};
 }
-export function graph(state){
+export function graph(state,{timeline=true}={}){
   const {history,stage,failures}=state;
   if(!stage)return 'No implementation recorded yet.';
   const elapsed=Math.floor((Date.now()-state.updated)/1000);
@@ -33,10 +33,10 @@ export function graph(state){
     for(const line of state.security.warnings||[])lines.push('',line);
   }
   if(state.pending&&!state.decision)lines.push('Press U to review '+state.pending.items.length+' '+(state.pending.kind==='security'?'security findings':'package requests')+'.');
-  for(const event of (state.events||[]).slice(-14)){
+  if(timeline)for(const event of (state.events||[]).slice(-14)){
     lines.push('│  '+new Date(event.time).toLocaleTimeString()+'  '+event.name);
   }
-  lines.push('└─ '+stage,'');
+  lines.push(timeline?'└─ '+stage:'','');
   for(const decision of (state.decisions||[]).slice(-3)){
     lines.push(decision.sha.slice(0,9)+'  '+decision.kind+'  '+decision.allowed.length+'/'+decision.items.length+' accepted');
     if(decision.kind==='dependencies')for(const item of decision.items)
