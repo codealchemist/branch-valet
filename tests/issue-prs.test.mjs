@@ -33,7 +33,7 @@ test('the next step names the key that works in this console',()=>{
   const next=(extra,status='status:in-review',more)=>links([pr(31,extra)],more).summary(7,status).next;
   assert.match(next({}),/independent review · v$/);
   assert.match(next({reviews:[verdict('APPROVE','b'.repeat(40))]}),/new commits · v$/);
-  assert.match(next({reviews:[verdict('APPROVE')]}),/merge on GitHub · G, then o$/);
+  assert.match(next({reviews:[verdict('APPROVE')]}),/merge on GitHub · g, then o$/);
   assert.match(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready'),/ · w$/);
   assert.match(next({reviews:[verdict('REQUEST_CHANGES')]}),/f in the PR console/);
   assert.match(next({mergeable:'CONFLICTING'}),/x in the PR console/);

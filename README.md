@@ -41,7 +41,7 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 2. The agent commits on `agent/issue-N`. After the security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR and moves the issue to `status:in-review`.
 3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **f** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **r** for another review.
-5. Follow the PR from its issue: the **PR** column in Issue Dispatcher shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, Tests, Push, Review). The selected issue shows the next step, and **G** opens the full flow and history. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs. After the merge, Issue Dispatcher marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
+5. Follow the PR from its issue: the **PR** column in Issue Dispatcher shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, Tests, Push, Review). The selected issue shows the next step, and **g** opens the full flow and history. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs. After the merge, Issue Dispatcher marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
 ### When versions diverge
 
@@ -79,8 +79,8 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
 | **D** / **f** | — | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
-| **g** | Same as **G** | Refresh |
-| **G** | Flow of the issue: every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow: completed steps, history and next actions of the PR |
+| **g** | Flow of the issue: every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Refresh |
+| **G** | Same as **g** | Flow: completed steps, history and next actions of the PR |
 | **x** | — | Fix conflicts with the base branch, rerun the checks and push |
 | **n** | New issues: write one or import from a file | — |
 | **U** | Review security findings or package requests, or compare diverged versions | Same |
@@ -133,7 +133,7 @@ Restart any outdated provider containers from the console after updating the san
 
 The host checks the submitted commit in a clean offline Docker container. Standalone npm projects need a v2 or v3 lockfile with integrity-pinned public registry packages. The runner uses `npm run check` when available. Otherwise it runs optional typechecking, required `npm test` and an optional build. Unsupported projects and unrecognized lockfile edits require manual review. No unverified branch is published by these launchers.
 
-The first two failed checks return diagnostics to the original implementation session. Failure three holds the task for user review. Infrastructure errors have a separate retry budget and timeouts stop for investigation. Issue work stays in progress with automatic recovery disabled for held tasks. Inspect the history with **G**, discuss with the agent and use **w** to resume. In PR Dispatcher use **G** and confirm **f** again with the original provider. An explicit restart after exhaustion grants three fresh checks. The dispatcher also pauses after two automatic review rework cycles.
+The first two failed checks return diagnostics to the original implementation session. Failure three holds the task for user review. Infrastructure errors have a separate retry budget and timeouts stop for investigation. Issue work stays in progress with automatic recovery disabled for held tasks. Inspect the history with **g**, discuss with the agent and use **w** to resume. In PR Dispatcher use **G** and confirm **f** again with the original provider. An explicit restart after exhaustion grants three fresh checks. The dispatcher also pauses after two automatic review rework cycles.
 
 The workflow view shows observed stages and recent diagnostics. Development stages depend on agent reports. Verification and publication come from the host. State survives restart in `~/.issue-dispatcher/verification` with separate issue and PR records. Treat this directory as private because it includes test output. The gate governs the bundled work launchers only. Manual pushes, interactive credentials and other clients require separate repository controls.
 
@@ -186,14 +186,14 @@ Run `npm run security:setup` once after building the provider sandbox image. Bot
 - Snapshots live in `~/.issue-dispatcher/osv`. Set `DISPATCH_OSV_DIR` to an absolute Docker-accessible directory to override it. Both consoles check for expired snapshots at startup and hourly while running. No background service runs when both are closed. Dependency checks also refresh on demand. Use `npm run security:update` for an immediate refresh.
 - Mandatory OSV scans use a disposable container with networking disabled and two read-only inputs, the lockfile and the npm advisory archive. A missing, stale or incomplete database cannot produce a passing result. A failed refresh retains the previous snapshot for diagnosis.
 - In the [security settings](tools/agent-sandbox/dispatcher.config.json), `databaseRefreshHours` and `cacheHours` default to 24. The separate networked npm audit is enabled and optional. Set `npmAudit.required` to true to stop on an audit outage. Set both audit flags to false to avoid sending package metadata to the npm advisory service. Registry access is still needed to resolve and install packages.
-- New or changed high, critical and unscored risks pause implementation for **U** review. Known malicious packages always require a decision, including when present in the base. Low and medium findings appear in **G**. An optional npm audit outage produces a warning with a five-minute maximum cache lifetime. Standalone PR tests stop on blocking findings in the base lockfile and report them in the test error. They have no approval override.
+- New or changed high, critical and unscored risks pause implementation for **U** review. Known malicious packages always require a decision, including when present in the base. Low and medium findings appear in the flow view. An optional npm audit outage produces a warning with a five-minute maximum cache lifetime. Standalone PR tests stop on blocking findings in the base lockfile and report them in the test error. They have no approval override.
 
 Changes to either manifest, including transitive versions and integrity values, the active database revision, scanner digest, enabled npm image, rules and policy invalidate cached scans. Risk acceptance is separate from scan reuse. Updating the database without changing the risk for the same lockfile does not repeat an approval prompt.
 
 
 ### Reading the dependency comparison
 
-Open **G** in either console to see the security summary. **U** shows the outstanding decisions for a paused task. Use the arrow keys or Page Up and Page Down to inspect all the details. Findings include affected versions, advisory IDs, severity, available CVSS scores, direct or transitive scope, parent dependencies, reported fix versions and scanner sources.
+Open the flow, **g** in Issue Dispatcher or **G** in PR Dispatcher, to see the security summary. **U** shows the outstanding decisions for a paused task. Use the arrow keys or Page Up and Page Down to inspect all the details. Findings include affected versions, advisory IDs, severity, available CVSS scores, direct or transitive scope, parent dependencies, reported fix versions and scanner sources.
 
 | Result | Meaning |
 | --- | --- |

@@ -209,7 +209,7 @@ function menuRows(){
 // A halted issue offers its decision and a discussion that fixes the problem in place.
 const canDiscuss=provider=>Array.isArray(cfg.agentCommands?.["agent:"+provider]?.discussionArgs);
 const openPr=()=>currentIssue()&&linkedPrs().of(currentIssue().number)[0];
-const flowButton=()=>({label:"Flow",shortcut:"G",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("G")});
+const flowButton=()=>({label:"Flow",shortcut:"g",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("g")});
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
  return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),state,auto:s.autoDispatch,
@@ -296,7 +296,7 @@ function draw(){
  const running=Boolean(pendingCommands||drafts?.running()||active.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
  const a=[color((running?loadingFrame()+" ":"")+"Issue Dispatcher  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
- "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  G flow · U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
+ "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
  color("─".repeat(Math.min(w,160)),"90"),color("   #  STATUS          ASSIGNMENT      AGENT        "+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE","1;36")];
  const footer=footerLines(),bottomLines=footer.length+1;
  a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
@@ -332,7 +332,7 @@ function draw(){
    a.push(i===s.sel?color(row.padEnd(w),"30;103"):color(row,statusColor));
   }
  }
- const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · G to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
+ const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · g to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
  a.push(color(rule.slice(0,ruleStart)+caption+rule.slice(ruleStart+caption.length),"90"));
  // Keep active work for the selected issue visible above its details.
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
@@ -342,7 +342,7 @@ function draw(){
  }
  if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:"));
-  if(link){a.push(clip("  "+link.flow+"   G Flow",w));if(link.next)a.push(color(clip("  Next: "+link.next,w),"1;36"));}
+  if(link){a.push(clip("  "+link.flow+"   g Flow",w));if(link.next)a.push(color(clip("  Next: "+link.next,w),"1;36"));}
  }
  const detailAvailable=Math.max(1,h-a.length-bottomLines),maxScroll=Math.max(0,detailLines.length-detailAvailable);
  s.detailScroll=Math.max(0,Math.min(s.detailScroll,maxScroll));

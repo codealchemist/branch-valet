@@ -33,7 +33,7 @@ export function nextForIssue(pr,state,steps,status){
   if(tests.status==='failed')return inPrs('D','Fix the failing tests');
   if(review.status==='failed')return status==='status:ready'?'Send it back to its agent · w':inPrs('f','Send it back for fixes');
   if(review.status==='running'||tests.status==='running')return '';
-  if(review.status==='passed')return 'Approve and merge on GitHub · G, then o';
+  if(review.status==='passed')return 'Approve and merge on GitHub · g, then o';
   const again=reviewState(pr)==='new commits'?'Review the new commits':'Get an independent review';
   return status==='status:in-review'?again+' · v':inPrs('r',again);
 }
@@ -78,7 +78,7 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
           clean(pr.headRefName+' → '+pr.baseRefName+' · '+pr.changedFiles+' file'+(pr.changedFiles===1?'':'s')+' +'+pr.additions+' -'+pr.deletions),pr.url,'',
           ...flowLines(steps,{width:columns}),'',
           // The flow shows the next step of the first pull request at the top.
-          ...(i&&next?[...textLines('Next: '+next.replace('G, then o','o'),columns).map(line=>color(line,'1;36')),'']:[]),
+          ...(i&&next?[...textLines('Next: '+next.replace('g, then o','o'),columns).map(line=>color(line,'1;36')),'']:[]),
           color('History · newest first','1;36'),...timelineLines(events,columns)];
       });
     }

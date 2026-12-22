@@ -16,7 +16,7 @@ export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss
   if(agents.length>1)return agents.length+' agents are assigned: '+agents.map(name).join(' and ')+'. Keep one · l';
   if(work.state==='not ready')return (agents.length?'Mark it ready':'Mark it ready and choose an agent')+' · l';
   if(has('in-review')&&!hasPr)return 'In review, but it has no open pull request. Check it on GitHub · o';
-  if(hasPr&&!has('ready')&&!has('in-progress'))return (prNext||'').replace('G, then o','o');
+  if(hasPr&&!has('ready')&&!has('in-progress'))return (prNext||'').replace('g, then o','o');
   if(work.reason)return work.reason;
   if(work.resume)return 'Resume the work · w';
   if(auto&&work.agent)return 'Auto starts it on the next poll, or start it now · w';

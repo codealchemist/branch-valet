@@ -30,13 +30,13 @@ test('a stopped step names its reason and key, a running one asks for nothing',(
 });
 test('an open pull request follows the work with its own steps',()=>{
   const state={provider:'codex',stage:'Published',failures:0,history:[],updated:1,events:[]};
-  const text=show(['agent:codex','status:in-review'],{state,prs:[{number:40}],prNext:'Approve and merge on GitHub · G, then o',prLines:['PR #40 · Robot']});
+  const text=show(['agent:codex','status:in-review'],{state,prs:[{number:40}],prNext:'Approve and merge on GitHub · g, then o',prLines:['PR #40 · Robot']});
   assert.match(text,/✓ +Publication[\s\S]*✓ +Pull request +#40 open[\s\S]*PR #40 · Robot[\s\S]*Agent work/);
   assert.match(text,/^#32 · Robot\nNext: Approve and merge on GitHub · o\n/);
 });
-test('G opens the flow without a pull request and highlights its button',()=>{
+test('g opens the flow without a pull request and highlights its button',()=>{
   s.runners.clear();s.labelPicker=null;s.menuMode='main';s.sel=0;s.issues=[{number:32,title:'x',labels:['status:ready']}];
-  const button=()=>menuRows().flat().find(item=>item.shortcut==='G');
+  const button=()=>menuRows().flat().find(item=>item.shortcut==='g');
   assert.deepEqual([button().label,button().active],['Flow',false]);
   for(const k of ['G','g']){key(k);assert.equal(button().active,true);key('\x1b');assert.equal(button().active,false);}
 });
