@@ -66,17 +66,16 @@ async function inTerminal(run){
  s.discussion=true;suspendTerminal();animate(false);process.stdout.write("\x1b[?25h\x1b[2J\x1b[H");
  try{return await run();}finally{s.discussion=false;resumeTerminal();draw();}
 }
+const loadDrafts=()=>drafts||=newIssues({repo:s.repo,project,paint:draw,inTerminal,created:()=>void poll(),
+ announce:text=>msg("New issues · "+text+(/[.!?]$/.test(text)?"":".")+" Press n to open.",15000)});
 function openDrafts(){
- try{drafts||=newIssues({repo:s.repo,project,paint:draw,inTerminal,created:()=>void poll()});drafts.opened();}
+ try{loadDrafts().opened();}
  catch(e){return msg("New issues: "+e.message);}
  s.drafting=true;draw();
 }
 const draftingWith=agent=>Boolean(drafts?.providers().includes(runtimeProvider(agent)));
-function draftsLabel(){
- if(drafts?.running())return "New issues · drafting";
- const waiting=drafts?.waiting();return "New issues"+(waiting?" · "+waiting+" to decide":"");
-}
-function msg(x){s.msg=x;s.msgUntil=Date.now()+6000;draw();}
+const draftsLabel=()=>["New issues",drafts?.summary()].filter(Boolean).join(" · ");
+function msg(x,ms=6000){s.msg=x;s.msgUntil=Date.now()+ms;draw();}
 function openIssueApproval(number){
  const store=workflow(s.repo,number),state=store.read();
  if(s.approval||s.drafting||!state.pending||state.decision)return false;
@@ -886,6 +885,8 @@ try{await ensureStandardLabels();}catch(e){console.error("Could not create or li
 const handleShutdown=()=>{if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)return;cleanup();process.exit(0);};
 process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);
 process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding("utf8");process.stdin.on("data",key);
+// Shows drafts saved earlier on the New issues button. Opening the view reports problems.
+try{loadDrafts();}catch{}
 s.cleanPrs=true;draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
 poll();sample();

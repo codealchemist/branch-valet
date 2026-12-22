@@ -28,8 +28,9 @@ async function createIssue(repo,{title,body,labels}){
 }
 
 // inTerminal(run) hands the terminal to another program and takes it back.
-// created() runs after issues were created.
-export function newIssues({repo,project,paint,inTerminal,created}){
+// created() runs after issues were created. announce(text) runs when something
+// finished while the view was closed.
+export function newIssues({repo,project,paint,inTerminal,created,announce}){
   async function editText(text){
     const dir=await mkdtemp(join(tmpdir(),'branch-valete-')),path=join(dir,'issue.md');
     try{
@@ -40,7 +41,7 @@ export function newIssues({repo,project,paint,inTerminal,created}){
     }finally{await rm(dir,{recursive:true,force:true});}
   }
   const agent=draftAgent(repo);
-  return createNewIssuesView({repo,sources:draftSources(repo),paint,editText,created,
+  return createNewIssuesView({repo,sources:draftSources(repo),paint,editText,created,announce,
     files:query=>findFiles(project,query),inspect,
     agent:{...agent,discuss:(...args)=>inTerminal(()=>agent.discuss(...args))},
     issues:async()=>JSON.parse(await gh(['issue','list','-R',repo,'--state','all','--limit','200','--json','number,title,state'])),

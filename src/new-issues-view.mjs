@@ -15,13 +15,21 @@ const VERDICT={create:'ready',unclear:'has questions',split:'split it',duplicate
 const errorText=error=>clean(error.stderr||error.message).replace(/\s+/g,' ').trim().slice(0,400);
 
 const BACK='Issue list',PARALLEL=2;
-// deps: {repo, sources, files(query), inspect(path), agent, issues(), create({title,body,labels}), created(), editText(text), open(url), stop(), paint()}
-export function createNewIssuesView({repo,sources,files,inspect,agent,issues,create,created=()=>{},editText,open,stop=async()=>{},paint=()=>{}}){
-  const s={items:[],entries:sources.read(),provider:'claude',index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],failed:0,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
+// deps: {repo, sources, files(query), inspect(path), agent, issues(), create({title,body,labels}), created(), editText(text), open(url), stop(), announce(text), paint()}
+export function createNewIssuesView({repo,sources,files,inspect,agent,issues,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
+  const s={items:[],entries:sources.read(),provider:'claude',index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
   let page=8;
 
   const save=()=>sources.save();
   const note=text=>{s.notice=text;paint();};
+  // An outcome stays until you press a key here, also when the view was closed.
+  function report(text,failed=false){
+    if(s.stopping)return;
+    s.results.push(text);
+    s.notice=s.results.join('  |  ');
+    if(!s.open){if(failed)s.unread++;announce(text);}
+    paint();
+  }
   // Items with an issue or a check mark leave the list. A split item shows its parts.
   function rows(){
     return s.items.filter(item=>!item.done&&!item.issues.length).flatMap(item=>{
@@ -58,14 +66,13 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
       lane.finished=(lane.file?readFile(lane):draftItems(lane)).finally(()=>{
         s.running=s.running.filter(other=>other!==lane);
         if(!s.stopping)fill();
-        if(!lanes().length&&!s.failed&&!lane.file)s.notice='Analysis finished. Accept, edit, discuss or skip each draft, then press s.';
+        if(lane.ready||lane.failed)report(clean(lane.name)+': '+[...(lane.ready?[count(lane.ready,'draft')+' ready']:[]),...(lane.failed?[lane.failed+' failed · '+lane.error]:[])].join(', '));
         paint();
       });
     }
   }
   function add(lane){
-    if(!lanes().length)s.failed=0;
-    s.waiting.push({queue:[],active:null,phase:'Starting',controller:new AbortController(),...lane});
+    s.waiting.push({queue:[],active:null,ready:0,failed:0,error:'',phase:'Starting',controller:new AbortController(),...lane});
     fill();
   }
   const staging=lane=>phase=>{lane.phase=phase;paint();};
@@ -101,12 +108,12 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
           const draft=await session.analyze({item:{text:row.text,section:row.item.section,parent:row.part===undefined?undefined:row.item.text},
             others:rows().filter(other=>other.id!==id).map(other=>firstLine(other.text)),issues:known},stage);
           const now=find(id);
-          if(now)update(now,{draft:{...draft,provider:lane.provider},decision:undefined,error:undefined});
+          if(now){update(now,{draft:{...draft,provider:lane.provider},decision:undefined,error:undefined});lane.ready++;}
         }catch(error){
-          s.failed++;
+          lane.failed++;lane.error=errorText(error);
           const row=find(id);
-          if(row&&!s.stopping)update(row,{error:errorText(error)});
-          s.notice='Analysis failed · '+errorText(error);
+          if(row&&!s.stopping)update(row,{error:lane.error});
+          s.notice='Analysis failed · '+lane.error;
         }finally{lane.active=null;paint();}
       }
       await session.close();
@@ -116,10 +123,10 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     const {path,label,text}=lane.file,name=providerName(lane.provider);
     try{
       const items=await agent.extract(lane.provider,{name:label,text},staging(lane),lane.controller.signal);
-      if(!items.length){s.notice=name+' found no work in '+label+'.';return;}
+      if(!items.length)return report(name+' found no work in '+label+'.');
       sources.addNotes(path,items);reload();
-      s.notice='Found '+count(items.length,'possible issue')+' in '+label+'. Skip what you do not want with x, then press A to analyze the rest.';
-    }catch(error){s.failed++;if(!s.stopping)s.notice='Reading '+label+' failed · '+errorText(error);}
+      report('Found '+count(items.length,'possible issue')+' in '+label+'. Skip what you do not want with x, then press A to analyze the rest.');
+    }catch(error){report('Reading '+label+' failed · '+errorText(error),true);}
   }
   // Asks twice before replacing a draft you edited or accepted.
   let replacing='';
@@ -147,7 +154,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     if(s.working)return note(s.working+' first.');
     s.working=label;paint();
     try{await run();}
-    catch(error){s.notice=label+' failed · '+errorText(error);}
+    catch(error){report(label+' failed · '+errorText(error));}
     finally{s.working='';paint();}
   }
   // Saves a changed draft. It needs a new decision.
@@ -216,7 +223,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     s.index=Math.min(s.index,Math.max(0,rows().length-1));
     if(made.length)created();
     const left=s.notice.startsWith('Created ')?' '+s.notice:'';
-    s.notice=(made.length?'Created '+made.map(n=>'#'+n).join(', ')+'.':'No issues created.')+(held.length?' '+count(held.length,'item')+' held back: same title as an open issue.':'')+left;
+    report((made.length?'Created '+made.map(n=>'#'+n).join(', ')+'.':'No issues created.')+(held.length?' '+count(held.length,'item')+' held back: same title as an open issue.':'')+left);
   });
 
   function choose(mode){s.mode=mode;s.column=s.scroll=0;s.notice='';}
@@ -284,7 +291,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     if(s.mode==='discuss')return local.map((name,i)=>({shortcut:String(i+1),label:providerName(name),action:()=>{choose('list');if(s.running.length>=PARALLEL)return note('Two agents are drafting already. Discuss when one of them is done.');void discuss(row,name);}})).concat(back);
     const add=[{shortcut:'n',label:'Write one',action:()=>choose('idea')},{shortcut:'i',label:'Import from a file',action:()=>{choose('file');search('');}}];
     const which={shortcut:'p',label:'Agent: '+providerName(s.provider),action:()=>{s.provider=local[(local.indexOf(s.provider)+1)%local.length];}};
-    const quit={shortcut:'Esc',label:BACK,action:()=>'close'};
+    const quit={shortcut:'Esc',label:BACK,action:()=>{s.open=false;return 'close';}};
     if(!row)return [...add,which,quit];
     const discard={shortcut:'X',label:'Remove '+(row.item.source.kind==='idea'?'idea':row.item.source.name),action:()=>removeSource(row.item)};
     const {entry}=row,todo=rows().filter(other=>!other.entry.draft&&!other.entry.decision&&!other.entry.issue&&!pending(other.id));
@@ -403,11 +410,22 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
   const api={
     s,rows,note,
     // Rereads linked files each time the view opens.
-    opened(){s.reading=false;s.notice='';if(!s.working)s.mode='list';reload();},
+    opened(){
+      s.open=true;s.unread=0;s.reading=false;s.notice='';if(!s.working)s.mode='list';
+      reload();
+      s.notice=[...s.results,s.notice].filter(Boolean).join('  |  ');
+    },
     // The providers that are drafting now or next.
     providers:()=>[...new Set(lanes().map(lane=>lane.provider))],
     creating:()=>s.working.startsWith('Creating'),
-    waiting:()=>rows().filter(row=>row.entry.draft&&!row.entry.decision&&!row.entry.issue).length,
+    // What the issue list shows on its New issues button.
+    summary(){
+      const open=rows().filter(row=>!row.entry.issue&&!pending(row.id)),undecided=open.filter(row=>!row.entry.decision);
+      const failed=undecided.filter(row=>row.entry.error).length+s.unread;
+      const decide=undecided.filter(row=>row.entry.draft&&!row.entry.error).length,todo=undecided.filter(row=>!row.entry.draft&&!row.entry.error).length;
+      return [...(api.creating()?['creating']:lanes().length?['drafting']:[]),
+        ...[[failed,'failed'],[decide,'to decide'],[accepted().length,'to create'],[todo,'to draft']].filter(([n])=>n).map(([n,word])=>n+' '+word)].join(' · ');
+    },
     async halt(){
       s.stopping=true;s.waiting=[];
       for(const lane of s.running){lane.queue=[];lane.controller.abort();}
@@ -449,6 +467,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
       if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))api.key(arrow);return;}
       if(s.mode==='idea'||s.mode==='file')if(typing(k))return;
       if(k==='q')k='\x1b';
+      if(k!=='\x1b')s.results=[];
       if(k!=='X')removing='';
       if(k!=='r'&&k!=='\r')replacing='';
       const scroll=s.reading||s.mode==='confirm';

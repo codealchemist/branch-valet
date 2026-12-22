@@ -269,7 +269,7 @@ test('closing the view leaves the analysis running, and it can be stopped',async
   assert.equal(await press('\x1b'),'close');
   assert.deepEqual([app.running(),app.providers()],[true,['claude']]);
   finish();await settle();finish();await settle();
-  assert.deepEqual([app.running(),app.providers(),app.waiting()],[false,[],2]);
+  assert.deepEqual([app.running(),app.providers(),app.summary()],[false,[],'2 to decide']);
   app.opened();
   assert.equal(await press('q'),'close');
   const other=fixture(t);
@@ -350,4 +350,40 @@ test('a session continues in both CLIs, restarts after a failure and is deleted 
     assert.equal(new Set(removed).size,2);
     assert.deepEqual([...new Set(kinds)],['draft']);
   }
+});
+
+test('the issue list learns what happened while the view was closed',async t=>{
+  const {deps,dir}=fixture(t),said=[];
+  let end;
+  deps.agent.session=()=>({prepare:async()=>{},close:async()=>{},analyze:()=>new Promise((resolve,reject)=>{end={resolve,reject};})});
+  deps.agent.extract=()=>new Promise((resolve,reject)=>{end={resolve,reject};});
+  writeFileSync(join(dir,'notes.txt'),'We want sound.');
+  const app=createNewIssuesView({...deps,announce:text=>said.push(text)});
+  const press=async(...keys)=>{for(const k of keys){app.key(k);await settle();}},screen=()=>plain(app.render(180,40));
+  assert.equal(app.summary(),'2 to draft');
+  app.opened();
+  await press('A','\x1b');
+  assert.equal(app.summary(),'drafting');
+  end.resolve(draft({title:'One'}));await settle();
+  assert.equal(app.summary(),'drafting · 1 to decide');
+  assert.deepEqual(said,[],'one message per file');
+  end.reject(Error('no answer'));await settle();
+  assert.equal(app.summary(),'1 failed · 1 to decide');
+  assert.deepEqual(said,['todo.md: 1 draft ready, 1 failed · no answer']);
+  app.opened();assert.match(screen(),/todo\.md: 1 draft ready, 1 failed · no answer/);
+  await press('\x1b');app.opened();assert.match(screen(),/1 draft ready/,'stays until a key is used here');
+  await press('\x1b[A','a');
+  assert.equal(app.summary(),'1 failed · 1 to create');
+  assert.equal(createNewIssuesView(deps).summary(),'1 failed · 1 to create','also after a restart');
+  await press('i','note','\r','2','\x1b');
+  end.reject(Error('signed out'));await settle();
+  assert.equal(app.summary(),'2 failed · 1 to create');
+  assert.match(said[1],/Reading notes\.txt failed · signed out/);
+  app.opened();assert.match(screen(),/Reading notes\.txt failed/);
+  assert.equal(app.summary(),'1 failed · 1 to create');
+  await press('i','note','\r','2','\x1b');
+  end.resolve([{text:'Add music',section:''}]);await settle();
+  assert.match(said[2],/Found 1 possible issue in notes\.txt/);
+  assert.equal(app.summary(),'1 failed · 1 to create · 1 to draft');
+  app.opened();assert.match(screen(),/Found 1 possible issue/);
 });

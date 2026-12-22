@@ -1,6 +1,6 @@
 # New issues
 
-Turn a rough idea, a todo list or meeting notes into GitHub issues, one reviewed draft at a time. In Issue Dispatcher, press **n**. **Esc** returns to the issue list. Agents keep drafting while you are there, and the **New issues** button shows how many drafts wait for you.
+Turn a rough idea, a todo list or meeting notes into GitHub issues, one reviewed draft at a time. In Issue Dispatcher, press **n**. **Esc** returns to the issue list. Agents keep drafting while you are there, and the **New issues** button shows what is going on: drafting, failed, to decide, to create and to draft. It also counts what you saved before a restart. A message in the issue list tells you when an agent finishes or fails, and the result is still there when you press **n** again.
 
 ## Add ideas
 
