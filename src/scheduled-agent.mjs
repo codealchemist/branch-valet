@@ -14,7 +14,11 @@ const launch=()=>resources.run('agent',{container,label,onWait},async job=>{
   const dir='/workspace/'+args[index+2]+'/issue-'+issue+(args[index+1]==='review'?'-review':'-work');
   const review=args[index+1]==='review';
   console.error('Preparing the checkout');
-  await gitTransport({repo,container,dir}).checkout({kind:args[index+1],number:review?args[index+5]:issue});
+  const {diverged}=await gitTransport({repo,container,dir}).checkout({kind:args[index+1],number:review?args[index+5]:issue,expected:review?process.env.DISPATCH_REVIEW_HEAD||'':''});
+  if(diverged){
+    console.error('This checkout and GitHub both have new commits. The discussion starts from this checkout.');
+    args[index+4]+='\nThis checkout ('+diverged.ours+') and the pushed branch ('+diverged.theirs+', origin/agent/issue-'+issue+') both have new commits. Compare them with the user first and help decide what to keep. The work needs a merge of '+diverged.theirs+' into this branch before it can be pushed. Never drop commits without the user agreeing.';
+  }
   const finishBrowser=browserSession(container,dir,job.id,{repo,review,pr:args[index+5]});
   const discussion=args[index+1]==='discuss';
   if(discussion)args[index+4]+='\n'+writerGuide+handoffContext(repo,[{number:issue,pr:false}]);

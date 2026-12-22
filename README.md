@@ -42,13 +42,25 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 2. The agent commits on `agent/issue-N`. After the security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR and moves the issue to `status:in-review`.
 3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **f** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **r** for another review.
-5. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs.
+5. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs. After the merge, Issue Dispatcher marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
+
+### When versions diverge
+
+Issue work and PR work (**f**, **x**, **D → e**) use separate checkouts of the same branch. A checkout that is only behind catches up before the agent starts. If it and GitHub both have new commits, the work stops before the agent starts. Press **U** to compare them:
+
+- **c** switches the diff: ours against theirs, what ours changed, what theirs changed. **l** lists the commits of each side. **o** opens the diff in Sublime Text.
+- **m** merges both. The agent resolves conflicts.
+- **t** accepts theirs, the version on GitHub. The commits of the checkout stay in it as a backup until cleanup.
+- **u** accepts ours, the version of this checkout. The next push undoes what the other side changed.
+- **D** discusses it with the agent. **Esc** decides later.
+
+Choices need **y**. Every choice keeps GitHub's commits in the history, so nothing is force-pushed, and the security checks and tests still run. If either side moves after you decide, you are asked again.
 
 ### Choose a review path
 
 | Trigger | What happens | What happens next |
 | --- | --- | --- |
-| Issue Dispatcher with Auto Send on | The other provider inspects the issue branch in a separate checkout without GitHub access and ends with a verdict. The dispatcher posts it as an advisory PR comment. | Requested changes return the issue to `status:ready`. `review:complete` records a posted review, not a GitHub approval. |
+| Issue Dispatcher **v**, or Auto Send on | The other provider inspects the issue branch in a separate checkout without GitHub access and ends with a verdict. The dispatcher posts it as an advisory review of that commit, which PR Dispatcher shows like its own. | Requested changes return the issue to `status:ready`. Press **w** to send it back, or let Auto Send do it. `review:complete` records a posted review, not a GitHub approval. |
 | PR Dispatcher **r** with Claude or Codex | The provider analyzes the description and diff. The host immediately posts its `APPROVE` or `REQUEST_CHANGES` recommendation as an advisory comment under your GitHub account. | You choose whether to discuss, send back or merge. The recommendation alone does not requeue the issue. |
 | PR Dispatcher **r** with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
 
@@ -71,7 +83,8 @@ Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu r
 | **g** | Workflow with a step diagram | Refresh |
 | **G** | — | Flow: completed steps, history and next actions of the PR |
 | **x** | — | Fix conflicts with the base branch, rerun the checks and push |
-| **U** | Review security findings or package requests | Same |
+| **U** | Review security findings or package requests, or compare diverged versions | Same |
+| **v** | Independent review of an issue in review, by the other provider | — |
 | **u** | — | Review an unpushed edit and run the push pipeline (**P**) |
 | **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
 | **l** | Edit issue labels | Set author, reviewer or tester |

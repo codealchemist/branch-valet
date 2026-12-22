@@ -1,6 +1,7 @@
 // The journey of one PR: which steps its newest commit completed, and what
 // happened along the way. Built from the saved workflow state, the PR log and
 // GitHub, so it survives console restarts.
+import {pendingText} from './approvals.mjs';
 import {ci,clean,providerName,reviewState} from './pr-model.mjs';
 
 const MISSING='No record for this commit';
@@ -50,8 +51,7 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs=[],pipeline})
   function security(){
     if(live('security'))return live('security');
     if(state.pending&&!state.decision){
-      const n=state.pending.items.length;
-      return {status:'held',detail:n+' '+(state.pending.kind==='security'?'finding':'package request')+(n===1?'':'s')+' waiting for you · U'};
+      return {status:'held',detail:pendingText(state.pending)+' · U'};
     }
     if(proposal?.security||verified)return {status:'passed',detail:'No blocking findings'};
     return local?{status:'pending'}:{status:'skipped',detail:MISSING};

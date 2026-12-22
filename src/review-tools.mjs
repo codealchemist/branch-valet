@@ -26,6 +26,8 @@ export function reviewTools({repo,number,pr=false,store,paint,run=exec,ask=consu
   return {
     target:(pr?'PR #':'Issue #')+number,
     paint,
+    // Read-only comparisons in the paused checkout.
+    git:async(...args)=>(await run('docker',['exec','-w',dir,container,'git','-c','core.hooksPath=/dev/null',...args],{maxBuffer:32<<20,timeout:30000})).stdout,
     async loadDiff(path){
       if(!pending?.base||!pending?.sha)throw Error('The paused request does not record its base commit.');
       const {stdout}=await run('docker',['exec','-w',dir,container,'git','-c','core.hooksPath=/dev/null','--literal-pathspecs',

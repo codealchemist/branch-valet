@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {prLog} from './pr-log.mjs';
 import {createConsole} from './pr-console.mjs';
 import {gh,github} from './pr-github.mjs';
+import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
 import {login,status,ready,control,usage,rework} from './pr-runtime.mjs';
 import {analyze,runTests,discuss} from './pr-workers.mjs';
 import {loadingAnimation,screen} from './dashboard.mjs';
@@ -69,7 +70,7 @@ async function main(){
     }
   }
   const talk=(...args)=>inTerminal(()=>discuss(...args));
-  const app=createConsole({repo,talk,log,usage,status,ready,manage,git:github(repo,gh),rework,analyze,runTests,paint,quit,open});
+  const app=createConsole({repo,talk,cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:github(repo,gh),rework,analyze,runTests,paint,quit,open});
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);
   app.poll();

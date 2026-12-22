@@ -14,6 +14,7 @@ import {runTests} from './pr-workers.mjs';
 import {gh} from './pr-github.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
+import {reconcile} from './divergence.mjs';
 import {awaitingUpdate} from './pr-flow.mjs';
 import {readable} from './task-output.mjs';
 import {gitTransport,ciDiff,ciChanges} from './git-transport.mjs';
@@ -133,8 +134,43 @@ async function checkAudit(state,stage,context){
   if(pending.length)pause('security',{...context,audit:pending.map(v=>v.risk),scan:state.acceptedScan,
     comparison:result.summary},pending.map(describeFinding));
 }
+// Asks an agent to resolve conflicted files. Returns its summary.
+const resolveConflicts=(baseName,onto,step)=>files=>
+  resources.run('agent',{label,container,onWait:reason=>step('Waiting for '+provider+' · '+reason)},async job=>{
+    step(provider+' is resolving '+(files.length?files.join(', '):'the merge'));
+    const prompt=conflictPrompt({number:n,target:pr?undefined:'the work on issue #'+n,baseName,onto,branch,files});
+    const task=exec('docker',agentExec(entry(prompt),job.id),{maxBuffer:64<<20});
+    task.child.stdin.end();
+    return readable((await task).stdout).trim().slice(-6000);
+  });
+const remoteHead=()=>pr?expected:git('rev-parse','-q','--verify','refs/remotes/origin/'+branch).catch(()=>'');
+let versionNote='';
+// Prepares the checkout. If it and GitHub both have new commits, applies your
+// choice or pauses for one before any agent work starts.
+async function enterCheckout(state,step){
+  const diverged=(ours,theirs,sha,note)=>pause('diverged',{base,prBase,expected,branch,ours,theirs,sha,note},['Ours '+ours.slice(0,8)+' · GitHub '+theirs.slice(0,8)]);
+  const saved=state.pending?.kind==='diverged'?state.pending:null,choice=saved&&state.decision?.choice;
+  if(saved){
+    delete state.pending;delete state.decision;
+    await transport.sync();
+    const theirs=await remoteHead(),merging=await git('rev-parse','-q','--verify','MERGE_HEAD').catch(()=>'');
+    // Anything that moved since you decided is compared and asked again.
+    if(choice!=='discuss'&&theirs===saved.theirs&&await git('rev-parse','HEAD')===saved.sha&&(merging||!await git('status','--porcelain'))){
+      step('Reconciling versions');
+      try{versionNote=await reconcile({git,choice,ours:saved.ours,theirs,branch,step,resolve:resolveConflicts('the GitHub version',theirs,step)});}
+      catch(error){diverged(saved.ours,theirs,await git('rev-parse','HEAD'),String(error.stderr||error.message).trim().slice(-1500));}
+      if(state.proposal&&!await isAncestor(state.proposal.sha,'HEAD'))delete state.proposal;
+    }
+  }
+  const result=await checkout();
+  if(!result.diverged)return;
+  const {ours,theirs}=result.diverged;
+  if(!edit||choice!=='discuss')diverged(ours,theirs,ours);
+  versionNote='This checkout ('+ours+') and the PR on GitHub ('+theirs+') both have new commits. Compare them with the user first. The update needs a merge of '+theirs+' into this branch.';
+}
 async function prepare(state,stage){
   base=prBase=await guard();
+  if(!state.pending||state.pending.kind==='diverged')await enterCheckout(state,stage);
   const pending=state.pending,decision=state.decision;
   // A local update that merged a newer base is compared with that base.
   const onto=state.proposal?.onto;
@@ -145,8 +181,14 @@ async function prepare(state,stage){
     delete state.pending;delete state.decision;
     throw Error('Checkout or base changed. Decision discarded. Resume for fresh inspection.');
   }
-  if(pending)await transport.sync();
-  else await checkout();
+  if(pending){
+    await transport.sync();
+    const theirs=await remoteHead();
+    if(theirs&&!await isAncestor(theirs,'HEAD')){
+      delete state.pending;delete state.decision;
+      throw Error('GitHub has newer commits on '+branch+'. Decision discarded. Resume to compare the versions.');
+    }
+  }
   const sha=await git('rev-parse','HEAD');
   let write=false;
   const rejected=pending?.kind==='security'&&!decision.allowed.length;
@@ -215,7 +257,7 @@ async function implement(repair,stage,state){
     'Use blender-job --check SCRIPT to validate Blender models or blender-job SCRIPT --pull art/out to export assets. '+
     'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text or screenshot. '+'Work locally without GitHub credentials. '+'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
-    (edit||repair?'':finishingPass)+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it.':
+    (versionNote?versionNote+' ':'')+(edit||repair?'':finishingPass)+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it.':
       '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. If blocked, omit that file. Never push.')+
     (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
   await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json']);
@@ -311,20 +353,21 @@ async function updateFromBase(){
   const state=store.read(),previous=state.proposal;
   const step=line=>console.log('::stage '+line);
   if(!edit)throw Error('Missing PR base.');
-  if(state.pending)throw Error('Resolve the pending review with U first.');
+  if(state.pending&&!(state.pending.kind==='diverged'&&state.decision))throw Error('Resolve the pending review with U first.');
   const local=awaitingUpdate({headRefOid:expected},previous);
   if(local&&previous.provider!==provider)throw Error('An unpushed update from '+previous.provider+' exists. Use '+previous.provider+' for this merge.');
   step('Checking PR revision');
   base=prBase=await guard();
   const onto=await baseTip();
-  await checkout();
-  const {sha,files,summary}=await mergeBase({git,onto,expected,branch,baseName,step,resolve:async files=>
-    resources.run('agent',{label,container,onWait:reason=>step('Waiting for '+provider+' · '+reason)},async job=>{
-      step(provider+' is resolving '+(files.length?files.join(', '):'the merge'));
-      const task=exec('docker',agentExec(entry(conflictPrompt({number:n,baseName,onto,branch,files})),job.id),{maxBuffer:64<<20});
-      task.child.stdin.end();
-      return readable((await task).stdout).trim().slice(-6000);
-    })});
+  try{await enterCheckout(state,step);}
+  catch(error){
+    if(error.pending){
+      Object.assign(state,{pending:{...error.pending,origin:'sync'},provider,held:true,reason:error.message,stage:'Versions diverged',updated:Date.now()});
+      delete state.decision;store.save(state);
+    }
+    throw error;
+  }
+  const {sha,files,summary}=await mergeBase({git,onto,expected,branch,baseName,step,resolve:resolveConflicts(baseName,onto,step)});
   const title='Merged '+baseName+' '+onto.slice(0,8)+' into the PR'+(files.length?' and resolved conflicts in '+files.join(', '):'')+'.';
   Object.assign(state,{provider,held:false,reason:'',stage:'Proposal merged '+baseName,updated:Date.now(),proposal:{sha,base:prBase,onto,expected,branch,provider,dir,container,requested:false,
     summary:[...(local?[previous.summary]:[]),title,summary].filter(Boolean).join('\n\n')}});

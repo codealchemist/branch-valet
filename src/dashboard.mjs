@@ -32,7 +32,7 @@ export function workState(labels, providers, requested) {
   const resume = statuses.includes('status:in-progress');
   const blocked = (state, reason) => ({state, reason, agent, resume});
   if (statuses.length > 1) return blocked('conflict','Resolve conflicting status labels first.');
-  if (statuses.includes('status:in-review')) return blocked('review',labels.includes('review:complete') ? 'Review complete. Waiting for merge.' : 'Waiting for independent review.');
+  if (statuses.includes('status:in-review')) return blocked('review',labels.includes('review:complete') ? 'Reviewed. Merge it on GitHub, or press v to review again.' : 'In review. Press v for an independent review.');
   if (statuses.includes('status:done')) return blocked('done','Issue is marked done.');
   if (!resume && !statuses.includes('status:ready')) return blocked('not ready','Add status:ready to enable work.');
   if (routes.length > 1) return blocked('conflict','Choose exactly one agent label.');

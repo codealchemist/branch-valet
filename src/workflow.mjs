@@ -1,4 +1,5 @@
 import {diagnostic} from './pr-log.mjs';
+import {pendingText} from './approvals.mjs';
 import {flowLines,workflowSteps} from './flow.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
@@ -32,7 +33,7 @@ export function graph(state,{timeline=true}={}){
     for(const line of state.security.findings||[])lines.push('',line);
     for(const line of state.security.warnings||[])lines.push('',line);
   }
-  if(state.pending&&!state.decision)lines.push('Press U to review '+state.pending.items.length+' '+(state.pending.kind==='security'?'security findings':'package requests')+'.');
+  if(state.pending&&!state.decision)lines.push(pendingText(state.pending)+' · press U.');
   if(timeline)for(const event of (state.events||[]).slice(-14)){
     lines.push('│  '+new Date(event.time).toLocaleTimeString()+'  '+event.name);
   }
@@ -102,7 +103,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     }
   }catch(e){
     if(e.pending){state.pending=e.pending;delete state.decision;}
-    stage(e.pending?.kind==='security'?'Security review':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:diagnostic(e.stderr||e.message).slice(-600)});
+    stage(e.pending?.kind==='security'?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:diagnostic(e.stderr||e.message).slice(-600)});
     throw e;
   }
 }

@@ -25,13 +25,13 @@ Exactly one `agent:` label may be used on a locally dispatched issue. Auto Send 
 | --- | --- | --- |
 | `status:in-progress` | Agent-start automation. | The local dispatcher claims a ready issue immediately before starting its configured agent. A cloud runner should apply it when that agent starts. The manual picker cannot assign it. |
 | `status:in-review` | Working agent. | The agent applies it after pushing its branch and opening or updating a pull request that is ready for review. The agent stops implementation and resumes only for requested review or test changes. |
-| `status:done` | Maintainer or merge automation. | Apply after the pull request is merged and the issue is complete. Merge is also the lifecycle boundary for stopping and deleting that issue's agent session. Issue closure alone does not complete the session. An agent should not mark work done while its pull request is still open. |
+| `status:done` | Issue Dispatcher or maintainer. | Issue Dispatcher applies it after the pull request is merged and GitHub has closed the issue. An issue that stays open keeps no status, so you decide whether more work is needed. Merge is also the lifecycle boundary for stopping and deleting that issue's agent session. Issue closure alone does not complete the session. An agent should not mark work done while its pull request is still open. |
 | `review:pending` | Dispatcher. | An independent provider is reviewing the open PR in a separate session. |
 | `review:complete` | Dispatcher. | The issue review process exited successfully. This can include requests for fixes. Reclaiming a ready issue or cleaning up after merge removes it. |
 
 The dispatcher creates all workflow labels along with the manual labels at startup, so agent and dispatcher status updates do not depend on someone creating them separately.
 
-The dispatcher uses these status labels for display. If a local process cannot be started, it attempts to restore `status:ready`. Successful process exit does not itself change `status:in-progress`; the implementation agent moves the issue to `status:in-review` when its pull request is ready. In Auto Send mode, the other configured provider reviews the PR in a distinct session. If it identifies required changes, it returns the issue to `status:ready`; otherwise the issue stays in review until merge.
+The dispatcher uses these status labels for display. If a local process cannot be started, it attempts to restore `status:ready`. Successful process exit does not itself change `status:in-progress`; the implementation agent moves the issue to `status:in-review` when its pull request is ready. In Auto Send mode, or when you press **v**, the other configured provider reviews the PR in a distinct session. If it identifies required changes, it returns the issue to `status:ready`; otherwise the issue stays in review until merge.
 
 ## Routing behavior
 

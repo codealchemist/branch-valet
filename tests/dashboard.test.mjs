@@ -92,3 +92,16 @@ test('shared job details toggle without changing issue selection',()=>{
  key(esc);assert.equal(s.jobsView,false);
  assert.equal(s.sel,index);
 });
+
+test('an issue in review offers an independent review by the other provider',()=>{
+ s.runners.clear();s.menuMode='main';s.sel=0;s.paused=false;s.launching=false;
+ s.issues=[issue(codex,'status:in-review')];
+ const review=()=>menuRows()[0].find(item=>item.shortcut==='v');
+ assert.equal(review().label,'Review · claude');assert.equal(review().disabled,false);
+ s.issues=[issue(claude,'status:in-review','review:complete')];
+ assert.equal(review().label,'Review again · codex');
+ s.runners.set(1,{issue:43,agent:codex,status:'running'});
+ assert.match(review().reason,/busy/);
+ s.runners.clear();s.issues=[issue(codex,'status:ready')];
+ assert.equal(review(),undefined);
+});

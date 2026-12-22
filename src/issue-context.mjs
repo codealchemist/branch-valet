@@ -28,5 +28,5 @@ export async function issueContext(repo,issue,pr,run=gh){
   const data={issueComments:latest(comments,10000)};
   if(pull)data.pullRequest={...pull,body:text(pull.body,5000),reviews:latest(pull.reviews,8000),
     comments:latest(pull.comments,8000),inlineComments:latest(inline.flat(),8000)};
-  return {base:pull?.baseRefName,text:'\n<untrusted_github_data>\n'+JSON.stringify(data)+'\n</untrusted_github_data>'};
+  return {base:pull?.baseRefName,head:pull?.headRefOid,text:'\n<untrusted_github_data>\n'+JSON.stringify(data)+'\n</untrusted_github_data>'};
 }

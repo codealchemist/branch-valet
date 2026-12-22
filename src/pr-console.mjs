@@ -1,6 +1,6 @@
 import {handoffContext,prNoteSources} from './handoff.mjs';
-import {status as approvalStatus} from './approvals.mjs';
-import {approvalView} from './review-screen.mjs';
+import {pendingLabel,pendingText,status as approvalStatus} from './approvals.mjs';
+import {decisionView} from './divergence-view.mjs';
 import {reviewTools as defaultReviewTools} from './review-tools.mjs';
 import {startLiveTest} from './live-test.mjs';
 import {workflow,graph} from './workflow.mjs';
@@ -19,7 +19,7 @@ const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
 const field=(value,width)=>shorten(clean(value).replaceAll('\n',' '),width).padEnd(width);
 const pick=(key,title,action)=>({key,title,action});
-export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest}) {
+export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reports:new Map(),busy:new Map(),pending:new Set(),message:'Loading open PRs…',loading:false,updated:'—'};
   const activeJobs=()=>[...s.busy].map(([key,job])=>[job.provider??key,job]);
@@ -201,12 +201,15 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     s.loading=true;paint();
     try{
       const prs=await git.list(),old=selected();
+      // A PR that left the list may be merged. Also runs once at startup.
+      const left=!s.updated||s.prs.some(pr=>!prs.some(now=>now.number===pr.number));
       prs.forEach(reconcile);s.prs=prs;history.clear();
       if (!prs.length || !old) s.column=s.row=0;
       s.index=Math.max(0,prs.findIndex(x=>x.number===old?.number));
       if(old&&(!selected()||!sameRevision(old,selected())||pending(old)!==pending(selected()))){closeMenu();s.scroll=0;}
       s.updated=new Date().toLocaleTimeString();
       if(s.message==='Loading open PRs…')s.message='';
+      if(left)void cleanMerged?.().then(text=>{if(text)show(text);}).catch(()=>{});
       await details();
     }catch(err){fail(err);}
     finally{s.loading=false;paint();}
@@ -407,7 +410,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const state=store.read();
     if(!state.pending||state.decision||s.approval)return false;
     s.overlay=null;
-    s.approval=approvalView(store,{...reviewTools({repo,number:pr.number,pr:true,store,paint}),discuss:Boolean(talk&&editable(pr))});
+    s.approval=decisionView(store,{...reviewTools({repo,number:pr.number,pr:true,store,paint}),discuss:Boolean(talk&&editable(pr))});
     s.approval.pr=pr;
     paint();
     return true;
@@ -419,7 +422,10 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       proposalMenu(pr);
       return runPipeline(pr,state.proposal,flow?.actions||['security']);
     }
-    if(['edit','proposal'].includes(state.pending?.origin))
+    if(state.pending?.origin==='sync'&&state.decision?.choice!=='discuss'){
+      return runPipeline(pr,{provider:state.provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},pipelines.get(pr.number)?.actions||['sync','security','tests']);
+    }
+    if(['edit','proposal','sync'].includes(state.pending?.origin))
       return startDiscussion(pr,state.provider,'edit');
     return fix(pr,state.provider);
   }
@@ -596,8 +602,9 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
           step.ended=Date.now();
           const state=workflow(repo,pr.number,true).read();
           if(state.pending&&!state.decision){
-            Object.assign(step,{status:'held',detail:'Security review required · '+state.pending.items.length+' finding'+(state.pending.items.length===1?'':'s')});
-            flow.halt={step:step.name,reason:'Press U to review the findings. Accepting them reruns the security checks and continues the pipeline. Requesting changes sends the update back to '+p.provider+'.'};
+            const versions=state.pending.kind==='diverged';
+            Object.assign(step,{status:'held',detail:versions?pendingText(state.pending):'Security review required · '+state.pending.items.length+' finding'+(state.pending.items.length===1?'':'s')});
+            flow.halt={step:step.name,reason:versions?'This checkout and GitHub both have new commits. Press U to compare them and choose how to continue.':'Press U to review the findings. Accepting them reruns the security checks and continues the pipeline. Requesting changes sends the update back to '+p.provider+'.'};
           }else{
             Object.assign(step,{status:'failed',detail:'Stopped'});
             flow.halt={step:step.name,reason:diagnostic(error.stderr||error.message)};
@@ -648,7 +655,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const {p}=flow,pr=s.prs.find(item=>item.number===flow.pr.number)||flow.pr;
     if(flow.halt){
       const state=workflow(repo,pr.number,true).read();
-      if(state.pending&&!state.decision)return [pick('U','Review findings',()=>openRequest(pr))];
+      if(state.pending&&!state.decision)return [pick('U',pendingLabel(state.pending),()=>openRequest(pr))];
       return [pick('r','Retry from '+flow.halt.step,()=>{s.overlay=null;return runPipeline(pr,p,flow.actions);}),
         ...fixAction(pr,p.provider,{step:flow.halt.step,reason:flow.halt.reason,output:flow.log.slice(-6000)})];
     }
@@ -782,7 +789,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const actions=[];
     const state=workflow(repo,pr.number,true).read();
     const proposal=state.proposal;
-    if(state.pending)actions.push(pick('U',state.decision?'Resume decision':'Review findings',()=>state.decision?resumeDecision(pr):openRequest(pr)));
+    if(state.pending)actions.push(pick('U',state.decision?'Resume decision':pendingLabel(state.pending),()=>state.decision?resumeDecision(pr):openRequest(pr)));
     if(proposal)actions.push(pick('u','Review update',()=>{
       proposalMenu(pr);
       const flow=pipelineFor(pr,proposal);

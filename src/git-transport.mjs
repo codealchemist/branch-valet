@@ -32,6 +32,17 @@ export function ciChanges(fromBase,fromHead){
 const prepareScript=`
 kind=$1 number=$2 branch=$3 expected=$4 default=$5 edit=$6
 fail(){ echo "$1" >&2; exit 1; }
+# Brings the current branch up to a commit from GitHub. When both sides have new
+# commits it reports them and changes nothing. Unsaved work becomes a commit first.
+align(){
+  git merge-base --is-ancestor "$1" HEAD && return
+  if [ -n "$(git status --porcelain)" ] && [ "$kind" != discuss ] && ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    git add -A -- . ':(exclude)node_modules'
+    git diff --cached --quiet || git commit -q --no-verify -m "Unsaved work kept by the dispatcher"
+  fi
+  if git merge-base --is-ancestor HEAD "$1" && git merge -q --ff-only "$1" 2>/dev/null; then return; fi
+  echo "DIVERGED $(git rev-parse HEAD) $1"
+}
 git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default"
 git config user.name "Issue Dispatcher"
 git config user.email "issue-dispatcher@users.noreply.github.com"
@@ -44,20 +55,22 @@ if [ "$kind" = pr-work ]; then
     [ "$edit" = yes ] && [ "$(git branch --show-current)" = "$branch" ] || fail "PR workspace has unsaved changes"
   elif git show-ref --verify --quiet "refs/heads/$branch"; then
     git switch -q -- "$branch"
-    git merge -q --ff-only "$expected"
   else
     git switch -q --no-track -c "$branch" "$expected"
   fi
-  git merge-base --is-ancestor "$expected" HEAD || fail "PR workspace diverged"
+  align "$expected"
 elif [ "$kind" = read ]; then
   # Disposable copy of the default branch. Nothing in it is kept.
   git checkout -q --force --detach "refs/remotes/origin/$default"
   git clean -qfd
 elif [ "$kind" = review ]; then
+  [ -z "$expected" ] || [ "$(git rev-parse "refs/remotes/origin/pr-$number")" = "$expected" ] || fail "The PR has new commits. Start the review again."
   if git show-ref --verify --quiet "refs/heads/review/pr-$number"; then git switch -q "review/pr-$number"
   else git switch -q --no-track -c "review/pr-$number" "refs/remotes/origin/pr-$number"; fi
   git reset -q --hard "refs/remotes/origin/pr-$number"
-elif git show-ref --verify --quiet "refs/heads/$branch"; then git switch -q "$branch"
+elif git show-ref --verify --quiet "refs/heads/$branch"; then
+  git switch -q "$branch"
+  if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then align "$(git rev-parse "refs/remotes/origin/$branch")"; fi
 elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then git switch -q --no-track -c "$branch" "refs/remotes/origin/$branch"
 else git switch -q --no-track -c "$branch" "refs/remotes/origin/$default"; fi
 `;
@@ -85,11 +98,14 @@ export function gitTransport({repo,container,dir,run=exec,root=process.env.DISPA
       ...(pr?[space+'pull/'+Number(pr)+':refs/remotes/origin/pr-'+Number(pr)]:[]));
   }
   // kind: read (disposable default branch), work or discuss (issue branch), pr-work (PR branch at expected) or review (PR head).
+  // Returns {diverged: {ours, theirs}} when the checkout and GitHub both have new commits.
   async function checkout({kind,number,branch='agent/issue-'+number,expected='',edit=false}){
     await sync(kind==='review'?number:null);
     const name=/^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(await host('ls-remote','--symref',url,'HEAD'))?.[1];
     if(!name)throw Error('Could not read the default branch from GitHub.');
-    await inside(['sh','-ec',prepareScript,'prepare',kind,String(number),branch,expected,name,edit?'yes':'no'],['-w',dir]);
+    const {stdout}=await inside(['sh','-ec',prepareScript,'prepare',kind,String(number),branch,expected,name,edit?'yes':'no'],['-w',dir]);
+    const [,ours,theirs]=/^DIVERGED ([a-f0-9]{40}) ([a-f0-9]{40})$/m.exec(stdout)||[];
+    return ours?{diverged:{ours,theirs}}:{};
   }
   // Copies one commit out of the checkout. Its ID identifies its content, so
   // this is exactly the commit that passed the checks.

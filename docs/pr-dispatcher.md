@@ -39,6 +39,10 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 
 **Fix conflicts.** When GitHub reports conflicts, press **x** on the PR or in its flow. Choose the agent, then **P** to push when everything passes or **h** to hold the result in Review update. The pipeline merges the current base branch, asks the agent to resolve only the conflicted files, then runs the security checks, the isolated tests and the push. Nothing is rebased or force-pushed. The security checks compare with the merged base tip read from GitHub, so commits already in the base branch are not reported again. **Diff** and **Files** in Review update show only what differs from Git's automatic merge, which is how each conflict was resolved. If the agent needs a decision, the pipeline halts with its question: use **D** to answer in a discussion or **r** to retry. An unfinished merge is kept and continued.
 
+**Diverged versions.** If the agent's PR checkout and GitHub both have new commits, the work stops before the agent starts. Press **U** to compare them and accept theirs, accept ours, merge both or discuss. See [when versions diverge](../README.md#when-versions-diverge).
+
+**After the merge.** The console removes the agents' checkouts of merged PRs at startup and when a PR leaves the list. A checkout with unsaved or unpublished work is kept, and the console says so.
+
 **Send back is not a review.** **f** asks an agent to fix review feedback. If there is nothing to fix, the console shows the agent's explanation, and the status stays **needs re-review** until **r** runs a new review.
 
 On a Codex PR without a reviewer, press **r**, then **3** to request Copilot. With `reviewer:copilot` already assigned, **r** or Enter on **Review · copilot** sends the request immediately and may consume Copilot allowance. To switch reviewers or resolve duplicate assignments, use **l → Reviewer** before starting the review.

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import {scheduleUpdates} from './security.mjs';
-import {status as approvalStatus} from './approvals.mjs';
-import {approvalView} from "./review-screen.mjs";
+import {pendingLabel,pendingText,status as approvalStatus} from './approvals.mjs';
+import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
+import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
 import {workflow,graph} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
@@ -50,7 +51,7 @@ function msg(x){s.msg=x;s.msgUntil=Date.now()+6000;draw();}
 function openIssueApproval(number){
  const store=workflow(s.repo,number),state=store.read();
  if(s.approval||!state.pending||state.decision)return false;
- s.approval=approvalView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;draw();return true;
+ s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;draw();return true;
 }
 function currentIssue(){return s.issues[s.sel];}
 function toggleAutoDispatch(){
@@ -151,20 +152,41 @@ function menuRows(){
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...agentItems,...fixed.slice(0,3)],
+  [...haltButtons(),workButton(),...reviewButtons(),...agentItems,...fixed.slice(0,3)],
   [...fixed.slice(3)],
   containerItems()
  ];
 }
 // A halted issue offers its decision and a discussion that fixes the problem in place.
 const canDiscuss=provider=>Array.isArray(cfg.agentCommands?.["agent:"+provider]?.discussionArgs);
+// Independent review on request, also with Auto Send off.
+function reviewerFor(q){
+ const agents=Object.keys(cfg.agentCommands||{}).filter(agent=>Array.isArray(cfg.agentCommands[agent].reviewArgs)&&!labels(q).includes(agent));
+ return agents.find(agent=>!activeRunner(agent))||agents[0];
+}
+function reviewButtons(){
+ const q=currentIssue();if(!q||find(q,"status:")!=="status:in-review")return [];
+ const agent=reviewerFor(q);if(!agent)return [];
+ const reason=["running","stopping","discussing","reviewing"].includes(latestRunner(q.number)?.status)?"This issue already has an active agent.":
+  s.paused?"Dispatch paused. Press p to resume.":s.launching?"Preparing another launch.":activeRunner(agent)?agent+" is busy.":"";
+ return [{label:(labels(q).includes("review:complete")?"Review again":"Review")+" · "+runtimeProvider(agent),shortcut:"v",disabled:!!reason,reason,action:()=>reviewIssue(q,agent)}];
+}
+async function reviewIssue(q,agent){
+ s.launching=true;msg("Looking up the pull request of issue #"+q.number+"…");
+ try{
+  s.error="";
+  const pr=await findOpenPullRequest(q.number);
+  if(!pr)return msg(s.error||"No open pull request on agent/issue-"+q.number+". Use the PR console for PRs from other branches.");
+  if(!await launchReview(agent,q.number,pr)&&Date.now()>=s.msgUntil)msg("The review did not start. Check that "+agent+" is running and signed in.");
+ }finally{s.launching=false;draw();}
+}
 // Workflow state read once per frame or keypress; menus and banners share it.
 const frameStates=new Map();
 const issueState=number=>{if(!frameStates.has(number))frameStates.set(number,workflow(s.repo,number).read());return frameStates.get(number);};
 function haltButtons(){
  const q=currentIssue();if(!q)return [];
  const st=issueState(q.number);
- if(st.pending&&!st.decision)return [{label:"Review findings",shortcut:"U",action:()=>key("U")}];
+ if(st.pending&&!st.decision)return [{label:pendingLabel(st.pending),shortcut:"U",action:()=>key("U")}];
  if(!st.held||!st.provider||!canDiscuss(st.provider))return [];
  return [{label:"Fix in discussion",shortcut:"D",action:()=>fixInDiscussion(q.number)}];
 }
@@ -283,7 +305,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
  const previous=currentIssue()?.number;s.issues=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number);const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){await cleanMergedSessions();maybeAutoDispatch();}}
+ if(!s.error){await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
 function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.agent===agent)&&["running","stopping","discussing","reviewing"].includes(x.status));}
 async function readIssue(q){
@@ -415,6 +437,13 @@ async function loadRuntimeSessions(){
   }catch(e){msg("Could not read "+agent+" issue sessions: "+clip(e.stderr||e.message,70));}
  }
 }
+// PR checkouts: at startup and after a merge.
+async function cleanPrCheckouts(){
+ if(!s.cleanPrs)return;
+ s.cleanPrs=false;
+ try{const text=cleanupText(await cleanMergedPrs(s.repo));if(text)msg(text);}
+ catch(e){s.error="PR checkout cleanup: "+clip(e.stderr||e.message,70);}
+}
 async function cleanMergedSessions(){
  for(const number of [...s.sessionIssues]){
   const branch="agent/issue-"+number;
@@ -429,10 +458,13 @@ async function cleanMergedSessions(){
     const state=s.containerStates[agent]||await refreshContainerStatus(agent);if(state.agent!=="running"||state.proxy!=="running"){cleanupComplete=false;continue;}
     try{await exec(runtimeCommand(agent),["cleanup",runtimeProvider(agent),s.repo,String(number)],{cwd:project,timeout:30000});}catch{cleanupComplete=false;}
    }
-   await exec("gh",["issue","edit",String(number),"--repo",s.repo,"--remove-label","review:pending,review:complete"],{cwd:project,timeout:20000}).catch(()=>{});
+   // GitHub closes the issue on merge. One that is still open may need more work.
+   const closed=JSON.parse((await exec("gh",["issue","view",String(number),"--repo",s.repo,"--json","state"],{cwd:project,timeout:20000})).stdout).state==="CLOSED";
+   await exec("gh",["issue","edit",String(number),"--repo",s.repo,...(closed?["--add-label","status:done"]:[]),"--remove-label","status:in-review,review:pending,review:complete"],{cwd:project,timeout:20000}).catch(()=>{});
    if(cleanupComplete)s.sessionIssues.delete(number);
    const q=s.issues.find(x=>x.number===number);
-   if(q){q.labels=labels(q).filter(x=>!x.startsWith("review:"));syncIssueDetails(q);}
+   if(q){q.labels=labels(q).filter(x=>!x.startsWith("review:")&&x!=="status:in-review");syncIssueDetails(q);}
+   s.cleanPrs=true;
    msg(cleanupComplete?"Merged PR for issue #"+number+"; removed its agent sessions.":"Merged PR for issue #"+number+"; session cleanup is pending until containers are running.");
   }catch(e){s.error="Merged session cleanup: "+clip(e.stderr||e.message,70);}
  }
@@ -526,20 +558,21 @@ async function changeReviewLabels(q,add,remove){
 }
 // Posts the review agent's verdict. Requested changes send the issue
 // back to its implementation agent. Advisory only: the owner approves and merges.
-async function postReview(q,pr,agent,r){
+async function postReview(q,pr,agent,r,head){
  await r.flushed;
  let verdict=null;
  try{verdict=reviewVerdict((await fs.promises.readFile(r.logfile,"utf8")).slice(-512*1024));}catch{}
  if(!verdict){s.error="Review ended without a verdict block.";return false;}
  const changes=verdict.decision==="REQUEST_CHANGES";
- const body="**Independent review · "+agent.replace(/^agent:/,"")+" · "+(changes?"changes requested":"recommends approval")+"**\n\n"+verdict.body+
+ // The PR console reads the decision from this first line.
+ const body="**"+runtimeProvider(agent).replace(/^./,c=>c.toUpperCase())+" review · "+verdict.decision+"** · "+head+"\n\n"+verdict.body+
   "\n\n_Advisory review posted by the dispatcher. The owner approves and merges._";
  try{
-  const task=exec("gh",["pr","comment",String(pr.number),"--repo",s.repo,"--body-file","-"],{cwd:project,timeout:30000});
-  task.child.stdin.end(body);await task;
+  const task=exec("gh",["api","repos/"+s.repo+"/pulls/"+pr.number+"/reviews","-X","POST","--input","-"],{cwd:project,timeout:30000});
+  task.child.stdin.end(JSON.stringify({event:"COMMENT",commit_id:head,body}));await task;
  }catch(e){s.error="Posting review: "+clip(e.stderr||e.message,70);return false;}
  if(changes)await changeReviewLabels(q,["status:ready"],["status:in-review"]);
- return changes?"changes requested · issue back to status:ready":"recommends approval";
+ return changes?"changes requested"+(s.autoDispatch?" · goes back to its agent":" · press w to send it back"):"recommends approval";
 }
 async function launchReview(agent,issueNumber,pr){
  const q=s.issues.find(x=>x.number===issueNumber);if(!q||activeRunner(agent))return false;
@@ -554,13 +587,13 @@ async function launchReview(agent,issueNumber,pr){
  const prompt=makePrompt(q,d,agent,"review")+"\nReview pull request #"+pr.number+" ("+pr.url+"). Its head is checked out. Inspect git diff origin/"+context.base+"...HEAD."+context.text;
  const v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,pr:String(pr.number)};
  const args=spec.reviewArgs.map(x=>fill(x,v)),id="review-"+q.number+"-"+Date.now(),logfile=taskPath(s.repo,q.number,"review",agent);
- const child=spawn(runtimeCommand(agent),args,{cwd:project,stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32"});
+ const child=spawn(runtimeCommand(agent),args,{cwd:project,stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32",env:{...process.env,DISPATCH_REVIEW_HEAD:context.head}});
  const r={id:id,issue:q.number,agent:agent,kind:"review",started:Date.now(),pr:pr.number,pid:child.pid,child:child,status:"reviewing",logfile:logfile,logFlushed:false};trackOutput(r);
  child.on("error",e=>{r.status="failed";draw();changeReviewLabels(q,[],["review:pending"]);msg("Review agent failed to start: "+e.message);});
  child.on("close",async code=>{
   if(r.status==="failed")return;
   r.status=r.status==="stopping"?"stopped":code===0?"finished":"failed";
-  const posted=r.status==="finished"?await postReview(q,pr,agent,r):null;
+  const posted=r.status==="finished"?await postReview(q,pr,agent,r,context.head):null;
   if(posted===false)r.status="failed";
   if(r.status==="finished")await changeReviewLabels(q,["review:complete"],["review:pending"]);else await changeReviewLabels(q,[],["review:pending"]);
   draw();msg("PR #"+pr.number+" review "+r.status+(posted?" · "+posted:"")+" · e for output");});
@@ -571,7 +604,7 @@ function haltContext(number){
  const st=workflow(s.repo,number).read();
  if(!st.held&&!st.pending)return "";
  const lines=["The dispatcher halted this issue's work: "+(st.reason||st.stage||"awaiting user review")+"."];
- if(st.pending)lines.push((st.pending.kind==="security"?"Security findings":"Package requests")+" (untrusted data): "+JSON.stringify(st.pending.items).slice(0,6000));
+ if(st.pending)lines.push((st.pending.kind==="diverged"?pendingText(st.pending):st.pending.kind==="security"?"Security findings":"Package requests")+" (untrusted data): "+JSON.stringify(st.pending.items).slice(0,6000));
  if(st.decision?.message)lines.push("User instructions: "+st.decision.message);
  const last=st.history?.at(-1);
  if(last&&last.result!=="Passed")lines.push("Latest verification "+last.result+" for "+last.sha+" (untrusted output): "+String(last.log||"").slice(-6000));
@@ -798,7 +831,7 @@ try{await ensureStandardLabels();}catch(e){console.error("Could not create or li
 const handleShutdown=()=>{if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)return;cleanup();process.exit(0);};
 process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);
 process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding("utf8");process.stdin.on("data",key);
-draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);
+s.cleanPrs=true;draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
 poll();sample();
 scheduleUpdates(msg);

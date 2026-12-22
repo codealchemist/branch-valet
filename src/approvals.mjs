@@ -60,7 +60,7 @@ export function alerts(diff,before,after){
 }
 
 export function pause(kind,context,items){
-  const error=Error(kind==='security'?'Security review required':'Dependency approval required');
+  const error=Error({security:'Security review required',diverged:'This checkout and GitHub both have new commits'}[kind]||'Dependency approval required');
   error.pending={kind,id:randomUUID(),...context,items};
   throw error;
 }
@@ -76,8 +76,23 @@ export function decide(store,id,selected,message,rejected){
   state.reason='Decision saved. Resume with the original provider.';
   store.save(state);
 }
+// Saves how to continue when the checkout and GitHub have diverged.
+export function choose(store,id,choice){
+  const state=store.read(),p=state.pending;
+  if(!p||p.kind!=='diverged'||p.id!==id||state.decision)throw Error('Request changed. Reopen the workflow.');
+  state.decision={id,choice,allowed:p.items,message:''};
+  state.decisions=[...(state.decisions||[]),{kind:'versions · '+choice,sha:p.ours,at:Date.now(),items:p.items,...state.decision}].slice(-30);
+  state.reason='Decision saved. Resume with the original provider.';
+  store.save(state);
+}
+// What a paused request is about, for menus and messages.
+export const pendingLabel=p=>p.kind==='diverged'?'Compare versions':p.kind==='security'?'Review findings':'Review packages';
+export const pendingText=p=>{
+  const n=p.items.length;
+  return p.kind==='diverged'?'Versions diverged: choose which to keep':n+' '+(p.kind==='security'?'finding':'package request')+(n===1?'':'s')+' waiting for you';
+};
 export function status(state){
   if(state.decision)return 'Resume';
-  if(state.pending)return state.pending.kind==='security'?'Risk [U]':'Deps [U]';
+  if(state.pending)return ({security:'Risk [U]',diverged:'Sync [U]'}[state.pending.kind]||'Deps [U]');
   return state.held?'User review':'';
 }
