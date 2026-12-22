@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Expose the current turn's browser to a review CLI over MCP stdio."""
+import json, os, socket, sys, subprocess, tempfile
+from pathlib import Path
+
+blender_tool = {
+    "name": "blender_check",
+    "description": "Validate supplied Blender Python in the offline Blender worker and return its report.",
+    "inputSchema": {"type": "object", "required": ["script"], "properties": {
+        "script": {"type": "string"}, "library": {"type": "string"}, "arg": {"type": "string"}
+    }}
+}
+
+def check_model(arguments):
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "model.py"
+        script.write_text(arguments["script"])
+        script.with_name("lib_blender.py").write_text(arguments.get("library", ""))
+        command = ["/usr/local/bin/blender-job", "--check", "--", str(script)]
+        if "arg" in arguments:
+            command.append(arguments["arg"])
+        task = subprocess.run(command, capture_output=True, text=True)
+        return {"content": [{"type": "text", "text": task.stdout + task.stderr}], "isError": task.returncode != 0}
+
+for line in sys.stdin:
+    req=json.loads(line)
+    if 'id' not in req: continue
+    method=req.get('method')
+    reply={'jsonrpc':'2.0','id':req['id']}
+    if method=='initialize':
+        result={'protocolVersion':req['params']['protocolVersion'],'capabilities':{'tools':{}},'serverInfo':{'name':'live','version':'1'}}
+    elif method=='tools/list':
+        result={'tools':[{'name':'browser','description':'Use the live app browser: open, reload, click SELECTOR, point X Y, key KEY, text, logs, screenshot, webgl.','inputSchema':{'type':'object','properties':{'args':{'type':'array','items':{'type':'string'}}},'required':['args']}}, blender_tool]}
+    elif method=='tools/call':
+        try:
+            if req['params']['name'] == 'blender_check':
+                reply['result'] = check_model(req['params']['arguments'])
+                print(json.dumps(reply), flush=True)
+                continue
+            if req['params']['name'] != 'browser':
+                raise ValueError('Unknown tool')
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.connect('/tmp/browser-'+os.environ['DISPATCH_LEASE']+'.sock')
+                sock.sendall((json.dumps(req['params']['arguments']['args'])+'\n').encode())
+                value=json.loads(sock.makefile().readline())
+            content={'type':'image','mimeType':'image/png','data':value['image']} if 'image' in value else {'type':'text','text':json.dumps(value)}
+            result={'content':[content],'isError':'error' in value}
+        except Exception as e: result={'content':[{'type':'text','text':str(e)}],'isError':True}
+    elif method=='ping': result={}
+    else:
+        reply['error']={'code':-32601,'message':'Unknown method'}
+    if 'error' not in reply: reply['result']=result
+    print(json.dumps(reply),flush=True)

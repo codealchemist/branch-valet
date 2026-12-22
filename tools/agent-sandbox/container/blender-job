@@ -1,0 +1,80 @@
+#!/usr/bin/python3 -I
+"""Send a model script to the dispatcher's one-at-a-time Blender queue."""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import sys
+import tempfile
+
+sys.path.insert(0, '/opt/dispatcher')
+from glb import check_glb, Rejected
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('script', type=Path)
+    parser.add_argument('arg', nargs='?')
+    parser.add_argument('-v', '--verbose', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check', action='store_true')
+    mode.add_argument('--pull', type=Path, help='destination (default: art/out)')
+    opts = parser.parse_args()
+    library = opts.script.parent / 'lib_blender.py'
+    request = json.dumps(dict(script=opts.script.read_text(), name=opts.script.name,
+                              library=library.read_text() if library.exists() else '',
+                              arg=opts.arg, check=opts.check, verbose=opts.verbose)).encode()
+    if len(request) > 2**20:
+        sys.exit('Job exceeds 1 MiB')
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(660)
+        try:
+            client.connect('\0dispatcher-blender')
+        except ConnectionRefusedError:
+            sys.exit('Blender queue unavailable. Start the dispatcher and retry after its container refresh.')
+        client.sendall(request + b'\n')
+        line = client.makefile('rb').readline(48 << 20)
+        if not line.endswith(b'\n'):
+            sys.exit('Blender queue disconnected or response too large')
+    reply = json.loads(line)
+    print(reply['report'])
+    if not reply['ok']:
+        sys.exit(1)
+    if opts.check:
+        return
+    dest = opts.pull or Path('art/out')
+    replace = dest.resolve().is_relative_to(Path('art/out').resolve())
+    outputs = {}
+    for name, encoded in reply['files'].items():
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.(glb|png)', name):
+            sys.exit('Invalid artifact name')
+        data = base64.b64decode(encoded, validate=True)
+        if name.endswith('.glb'):
+            check_glb(data)
+        elif not data.startswith(b'\x89PNG\r\n\x1a\n'):
+            sys.exit('Invalid PNG signature')
+        outputs[name] = data
+    if not outputs:
+        sys.exit('No artifacts exported. Use --check for validation only.')
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, data in outputs.items():
+        target = dest / name
+        with tempfile.NamedTemporaryFile(dir=dest, delete=False) as tmp:
+            tmp.write(data)
+        try:
+            os.chmod(tmp.name, 0o644)
+            if replace:
+                os.replace(tmp.name, target)
+            else:
+                os.link(tmp.name, target)
+            print('Saved', target)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, Rejected) as error:
+        sys.exit(str(error))

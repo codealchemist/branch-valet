@@ -1,0 +1,72 @@
+export const local = ['claude','codex'];
+export const reviewers = [...local,'copilot'];
+export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human']};
+export const roleKey = role => role==='review'?'reviewer':'tester';
+export const bot = 'copilot-pull-request-reviewer[bot]';
+export const names = item => (item.labels || []).map(label=>label.name);
+export const route = (pr,key) => names(pr).filter(x=>x.startsWith(key+':')).map(x=>x.slice(key.length+1));
+export const login = person => (person?.login || '').toLowerCase().replace(/\[bot\]$/, '');
+export const copilotRequested = pr => pr.reviewRequests?.some(x=>['copilot','copilot-pull-request-reviewer'].includes(login(x)));
+
+export function linkedHere(ref,repo) {
+  const source=ref.repository;
+  if(!source)return true;
+  const name=source.nameWithOwner || (source.owner?.login+'/'+source.name);
+  return name.toLowerCase()===repo.toLowerCase();
+}
+
+export function authors(pr, issues) {
+  const found = new Set(route(pr,'agent'));
+  if (['copilot','copilot-swe-agent'].includes(login(pr.author))) found.add('copilot');
+  for (const ref of pr.closingIssuesReferences || []) {
+    if (!linkedHere(ref,pr.repo)) continue;
+    for (const owner of route(issues.get(ref.number) || {},'agent')) found.add(owner);
+  }
+  return [...found];
+}
+
+export function block(pr,role,provider) {
+  if (pr.state !== 'OPEN' || pr.isDraft) return 'Only open, non-draft PRs can be dispatched.';
+  if (!(role==='review'?reviewers:local).includes(provider)) return 'Choose an eligible provider.';
+  if (pr.owners.length!==1 || !assignments.agent.includes(pr.owners[0]))
+    return 'Verify authorship. Set one agent label on the PR and resolve any linked issue conflicts.';
+  if (pr.owners.includes(provider)) return 'Choose a provider other than the author.';
+  if (role==='review' && copilotRequested(pr)) return 'Copilot review is already requested.';
+  if (role==='review' && pr.legacyPending) return 'Issue Dispatcher already has a pending review.';
+  return '';
+}
+
+export function ci(pr) {
+  const results=(pr.statusCheckRollup || []).map(x=>x.conclusion || x.state || x.status);
+  if (!results.length) return 'none';
+  if (results.some(x=>['FAILURE','ERROR','CANCELLED','TIMED_OUT','ACTION_REQUIRED','STARTUP_FAILURE'].includes(x))) return 'failed';
+  if (results.some(x=>!['SUCCESS','SKIPPED','NEUTRAL'].includes(x))) return 'pending';
+  return results.every(x=>x==='SUCCESS')?'passed':'mixed';
+}
+
+export function reviewState(pr) {
+  if (pr.isDraft) return 'draft';
+  if (pr.legacyPending) return 'issue review';
+  if (copilotRequested(pr)) return 'Copilot queued';
+  if (pr.reviewRequests?.length) return 'requested';
+  const reviews=pr.reviews||[];
+  const current=reviews.filter(x=>x.commit?.oid===pr.headRefOid && !['DISMISSED','PENDING'].includes(x.state));
+  const decision=current.findLast(x=>['APPROVED','CHANGES_REQUESTED'].includes(x.state) ||
+    (x.state==='COMMENTED' && /^\*\*(Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.test(x.body)));
+  if(decision?.state==='COMMENTED')return decision.body.startsWith('**Claude review · APPROVE')||
+    decision.body.startsWith('**Codex review · APPROVE')?'advisory OK':'advisory fixes';
+  if(reviews.length&&!current.length)return 'new commits';
+  const state=decision?.state||(!reviews.length?pr.reviewDecision:null);
+  if(state==='CHANGES_REQUESTED')return 'changes';
+  if(state==='APPROVED')return 'approved';
+  if(current.length)return 'reviewed';
+  return pr.reviews?.length?'new commits':'unattended';
+}
+
+export function sameRevision(a,b) {
+  return a.number===b.number && a.headRefOid===b.headRefOid && a.baseRefOid===b.baseRefOid;
+}
+
+export function clean(text) {
+  return String(text??'').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ');
+}

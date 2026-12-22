@@ -1,0 +1,124 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {randomUUID} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
+import {accounting,defaults,memoryMiB,plan} from './resource-policy.mjs';
+import {registry,alive} from './resource-registry.mjs';
+
+const exec=promisify(execFile);
+const docker=async args=>(await exec('docker',args,{timeout:10000,maxBuffer:2<<20})).stdout.trim();
+export async function measure(run=docker){
+  const [capacity,stats]=await Promise.all([
+    run(['info','--format','{{.MemTotal}}']),
+    run(['stats','--no-stream','--format','{{.Name}}|{{.MemUsage}}'])
+  ]);
+  const total=Math.floor(Number(capacity)/2**20);
+  if(!Number.isSafeInteger(total)||total<=0)throw Error('Docker memory capacity unavailable');
+  const memory={};
+  for(const line of stats.split('\n').filter(Boolean)){
+    const [name,usage]=line.split('|');
+    memory[name]=memoryMiB(usage.split('/')[0]);
+  }
+  return {total,memory,time:Date.now()};
+}
+
+// A disconnected docker exec client can leave its model process running.
+// Match only the dispatcher's random per-turn identifier inside the container.
+const processCheck=`
+const fs=require('node:fs');
+const marker='DISPATCH_LEASE='+process.argv[1];
+for(const id of fs.readdirSync('/proc')){
+  if(!/^\\d+$/.test(id))continue;
+  try{
+    if(fs.readFileSync('/proc/'+id+'/environ','utf8').split('\\0').includes(marker)){
+      if(process.argv[2]==='stop')process.kill(+id,'SIGTERM');
+      console.log('active');
+    }
+  }catch(e){if(!['ENOENT','ESRCH','EACCES'].includes(e.code))throw e;}
+}`;
+async function agentProcesses(job,action){
+  return docker(['exec',job.container,'node','-e',processCheck,job.id,action]);
+}
+export function agentExec(args,id){
+  return ['exec','-e','DISPATCH_LEASE='+id,...args.slice(1)];
+}
+export async function cancelAgent(pid,provider){
+  const job=registry().read().jobs.find(j=>j.kind==='agent'&&j.running&&j.pid===pid&&j.container==='issue-dispatcher-agent-'+provider);
+  if(job)await agentProcesses(job,'stop');
+}
+async function orphanActive(job,sample){
+  if(!job.running||job.kind==='workspace')return false;
+  if(!Object.hasOwn(sample.memory,job.container))return false;
+  return job.kind!=='agent'||Boolean(await agentProcesses(job,'check'));
+}
+
+export function scheduler({store=registry(),config=defaults,probe=measure,live=alive,
+  orphan=orphanActive,pollMs=750,maxAge=4000}={}){
+  let refreshing;
+  async function refresh(){
+    const prev=store.read();
+    if(!prev.jobs.length)return prev;
+    if(prev.sample&&Date.now()-prev.sample.time<maxAge&&!prev.jobs.some(j=>!live(j.pid)&&!j.orphan))return prev;
+    const sample=await probe();
+    const dead=new Map();
+    for(const job of prev.jobs){
+      if(!live(job.pid))dead.set(job.id,await orphan(job,sample));
+    }
+    // Preserve the checkout lock while an abandoned implementation still
+    // has a process running inside the persistent provider container.
+    for(const job of prev.jobs){
+      if(job.kind==='workspace'&&prev.jobs.some(other=>other.pid===job.pid&&other.kind==='agent'&&dead.get(other.id)))
+        dead.set(job.id,true);
+    }
+    return store.update(state=>{
+      if(!state.sample||state.sample.time<=sample.time)state.sample=sample;
+      state.jobs=state.jobs.filter(j=>{
+        if(!dead.has(j.id))return true;
+        j.orphan=dead.get(j.id);
+        return j.orphan;
+      });
+      state.totals=plan(config,state.sample,state.jobs);
+      return state;
+    });
+  }
+  function snapshot(){
+    refreshing??=refresh().finally(()=>{refreshing=null;});
+    return refreshing;
+  }
+  async function run(kind,{label,container,signal,onWait,timeoutMs,provider,reviewTarget},execute){
+    signal?.throwIfAborted();
+    const id=randomUUID(),created=Date.now();
+    const job={id,pid:process.pid,kind,created,provider,reviewTarget,label:String(label).replace(/[^a-zA-Z0-9._# /:-]/g,'').slice(0,95),
+      container:container||'dispatch-'+kind+'-'+id,mib:kind==='workspace'?0:config.workers[kind].mib};
+    await store.update(state=>{state.jobs.push(job);});
+    try{
+      let last;
+      for(;;){
+        signal?.throwIfAborted();
+        const reading=await snapshot();
+        if(!reading.sample)continue;
+        const current=await store.update(state=>{
+          state.totals=plan(config,state.sample,state.jobs);
+          return state.jobs.find(j=>j.id===id);
+        });
+        signal?.throwIfAborted();
+        if(!current)throw Error('Resource reservation lost');
+        if(current.running)return await execute(current);
+        if(current.reason==='Exceeds Docker budget')throw Error(kind+' requires more than the configured Docker budget');
+        if(timeoutMs&&Date.now()-created>=timeoutMs)throw Error('Resource wait expired: '+current.reason);
+        if(last!==current.reason){last=current.reason;onWait?.(last);}
+        await wait(pollMs,undefined,{signal});
+      }
+    }finally{
+      await store.update(state=>{
+        state.jobs=state.jobs.filter(j=>j.id!==id);
+        if(state.sample){
+          // Release immediately. The next admission checks sample freshness.
+          state.totals=accounting(config,state.sample,state.jobs.filter(j=>j.running));
+        }
+      });
+    }
+  }
+  return {run,snapshot};
+}
+export const resources=scheduler();

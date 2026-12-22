@@ -1,0 +1,6 @@
+*.pem
+.dispatcher-state.json
+.dispatcher-state.json.tmp
+
+node_modules/
+.DS_Store

@@ -1,0 +1,86 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+
+const key=repo=>createHash('sha256').update(repo).digest('hex').slice(0,20);
+const limit=64*1024;
+
+export function taskPath(repo,issue,kind,agent,dir=os.tmpdir()){
+ const provider=agent.replace(/^agent:/,'');
+ if(!/^[a-z0-9_-]+$/i.test(provider))throw Error('Invalid provider');
+ return path.join(dir,['issue-dispatcher',key(repo),issue,Date.now(),kind,provider,randomUUID()].join('-')+'.log');
+}
+
+// Both pipes must drain before the file closes, even when one stream ends early.
+export function capture(r,onError){
+ const {child,logfile}=r;
+ const log=fs.createWriteStream(logfile,{flags:'wx',mode:0o600});
+ log.on('error',err=>{r.logError=err.message;onError(err);});
+ log.on('finish',()=>{r.logFlushed=true;});
+ for(const stream of [child.stdout,child.stderr])stream.pipe(log,{end:false});
+ child.once('error',err=>log.write('\nLaunch error: '+err.message+'\n'));
+ child.once('close',(code,signal)=>{
+  log.end('\n[Process ended · '+(signal?'signal '+signal:'exit '+code)+' · '+new Date().toISOString()+']\n');
+ });
+}
+
+async function tail(file){
+ const fd=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+ try{
+  const stat=await fd.stat();
+  if(!stat.isFile()||stat.uid!==process.getuid())throw Error('Invalid task log');
+  const data=Buffer.alloc(Math.min(limit,stat.size));
+  const {bytesRead}=await fd.read(data,0,data.length,stat.size-data.length);
+  return {raw:data.toString('utf8',0,bytesRead),truncated:stat.size>limit,modified:stat.mtime};
+ }finally{await fd.close();}
+}
+
+export function readable(raw){
+ const output=[];
+ for(const line of raw.split('\n')){
+  if(!line.trim())continue;
+  let event;
+  try{event=JSON.parse(line);}catch{output.push(line);continue;}
+  const item=event?.item;
+  if(event?.type==='item.completed'&&item?.type==='agent_message')output.push('\n'+item.text);
+  else if(event?.type==='item.completed'&&item?.type==='command_execution'){
+   output.push('['+item.status+'] '+item.command);
+   if(item.aggregated_output)output.push(item.aggregated_output);
+  }else if(event?.type==='item.completed'&&item?.type==='file_change'){
+   output.push('Edit '+item.status+' · '+(item.changes||[]).map(x=>x.path).join(', '));
+  }else if(event?.type==='error'||event?.type==='turn.failed')output.push(event.message||event.error?.message||line);
+  else if(!['thread.started','turn.started','turn.completed','item.started','item.completed'].includes(event?.type)||item?.status==='failed')output.push(line);
+ }
+ return output.join('\n').replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g,'')
+  .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ')
+  .replace(/(?:gh[pousr]_|github_pat_|sk-)[\w-]{10,}|Bearer\s+[^\s"]+/gi,'[redacted]');
+}
+
+export async function lastOutput(repo,issue,runner,dir=os.tmpdir()){
+ const prefix='issue-dispatcher-'+key(repo)+'-'+issue+'-';
+ let file=runner?.logfile,agent=runner?.agent,kind=runner?.kind;
+ if(!file){
+  const files=await fs.promises.readdir(dir);
+  const name=files.filter(x=>x.startsWith(prefix)&&x.endsWith('.log')).sort().at(-1);
+  if(name){
+   file=path.join(dir,name);
+   const parts=name.slice(prefix.length).split('-');
+   kind=parts[1];agent='agent:'+parts[2];
+  }else{
+   // Older filenames had no repository identity. Require the sandbox workspace marker.
+   const legacy=new RegExp('^issue-dispatcher-(review-)?'+issue+'-([0-9]{13})[.]log$');
+   const matches=files.map(x=>x.match(legacy)).filter(Boolean).sort((a,b)=>Number(b[2])-Number(a[2]));
+   for(const match of matches){
+    const candidate=path.join(dir,match[0]);
+    const result=await tail(candidate).catch(()=>null);
+    if(!result?.raw.includes('/workspace/'+key(repo)+'/issue-'+issue+'-'))continue;
+    file=candidate;kind=match[1]?'review':'work';agent='legacy log';break;
+   }
+  }
+ }
+ if(!file)return {issue,agent:'no log',text:'No saved output for this issue and repository.'};
+ const data=await tail(file);
+ const body=readable(data.raw)||'(No output captured yet.)';
+ return {issue,agent,text:[kind,runner?.status,data.modified.toLocaleString(),data.truncated?'last 64 KiB':''].filter(Boolean).join(' · ')+'\n\n'+body};
+}

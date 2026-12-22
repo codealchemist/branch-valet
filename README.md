@@ -1,0 +1,189 @@
+# BranchValete
+
+BranchValete coordinates Claude, Codex and GitHub Copilot across GitHub issues and pull requests. Use two terminal consoles to assign work, discuss changes, run tests and review feedback. **You decide when to merge.**
+
+| Console | Launch from the BranchValete checkout | Use it for |
+| --- | --- | --- |
+| Issue Dispatcher | `npm run issues -- ../horizon-shelter` | Queue issues, resume implementation, discuss work and schedule independent reviews. |
+| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | Inspect a PR, publish a formal review, run tests, discuss feedback or send it back for fixes. |
+
+The npm package, Docker resources and local state paths still use `issue-dispatcher`. The GitHub App remains `codealchemist`.
+
+## Quick start
+
+Use macOS or Linux, Node.js 20+, npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
+
+Run these commands from the `branch-valete` directory. The examples assume `horizon-shelter` is a sibling directory. Replace `../horizon-shelter` with the path to a Git checkout that `gh repo view` recognizes.
+
+```sh
+npm ci
+gh auth status
+npm start -- ../horizon-shelter
+```
+
+Press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Use **5** in the PR console or **6** in the issue console to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
+
+After starting a provider for the first time, run `npm run security:setup` from this checkout. This pulls the pinned OSV-Scanner image and prepares the [offline npm database](#offline-dependency-scanning).
+
+Before your first formal review, [configure the GitHub App](docs/pr-dispatcher.md#github-app-setup) and verify its installation without posting anything.
+
+```sh
+npm run prs -- ../horizon-shelter check-app
+```
+
+### Start the issue queue
+
+**Issue Dispatcher creates missing standard labels on startup. Auto Send defaults to on** in the [included configuration](tools/agent-sandbox/dispatcher.config.json). Eligible work can start on the first poll. For a manual first launch, set `autoDispatch` to `false` before starting. A saved value in `.dispatcher-state.json` overrides the configuration across repositories using this checkout.
+
+```sh
+npm run issues -- ../horizon-shelter
+```
+
+Both consoles can run in separate terminals. They poll GitHub every minute by default and share provider containers, but each schedules its own jobs. Avoid dispatching the same work from both. Stopping a provider affects both consoles.
+
+## From issue to merge
+
+1. In Issue Dispatcher, press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
+2. The agent works on `agent/issue-N`, pushes its changes, opens or updates the PR and moves the issue to `status:in-review`.
+3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** to edit, run tests and submit a verified PR update.
+4. Add instructions on GitHub with **o**. Use **f** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **r** for another review.
+5. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs.
+
+### Choose a review path
+
+| Trigger | What happens | What happens next |
+| --- | --- | --- |
+| Issue Dispatcher with Auto Send on | The other provider inspects the issue branch in a separate checkout and posts a PR comment. | It can return the issue to `status:ready` for fixes. `review:complete` records a successful review process exit, not a GitHub approval. |
+| PR Dispatcher **r** with Claude or Codex | The provider analyzes the description and diff. The host immediately submits `APPROVE` or `REQUEST_CHANGES` as `codealchemist[bot]`. | You choose whether to discuss, send back or merge. A formal decision alone does not requeue the issue. |
+| PR Dispatcher **r** with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
+
+For manual control over review and revision, turn off Auto Send before the issue enters review. PR Dispatcher blocks a new review while a linked issue has `review:pending`. See the [architecture and session lifecycle](issue_agent_orchestration_flow.md).
+
+## Keyboard reference
+
+Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details.
+
+| Key | Issue Dispatcher | PR Dispatcher |
+| --- | --- | --- |
+| **w** | Start or resume implementation | Start assigned review or test |
+| **d** | Same as **w** | View diff |
+| **r** | Poll GitHub | Start review or re-review |
+| **a** | Toggle and save Auto Send | View activity |
+| **p** / **s** | Pause dispatch / stop work | — |
+| **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
+| **D** / **f** | — | Discuss reviews / send back for fixes |
+| **t** / **g** | **g** shows the workflow | Run tests / refresh |
+| **G** | — | Show the send-back workflow |
+| **l** | Edit issue labels | Set author, reviewer or tester |
+| **e** | Last task output | Local reports for this revision |
+| **L** | — | Persistent PR logs |
+| **c** / **C** | Claude / Codex controls | Claude / Codex controls |
+| **m** | Stats | Stats |
+| **J** | Shared jobs | Shared jobs |
+| **o** / **q** | Open on GitHub / quit | Open on GitHub / quit |
+
+In the issue label picker, toggle with **Space** or **Enter**, press **a** to apply or **Esc** to cancel. Priority labels are informational. See the [label and routing guide](docs/labels.md).
+
+## Agent configuration
+
+The [launcher configuration](tools/agent-sandbox/dispatcher.config.json) controls issue polling, list size and commands keyed by exact agent labels. Issue tasks use `args`, `discussionArgs` or `reviewArgs`. BranchValete passes arguments directly to the launcher. Supported substitutions depend on the action and include `{tooling}`, `{project}`, `{repo}`, `{issue}`, `{title}`, `{url}`, `{prompt}`, `{model}` and `{pr}`.
+
+For implementation, the host uses `GH_TOKEN`, then `GITHUB_TOKEN`, then the GitHub CLI login. Use a repository-scoped credential with read/write access to Contents, Issues and Pull requests, including permission to create labels. Protect the default branch. Formal PR reviews use a separate App credential on the host. See [security architecture](docs/security-architecture.md).
+
+## CPU and RAM
+
+Press **m** and toggle **1** Machine, **2** Agents and **3** Containers independently. Press **Esc** to return. Each running console remembers its own selection until exit. Issues starts with Machine enabled and PRs starts with Agents enabled.
+
+Machine shows host CPU and used/total RAM. Agents shows shared Claude and Codex container totals across sessions. Containers includes agents, proxies, Blender and temporary PR workers. Each container appears once. Docker CPU can exceed 100% across cores. A dash indicates no measurement. These readings cannot attribute usage to a single issue or PR.
+
+## Reading results
+
+Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quotes, tables and code blocks. Set `NO_COLOR=1` for plain styling. PR diffs, diagnostic logs and raw test output keep literal formatting. Rendering leaves published Markdown unchanged.
+
+- **Issue output** — Press **e** for the latest work, review or discussion output. Press **r** to reload. The viewer reads the last 64 KiB of an owner-only temporary log. Logs survive restarts until the OS removes them. Check the final message even after a successful exit.
+- **PR output** — Press **L** for [persistent event logs](docs/pr-dispatcher.md#diagnose-failed-work) or **e** for the current session’s report. Retry failed publication before closing the console. Logs can contain sensitive data, including echoed issue discussion input.
+
+## Further reading
+
+- [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
+- [PR guide](docs/pr-dispatcher.md) covers App setup, review decisions, interactive discussion, tests and follow-up.
+- [Headless Blender](docs/blender.md) covers the optional offline queue hosted by Issue Dispatcher.
+- [Agent sandbox](tools/agent-sandbox/README.md) covers persistent volumes, sign-in, runtime policies and screenshots.
+
+Run the local Node test suite from this checkout with `node --test tests/*.test.mjs`.
+
+## Verification before publication
+
+Restart any outdated provider containers from the console after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews the diff and simplifies it. Both guides limit self-review to two passes, simplification to one and minor fixes to three. These are instructions to the model. The host enforces the verification budget.
+
+The host checks the submitted commit in a clean offline Docker container. Standalone npm projects need a v2 or v3 lockfile with integrity-pinned public registry packages. The runner uses `npm run check` when available. Otherwise it runs optional typechecking, required `npm test` and an optional build. Unsupported projects and unrecognized lockfile edits require manual review. No unverified branch is published by these launchers.
+
+The first two failed checks return diagnostics to the original implementation session. Failure three holds the task for user review. Infrastructure errors have a separate retry budget and timeouts stop for investigation. Issue work stays in progress with automatic recovery disabled for held tasks. Inspect the history with **g**, discuss with the agent and use **w** to resume. In PR Dispatcher use **G** and confirm **f** again with the original provider. An explicit restart after exhaustion grants three fresh checks. The dispatcher also pauses after two automatic review rework cycles.
+
+The workflow view shows observed stages and recent diagnostics. Development stages depend on agent reports. Verification and publication come from the host. State survives restart in `~/.issue-dispatcher/verification` with separate issue and PR records. Treat this directory as private because it includes test output. The gate governs the bundled work launchers only. Manual pushes, interactive credentials and other clients require separate repository controls.
+
+Run `sh tools/agent-sandbox/tests/gate-smoke.sh` with the sandbox image available to exercise two failed checks, two repairs and a successful local push using a simulated provider and GitHub CLI.
+
+## Security and package decisions
+
+Both work launchers pause on findings. Select the task and press **U**. Pending decisions survive a restart. Press **Esc** to leave a request pending. Review the displayed revision, package names, exact versions, dev/runtime scope and agent-provided reasons. Treat these reasons and code snippets as untrusted text.
+
+| Status | Controls |
+| --- | --- |
+| Risk [U] | Page Up and Page Down scroll through findings. **A** accepts this set of findings. **N** asks for changes and opens a message field. |
+| Deps [U] | **A** selects all. Use the arrows and **Space** to select individual packages, then **Enter**. Selecting none declines all. |
+| Resume | A decision was saved. If the automatic launch was unavailable, use **w** for issue work or **f** with the same provider for PR fixes. |
+
+If any package is declined, type instructions and press **Enter**. For example, “Use String.padStart for alignment and omit the optional chart.” Press **y** to confirm and resume the original provider. A changed checkout or base invalidates the pending decision. Approval covers direct packages and their npm-resolved transitives. The isolated installer uses exact direct versions, ignores lifecycle scripts, and receives only manifests. New high or critical audit findings require separate review before installation. The agent receives the updated manifests and installed modules. Pauses consume no test repair attempts.
+
+Agents can use `npm uninstall --offline --ignore-scripts --no-audit --no-fund NAME` in an already provisioned checkout. If npm needs missing cached files, add `--package-lock-only` to update the manifests and rely on the clean verification install. The latter leaves local modules unchanged. The gate allows strict removals. It stops on unrelated changes to retained lock entries.
+
+Run `APPROVAL_TEST=1 sh tools/agent-sandbox/tests/gate-smoke.sh` to include a script alert, partial package approval and installation from the public registry in the local fixture.
+
+## Shared resource scheduler
+
+Press **J** in either dashboard to inspect running jobs, elapsed time, reservations and queue reasons across both tools. Use **PgUp/PgDn** to scroll and **Esc** to return. Start both consoles with the same OS user, Docker engine and state directory. Restart both consoles after changing [the resource settings](tools/agent-sandbox/dispatcher.config.json).
+
+The default admission budget is the smaller of 6144 MiB and Docker's reported RAM minus 1536 MiB. The scheduler counts every running Docker container, including unrelated services. It adds only the outstanding portion of each reservation. For example, a 1024 MiB job already using 700 MiB adds another 324 MiB to the measured baseline. The budget controls new admissions. Actual use can grow beyond estimates after a job starts. Docker's individual limits still apply.
+
+| Job | Parallel slots | Estimated MiB per job |
+| --- | ---: | ---: |
+| Agent turns, discussions and local reviews | 2 total, either provider can review two different PRs | 1024 |
+| Package resolution and installation | 1 | 640 |
+| OSV scan or npm audit | 1 | 1024 |
+| Verification and PR tests | 2 | 1024 |
+| Blender | 1 | 2304 |
+| OSV database updater | 1 | 800 |
+
+Eligible requests run in arrival order within a class. A waiting provider or job class leaves other independent work eligible. Waiting for admission happens before the model or worker starts and does not consume verification repair attempts. Blender waits up to six minutes to leave time for rendering before the client's timeout. A job larger than the available VM budget fails with a configuration error. Check Docker availability if the dashboard cannot measure usage.
+
+Both consoles share an owner-only registry at `~/.issue-dispatcher/resources`. Setting `DISPATCH_STATE_DIR` changes the parent directory. Docker readings can be reused for four seconds. After a process exits unexpectedly, the scheduler checks named workers and marked provider processes before reclaiming their reservations. Unrelated interactive shells and manually started tools do not request slots. Their Docker RAM still counts.
+
+Run `node tools/agent-sandbox/tests/scheduler-smoke.mjs` to test recovery using the local sandbox image. It starts a temporary offline container and leaves active provider sessions untouched.
+
+## Offline dependency scanning
+
+Run `npm run security:setup` once after building the provider sandbox image. Both consoles use the same [OSV-Scanner](https://google.github.io/osv-scanner/) v2.8.0 image pinned by digest. Re-run setup after upgrading the scanner. No local scanner binary is needed.
+
+- The updater retrieves the public npm advisory archive with no project mounts. An offline scan of a known vulnerable fixture validates the new snapshot before activation. Keep enough disk space for the download and previous snapshots. The current download is about 215 MiB.
+- Snapshots live in `~/.issue-dispatcher/osv`. Set `DISPATCH_OSV_DIR` to an absolute Docker-accessible directory to override it. Both consoles check for expired snapshots at startup and hourly while running. No background service runs when both are closed. Dependency checks also refresh on demand. Use `npm run security:update` for an immediate refresh.
+- Mandatory OSV scans use a disposable container with networking disabled and two read-only inputs, the lockfile and the npm advisory archive. A missing, stale or incomplete database cannot produce a passing result. A failed refresh retains the previous snapshot for diagnosis.
+- In the [security settings](tools/agent-sandbox/dispatcher.config.json), `databaseRefreshHours` and `cacheHours` default to 24. The separate networked npm audit is enabled and optional. Set `npmAudit.required` to true to stop on an audit outage. Set both audit flags to false to avoid sending package metadata to the npm advisory service. Registry access is still needed to resolve and install packages.
+- New or changed high, critical and unscored risks pause implementation for **U** review. Known malicious packages always require a decision, including when present in the base. Low and medium findings appear in **g** or **G**. An optional npm audit outage produces a warning with a five-minute maximum cache lifetime. Standalone PR tests stop on blocking findings in the base lockfile and report them in the test error. They have no approval override.
+
+Changes to either manifest, including transitive versions and integrity values, the active database revision, scanner digest, enabled npm image, rules and policy invalidate cached scans. Risk acceptance is separate from scan reuse. Updating the database without changing the risk for the same lockfile does not repeat an approval prompt.
+
+
+### Reading the dependency comparison
+
+Open **g** in Issue Dispatcher or **G** in PR Dispatcher to see the security summary. **U** shows the outstanding decisions for a paused task. Use the arrow keys or Page Up and Page Down to inspect all the details. Findings include affected versions, advisory IDs, severity, available CVSS scores, direct or transitive scope, parent dependencies, reported fix versions and scanner sources.
+
+| Result | Meaning |
+| --- | --- |
+| New | The candidate introduced a package advisory absent from the base scan. |
+| Changed | The advisory still affects another version, integrity changed, risk increased or a development dependency entered runtime use. |
+| Existing | The base already has the same affected package and version. It stays visible without triggering routine rework. |
+| Resolved | The base finding is absent from the candidate, including after dependency removal. |
+| Unconfirmed | A registry audit outage prevents confirming removal of an npm finding. |
+
+The dispatcher uses one offline OSV snapshot for the comparison. It scans identical manifests once. The optional npm service is live and has no snapshot guarantee. Unrelated lockfile edits trigger rescanning without revoking accepted decisions for identical risks. A reported fix version is advisory information. Check compatibility and rerun verification after upgrading.

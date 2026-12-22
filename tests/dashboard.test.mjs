@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {dashboard as s,key,menuRows,footerLines,statusFor} from '../src/dispatcher.mjs';
+import {containerLabel,workState,fitButtons} from '../src/dashboard.mjs';
+const esc='\x1b',claude='agent:claude',codex='agent:codex';
+const issue=(...labels)=>({number:42,labels});
+const button=()=>menuRows()[0][0];
+
+test('assigned ready and interrupted actions, external and review states',()=>{
+ s.issues=[issue(claude,'status:ready')];
+ assert.equal(button().label,'Start work');
+ assert.equal(button().disabled,false);
+ s.issues=[issue(codex,'status:in-progress')];
+ assert.equal(button().label,'Resume work');
+ assert.equal(button().disabled,false);
+ assert.ok(statusFor(s.issues[0],claude).reason);
+ s.runners.set(1,{issue:43,agent:codex,status:'running'});
+ assert.match(button().reason,/busy/);
+ s.runners.clear();
+ for(const [labels,state] of [
+  [[claude,codex,'status:ready'],'conflict'],[['agent:copilot','status:ready'],'external'],
+  [[codex,'status:in-review'],'review'],[[claude,'status:ready','status:in-progress'],'conflict']
+ ]){
+  const result=workState(labels,[claude,codex]);
+  assert.equal(result.state,state);
+  assert.ok(result.reason);
+ }
+});
+
+test('Esc backs out of details, container, agent, picker and labels',()=>{
+ s.issues=[issue('status:ready')];
+ key('w');assert.equal(s.menuMode,'work-agent');key(esc);
+ assert.equal(s.menuMode,'main');
+ key('1');assert.equal(s.menuMode,'agent-mode');
+ assert.match(footerLines()[0],/─ Claude /);
+ key('C');assert.match(footerLines()[0],/Claude › Codex containers/);
+ key(esc);assert.match(footerLines()[0],/─ Claude /);
+ key('c');assert.equal(s.menuMode,'container-mode');
+ assert.match(footerLines()[0],/Claude › Containers/);
+ s.containerDetails={agent:claude,text:'test'};
+ key(esc);assert.equal(s.containerDetails,null);assert.equal(s.menuMode,'container-mode');
+ key(esc);assert.equal(s.menuMode,'agent-mode');
+ key(esc);assert.equal(s.menuMode,'main');
+ s.labelPicker={focus:'options'};key(esc);assert.equal(s.labelPicker,null);
+ s.errorViewer={};key(esc);assert.equal(s.errorViewer,null);
+ key('\x1b[Z');assert.equal(s.menuRow,2);
+ key('\t');assert.equal(s.menuRow,0);
+ key('\x1b[D');assert.equal(s.menuIndexes[0],menuRows()[0].length-1);
+ key('\x1b[C');assert.equal(s.menuIndexes[0],0);
+});
+
+test('stopped containers override cached auth and Blender remains visible',()=>{
+ s.claudeAuthReady=s.codexAuthReady=true;
+ for(const agent of [claude,codex])s.containerStates[agent]={agent:'exited',proxy:'exited'};
+ s.menuMode='container-mode';s.pendingAgent=claude;
+ const footer=footerLines().join(' ');
+ assert.doesNotMatch(footer,/READY|Signed in/);
+ assert.match(footer,/claude · STOPPED/);
+ assert.match(footer,/codex · STOPPED/);
+ assert.match(footer,/Blender/);
+ assert.equal(containerLabel({agent:'running',proxy:'exited'}),'PARTIAL');
+ s.containerStates[claude]={agent:'running',proxy:'running',outdated:true};
+ assert.match(containerLabel(s.containerStates[claude]),/OUTDATED/);
+ assert.match(statusFor(issue(claude,'status:ready')).reason,/Outdated/);
+ assert.equal(fitButtons(['one','two','three'],2,9,x=>x.length),'two three');
+});
+
+test('narrow terminal keeps the work action and all three runtime indicators visible',()=>{
+ s.menuMode='main';s.menuRow=0;s.menuIndexes=[0,0,0];
+ s.issues=[issue(claude,'status:ready')];
+ const lines=footerLines(42);
+ assert.match(lines[1],/Start work/);
+ for(const name of ['claude','codex','Blender'])assert.ok(lines.some(line=>line.includes(name)));
+ assert.ok(lines.slice(0,-1).every(line=>line.length<=42));
+});
+
+test('issue stats menu toggles each section independently and restores main menu',()=>{
+ key('m');
+ assert.match(footerLines()[0],/Stats/);
+ const titles=()=>menuRows()[0].map(item=>item.label);
+ assert.deepEqual(titles(),['Machine On','Agents Off','Containers Off']);
+ for(const k of ['1','2','3'])key(k);
+ assert.deepEqual(titles(),['Machine Off','Agents On','Containers On']);
+ key(esc);assert.equal(s.menuMode,'main');
+ key('m');assert.equal(titles()[0],'Machine Off');
+ for(const k of ['1','2','3'])key(k);
+ key(esc);
+});
+test('shared job details toggle without changing issue selection',()=>{
+ const index=s.sel;
+ key('J');assert.equal(s.jobsView,true);
+ key(esc);assert.equal(s.jobsView,false);
+ assert.equal(s.sel,index);
+});

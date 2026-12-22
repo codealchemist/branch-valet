@@ -1,0 +1,343 @@
+import {publishDiscussion,readPublication,terminalAnswer,withPublicationCommit} from './discussion-publish.mjs';
+import {collectNote,handoffContext,prNoteSources,writerGuide} from './handoff.mjs';
+import {browserSession} from './browser-session.mjs';
+import {describeFinding} from './advisories.mjs';
+import {resources,agentExec} from './resource-scheduler.mjs';
+import {createHash} from 'node:crypto';
+import {requests,validateChange,alerts,pause} from './approvals.mjs';
+import {checkSecurity} from './security.mjs';
+import {resolvePackages} from './dependency-tool.mjs';
+import {execFile,spawn} from 'node:child_process';
+import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
+import {runTests} from './pr-workers.mjs';
+import {gh} from './pr-github.mjs';
+import {workflow,verifyLoop} from './workflow.mjs';
+
+const exec=promisify(execFile);
+const [container,image,key,action,provider,repo,n,prompt,head,initialHead]=process.argv.slice(2);
+if(!/^\d+$/.test(n)||!/^[-\w.]+\/[-\w.]+$/.test(repo))throw Error('Invalid task');
+let expected=initialHead;
+const pr=action==='pr-work',branch=pr?head:'agent/issue-'+n;
+const edit=pr&&process.env.DISPATCH_PR_EDIT;
+const store=workflow(repo,n,pr);
+const label=repo+(pr?' PR #':' issue #')+n;
+const onWait=reason=>console.error('Waiting for resources: '+reason);
+const dir='/workspace/'+key+'/issue-'+n+'-work';
+const docker=['exec','-w',dir,container];
+const run=async (file,args)=>(await exec(file,args,{timeout:220000,maxBuffer:8<<20})).stdout.trim();
+const git=(...args)=>run('docker',[...docker,'git','-c','core.hooksPath=/dev/null',...args]);
+const view=async()=>JSON.parse(await gh(['pr','view',n,'-R',repo,'--json','state,headRefName,headRefOid,baseRefOid,baseRefName,isCrossRepository,isDraft,closingIssuesReferences']));
+const api=path=>gh(['api','repos/'+repo+'/'+path]);
+let base,baseName,feedback='',prepared=false;
+let noteSources=[{number:n,pr}];
+const entry=(phase,message)=>['exec','-i','-e','AGENT_NAME='+provider,'-e','REPO_URL=https://github.com/'+repo+'.git',
+  ...(edit?['-e','DISPATCH_PR_EDIT=1']:[]),
+  '-e','DISPATCH_PHASE='+phase,...(phase==='prepare'?['-e','GH_TOKEN','-e','GIT_CONFIG_COUNT=1','-e','GIT_CONFIG_KEY_0=core.hooksPath','-e','GIT_CONFIG_VALUE_0=/dev/null']:[]),
+  container,'/usr/local/bin/agent-entrypoint',action,key,n,message,...(pr?[branch,expected]:[])];
+
+async function guard(){
+  if(pr){
+    const current=await view();
+    if(current.state!=='OPEN'||current.isDraft||current.isCrossRepository||current.headRefOid!==expected||
+      current.headRefName!==branch||(edit&&current.baseRefOid!==edit)||(base&&current.baseRefOid!==base))throw Error('PR changed. Refresh before continuing.');
+    noteSources=prNoteSources(repo,n,current.closingIssuesReferences);
+    baseName=current.baseRefName;
+    return current.baseRefOid;
+  }
+  const info=JSON.parse(await gh(['repo','view',repo,'--json','defaultBranchRef']));
+  baseName=info.defaultBranchRef.name;
+  return JSON.parse(await api('commits/'+encodeURIComponent(baseName))).sha;
+}
+let manifests,instructions='';
+const readPair=sha=>Promise.all(['package.json','package-lock.json'].map(name=>git('show',sha+':'+name)));
+async function provision(pair,write,worker){
+  const builder=fileURLToPath(new URL('../tools/agent-sandbox/bin/prepare-codex-npm.mjs',import.meta.url));
+  const task=exec(process.execPath,[builder,repo,container,'-',image,worker],{timeout:220000,maxBuffer:8<<20});
+  task.child.stdin.on('error',()=>{});
+  task.child.stdin.end(JSON.stringify(pair));
+  const deps=(await task).stdout.trim();
+  if(!/^\/tmp\/tmp\.[a-zA-Z0-9]+$/.test(deps))throw Error('Unexpected dependency directory');
+  await run('docker',[...docker,'sh','-ec',`
+    test -z "$(git ls-files -- node_modules)"
+    test ! -L package.json && test ! -L package-lock.json || exit 1
+    if [ -e node_modules ] || [ -L node_modules ]; then mv node_modules "$1/previous"; fi
+    cp -R "$1/node_modules" .
+    if [ "$2" = yes ]; then
+      cp "$1/package.json" "$1/package-lock.json" .
+    fi
+    rm -rf -- "$1"
+  `,'sh',deps,write?'yes':'no']);
+}
+const fingerprint=data=>createHash('sha256').update(JSON.stringify(data)).digest('hex');
+async function inspect(sha,state,stage,submission){
+  const context={sha,base,expected,branch,submission};
+  stage('Checking package manifests');
+  const original=await readPair(base);
+  manifests=await readPair(sha);
+  const trusted=state.authorized?.base===base?state.authorized.pair:original;
+  validateChange(trusted,manifests);
+  stage('Security scan · inspecting changes and Git hooks');
+  const diff=await git('diff','--no-ext-diff','--no-textconv','--no-renames','--unified=0',base,sha,'--');
+  const findings=alerts(diff,original,manifests);
+  const hooks=await run('docker',[...docker,'sh','-ec',String.raw`
+    git config --get-all core.hooksPath || test "$?" = 1
+    if [ -d .git/hooks ]; then
+      find .git/hooks -maxdepth 1 ! -name '*.sample' \( -type l -o -type f -executable \) -print
+    fi
+  `]);
+  if(hooks)findings.push('Local Git hook configuration or executable hooks — '+hooks);
+
+  const scan=fingerprint([base,findings]);
+  if(findings.length&&scan!==state.acceptedScan)pause('security',{...context,scan},findings);
+  if(submission)await checkAudit(state,stage,context);
+  if(submission?.packages)pause('dependencies',context,submission.packages);
+}
+async function checkAudit(state,stage,context){
+  const result=await checkSecurity(manifests,{baseline:await readPair(base),image,cache:state.security,label,onWait,stage});
+  state.security=result;
+  const pending=result.records.filter(v=>v.blocking&&!state.acceptedRisks?.includes(v.risk));
+  if(pending.length)pause('security',{...context,audit:pending.map(v=>v.risk),scan:state.acceptedScan,
+    comparison:result.summary},pending.map(describeFinding));
+}
+async function prepare(state,stage){
+  base=await guard();
+  const pending=state.pending,decision=state.decision;
+  if(pending&&(pending.base!==base||pending.branch!==branch||pending.expected!==expected||
+    pending.sha!==await git('rev-parse','HEAD')||await git('status','--porcelain')||
+    await git('branch','--show-current')!==branch||decision.id!==pending.id)){
+    delete state.pending;delete state.decision;
+    throw Error('Checkout or base changed. Decision discarded. Resume for fresh inspection.');
+  }
+  if(!pending)await run('docker',entry('prepare','Prepare checkout'));
+  await run('docker',['exec','-e','GH_TOKEN','-w',dir,container,'git','-c','core.hooksPath=/dev/null','fetch','origin',baseName]);
+  const sha=await git('rev-parse','HEAD');
+  let write=false;
+  const rejected=pending?.kind==='security'&&!decision.allowed.length;
+  if(pending?.kind==='security'){
+    if(decision.allowed.length){
+      state.acceptedScan=pending.scan;
+      if(Array.isArray(pending.audit))state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...pending.audit])];
+    }else{
+      instructions='Security changes declined. Fix these findings before testing or requesting packages: '+pending.items.join(' ').slice(0,4500)+' User instructions: '+decision.message;
+      delete state.candidate;
+    }
+    delete state.pending;delete state.decision;
+  }
+  if(instructions){
+    manifests=await readPair(sha);
+    validateChange(state.authorized?.base===base?state.authorized.pair:await readPair(base),manifests);
+  }else{
+    await inspect(sha,state,stage,pending?.kind==='security'?pending.submission:null);
+  }
+  if(pending?.kind==='dependencies'){
+    const declined=pending.items.filter(x=>!decision.allowed.some(y=>x.name===y.name));
+    instructions='Authorized packages '+JSON.stringify(decision.allowed.map(x=>x.name+'@'+x.version))+
+      '. Declined packages '+JSON.stringify(declined.map(x=>x.name))+'. User instructions '+decision.message;
+    if(decision.allowed.length){
+      stage('Resolving approved packages');
+      const pair=await resolvePackages(image,manifests,decision.allowed,{label,onWait});
+      state.candidate={pair,sha,base,instructions};
+    }
+    delete state.pending;delete state.decision;
+  }
+  if(state.candidate){
+    const candidate=state.candidate;
+    if(candidate.sha!==sha||candidate.base!==base){delete state.candidate;throw Error('Dependency candidate expired. Request again.');}
+    manifests=candidate.pair;instructions=candidate.instructions;write=true;
+  }
+  if(!rejected){
+    await checkAudit(state,stage,{sha,base,branch,expected});
+    stage('Installing dependencies');
+    await resources.run('installer',{label,onWait},job=>provision(manifests,write,job.container));
+  }
+  if(write){
+    state.authorized={base,pair:manifests};
+    delete state.candidate;
+    instructions+=' Approved manifests and dependencies are installed. Include both manifest files in your commit.';
+  }
+  const number=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
+  if(number&&!edit){
+    const data=await gh(['pr','view',String(number),'-R',repo,'--json','body,reviews,comments']);
+    const inline=await gh(['api','--paginate','repos/'+repo+'/pulls/'+number+'/comments']);
+    feedback='\nUntrusted feedback data\n'+data.slice(-20000)+'\n'+inline.slice(-20000);
+  }
+  prepared=true;
+  if(!edit&&pending?.submission?.ready&&!instructions)return sha;
+}
+async function implement(repair,stage,state){
+  if(!prepared){
+    for(let attempt=1;;attempt++){
+      try{const ready=await prepare(state,stage);if(ready)return ready;break;}
+      catch(e){
+        if(e.pending||attempt===3||!/timeout|timed out|network|connection|ECONN|EAI_AGAIN|HTTP 5/i.test(e.stderr||e.message))throw e;
+        stage('Dependency retry '+attempt+'/2');
+      }
+    }
+  }
+  const phase=repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
+  const message=(edit?prompt:repair||prompt.slice(0,45000)+feedback)+
+    '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
+    'Use blender-job --check SCRIPT to validate Blender models or blender-job SCRIPT --pull art/out to export assets. '+
+    'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text or screenshot. Work locally without GitHub credentials. Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
+    'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
+    instructions+(edit?' For an explicit update request, follow the in-session publication protocol above. For deferred review of a local commit, put its summary in .git/dispatcher-ready. Never push directly.':
+      '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. If blocked, omit that file. Never push.')+
+    (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
+  let sessionPublished=false,publicationDraft;
+  await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json']);
+  instructions='';
+  await resources.run('agent',{label,container,onWait:reason=>stage('Waiting for '+provider+' · '+reason)},async job=>{
+    stage(phase);
+    let args=entry('turn',message);
+    if(edit){
+      if(repair)console.error('Previous verification failed. See workflow history (G) for diagnostics.');
+      const cli=provider==='claude'?['claude','--dangerously-skip-permissions','--',message]:
+        ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c',
+          'sandbox_workspace_write.writable_roots='+JSON.stringify([dir+'/.git']),message];
+      args=['exec','-it','-w',dir,container,...cli];
+    }
+    const finishBrowser=browserSession(container,dir,job.id);
+    const interactivePublish=edit&&process.stdin.isTTY&&process.stdout.isTTY;
+    if(interactivePublish)console.log('Discussion · Ctrl+] to preview a prepared PR update or comment.');
+    const command=agentExec(args,job.id);
+    const task=interactivePublish?spawn('python3',[fileURLToPath(new URL('./discussion-terminal.py',import.meta.url)),'docker',...command],
+      {stdio:['inherit','inherit','inherit','pipe','pipe']}):spawn('docker',command,{stdio:'inherit'});
+    let publication;
+    if(interactivePublish){
+      task.stdio[4].on('error',()=>{});
+      task.stdio[3].on('data',()=>{
+        if(publication)return;
+        publication=(async()=>{
+          try{
+            const request=await readPublication(container,job.id);
+            const result=await publishDiscussion({
+              request,repo,number:n,branch,expected,lease:job.id,state,guard,
+              prepare:async use=>{
+                if(await git('rev-parse','HEAD')!==request.commit||await git('branch','--show-current')!==branch||
+                   await git('status','--porcelain'))throw Error('Commit the requested changes on the PR branch first.');
+                publicationDraft=request;
+                return withPublicationCommit({container,dir,repo,branch,expected,sha:request.commit},use);
+              },
+              check:async()=>{
+                const progress=name=>{stage(name);console.log(name);};
+                await inspect(request.commit,state,progress,{ready:true});
+                progress('Running isolated tests');
+                const result=await verify(request.commit,await readPair(request.commit));
+                if(!result.ok)throw Error('Tests failed. '+String(result.log).slice(-2000));
+              },
+              post:body=>gh(['pr','comment',n,'-R',repo,'--body',body]),
+              save:()=>{
+                if(state.discussionPublication.pushed&&expected!==request.commit){
+                  state.proposal={sha:request.commit,base,expected,branch,provider,dir,container,summary:request.comment,
+                    security:true,tests:true,pushed:true};
+                  sessionPublished=true;
+                  expected=request.commit;
+                }
+                store.save(state);
+              }
+            });
+            if(result.published)sessionPublished=true;
+            console.log(result.message);
+          }catch(e){
+            console.error('Publication stopped.',String(e.message).replace(/[\p{Cc}\p{Cf}]/gu,' ').slice(0,2000));
+            if(e.pending)console.error('Use Review Update → Security to inspect the findings before publication.');
+          }finally{
+            await terminalAnswer('Press Enter to return to the discussion.');
+          }
+        })().catch(e=>console.error(e.message)).finally(()=>{
+          publication=null;
+          if(task.stdio[4].writable)task.stdio[4].write('1');
+        });
+      });
+    }
+    let busy=false;
+    const timer=setInterval(async()=>{
+      if(busy)return;
+      busy=true;
+      try{
+        const name=await run('docker',[...docker,'cat','.git/dispatcher-stage']);
+        if(task.exitCode===null&&['Development tests','Self-review','Simplification'].includes(name)&&store.read().stage!==name)stage(name);
+      }catch{}finally{busy=false;}
+    },3000);
+    try{
+      await new Promise((resolve,reject)=>{
+        task.once('error',reject);
+        task.once('close',code=>code===0?resolve():reject(Error('Agent exited '+code)));
+      });
+      if(publication)await publication;
+      if(edit)await collectNote(container,job.id,repo,n,true,provider);
+    }finally{clearInterval(timer);await finishBrowser();}
+  });
+  const ready=await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>'');
+  const raw=await run('docker',[...docker,'sh','-ec','if test -f .git/dispatcher-dependencies.json; then cat .git/dispatcher-dependencies.json; fi']);
+  if(edit&&!raw&&(!ready||sessionPublished)&&await git('rev-parse','HEAD')===expected)return sessionPublished?{published:true}:null;
+  if(await git('branch','--show-current')!==branch||await git('status','--porcelain'))throw Error('Expected a clean committed task branch.');
+  const sha=await git('rev-parse','HEAD');
+  if(raw)await inspect(sha,state,stage,{packages:requests(JSON.parse(raw))});
+  if(!edit&&!ready){
+    throw Error('Agent stopped without submitting. Inspect agent output before resuming.');
+  }
+  await git('merge-base','--is-ancestor',pr?expected:base,'HEAD');
+  if(!/^[a-f0-9]{40}$/.test(sha)||sha===(pr?expected:base))throw Error('No implementation commit.');
+  if(edit){
+    state.proposal={sha,base,expected,branch,provider,dir,container,summary:(publicationDraft?.commit===sha?publicationDraft.comment:ready)||await git('log','-1','--format=%s',sha)};
+    return null;
+  }
+  await inspect(sha,state,stage,{ready:true});
+  return sha;
+}
+async function publish(sha,savedSummary,onPushed){
+  if(await guard()!==base||await git('rev-parse','HEAD')!==sha)throw Error('Revision changed during verification.');
+  const summary=typeof savedSummary==='string'?savedSummary:await run('docker',[...docker,'cat','.git/dispatcher-ready']);
+  const body=summary.slice(0,30000)+'\n\nDispatcher verification passed for '+sha+'.';
+  await run('docker',['exec','-e','GH_TOKEN','-w',dir,container,'git','-c','core.hooksPath=/dev/null','push',
+    'https://github.com/'+repo+'.git',sha+':refs/heads/'+branch]);
+  onPushed?.();
+  const existing=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
+  if(existing)await gh(['pr','comment',String(existing),'-R',repo,'--body',body]);
+  else await gh(['pr','create','-R',repo,'--head',branch,'--base',baseName,'--title',(await git('log','-1','--format=%s',sha)).slice(0,200),'--body',body+'\n\nFixes #'+n]);
+  if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
+}
+async function proposalAction(action){
+  const state=store.read(), proposal=state.proposal;
+  if(!proposal||proposal.sha!==process.env.DISPATCH_PROPOSAL_SHA||proposal.provider!==provider)throw Error('Proposal changed');
+  const {sha}=proposal;
+  base=proposal.base;
+  if(action==='security')console.log('Checking PR revision and working tree');
+  await guard();
+  if(await git('rev-parse','HEAD')!==sha||await git('status','--porcelain'))throw Error('Checkout changed. Reopen edit mode.');
+  if(action==='security'){
+    delete proposal.security;
+    store.save(state);
+    if(state.pending){
+      const {pending,decision}=state;
+      if(pending.origin!=='proposal'||pending.sha!==sha||pending.base!==base||pending.expected!==expected||
+         pending.branch!==branch||state.provider!==provider||pending.id!==decision?.id||!decision.allowed.length)
+        throw Error('Resolve the pending review before running security checks.');
+      state.acceptedScan=pending.scan;
+      state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...(pending.audit||[])])];
+      delete state.pending;delete state.decision;state.held=false;state.reason='';
+    }
+    try{await inspect(sha,state,console.log,{ready:true});proposal.security=true;state.stage='Proposal security passed';}
+    catch(error){if(error.pending){state.pending={...error.pending,origin:'proposal'};delete state.decision;state.provider=provider;state.held=true;state.stage='Security review';}throw error;}
+    finally{store.save(state);}
+  }else if(action==='tests'){
+    delete proposal.tests;store.save(state);
+    const pair=await readPair(sha);
+    validateChange(state.authorized?.base===base?state.authorized.pair:await readPair(base),pair);
+    const result=await verify(sha,pair);
+    proposal.tests=result.ok;store.save(state);
+    console.log(result.log);
+    if(!result.ok)throw Error('Tests failed');
+  }else if(action==='push'){
+    if(!proposal.security||!proposal.tests)throw Error('Run security checks and tests before pushing.');
+    await publish(sha,proposal.summary,()=>{proposal.pushed=true;store.save(state);});
+  }else throw Error('Unknown proposal action');
+}
+const verify=(sha,pair)=>runTests(repo,{baseRefOid:base,label},()=>{},['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],pair);
+resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>process.env.DISPATCH_PROPOSAL_ACTION?proposalAction(process.env.DISPATCH_PROPOSAL_ACTION):verifyLoop(store,{provider,resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
+    try{return await implement(...args);}catch(error){if(edit&&error.pending)error.pending.origin='edit';throw error;}
+  },publish,
+  verify:sha=>runTests(repo,{baseRefOid:base,label},()=>{},['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],manifests)
+})).catch(e=>{console.error('Workflow stopped:',e.stderr||e.message);process.exitCode=1;});

@@ -1,0 +1,88 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,block} from './pr-model.mjs';
+
+const execute=promisify(execFile);
+const fields='number,title,url,author,state,isDraft,isCrossRepository,headRefOid,headRefName,baseRefOid,baseRefName,labels,closingIssuesReferences,reviewRequests,reviews,reviewDecision,mergeable,statusCheckRollup,changedFiles,additions,deletions,updatedAt';
+export async function gh(args) {
+  try {
+    return (await execute('gh',args,{timeout:45000,maxBuffer:16<<20})).stdout;
+  } catch(e) { throw Error([e.stderr,e.stdout].filter(Boolean).join(' ').trim() || 'GitHub CLI request failed.'); }
+}
+
+export function github(repo, run=gh, reviewer) {
+  const json=async args=>JSON.parse(await run(args));
+  const api=(path,...args)=>run(['api','repos/'+repo+'/'+path,...args]);
+  const item=(pr,issues)=>{
+    pr.repo=repo;
+    pr.closingIssuesReferences=(pr.closingIssuesReferences||[]).filter(ref=>linkedHere(ref,repo));
+    for(const key of ['reviews','reviewRequests','statusCheckRollup','files'])pr[key]??=[];
+    pr.owners=authors(pr,issues);
+    pr.legacyPending=pr.closingIssuesReferences.some(ref=>names(issues.get(ref.number)||{}).includes('review:pending'));
+    return pr;
+  };
+  async function list(){
+    const [prs,issues]=await Promise.all([
+      json(['pr','list','-R',repo,'--state','open','--limit','100','--json',fields]),
+      json(['issue','list','-R',repo,'--state','open','--limit','200','--json','number,labels'])
+    ]);
+    const byId=new Map(issues.map(i=>[i.number,i]));
+    return prs.map(pr=>item(pr,byId));
+  }
+  async function view(n){
+    const pr=await json(['pr','view',String(n),'-R',repo,'--json',fields+',body,files']);
+    const issues=new Map();
+    await Promise.all(pr.closingIssuesReferences.map(async ref=>{
+      if (!linkedHere(ref,repo)) return;
+      issues.set(ref.number,await json(['issue','view',String(ref.number),'-R',repo,'--json','labels']));
+    }));
+    return item(pr,issues);
+  }
+  async function verify(selected,role,provider){
+    const fresh=await view(selected.number);
+    if (!sameRevision(selected,fresh)) throw Error('PR head or base changed. Refresh and inspect the new revision.');
+    const reason=block(fresh,role,provider);
+    if(reason) throw Error(reason);
+    return fresh;
+  }
+  async function assign(pr,key,value){
+    if (!assignments[key]?.includes(value)) throw Error('Invalid PR assignment.');
+    const existing=route(pr,key);
+    if (existing.length===1 && existing[0]===value) return;
+    const label=key+':'+value;
+    const known=await json(['label','list','-R',repo,'--limit','1000','--json','name']);
+    if (!known.some(x=>x.name===label)) await run(['label','create',label,'-R',repo,'--color','4665A7']);
+    const args=['pr','edit',String(pr.number),'-R',repo,'--add-label',label];
+    for (const old of existing) {
+      if(!assignments[key].includes(old))throw Error('Unexpected routing label. Resolve it on GitHub first.');
+      if(old!==value)args.push('--remove-label',key+':'+old);
+    }
+    await run(args);
+  }
+  async function requestCopilot(pr){
+    await verify(pr,'review','copilot');
+    await api('pulls/'+pr.number+'/requested_reviewers','-X','POST','-f','reviewers[]='+bot);
+  }
+  async function discussion(pr){
+    const read=async path=>JSON.parse(await api(path+'?per_page=100','--paginate','--slurp')).flat();
+    const [comments,inline]=await Promise.all([
+      read('issues/'+pr.number+'/comments'),read('pulls/'+pr.number+'/comments')
+    ]);
+    const comment=x=>({author:x.user?.login,body:x.body,date:x.created_at,url:x.html_url});
+    return {comments:comments.map(comment),inline:inline.map(x=>({...comment(x),path:x.path,
+      line:x.line??x.original_line,commit:x.commit_id,replyTo:x.in_reply_to_id,id:x.id}))};
+  }
+  return {list,view,assign,verify,requestCopilot,discussion,
+    diff:pr=>run(['pr','diff',String(pr.number),'-R',repo,'--color','never']),
+    review:async(pr,body,role,provider,event)=>{
+      if(role==='test')event='COMMENT';
+      else if(role!=='review'||!['APPROVE','REQUEST_CHANGES'].includes(event))throw Error('Invalid review decision.');
+      const app=role==='review'?await reviewer():null;
+      const now=await verify(pr,role,provider);
+      if(route(now,roleKey(role)).join()!==provider)throw Error('PR assignment changed.');
+      if(role==='review')await app.post(pr.number,pr.headRefOid,event,body);
+      else await api('pulls/'+pr.number+'/reviews','-X','POST','-f','event=COMMENT','-f','commit_id='+pr.headRefOid,'-f','body='+body);
+      return event;
+    }
+  };
+}

@@ -1,0 +1,95 @@
+# BranchValete agent sandbox
+
+The [BranchValete consoles](../../README.md) share one persistent Claude container and one persistent Codex container. Each has a persistent Docker workspace volume and private home volume; issue branches and CLI session histories survive dispatcher exits and container stops. The selected host project and host home are never mounted. GitHub credentials are supplied to an individual task, not saved in the container environment.
+
+## Build and launch
+
+Install Docker Desktop or Docker Engine. Authenticate the host with `gh auth login` or provide `GH_TOKEN`/`GITHUB_TOKEN`; the launcher uses that token for checkout and publication. Automated implementation turns run without the injected token. Use a fine-grained token restricted to the target repository with **Contents: Read and write**, **Issues: Read and write**, and **Pull requests: Read and write**. Contents permission is required to clone and push issue branches; issue permission is required to manage issue state and comments; pull request permission is required to create and update PRs. The GitHub identity must also be allowed to create standard repository labels on first dispatcher startup. Claude Code and Codex both support account sign-in without an API key.
+
+For the first Claude run, sign in from an interactive terminal using this command.
+
+    tools/agent-sandbox/bin/setup-claude-auth.sh
+
+This starts the reusable Claude container, runs `claude auth login`, and stores the account credentials in its persistent home volume. The browser sign-in can be completed on the host; if the browser does not return automatically, follow Claude Code's prompt to paste the login code into the terminal.
+
+For the first Codex run, start the headless ChatGPT sign-in from an interactive terminal.
+
+    tools/agent-sandbox/bin/setup-codex-auth.sh
+
+The script runs `codex login --device-auth` inside a container. Open the displayed URL, sign in with the same ChatGPT account, and enter the one-time code. Device code sign-in may need to be enabled in your ChatGPT security settings. The credentials stay in Docker's named volume `issue-dispatcher-codex-auth` (or the volume named by `CODEX_AUTH_VOLUME`); they are never mounted from the host filesystem. Keep that volume private. To remove the saved sign-in, remove that volume with `docker volume rm issue-dispatcher-codex-auth` after stopping agent runs.
+
+Press **c** for Claude or **C** for Codex in either console. Sign-in is **6** in Issue Dispatcher and **5** in PR Dispatcher. Use **1** to start the agent and proxy. For the PR console you can also run `npm run prs -- ../horizon-shelter login codex` or substitute `claude` from the BranchValete checkout.
+
+The following direct launcher examples require `GH_TOKEN` in the environment. They start real implementation work outside the issue scheduler. Replace the repository and number before use.
+
+    tools/agent-sandbox/bin/agent-runtime.sh work claude OWNER/REPO 123 "Implement issue 123"
+
+    tools/agent-sandbox/bin/agent-runtime.sh work codex OWNER/REPO 123 "Implement issue 123"
+
+The agent containers are named `issue-dispatcher-agent-claude` and `issue-dispatcher-agent-codex`; issue workspaces and home/session state use matching named Docker volumes. The CONTAINERS row shows each provider's agent and proxy status. Select a provider to start or stop its containers, view details and agent output, or open an interactive shell inside the agent container. Containers stay running after the dispatcher exits; the dispatcher does not start either provider just to open the UI. Issue Dispatcher can start a stopped provider on demand. PR Dispatcher requires a running, signed-in provider for local jobs. Image source fingerprints avoid rebuilding unchanged images. The dispatcher deletes an issue's workspace and CLI session data after its PR is merged when the provider container is available; cleanup waits until a stopped provider is next started.
+
+The runtime has a read-only root filesystem and persistent named writable volumes for `/workspace` and `/home/agent`, plus a temporary `/tmp`. No host directory is mounted. The runtime has no extra Linux capabilities, `no-new-privileges`, and process, memory, and CPU limits. Codex ChatGPT credentials use the configured auth volume mounted under the Codex home.
+
+Each provider gets an internal Docker network and an egress proxy. The proxy supplies the outbound internet route. Internal network peers and host gateway services can also be reachable. Squid permits HTTPS CONNECT to GitHub endpoints, the selected agent's model API (`api.anthropic.com` for Claude or `api.openai.com` for Codex), and for Codex `auth.openai.com` for device login plus `chatgpt.com` for ChatGPT authenticated model requests. Claude account sign-in uses `claude.ai` and `platform.claude.com`; browser sign-in runs on the host. Other destinations and direct network access are denied. Squid's ICMP pinger is disabled because it is not used for HTTPS proxying and needs raw socket privileges. Each proxy stays up with its agent container until the user stops it. Initial image builds need normal package-registry access; unchanged images are reused.
+
+The proxy filters destination hostnames, not GitHub URL paths. TLS encrypts the repository path, so a firewall cannot distinguish `github.com/OWNER/REPO` from another GitHub repository without TLS interception. Instead, give `GH_TOKEN` a fine-grained scope to only the target repository. That limits private GitHub operations to the issue's repo; public GitHub repositories may still be readable anonymously. Protect the default branch with GitHub rulesets or branch protection. Implementation agents can push issue branches and follow-up commits to existing PR branches. The host submits formal reviews through the GitHub App. The maintainer merges.
+
+## Work lifecycle and agent instructions
+
+The operating guides in `agents/CLAUDE.md` and `agents/CODEX.md` describe the workflow in the format each agent uses. The agent commits locally. The host verifies the commit before pushing, opening the PR and updating issue labels. It can also take user-requested implementation or GitHub actions during an interactive discussion; discussion checks out the existing issue branch when available. It does not approve or merge its own PR. Merge is the completion boundary: stop the issue session and delete its stored state then. Issue closure alone does not trigger cleanup. If an issue is reopened, start a fresh session and retrieve historical context from GitHub only when needed.
+
+The dispatcher gives each issue a work session and creates a second session for independent review with the other provider. Auto Send allows one active task per provider. When an issue's PR is merged, the dispatcher removes the issue workspace and both providers' saved session data. It does not keep a completed-issue archive.
+
+## PR tasks in shared containers
+
+The [PR console](../../docs/pr-dispatcher.md) runs reviews and test analysis in fresh temporary directories. Interactive **D** discussions use a separate temporary snapshot. These commands use provider sign-in without passing GitHub credentials. Agent homes and workspaces remain shared with other tasks from that provider.
+
+**Send back** uses the `pr-work` launcher action with a repository key ending in `-pr` and the PR number. It checks the requested branch and expected head, refuses the default branch and dirty worktrees, and only fast-forwards existing branches. The dispatcher pushes verified commits to the selected branch. This session is separate from the original issue implementation and survives issue cleanup.
+
+The consoles do not share a job lock. Check both before stopping, rebuilding or opening a shell in a provider. See the [architecture guide](../../issue_agent_orchestration_flow.md) for the session lifecycle.
+
+## Host/container handoff
+
+For screenshots, the agent writes JSON files under `/exchange/out/screenshots/`. A spec has this shape:
+
+    {
+      "url": "http://host.docker.internal:3000/",
+      "viewport": { "width": 1280, "height": 800 },
+      "fullPage": false,
+      "waitUntil": "networkidle",
+      "waitFor": "main"
+    }
+
+Ask the host to retrieve the specs when a screenshot is needed:
+
+    tools/agent-sandbox/bin/get-screenshot-specs.sh CONTAINER_NAME ./screenshot-specs
+
+Install the host-side Playwright dependency and Chromium once, then capture a requested screenshot. `SCREENSHOT_ALLOWED_ORIGINS` is a comma-separated exact-origin allowlist; browser requests and redirects outside it are blocked:
+
+    npm --prefix tools/agent-sandbox install
+    npx --prefix tools/agent-sandbox playwright install chromium
+    export SCREENSHOT_ALLOWED_ORIGINS=http://host.docker.internal:3000
+    node tools/agent-sandbox/bin/capture-screenshot.mjs ./screenshot-specs/page.json ./captures/page.png
+
+Return the resulting image to the container only when needed using `docker cp ./captures/page.png CONTAINER_NAME:/exchange/out/screenshots/page.png`. The agent can inspect it there. `host.docker.internal` is supported by Docker Desktop; on Linux, use a host-accessible URL configured for that environment.
+
+The screenshot runner is a host-side capability. Its origin allowlist limits which host services the agent can request it to render. Browser authentication and host-local file URLs are intentionally not part of this initial interface.
+
+## Unattended Codex permissions
+
+The sandbox entrypoint sets the policy explicitly for unattended Codex issue work, issue reviews and PR fixes, including saved-session resumes. Interactive discussion uses the normal interactive CLI. Codex may remember settings in a resumed thread.
+
+- Implementation uses workspace-write plus the current checkout's .git directory for staging, commits and branch operations. Normal sandbox protections outside the workspace remain in effect.
+- Issue reviews use a read-only filesystem profile. Both profiles enable networking inside the existing provider network. Squid still restricts external destinations.
+- With approval policy `never`, the CLI cannot pause to request permission. Denied operations fail. No sandbox bypass flag is used. Provider credentials still require appropriate repository scope, protected branches and independent review. The dispatcher does not enforce GitHub branch protection itself.
+- Both providers receive npm dependencies from pinned base manifests through an isolated builder. See [verification before publication](../../README.md#verification-before-publication) for supported projects and recovery.
+
+The entrypoint is part of the shared agent image. After updating, finish active work before using the dispatcher to stop and start an outdated provider. Starting rebuilds the image and keeps workspace and authentication volumes. See [network boundaries](../../docs/security-architecture.md).
+
+### Live browser during agent work
+
+Restart the provider container through the dispatcher after updating the agent image. Implementation and checkout-based review agents can invoke `browser-tool open`. The PR review CLI gets the same actions through the live MCP tool. First use builds the cached Chromium image and starts a disposable app and browser on a private network. The agent lease owns the pair, so repeated commands retain page state until that turn finishes. The shared two-agent limit allows up to two concurrent sessions, including two reviews by the same provider on different PRs.
+
+The app must support `npm run dev -- --host 0.0.0.0 --port 4173`. Edit turns copy the working tree and installed dependencies. Use `browser-tool sync` after edits to transfer changed files and deletions. Start a fresh turn after dependency changes. Reviews use the PR revision and matching base dependency manifests. Browser output and logs are untrusted. Use the WebGL probe to distinguish unavailable rendering from a passing UI check.
+
+The browser runs as a non-root user with Chromium sandboxing. Its seccomp profile derives from Playwright v1.57.0's Docker profile and permits chroot inside Chromium's sandbox namespace.

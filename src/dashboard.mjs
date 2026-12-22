@@ -1,0 +1,96 @@
+import stringWidth from 'string-width';
+import {stripVTControlCharacters} from 'node:util';
+const spinnerFrames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
+const frameMs=150;
+export const loadingFrame=()=>spinnerFrames[Math.floor(Date.now()/frameMs)%spinnerFrames.length];
+
+// Share one pending frame across input, progress, and timer-driven repaints.
+export function loadingAnimation(repaint){
+ let timer;
+ return running=>{
+  if(!running){clearTimeout(timer);timer=undefined;return;}
+  if(!timer)timer=setTimeout(()=>{timer=undefined;repaint();},frameMs);
+ };
+}
+
+export function containerLabel(state) {
+  if (!state) return 'CHECKING';
+  if (state.operation) return state.operation.toUpperCase();
+  const parts = [state.agent, state.proxy];
+  let result = 'STOPPED';
+  if (parts.includes('unknown')) result = 'UNKNOWN';
+  else if (parts.every(x => x === 'running')) result = 'RUNNING';
+  else if (parts.includes('running')) result = 'PARTIAL';
+  else if (parts.every(x => x === 'missing')) result = 'MISSING';
+  return result + (state.outdated ? ' · OUTDATED' : '');
+}
+
+export function workState(labels, providers, requested) {
+  const routes = labels.filter(x => x.startsWith('agent:'));
+  const agent = requested || routes[0];
+  const statuses = labels.filter(x => x.startsWith('status:'));
+  const resume = statuses.includes('status:in-progress');
+  const blocked = (state, reason) => ({state, reason, agent, resume});
+  if (statuses.length > 1) return blocked('conflict','Resolve conflicting status labels first.');
+  if (statuses.includes('status:in-review')) return blocked('review',labels.includes('review:complete') ? 'Review complete. Waiting for merge.' : 'Waiting for independent review.');
+  if (statuses.includes('status:done')) return blocked('done','Issue is marked done.');
+  if (!resume && !statuses.includes('status:ready')) return blocked('not ready','Add status:ready to enable work.');
+  if (routes.length > 1) return blocked('conflict','Choose exactly one agent label.');
+  if (routes.length && !providers.includes(routes[0])) return blocked('external','Handled externally by '+routes[0]+'.');
+  if (resume && (!routes.length || routes[0] !== agent)) return blocked('unassigned','Resume requires the original assigned provider.');
+  if (agent && !providers.includes(agent)) return blocked('unavailable','Provider is not configured.');
+  return {state:resume?'interrupted':agent?'queued':'unassigned',agent,resume};
+}
+
+// Preserve whole ANSI-styled buttons and keep the selected button in view.
+export function fitButtons(buttons, index, width, measure) {
+  let first = Math.min(index, buttons.length - 1), last = first + 1;
+  if (first < 0) return '';
+  const line = (a,b) => buttons.slice(a,b).join(' ');
+  while (first > 0 && measure(line(first-1,last)) <= width) first--;
+  while (last < buttons.length && measure(line(first,last+1)) <= width) last++;
+  return line(first,last);
+}
+
+const useColor=process.stdout.isTTY&&process.env.NO_COLOR===undefined&&process.env.TERM!=="dumb";
+
+
+export function color(text,code){return useColor?"\x1b["+code+"m"+text+"\x1b[0m":text;}
+
+// Restore the footer palette after each individually styled button.
+export function footerRow(line,width,bottom=false){
+ if(!useColor)return line;
+ const palette=bottom?"\x1b[38;5;255;48;5;237m":"\x1b[38;5;255;48;5;236m";
+ let cells=stringWidth(line);
+ if(cells>width){
+  let clipped="";
+  cells=0;
+  for(const char of stripVTControlCharacters(line)){
+   const size=stringWidth(char);
+   if(cells+size>width)break;
+   clipped+=char;
+   cells+=size;
+  }
+  line=clipped;
+ }
+ return palette+line.replaceAll("\x1b[0m","\x1b[0m"+palette)+" ".repeat(width-cells)+"\x1b[0m";
+}
+
+export function menuButton(item,selected,rowIsSetup=false){
+ const text=(item.shortcut?"["+item.shortcut+"] ":"")+item.label;
+ if(rowIsSetup)return color((selected?"‹ ":"  ")+text+(selected?" ›":"  "),item.ready?"35;107":"97;45");
+ if(item.disabled)return color(selected?"‹ "+text+" ›":"  "+text+"  ",selected?"30;47":"38;5;250");
+ if(item.editLaunch)return selected?color("‹ "+text+" ›","30;105"):color("  "+text+"  ","97;45");
+ if(selected)return color("‹ "+text+" ›","30;103");
+ if(item.active)return color("  "+text+"  ","30;105");
+ return "  "+text+"  ";
+}
+
+
+export function menuDivider(width,parents){
+ const path=parents.join(" › ");
+ if(!path)return color("─".repeat(width),"38;5;250");
+ const label=path.length<=width?path:("…"+path.slice(1-width)).slice(0,width);
+ const caption=("─ "+label+" ").length<=width?"─ "+label+" ":label;
+ return color(caption.padEnd(width,"─"),"1;36");
+}

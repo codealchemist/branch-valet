@@ -1,0 +1,43 @@
+#!/usr/bin/python3 -I
+"""Preview a local screenshot or render in the discussion terminal."""
+import argparse
+import os
+import shutil
+import sys
+
+from PIL import Image, ImageOps
+
+
+def preview(path, plain):
+    columns, lines = shutil.get_terminal_size((72, 25))
+    with Image.open(path, formats=("PNG", "JPEG", "WEBP")) as source:
+        if source.width * source.height > 24_000_000:
+            raise ValueError("Image exceeds the 24 megapixel preview limit")
+        image = ImageOps.exif_transpose(source).convert("RGBA")
+    image.thumbnail((min(columns or 72, 96), max(2, min(lines - 3, 32) * 2)), Image.Resampling.LANCZOS)
+    background = Image.new("RGB", image.size, "#202020")
+    background.paste(image, mask=image.getchannel("A"))
+    pixels = background.load()
+    ramp = "@%#*+=-:. "
+    for y in range(0, image.height, 2):
+        row = []
+        for x in range(image.width):
+            top = pixels[x, y]
+            bottom = pixels[x, min(y + 1, image.height - 1)]
+            if plain:
+                gray = sum(weight * (a + b) for weight, a, b in zip((299, 587, 114), top, bottom))
+                row.append(ramp[gray * (len(ramp) - 1) // 510000])
+            else:
+                row.append("\033[38;2;%d;%d;%dm\033[48;2;%d;%d;%dm▀" % (*top, *bottom))
+        print("".join(row) + ("" if plain else "\033[0m"))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image")
+    parser.add_argument("--plain", action="store_true", help="Print a preview suitable for a chat code block")
+    args = parser.parse_args()
+    try:
+        preview(args.image, args.plain or not sys.stdout.isatty() or "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb")
+    except (ValueError, OSError, Image.DecompressionBombError) as error:
+        parser.exit(1, f"Cannot preview image: {error}\n")

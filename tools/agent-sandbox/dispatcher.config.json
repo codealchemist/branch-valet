@@ -1,0 +1,36 @@
+{
+  "pollIntervalSeconds": 60,
+  "maxIssues": 100,
+  "autoDispatch": true,
+  "security": {
+    "databaseRefreshHours": 24,
+    "cacheHours": 24,
+    "npmAudit": {"enabled": true, "required": false}
+  },
+  "resources": {
+    "budgetMiB": 6144,
+    "headroomMiB": 1536,
+    "workers": {
+      "agent":     {"limit": 2, "mib": 1024},
+      "installer": {"limit": 1, "mib": 640},
+      "scanner":   {"limit": 1, "mib": 1024},
+      "test":      {"limit": 2, "mib": 1024},
+      "blender":   {"limit": 1, "mib": 2304},
+      "updater":   {"limit": 1, "mib": 800}
+    }
+  },
+  "agentCommands": {
+    "agent:claude": {
+      "command": "{tooling}/tools/agent-sandbox/bin/agent-runtime.sh",
+      "args": ["work", "claude", "{repo}", "{issue}", "{prompt}"],
+      "discussionArgs": ["discuss", "claude", "{repo}", "{issue}", "{prompt}"],
+      "reviewArgs": ["review", "claude", "{repo}", "{issue}", "{prompt}", "{pr}"]
+    },
+    "agent:codex": {
+      "command": "{tooling}/tools/agent-sandbox/bin/agent-runtime.sh",
+      "args": ["work", "codex", "{repo}", "{issue}", "{prompt}"],
+      "discussionArgs": ["discuss", "codex", "{repo}", "{issue}", "{prompt}"],
+      "reviewArgs": ["review", "codex", "{repo}", "{issue}", "{prompt}", "{pr}"]
+    }
+  }
+}

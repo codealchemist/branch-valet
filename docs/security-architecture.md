@@ -1,0 +1,103 @@
+# BranchValete security architecture
+
+The [two BranchValete consoles](../issue_agent_orchestration_flow.md) share a Docker environment for each provider. Claude and Codex use separate environments. Each provider has two long-lived containers. The **agent** edits code and runs commands. Its **Squid proxy** decides which outbound connections to allow. This keeps the network policy outside the environment that executes repository code. GitHub-hosted Copilot runs outside this architecture.
+
+## Network layout
+
+```text
+BranchValete host (Issue Dispatcher and PR Dispatcher)
+  │
+  ├─ GitHub CLI ── repository reads, assignments, requests and test comments
+  ├─ GitHub App ── formal reviews signed in as codealchemist[bot]
+  ├─ PR test pipeline ── networked dependency installer ── offline test worker
+  │
+  ├─ Claude agent ── Claude internal network ── Claude proxy ── Claude egress network ── GitHub + Anthropic
+  │
+  ├─ Codex agent ─── Codex internal network ─── Codex proxy ─── Codex egress network ─── GitHub + OpenAI
+  │
+  └─ Shared Blender queue ── temporary headless worker (no external network)
+```
+
+For example, starting Claude brings up both `issue-dispatcher-agent-claude` and `issue-dispatcher-proxy-claude`. The agent joins only its internal network. The proxy joins both networks and answers to `agent-egress:3128` on the internal one. Codex resolves that same alias to its own proxy. Keeping these networks separate lets each proxy enforce a different provider allowlist.
+
+The [runtime launcher](../tools/agent-sandbox/bin/agent-runtime.sh) sets proxy environment variables for applications. Removing them does not create a direct internet route. A client that ignores the proxy generally loses internet access. Docker's [internal network documentation](https://docs.docker.com/reference/cli/docker/network/create/#network-internal-mode---internal) also describes an important exception. Peers on that network and services exposed on its host gateway can still be reachable. Keep privileged host services off those interfaces.
+
+## Credentials and data boundaries
+
+| Operation | Credentials and data |
+| --- | --- |
+| Host console | Uses GitHub CLI for repository access. The host also controls Docker. |
+| Issue work, discussion and Auto Send review | The launcher supplies the selected GitHub token for checkout and publication. Automated work turns run in separate exec processes without that variable. Interactive discussion and review still receive the token. Issue discussion can edit and push code. A separate issue review session can post comments and update labels. |
+| PR review and test analysis | The host sends the model a description, diff and optional test output. The command gets no GitHub token. Model access uses the provider’s shared sign-in. |
+| PR **D** discussion | The host copies review context and the diff to a temporary directory. Claude gets Read or Codex runs read-only. The CLI gets no GitHub token. The snapshot is removed on exit. Provider history can persist. |
+| PR **f** follow-up | The dispatcher provides a separate persistent checkout and handles publication after verification. |
+| Formal review publication | The [App client](../src/pr-app.mjs) reads the private key on the host and requests a repository-scoped installation token with pull request write permission. Neither credential is passed to the model CLI. |
+
+The GitHub App and implementation account have separate identities. Keep the App key outside the checkout when possible using `PR_APP_KEY_PATH`. Restrict file access to the owner. See [App setup](pr-dispatcher.md#github-app-setup) for permission checks. A formal review publishes model-generated text automatically. Inspect sensitive changes before starting a review.
+
+The [test pipeline](../src/pr-workers.mjs) downloads manifests from the selected base commit. A temporary installer with ordinary Docker networking accepts integrity-pinned npm registry dependencies and disables lifecycle scripts. A second worker receives the selected head archive and read-only dependencies. It checks for matching manifests before running project scripts, with networking disabled, no host checkout and no provider credentials. The worker copies dependencies into its executable temporary filesystem for build tools. Both implementation providers have a separate dependency preparation step described in the [sandbox guide](../tools/agent-sandbox/README.md#unattended-codex-permissions).
+
+## Who controls the policy?
+
+The [proxy image](../tools/agent-sandbox/proxy.Dockerfile) contains the [Squid rules](../tools/agent-sandbox/proxy/squid.conf). The agent has no mount of the proxy configuration and no Docker daemon socket. Under this configuration, a process in the agent cannot edit the proxy's rules, restart the proxy, or attach itself to an internet-enabled network through Docker. The host dispatcher retains Docker control. Treat its source, Docker daemon and images as trusted infrastructure.
+
+Both containers run as unprivileged users with read-only root filesystems, all Linux capabilities dropped and privilege escalation disabled. The agent has writable workspace, home and exchange volumes, plus temporary storage. Stopping a container preserves its volumes. Issue and PR tasks for one provider share that environment. Separate directories and conversations do not isolate processes running as the same user. Treat the entire provider container as one trust boundary.
+
+Squid allows HTTPS CONNECT tunnels on port 443 to these destinations and denies other requests by default.
+
+| Scope | Allowed destinations |
+| --- | --- |
+| Both providers | `github.com`, `api.github.com`, `uploads.github.com`, `codeload.github.com`, `.githubusercontent.com` |
+| Claude only | `api.anthropic.com`, `claude.ai`, `platform.claude.com` |
+| Codex only | `api.openai.com`, `auth.openai.com`, `chatgpt.com` |
+
+The npm registry is outside this runtime allowlist. Image builds and temporary npm installers use separate network access. To change policy, review the launcher and Squid rules together, then rebuild and restart the affected provider through the dispatcher. Avoid granting the agent Docker access to fix a connection problem.
+
+## Prompt injection and remaining risks
+
+Treat issue bodies, comments, pull requests, dependencies and repository scripts as untrusted. For example, if a malicious build script tries to upload files to an unrelated website, the proxy denies that destination. The same script could still read files available to the agent or send data to a permitted service. Squid sees the requested hostname and port. It cannot inspect the encrypted GitHub repository path, distinguish a safe issue comment from a sensitive one, or enforce which branch an agent pushes to.
+
+- Use a fine-grained GitHub token scoped to the target repository. Check the effective permissions of the host CLI login if the dispatcher falls back to it. See [agent configuration](../README.md#agent-configuration).
+- Keep unrelated credentials and personal files out of agent volumes. Protect the default branch and require independent review and CI checks.
+- If a session appears compromised, stop the task and provider pair, revoke exposed credentials and inspect persistent workspaces, logs and remote changes before restarting. Stopping alone leaves saved data in place.
+
+## Local records
+
+Issue task output can contain commands, responses and terminal input. PR logs retain up to 100 events per repository and PR, including error excerpts. Common token patterns are masked for display, but logs can still contain secrets. Inspect them before sharing. The [state inventory](../issue_agent_orchestration_flow.md#state-and-lifetime) lists storage and cleanup behavior.
+
+## Reading the dashboard
+
+The provider row combines the agent and proxy states. Authentication is checked separately in the provider menu. A saved login can survive a stop. RUNNING describes Docker state and does not guarantee a working login or successful upstream connection.
+
+| Agent | Proxy | Display and effect |
+| --- | --- | --- |
+| Running | Running | RUNNING. The provider has its expected network path. |
+| Running | Stopped or missing | PARTIAL. Local processes may continue, but model and GitHub requests through the proxy fail. |
+| Stopped or missing | Running | PARTIAL. The proxy cannot perform issue work on its own. |
+| Neither running | Neither running | STOPPED, or MISSING if both containers are absent. |
+
+Use **c** for Claude or **C** for Codex, then **3** for Details to identify which component is down. UNKNOWN means Docker state could not be read. OUTDATED flags an agent image or source mismatch. Finish active work before stopping and starting that provider. Quitting the dispatcher leaves the provider containers running.
+
+## Headless Blender
+
+Both providers submit scripts through a local socket in their own container. Issue Dispatcher reads requests through a Docker exec relay and runs one job at a time. The [queue](../src/blender.mjs) supplies fixed Docker arguments and passes the job through standard input. The agent never needs Docker credentials.
+
+Each [worker](../src/blender-worker.py) starts from a local image with networking disabled, a read-only root, bounded temporary storage, no host or agent volume mounts and no agent credentials. It has a 3 GiB memory limit, three CPUs and a 240-second timeout. The agent client validates returned filenames and GLB structure before writing files. PNG checking covers only the signature. Treat all artifacts as untrusted.
+
+**IDLE** means the image is available and no headless worker is running. **BUSY** indicates an active job and **+N** counts waiting requests. **NO IMAGE** and **UNKNOWN** indicate a missing image and a failed Docker query respectively. The interactive Blender MCP and viewer containers have a separate lifecycle. See [Blender setup and troubleshooting](blender.md).
+
+## Implementation security review
+
+The host inspects committed diffs before dependency decisions and final verification. Heuristics flag npm script edits, executable modes, symlinks, tracked hook directories, shell scripts, build configuration, GitHub workflows and common process or shell calls. This is a review aid. The dispatcher also checks for executable local hooks and configured hook paths during inspection and disables Git hooks during automated checkout and push. Obfuscated execution, runtime behavior and code already run during development can escape detection. The diff scan covers dispatcher-managed issue work and PR fixes. Standalone PR tests retain their base-manifest restriction.
+
+The manifest-only Docker helper resolves approved direct packages and audits lockfiles with [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/). The public registry receives dependency metadata. New and changed high or critical advisories pause the task. Registry audit outages warn by default and stop installation when npmAudit.required is enabled. Results apply to known advisories and do not certify package safety. Resolution and installation use fixed commands without model prompts, shell interpolation of package requests, agent credentials, project source or install scripts. Packages can still execute when imported or tested. Keep development and test environments isolated.
+
+The protected workflow record includes reasons, selected packages, decisions and guidance. Only the terminal operator can answer a pending request through the dashboard. Deployment outside the bundled launchers needs independent controls.
+
+### OSV trust boundaries
+
+The updater downloads Google's [npm snapshot](https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip) to a private staging file. The dispatcher fingerprints it, validates a known advisory with the pinned scanner and atomically replaces a local pointer. Scheduled updates share the updater slot. A failed validation leaves the prior pointer intact. The content hash identifies the snapshot for cache invalidation. It is not a signature.
+
+The [offline scanner](https://google.github.io/osv-scanner/usage/offline-mode/) runs with Docker networking disabled, no credentials, all capabilities dropped and no repository configuration. Only the generated lockfile copy and advisory zip are mounted read-only. It checks the reported package inventory against the lockfile. Its [JSON output](https://google.github.io/osv-scanner/output/) supplies advisory groups, identifiers and severity scores. Missing inventory or malformed output stops the workflow. OSV reports known advisories and does not replace source review. Records for the same package and exact version merge when their advisory identifiers overlap. The comparison preserves the highest severity, all identifiers and both sources. Registry reports are filtered per installed version with the npm container’s bundled semver library. Parent references provide context for transitive advisories.
+
+Base and candidate use the same OSV archive. The cache key includes both manifests for each revision. Each decision is scoped to the affected package, version, integrity, development or runtime scope, advisory identifiers, severity and score. Ordinary inherited findings are informational. A known malicious package requires explicit review even when inherited. Findings without a shared identifier remain separate. npm audit is queried live, so its data can change between calls.
