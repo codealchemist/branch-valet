@@ -5,9 +5,9 @@ BranchValete coordinates Claude, Codex and GitHub Copilot across GitHub issues a
 | Console | Launch from the BranchValete checkout | Use it for |
 | --- | --- | --- |
 | Issue Dispatcher | `npm run issues -- ../horizon-shelter` | Queue issues, resume implementation, discuss work and schedule independent reviews. |
-| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | Inspect a PR, publish a formal review, run tests, discuss feedback or send it back for fixes. |
+| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
 
-The npm package, Docker resources and local state paths still use `issue-dispatcher`. The GitHub App remains `codealchemist`.
+The npm package, Docker resources and local state paths still use `issue-dispatcher`.
 
 ## Quick start
 
@@ -25,12 +25,6 @@ Press **c** for Claude or **C** for Codex, then **1** to start the agent and pro
 
 After starting a provider for the first time, run `npm run security:setup` from this checkout. This pulls the pinned OSV-Scanner image and prepares the [offline npm database](#offline-dependency-scanning).
 
-Before your first formal review, [configure the GitHub App](docs/pr-dispatcher.md#github-app-setup) and verify its installation without posting anything.
-
-```sh
-npm run prs -- ../horizon-shelter check-app
-```
-
 ### Start the issue queue
 
 **Issue Dispatcher creates missing standard labels on startup. Auto Send defaults to off** in the [included configuration](tools/agent-sandbox/dispatcher.config.json). Start work with **w**, or press **a** to turn Auto Send on. Eligible work can then start on the next poll. A saved value in `.dispatcher-state.json` overrides the configuration across repositories using this checkout.
@@ -45,7 +39,7 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 
 1. In Issue Dispatcher, press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR and moves the issue to `status:in-review`.
-3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests, push to the PR branch and comment when you ask. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
+3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **f** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **r** for another review.
 5. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValete never merges PRs.
 
@@ -53,8 +47,8 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 
 | Trigger | What happens | What happens next |
 | --- | --- | --- |
-| Issue Dispatcher with Auto Send on | The other provider inspects the issue branch in a separate checkout with read-only access and ends with a verdict. The dispatcher posts it as an advisory PR comment. | Requested changes return the issue to `status:ready`. `review:complete` records a posted review, not a GitHub approval. |
-| PR Dispatcher **r** with Claude or Codex | The provider analyzes the description and diff. The host immediately submits `APPROVE` or `REQUEST_CHANGES` as `codealchemist[bot]`. | You choose whether to discuss, send back or merge. A formal decision alone does not requeue the issue. |
+| Issue Dispatcher with Auto Send on | The other provider inspects the issue branch in a separate checkout without GitHub access and ends with a verdict. The dispatcher posts it as an advisory PR comment. | Requested changes return the issue to `status:ready`. `review:complete` records a posted review, not a GitHub approval. |
+| PR Dispatcher **r** with Claude or Codex | The provider analyzes the description and diff. The host immediately posts its `APPROVE` or `REQUEST_CHANGES` recommendation as an advisory comment under your GitHub account. | You choose whether to discuss, send back or merge. The recommendation alone does not requeue the issue. |
 | PR Dispatcher **r** with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
 
 For manual control over review and revision, turn off Auto Send before the issue enters review. PR Dispatcher blocks a new review while a linked issue has `review:pending`. See the [architecture and session lifecycle](issue_agent_orchestration_flow.md).
@@ -93,7 +87,7 @@ In the issue label picker, toggle with **Space** or **Enter**, press **a** to ap
 
 The [launcher configuration](tools/agent-sandbox/dispatcher.config.json) controls issue polling, list size and commands keyed by exact agent labels. Issue tasks use `args`, `discussionArgs` or `reviewArgs`. BranchValete passes arguments directly to the launcher. Supported substitutions depend on the action and include `{tooling}`, `{project}`, `{repo}`, `{issue}`, `{title}`, `{url}`, `{prompt}`, `{model}` and `{pr}`.
 
-**GitHub access.** You approve and merge every PR yourself. Agents only read GitHub: discussions and reviews get a short-lived [App](docs/pr-dispatcher.md#github-app-setup) token for the repository with read access to code, issues and PRs. The host makes every write (pushes, PRs, labels, comments) after its security checks and tests, as the `codealchemist` App with short-lived write tokens renewed every 30 minutes. Grant the App **Contents**, **Issues** and **Pull requests → Read and write**, and never **Workflows**. The App posts reviews as advisory comments and never approves or merges. If the App is unavailable, host writes fall back to `GH_TOKEN`, `GITHUB_TOKEN` or the GitHub CLI login, and both console headers show `writes personal login`. Protect the default branch with a ruleset that requires a reviewed PR and allows no bypass. See [security architecture](docs/security-architecture.md).
+**GitHub access.** You approve and merge every PR yourself. The consoles use your GitHub CLI token (`GH_TOKEN`, `GITHUB_TOKEN` or the saved `gh` token) on the host for every read and write: fetches, pushes, PRs, labels and comments. Pushes and comments appear under your account. **Agents get no GitHub token.** The host prepares their checkout and supplies the issue, PR, comments and diff. Prefer a fine-grained token limited to the target repositories with **Contents**, **Issues** and **Pull requests → Read and write**, without **Workflows**. The consoles need no change when you replace the token. A broader token also accepts CI file changes, so the dispatcher stops for a separate confirmation before pushing any. Protect the default branch with a ruleset that requires a reviewed PR and allows no bypass. See [security architecture](docs/security-architecture.md).
 
 ## CPU and RAM
 
@@ -112,7 +106,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 ## Further reading
 
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
-- [PR guide](docs/pr-dispatcher.md) covers App setup, review decisions, interactive discussion, tests and follow-up.
+- [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by Issue Dispatcher.
 - [Agent sandbox](tools/agent-sandbox/README.md) covers persistent volumes, sign-in, runtime policies and screenshots.
 
@@ -120,7 +114,7 @@ Run the local Node test suite from this checkout with `node --test tests/*.test.
 
 ## Verification before publication
 
-Restart any outdated provider containers from the console after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews its diff once, fixes the findings, simplifies the change once and reruns the checks. Both guides limit self-review to two passes, simplification to one and minor fixes to three. These are instructions to the model. The host enforces the verification budget.
+Restart any outdated provider containers from the console after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews its diff once, fixes the findings, simplifies the change once and reruns the checks. Both guides ask for one self-review pass and one simplification pass, and limit minor fixes to three. These are instructions to the model. The host enforces the verification budget.
 
 The host checks the submitted commit in a clean offline Docker container. Standalone npm projects need a v2 or v3 lockfile with integrity-pinned public registry packages. The runner uses `npm run check` when available. Otherwise it runs optional typechecking, required `npm test` and an optional build. Unsupported projects and unrecognized lockfile edits require manual review. No unverified branch is published by these launchers.
 

@@ -12,7 +12,7 @@ test('discussion selects reviewer by default, permits override and returns to th
   const calls=[];
   let head='head';
   const git={list:async()=>[pr],view:async()=>({...pr,headRefOid:head}),diff:async()=>'+change',
-    discussion:async()=>({inline:[{body:'question'}],comments:[]})};
+    discussion:async()=>({inline:[{body:'question'}],comments:[]}),linkedIssues:async()=>[]};
   const app=createConsole({repo:pr.repo,git,paint(){},talk:async(...args)=>calls.push(args)});
   await app.refresh();
   app.s.reports.set('30/head/base',{review:{provider:'codex',text:'draft report'}});
@@ -69,7 +69,7 @@ test('edit mode selects a provider and rechecks the branch before launch',async(
   const current={...pr,isCrossRepository:false,headRefName:'feature'};
   let fresh=current;
   const calls=[];
-  const git={list:async()=>[current],view:async()=>fresh,diff:async()=>'+change',discussion:async()=>({})};
+  const git={list:async()=>[current],view:async()=>fresh,diff:async()=>'+change',discussion:async()=>({}),linkedIssues:async()=>[]};
   const app=createConsole({repo:pr.repo,git,paint(){},talk:async(...args)=>calls.push(args)});
   await app.refresh();
   app.key('D');app.key('e');await app.key('2');
@@ -108,7 +108,7 @@ test('security pause opens the decision screen, defers, and resumes the original
   const store=workflow(item.repo,item.number,true);
   const calls=[];
   const app=createConsole({repo:item.repo,paint(){},reviewTools:()=>({target:'PR #30',paint(){}}),git:{
-    list:async()=>[item],view:async()=>item,diff:async()=>'',discussion:async()=>({})
+    list:async()=>[item],view:async()=>item,diff:async()=>'',discussion:async()=>({}),linkedIssues:async()=>[]
   },talk:async(provider,_pr,_context,mode)=>{
     calls.push([provider,mode]);
     if(calls.length===1){
@@ -242,7 +242,7 @@ test('a halted pipeline opens an edit discussion with the halt details',async t=
     if(action==='tests'){const error=Error('Tests failed');error.stdout='not ok 3 - renders the board';throw error;}
     return 'ok';
   },{talk:async(provider,_pr,context,mode)=>talks.push({provider,mode,halt:context.halt}),
-    git:{list:async()=>[own],view:async()=>own,diff:async()=>'+change',discussion:async()=>({})}});
+    git:{list:async()=>[own],view:async()=>own,diff:async()=>'+change',discussion:async()=>({}),linkedIssues:async()=>[]}});
   await app.key('u');await app.key('P');
   assert.match(text(app.render(100,30)),/Fix in discussion/);
   await app.key('D');

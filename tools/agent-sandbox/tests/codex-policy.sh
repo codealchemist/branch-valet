@@ -6,7 +6,7 @@ sh -n "$base/container/agent-entrypoint.sh"
 sh -n "$base/bin/agent-runtime.sh"
 node --check "$base/bin/prepare-codex-npm.mjs"
 export CODEX_HOME=/home/agent/.codex HOME=/home/agent AGENT_NAME=codex
-export REPO_URL=/home/agent/fixture
+export REPO_URL=/home/agent/fixture # Checkouts are cloned here because the host prepares them in production.
 mkdir "$CODEX_HOME" "$REPO_URL" /home/agent/bin
 cd "$REPO_URL"
 git init -q
@@ -16,8 +16,6 @@ echo '{}' > package.json
 echo '{}' > package-lock.json
 git add package*.json
 git commit -qm base
-git update-ref refs/pull/9/head HEAD
-ln -s /bin/true /home/agent/bin/gh
 export PATH=/home/agent/bin:$PATH
 cat > "$CODEX_HOME/config.toml" <<'TOML'
 model_provider = "fixture"
@@ -40,6 +38,7 @@ cp package*.json "$deps/"
 mkdir "$deps/node_modules"
 touch "$deps/node_modules/sample"
 export DISPATCH_NPM_DIR="$deps"
+for kind in work review; do git clone -q "$REPO_URL" "/workspace/demo/issue-6-$kind"; done
 run work
 unset DISPATCH_NPM_DIR
 cd /workspace/demo/issue-6-work

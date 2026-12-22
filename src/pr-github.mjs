@@ -10,7 +10,7 @@ export async function gh(args) {
   } catch(e) { throw Error([e.stderr,e.stdout].filter(Boolean).join(' ').trim() || 'GitHub CLI request failed.'); }
 }
 
-export function github(repo, run=gh, reviewer) {
+export function github(repo, run=gh) {
   const json=async args=>JSON.parse(await run(args));
   const api=(path,...args)=>run(['api','repos/'+repo+'/'+path,...args]);
   const item=(pr,issues)=>{
@@ -72,18 +72,20 @@ export function github(repo, run=gh, reviewer) {
     return {comments:comments.map(comment),inline:inline.map(x=>({...comment(x),path:x.path,
       line:x.line??x.original_line,commit:x.commit_id,replyTo:x.in_reply_to_id,id:x.id}))};
   }
-  return {list,view,assign,verify,requestCopilot,discussion,
+  // Linked issues for a discussion, whose agent cannot read GitHub itself.
+  const linkedIssues=pr=>Promise.all((pr.closingIssuesReferences||[]).slice(0,5).map(ref=>
+    json(['issue','view',String(ref.number),'-R',repo,'--json','number,title,body,state,comments'])));
+  return {linkedIssues,list,view,assign,verify,requestCopilot,discussion,
     diff:pr=>run(['pr','diff',String(pr.number),'-R',repo,'--color','never']),
     review:async(pr,body,role,provider,event)=>{
       if(role==='test')event='COMMENT';
       else if(role!=='review'||!['APPROVE','REQUEST_CHANGES'].includes(event))throw Error('Invalid review decision.');
-      const app=role==='review'?await reviewer():null;
       const now=await verify(pr,role,provider);
       if(route(now,roleKey(role)).join()!==provider)throw Error('PR assignment changed.');
-      // The owner approves and merges every PR. The App's review is a comment;
+      // The owner approves and merges every PR. An agent's review is a comment;
       // its first line ("**Claude review · APPROVE**") carries the recommendation.
-      if(role==='review')await app.post(pr.number,pr.headRefOid,'COMMENT',body+'\n\n_Advisory review. The owner approves and merges._');
-      else await api('pulls/'+pr.number+'/reviews','-X','POST','-f','event=COMMENT','-f','commit_id='+pr.headRefOid,'-f','body='+body);
+      if(role==='review')body+='\n\n_Advisory review. The owner approves and merges._';
+      await api('pulls/'+pr.number+'/reviews','-X','POST','-f','event=COMMENT','-f','commit_id='+pr.headRefOid,'-f','body='+body);
       return event;
     }
   };

@@ -192,28 +192,25 @@ test('failed shared login check blocks assignment before dispatch',async()=>{
  assert.equal(app.s.busy.size,0);
 });
 
-test('formal reviews use only the App, tests still use gh',async()=>{
+test('reviews are posted as advisory comments and never approve',async()=>{
  const pr=make({labels:[{name:'agent:codex'},{name:'reviewer:claude'},{name:'tester:claude'}],closingIssuesReferences:[]});
- const posts=[],personal=[];
+ const posts=[];
  let failure=false;
  const api=github(repo,async args=>{
    if(args[0]==='pr')return JSON.stringify(pr);
-   personal.push(args);
- },async()=>({post:async(...args)=>{
    if(failure)throw Error('Forbidden');
    posts.push(args);
- }}));
+ });
  for(const event of ['APPROVE','REQUEST_CHANGES']){
    assert.equal(await api.review(pr,'body','review','claude',event),event);
-   const [number,head,posted,text]=posts.at(-1);
-   assert.deepEqual([number,head,posted],[pr.number,pr.headRefOid,'COMMENT']);
-   assert.equal(text,'body\n\n_Advisory review. The owner approves and merges._');
+   assert.ok(posts.at(-1).includes('event=COMMENT')&&posts.at(-1).includes('commit_id='+pr.headRefOid));
+   assert.ok(posts.at(-1).includes('body=body\n\n_Advisory review. The owner approves and merges._'));
  }
+ await api.review(pr,'results','test','claude');
+ assert.ok(posts.at(-1).includes('body=results'));
+ assert.doesNotMatch(posts.flat().join(' '),/event=(APPROVE|REQUEST_CHANGES)/);
  failure=true;
  await assert.rejects(api.review(pr,'body','review','claude','APPROVE'),/Forbidden/);
- assert.equal(personal.length,0);
- await api.review(pr,'results','test','claude');
- assert.ok(personal[0].includes('event=COMMENT'));
 });
 
 test('current decisions survive comments, never new commits',()=>{
@@ -326,7 +323,7 @@ test('re-review reloads private discussion notes and current GitHub feedback at 
  const inputs=[],posts=[];
  let comment='First observation';
  const git={list:async()=>[pr],view:async()=>pr,verify:async()=>pr,diff:async()=>'+change',
-   discussion:async()=>({comments:[{body:comment}],inline:[{body:'Check this line'}]}),
+   linkedIssues:async()=>[],discussion:async()=>({comments:[{body:comment}],inline:[{body:'Check this line'}]}),
    review:async(_pr,body)=>posts.push(body)};
  const app=createConsole({repo,git,paint(){},analyze:async(...args)=>{
    inputs.push(args[5]);return 'APPROVE\nVerified current change';

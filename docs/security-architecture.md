@@ -7,8 +7,8 @@ The [two BranchValete consoles](../issue_agent_orchestration_flow.md) share a Do
 ```text
 BranchValete host (Issue Dispatcher and PR Dispatcher)
   │
-  ├─ GitHub CLI ── repository reads, assignments, requests and test comments
-  ├─ GitHub App ── formal reviews signed in as codealchemist[bot]
+  ├─ GitHub CLI ── repository reads, labels, requests, PRs and comments
+  ├─ Git transport ── fetches and pushes; copies commits to and from the agents
   ├─ PR test pipeline ── networked dependency installer ── offline test worker
   │
   ├─ Claude agent ── Claude internal network ── Claude proxy ── Claude egress network ── GitHub + Anthropic
@@ -26,19 +26,20 @@ The [runtime launcher](../tools/agent-sandbox/bin/agent-runtime.sh) sets proxy e
 
 | Operation | Credentials and data |
 | --- | --- |
-| Host console | Uses GitHub CLI for repository access. The host also controls Docker. |
-| Host writes | Pushes, PRs, labels and comments use a short-lived App installation token for the repository with Contents, Issues and Pull requests write, renewed every 30 minutes in each host process ([`useAppForWrites`](../src/pr-app.mjs)). It never includes Workflows. Without the App, the host falls back to the user's credential and the console headers say so. |
-| Issue work | The host token is used for checkout and publication. Automated work turns run in separate exec processes without it. |
-| Issue discussion and Auto Send review | Receive a short-lived read-only App token for this repository: Contents, Issues and Pull requests read. There is no fallback; without the App grant the session does not start. Discussions edit code locally and the verified work command publishes. Reviews end with a verdict block that the host posts as an advisory comment, moving the issue to `status:ready` when changes are requested. |
+| Host console | Uses your GitHub CLI token for every GitHub read and write, never passing it to a container. The host also controls Docker. |
+| Git transport | Fetches and pushes run on the host in a private bare repository under `~/.issue-dispatcher/git` ([`git-transport.mjs`](../src/git-transport.mjs)), with the token supplied by `gh auth git-credential`. Commits are copied to and from the container through `docker exec`. The bare repository has no checkout and ignores hooks and global Git configuration, so nothing an agent writes runs on the host. Pushes never force, and send exactly the commit ID that passed the checks. |
+| CI files | Changes to `.github/workflows` or `.github/actions` need their own confirmation after the security review. The host compares them again right before the push and refuses content you did not accept. Files already on the PR or merged from the base branch are not asked about again. |
+| Issue work | The host prepares the checkout and publishes. No phase of the work receives a GitHub token. |
+| Issue discussion and Auto Send review | Get no GitHub token. The host prepares the checkout and includes the issue comments and the open PR with its reviews and comments in the prompt. Reopen a discussion for newer data. Discussions edit code locally and the verified work command publishes. Reviews end with a verdict block that the host posts as an advisory comment, moving the issue to `status:ready` when changes are requested. |
 | PR review and test analysis | The host sends the model a description, diff and optional test output. The command gets no GitHub token. Model access uses the provider’s shared sign-in. |
 | Security review summary | Opening a paused security review sends the flagged files' names, reasons and diffs to one agent, preferably not the author's provider. It gets no tools and no GitHub token. Its text is shown as an untrusted opinion and never accepts or rejects anything. The result is saved with the request, so reopening it does not run again. |
 | PR **D** discussion | The host copies review context and the diff to a temporary directory. Claude gets Read or Codex runs read-only. The CLI gets no GitHub token. The snapshot is removed on exit. Provider history can persist. |
 | PR **f** follow-up | The dispatcher provides a separate persistent checkout and handles publication after verification. |
-| PR **D → e** edit discussion | Uses the persistent PR checkout. The interactive CLI receives a short-lived read-only App token through a private `gh` configuration removed at the end of the session. It cannot push. Its commits go through the Review update pipeline: security checks, isolated tests, then the host pushes and comments. |
+| PR **D → e** edit discussion | Uses the persistent PR checkout. The CLI gets no GitHub token; the review context includes linked issues. Its commits go through the Review update pipeline: security checks, isolated tests, then the host pushes and comments. |
 | Live test (**b**) | The app runs from the checked commit in a container with the sandbox limits (read-only root, no capabilities, 1 GB memory) on an internal network with no internet access. A host relay on `127.0.0.1` forwards one random port through `docker exec`; Docker publishes no port. The app's pages run in a throwaway Chromium-family profile, isolated from your normal browser session. A PR head only gets its base dependencies, installed without lifecycle scripts. |
-| Review publication | The [App client](../src/pr-app.mjs) reads the private key on the host and requests a repository-scoped installation token with pull request write permission. It posts reviews as comments only; the client refuses approvals and change requests. The owner approves and merges. Neither credential is passed to the model CLI. |
+| Review publication | The host posts reviews as comments with your token. It never submits an approval or change request. The owner approves and merges. |
 
-The GitHub App and implementation account have separate identities. Keep the App key outside the checkout when possible using `PR_APP_KEY_PATH`. Restrict file access to the owner. See [App setup](pr-dispatcher.md#github-app-setup) for permission checks. A formal review publishes model-generated text automatically. Inspect sensitive changes before starting a review.
+The host token is the only GitHub credential. Everything the consoles publish appears under your account. Reviews publish model-generated text automatically. Inspect sensitive changes before starting a review.
 
 The [test pipeline](../src/pr-workers.mjs) downloads manifests from the selected base commit. A temporary installer with ordinary Docker networking accepts integrity-pinned npm registry dependencies and disables lifecycle scripts. A second worker receives the selected head archive and read-only dependencies. It checks for matching manifests before running project scripts, with networking disabled, no host checkout and no provider credentials. The worker copies dependencies into its executable temporary filesystem for build tools. Both implementation providers have a separate dependency preparation step described in the [sandbox guide](../tools/agent-sandbox/README.md#unattended-codex-permissions).
 
@@ -60,9 +61,9 @@ The npm registry is outside this runtime allowlist. Image builds and temporary n
 
 ## Prompt injection and remaining risks
 
-Treat issue bodies, comments, pull requests, dependencies and repository scripts as untrusted. For example, if a malicious build script tries to upload files to an unrelated website, the proxy denies that destination. The same script could still read files available to the agent or send data to a permitted service. Squid sees the requested hostname and port. It cannot inspect the encrypted GitHub repository path, distinguish a safe issue comment from a sensitive one, or enforce which branch an agent pushes to.
+Treat issue bodies, comments, pull requests, dependencies and repository scripts as untrusted. For example, if a malicious build script tries to upload files to an unrelated website, the proxy denies that destination. The same script could still read files available to the agent or send data to a permitted service. Squid sees the requested hostname and port. It cannot inspect the encrypted GitHub repository path. Agents hold no GitHub token, so through GitHub they can only read public data.
 
-- Install the GitHub App on the target repository only, with Contents, Issues and Pull requests write and no Workflows permission. If host writes fall back to your own credential, use a fine-grained token scoped to the repository. See [agent configuration](../README.md#agent-configuration).
+- Use a fine-grained token limited to the target repositories, with Contents, Issues and Pull requests write and no Workflows permission. A classic token works too, but it reaches every repository you can access. See [agent configuration](../README.md#agent-configuration).
 - Protect the default branch with a ruleset that requires a reviewed PR and allows no bypass, so no token can change it directly.
 - Keep unrelated credentials and personal files out of agent volumes. Protect the default branch and require independent review and CI checks.
 - If a session appears compromised, stop the task and provider pair, revoke exposed credentials and inspect persistent workspaces, logs and remote changes before restarting. Stopping alone leaves saved data in place.

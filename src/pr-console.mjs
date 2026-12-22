@@ -19,7 +19,7 @@ const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
 const field=(value,width)=>shorten(clean(value).replaceAll('\n',' '),width).padEnd(width);
 const pick=(key,title,action)=>({key,title,action});
-export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,writer=()=>({}),liveTest=startLiveTest}) {
+export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reports:new Map(),busy:new Map(),pending:new Set(),message:'Loading open PRs…',loading:false,updated:'—'};
   const activeJobs=()=>[...s.busy].map(([key,job])=>[job.provider??key,job]);
@@ -481,7 +481,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
         await ready(provider);
       }
       progress('Loading reviews, comments and diff');
-      const [comments,diff]=await Promise.all([git.discussion(pr),git.diff(pr)]);
+      const [comments,diff,issues]=await Promise.all([git.discussion(pr),git.diff(pr),git.linkedIssues(pr)]);
       progress('Verifying PR revision');
       const fresh=await git.view(pr.number);
       if(!sameRevision(pr,fresh)||fresh.state!=='OPEN')throw Error('PR changed. Refresh before discussing it.');
@@ -491,7 +491,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
       }));
       job.phase='Interactive discussion · '+mode;
       record(pr,provider,role,job.phase);
-      await talk(provider,fresh,{...comments,diff,reports,...extra},mode);
+      await talk(provider,fresh,{...comments,issues,diff,reports,...extra},mode);
       record(pr,provider,role,'Discussion ended');
       update=mode==='edit'?workflow(repo,pr.number,true).read().proposal:null;
       if(!update)show('Returned from '+provider+' discussion on #'+pr.number);
@@ -921,7 +921,7 @@ export function createConsole({repo,talk,log,git,analyze,runTests,rework,paint,q
     const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
       field(s.message||'Manual dispatch · labels alone do not start jobs',width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
-    const out=[color(field((running()?loadingFrame()+' ':'')+'PR Dispatcher  '+repo+'  |  '+s.prs.length+' open  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated)+'  |  writes '+(writer().login?'as '+writer().login:'personal login'),width),'1;36')];
+    const out=[color(field((running()?loadingFrame()+' ':'')+'PR Dispatcher  '+repo+'  |  '+s.prs.length+' open  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
     if(!s.overlay){
       for(const [provider,job] of activeJobs()){
         if(!local.includes(provider))continue;

@@ -10,7 +10,7 @@ export const normalize=text=>clean(text).replace(/\s+/g,' ').trim();
 // Whitespace in stored findings is collapsed, so one space separates the parts.
 export function findingFile(item){
   const text=String(item);
-  const pair=/^(?:(Execution-sensitive file|Executable or symlink) +)?a\/(.+?) b\/\2(?: +|$)/.exec(text);
+  const pair=/^(?:(Execution-sensitive file|Executable or symlink|CI file) +)?a\/(.+?) b\/\2(?: +|$)/.exec(text);
   if(pair)return {file:pair[2],path:pair[2],kind:pair[1]||'line',detail:[pair[1],text.slice(pair[0].length).trim()].filter(Boolean).join(' · ')};
   if(/^npm script /.test(text))return {file:'package.json',path:'package.json',kind:'script',detail:text};
   if(/^Local Git hook/.test(text))return {file:'Git hooks in the checkout',path:null,kind:'hook',detail:text};
@@ -44,6 +44,7 @@ export function findingReason({kind,path,detail}){
     return changed||!detail?{text:'Changed line in a file that can run code'}:{text:'Code that can run commands',specific:true,flagged:normalize(detail)};
   }
   if(kind==='Execution-sensitive file')return {text:FILE_RULES.find(([pattern])=>pattern.test(path))?.[1]||'Project script: can run commands'};
+  if(kind==='CI file')return {text:'CI file: confirm once more, it runs on GitHub after the push',specific:true};
   if(kind==='Executable or symlink')return {text:'New executable file or symbolic link',specific:true};
   if(kind==='script'){
     const [,name,before,after]=/^npm script (\S+) +([\s\S]*?) → ([\s\S]*)$/.exec(detail)||[];

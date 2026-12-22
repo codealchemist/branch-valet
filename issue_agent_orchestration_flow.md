@@ -1,13 +1,12 @@
 # BranchValete architecture
 
-[BranchValete](README.md) runs two independent Node.js terminal processes against a GitHub repository. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. Local agents clone into Docker volumes or receive snapshots from the host.
+[BranchValete](README.md) runs two independent Node.js terminal processes against a GitHub repository. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
 
 ```mermaid
 flowchart TD
   Issues["Issue Dispatcher · npm start"]
   PRs["PR Dispatcher · npm run prs"]
   GH["GitHub issues, labels, PRs and comments"]
-  App["GitHub App · codealchemist"]
   Local["Shared Claude and Codex containers"]
   Cloud["GitHub Copilot review"]
   Builder["Temporary dependency installer"]
@@ -19,9 +18,9 @@ flowchart TD
   PRs <-->|"gh · inspect PRs and assign providers"| GH
   Issues -->|"work, discussion, issue review"| Local
   PRs -->|"analysis, discussion, fixes"| Local
-  Local -->|"issue tasks and PR fixes via provider proxies"| GH
-  PRs -->|"submit validated decision"| App
-  App -->|"review pinned to head commit"| GH
+  Local -->|"commits, verdicts and reports"| Issues
+  Local -->|"commits, verdicts and reports"| PRs
+  PRs -->|"advisory review pinned to head commit, verified pushes"| GH
   PRs -->|"request review"| Cloud
   Cloud -->|"findings"| GH
   PRs --> Builder
@@ -43,7 +42,7 @@ Each console tracks one active job per local provider independently. A PR review
 
 1. **Claim.** Auto Send selects `status:ready` issues with exactly one configured local agent label. Manual **w** can also prompt for a provider on an unassigned ready issue. The launcher rechecks GitHub, claims `status:in-progress` and clears previous review markers.
 2. **Implement.** The agent commits on `agent/issue-N`. After security checks and isolated tests, the host pushes the branch, opens or updates the PR and moves the issue to `status:in-review`. Work and interactive issue discussion share a persistent workspace and conversation. Discussion can make requested changes.
-3. **Review.** Auto Send looks up an open PR by that branch name and schedules the other provider in a separate issue review workspace. It sets `review:pending`. The reviewer has read-only access and ends with a verdict block. The host posts it as an advisory PR comment and returns the issue to `status:ready` when changes are requested. A posted review replaces the pending marker with `review:complete`. Failed or stopped reviews clear the pending marker. Inspect **e** to see the actual outcome.
+3. **Review.** Auto Send looks up an open PR by that branch name and schedules the other provider in a separate issue review workspace. It sets `review:pending`. The reviewer gets the PR checkout and its comments, has no GitHub access and ends with a verdict block. The host posts it as an advisory PR comment and returns the issue to `status:ready` when changes are requested. A posted review replaces the pending marker with `review:complete`. Failed or stopped reviews clear the pending marker. Inspect **e** to see the actual outcome.
 4. **Resume.** Requeued work can reuse the implementation session. Resuming interrupted `status:in-progress` work requires the original provider and a saved work session. On its first scheduling pass, Auto Send also looks for recoverable work and clears stale pending markers on in-review issues.
 5. **Clean up.** Issue Dispatcher checks for a merged PR on the issue branch. It skips ready or in-progress issues and branches with an open PR. Eligible cleanup removes issue work and review sessions from available providers and clears review markers. Offline providers wait until available. Closing an issue alone does not trigger cleanup.
 
@@ -53,15 +52,15 @@ The [label guide](docs/labels.md) covers issue and PR routing. Repositories can 
 
 | Action | Inputs and execution | Result |
 | --- | --- | --- |
-| **r** Review | A fresh local CLI analyzes the title, description and diff. No PR checkout is made for this analysis. | The host validates a leading decision and nonempty report, rechecks head, base and assignment, then submits a formal GitHub App review. Copilot requests follow GitHub’s own review flow. |
+| **r** Review | A fresh local CLI analyzes the title, description and diff. No PR checkout is made for this analysis. | The host validates a leading decision and nonempty report, rechecks head, base and assignment, then posts an advisory review comment. Copilot requests follow GitHub’s own review flow. |
 | **t** Test | The host fetches base manifests and the PR archive. A networked installer prepares dependencies for a separate offline test worker. The selected provider interprets the output. | A local test report can be published as a comment with **e**, select report, **P**, **y**. The log attachment stays local. |
 | **D** Discuss | The host stages a fresh temporary snapshot of the PR, diff, reviews, conversation, inline comments and local report text. It hands the terminal to the chosen provider. | A read-only discussion returns to the console on exit. The snapshot is removed. The conversation does not update GitHub or the implementation session. |
-| **D → e** Edit | The chosen provider works in its persistent PR checkout with a read-only token. | Commits open in Review update. When the agent marks them ready, the pipeline runs security checks, tests, then the host pushes and comments. |
-| **f** Send back | The chosen provider uses a dedicated persistent PR checkout in the sandbox. It checks the same-repository branch against the selected commit and reads GitHub feedback. | The agent can push fixes to the existing branch and post a summary. No automatic re-review or merge follows. |
+| **D → e** Edit | The chosen provider works in its persistent PR checkout without GitHub access. | Commits open in Review update. When the agent marks them ready, the pipeline runs security checks, tests, then the host pushes and comments. |
+| **f** Send back | The chosen provider uses a dedicated persistent PR checkout in the sandbox. It checks the same-repository branch against the selected commit and supplies the GitHub feedback. | After the checks pass, the host pushes fixes to the existing branch and posts a summary. No automatic re-review or merge follows. |
 
 The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and recognized Copilot authors. Reviewers and testers must differ from the identified author. A send-back override does not change routing labels. If someone else implemented fixes, check the next reviewer manually.
 
-[Local analysis](src/pr-workers.mjs) receives no GitHub token. The [App client](src/pr-app.mjs) signs requests on the host and obtains a short-lived installation token scoped to the selected repository and pull request writes. Reviews are advisory comments that include the reviewed commit SHA. A failed publication leaves the report available for manual retry while that console and revision remain active. The maintainer checks CI and merges on GitHub.
+[Local analysis](src/pr-workers.mjs) receives no GitHub token. The host posts its report with your GitHub token. Reviews are advisory comments that include the reviewed commit SHA. A failed publication leaves the report available for manual retry while that console and revision remain active. The maintainer checks CI and merges on GitHub.
 
 ## State and lifetime
 

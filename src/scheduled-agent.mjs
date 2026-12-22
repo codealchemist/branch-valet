@@ -1,5 +1,6 @@
 import {collectNote,handoffContext,prNoteSources,reviewEvidenceGuide,writerGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
+import {gitTransport} from './git-transport.mjs';
 // Host launcher for Issue Dispatcher review and interactive discussion.
 import {spawn} from 'node:child_process';
 import {resources,agentExec} from './resource-scheduler.mjs';
@@ -11,10 +12,13 @@ const label=repo+' #'+issue+' '+args[args.indexOf('/usr/local/bin/agent-entrypoi
 const onWait=reason=>console.error('Waiting for resources: '+reason);
 const launch=()=>resources.run('agent',{container,label,onWait},async job=>{
   const dir='/workspace/'+args[index+2]+'/issue-'+issue+(args[index+1]==='review'?'-review':'-work');
-  const finishBrowser=browserSession(container,dir,job.id,{repo,review:args[index+1]==='review',pr:args[index+5]});
+  const review=args[index+1]==='review';
+  console.error('Preparing the checkout');
+  await gitTransport({repo,container,dir}).checkout({kind:args[index+1],number:review?args[index+5]:issue});
+  const finishBrowser=browserSession(container,dir,job.id,{repo,review,pr:args[index+5]});
   const discussion=args[index+1]==='discuss';
   if(discussion)args[index+4]+='\n'+writerGuide+handoffContext(repo,[{number:issue,pr:false}]);
-  if(args[index+1]==='review')args[index+4]+='\n'+reviewEvidenceGuide+handoffContext(repo,prNoteSources(repo,args[index+5],[{number:issue}]));
+  if(review)args[index+4]+='\n'+reviewEvidenceGuide+handoffContext(repo,prNoteSources(repo,args[index+5],[{number:issue}]));
   // Interactive discussions get Ctrl+\ for images the agent shares.
   const viewer=discussion&&process.stdin.isTTY;
   if(viewer)console.error('Discussion · Ctrl+\\ to view shared images.');

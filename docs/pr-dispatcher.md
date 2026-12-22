@@ -53,7 +53,7 @@ Each discussion starts a fresh interactive CLI session with the PR description, 
 
 For an open, non-draft PR from this repository with no pending review request, press **Shift+D**, **e**, then **1** for Claude or **2** for Codex. Edit mode uses the selected provider’s persistent PR fixes checkout and the same dependency and security checks as **f**. Ask the agent to try edits and run tests.
 
-**Update the PR from the discussion.** The edit agent reads GitHub with a short-lived read-only App token for this repository, kept in a private `gh` configuration deleted when the session ends. It cannot push. When you ask it to update the PR, it runs the project checks, commits and writes a summary to `.git/dispatcher-ready`, then asks you to exit. The console opens Review update and starts the push pipeline right away: security checks, isolated tests, then the host pushes and posts the summary as the PR comment. Commits without a summary open in Review update for you to run. If the PR head moved during the session, the console stops and asks you to refresh. Failures in a fix job offer **D**.
+**Update the PR from the discussion.** The edit agent has no GitHub access: the snapshot includes the PR, its linked issues, reviews and comments. Reopen the discussion to refresh it. When you ask it to update the PR, it runs the project checks, commits and writes a summary to `.git/dispatcher-ready`, then asks you to exit. The console opens Review update and starts the push pipeline right away: security checks, isolated tests, then the host pushes and posts the summary as the PR comment. Commits without a summary open in Review update for you to run. If the PR head moved during the session, the console stops and asks you to refresh. Failures in a fix job offer **D**.
 
 **Review an unpushed update.** Commits the agent leaves unpushed open in Review update when the session closes. Press **Esc** to leave and **u** on the PR to reopen it, including after restarting the console. Choose **d** for the diff, **o** for Sublime Text, or **f** to select a changed file. **s** runs the security checks and **t** the isolated tests on their own. Each returns to the menu with a completion message and a ✓ on its button. **P** runs the whole push pipeline: security checks, isolated tests, then push and comment. Steps that already passed for this commit are skipped. The pipeline view shows each step with its status, elapsed time and current activity. A failure halts the flow at that step with the reason and the last output, and offers **r** to retry or **D** to open an edit discussion that starts from the halt: the step, the reason and the last output reach the agent in `review.json`. Fix the problem with the agent, then run the pipeline again. Security findings halt at the security step and offer **U**. Accepting them reruns the checks and continues. **Esc** hides the view while the pipeline keeps running, and **p** in Review update reopens it. Once pushed, **r** requests a fresh review.
 
@@ -64,15 +64,7 @@ For an open, non-draft PR from this repository with no pending review request, p
 
 ## Review and follow-up
 
-**r** asks Claude or Codex for a review that `codealchemist[bot]` posts as an advisory comment. Its first line carries the recommendation, and the row shows **advisory OK** or **advisory fixes**. The App never approves or merges: you approve and merge every PR yourself. Copilot controls its own reviews.
-
-### GitHub App setup
-
-The included [App configuration](../github-app/config.json) uses `codealchemist`. Install the App on the target repository with **Contents**, **Issues** and **Pull requests → Read and write**. Never grant **Workflows**. The host uses these permissions for every write. Agents receive read-only tokens. If you change the App permissions, approve the new grant on the existing installation too. A read-only installation blocks publication even when the App requests write access.
-
-To use another App, set `slug` to the registered app slug, `issuer` to the App ID or Client ID, and `keyPath` to the private key file relative to the dispatcher checkout. Use `PR_APP_ID` to override the issuer and `PR_APP_KEY_PATH` to point to a private key outside the checkout. Keep the key readable only by its owner and out of version control.
-
-Run `npm run prs -- ../horizon-shelter check-app` to verify the installation and request a short-lived token scoped to that repository and pull request writes. This check publishes nothing. The dispatcher signs requests on the host. Only formal reviews use the App. The GitHub CLI account still handles test comments, labels and implementation work. If App authentication fails, the report remains available for retry in the current session.
+**r** asks Claude or Codex for a review that the console posts as an advisory comment under your GitHub account. Its first line carries the recommendation, and the row shows **advisory OK** or **advisory fixes**. The console never approves or merges: you approve and merge every PR yourself. Copilot controls its own reviews.
 
 ### Read the result and send work back
 
@@ -88,10 +80,7 @@ Logs are local to this user under `~/.issue-dispatcher/pr-logs`. Each repository
 
 ```sh
 npm run prs -- ../horizon-shelter logs 30
-npm run prs -- ../horizon-shelter check-app 30
 ```
-
-The second command checks current GitHub App access and adds a separate diagnostic event for that PR. It does not publish a review.
 
 ## Live usage and available actions
 

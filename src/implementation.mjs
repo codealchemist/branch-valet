@@ -1,6 +1,6 @@
 import {collectNote,handoffContext,prNoteSources,writerGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
-import {viewImages,handleShortcuts,terminalArgs,clearPreviews,leaseSlug} from './image-viewer.mjs';
+import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-viewer.mjs';
 import {describeFinding} from './advisories.mjs';
 import {resources,agentExec} from './resource-scheduler.mjs';
 import {createHash} from 'node:crypto';
@@ -16,7 +16,7 @@ import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
 import {awaitingUpdate} from './pr-flow.mjs';
 import {readable} from './task-output.mjs';
-import {useAppForWrites} from './pr-app.mjs';
+import {gitTransport,ciDiff,ciChanges} from './git-transport.mjs';
 
 const exec=promisify(execFile);
 const [container,image,key,action,provider,repo,n,prompt,head,initialHead]=process.argv.slice(2);
@@ -25,13 +25,12 @@ let expected=initialHead;
 const pr=action==='pr-work',branch=pr?head:'agent/issue-'+n;
 const edit=pr&&process.env.DISPATCH_PR_EDIT;
 const store=workflow(repo,n,pr);
-// Pushes, PRs, labels and comments from this runner act as the App, renewed
-// for long runs. Without the App they use the credential the launcher passed.
-await useAppForWrites(repo,{onStatus:status=>{if(status.error)console.error('GitHub writes use the launcher credential · '+status.error);}});
 const label=repo+(pr?' PR #':' issue #')+n;
 const onWait=reason=>console.error('Waiting for resources: '+reason);
 const dir='/workspace/'+key+'/issue-'+n+'-work';
 const docker=['exec','-w',dir,container];
+const transport=gitTransport({repo,container,dir});
+const checkout=()=>transport.checkout({kind:action,number:n,branch,expected,edit:Boolean(edit)});
 const run=async (file,args)=>(await exec(file,args,{timeout:220000,maxBuffer:8<<20})).stdout.trim();
 const git=(...args)=>run('docker',[...docker,'git','-c','core.hooksPath=/dev/null',...args]);
 const view=async()=>JSON.parse(await gh(['pr','view',n,'-R',repo,'--json','state,headRefName,headRefOid,baseRefOid,baseRefName,isCrossRepository,isDraft,closingIssuesReferences']));
@@ -40,10 +39,8 @@ const api=path=>gh(['api','repos/'+repo+'/'+path]);
 // the PR, which stays behind after the base branch is merged locally.
 let prBase,base,baseName,feedback='',prepared=false;
 let noteSources=[{number:n,pr}];
-const entry=(phase,message)=>['exec','-i','-e','AGENT_NAME='+provider,'-e','REPO_URL=https://github.com/'+repo+'.git',
-  ...(edit?['-e','DISPATCH_PR_EDIT=1']:[]),
-  '-e','DISPATCH_PHASE='+phase,...(phase==='prepare'?['-e','GH_TOKEN','-e','GIT_CONFIG_COUNT=1','-e','GIT_CONFIG_KEY_0=core.hooksPath','-e','GIT_CONFIG_VALUE_0=/dev/null']:[]),
-  container,'/usr/local/bin/agent-entrypoint',action,key,n,message,...(pr?[branch,expected]:[])];
+const entry=message=>['exec','-i','-e','AGENT_NAME='+provider,'-e','REPO_URL=https://github.com/'+repo+'.git',
+  container,'/usr/local/bin/agent-entrypoint',action,key,n,message];
 
 async function guard(){
   if(pr){
@@ -102,6 +99,17 @@ async function inspect(sha,state,stage,submission){
   if(findings.length&&scan!==state.acceptedScan)pause('security',{...context,scan},findings);
   if(submission)await checkAudit(state,stage,context);
   if(submission?.packages)pause('dependencies',context,submission.packages);
+  // CI files get their own confirmation, after everything else is settled.
+  const ci=submission?.ready?await ciFiles(sha):{};
+  if(ci.key&&ci.key!==state.acceptedCi)pause('security',{...context,scan:state.acceptedScan,ci:ci.key},
+    ci.files.map(file=>'CI file a/'+file+' b/'+file));
+}
+const ciFiles=async sha=>ciChanges(await git(...ciDiff(base,sha)),pr?await git(...ciDiff(expected,sha)):undefined);
+// Records what an accepted security review allows.
+function accept(state,pending){
+  state.acceptedScan=pending.scan;
+  if(Array.isArray(pending.audit))state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...pending.audit])];
+  if(pending.ci)state.acceptedCi=pending.ci;
 }
 // Script, hook and dependency findings for the commits between from and to.
 async function scanRange(from,to,before,after){
@@ -137,16 +145,14 @@ async function prepare(state,stage){
     delete state.pending;delete state.decision;
     throw Error('Checkout or base changed. Decision discarded. Resume for fresh inspection.');
   }
-  if(!pending)await run('docker',entry('prepare','Prepare checkout'));
-  await run('docker',['exec','-e','GH_TOKEN','-w',dir,container,'git','-c','core.hooksPath=/dev/null','fetch','origin',baseName]);
+  if(pending)await transport.sync();
+  else await checkout();
   const sha=await git('rev-parse','HEAD');
   let write=false;
   const rejected=pending?.kind==='security'&&!decision.allowed.length;
   if(pending?.kind==='security'){
-    if(decision.allowed.length){
-      state.acceptedScan=pending.scan;
-      if(Array.isArray(pending.audit))state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...pending.audit])];
-    }else{
+    if(decision.allowed.length)accept(state,pending);
+    else{
       instructions='Security changes declined. Fix these findings before testing or requesting packages: '+(decision.rejected||pending.items).join(' ').slice(0,4500)+' User instructions: '+decision.message;
       delete state.candidate;
     }
@@ -207,7 +213,7 @@ async function implement(repair,stage,state){
   const message=(edit?prompt:repair||prompt.slice(0,45000)+feedback)+
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Use blender-job --check SCRIPT to validate Blender models or blender-job SCRIPT --pull art/out to export assets. '+
-    'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text or screenshot. '+(edit?'':'Work locally without GitHub credentials. ')+'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
+    'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text or screenshot. '+'Work locally without GitHub credentials. '+'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
     (edit||repair?'':finishingPass)+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it.':
       '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. If blocked, omit that file. Never push.')+
@@ -216,17 +222,14 @@ async function implement(repair,stage,state){
   instructions='';
   await resources.run('agent',{label,container,onWait:reason=>stage('Waiting for '+provider+' · '+reason)},async job=>{
     stage(phase);
-    let args=entry('turn',message);
+    let args=entry(message);
     if(edit){
       if(repair)console.error('Previous verification failed. See workflow history (G) for diagnostics.');
-      // A read-only App token lets gh read this repository, its issues and PRs.
-      // It sits in a private gh config for this session only.
-      const access=await agentGitHub(job.id);
       const cli=provider==='claude'?['claude','--dangerously-skip-permissions','--',message]:
         ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c',
           'sandbox_workspace_write.writable_roots='+JSON.stringify([dir+'/.git']),
-          ...(access?['-c','sandbox_workspace_write.network_access=true']:[]),message];
-      args=['exec','-it',...(access?['-e','GH_CONFIG_DIR='+access]:[]),'-e','GH_NO_UPDATE_NOTIFIER=1','-e','GH_PROMPT_DISABLED=1','-w',dir,container,...cli];
+          '-c','sandbox_workspace_write.network_access=true',message];
+      args=['exec','-it','-w',dir,container,...cli];
     }
     const finishBrowser=browserSession(container,dir,job.id);
     const interactive=edit&&process.stdin.isTTY&&process.stdout.isTTY;
@@ -254,7 +257,6 @@ async function implement(repair,stage,state){
     }finally{
       clearInterval(timer);await finishBrowser();
       if(interactive)await clearPreviews(container,job.id);
-      if(edit)await run('docker',['exec',container,'rm','-rf','--',ghConfig(job.id)]).catch(()=>{});
     }
   });
   const ready=await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>'');
@@ -289,31 +291,13 @@ const finishingPass='When the implementation is complete, finish in this order. 
   '1. Report "Self-review" and review your full diff against the base once, as a critical reviewer: correctness, regressions, missing tests, security. '+
   '2. Fix the findings. 3. Report "Simplification" and simplify the changed code once without changing behavior: remove duplication, dead code and needless complexity. '+
   '4. Rerun the project checks, commit and submit. Do not start another review round. List anything left open in the summary. ';
-const ghConfig=lease=>'/tmp/dispatcher-gh-'+leaseSlug(lease);
-// Writes the edit discussion's App token into a private gh config. The token
-// travels on stdin, never in a command line. Returns the config directory.
-async function agentGitHub(lease){
-  const token=process.env.DISPATCH_AGENT_GH_TOKEN;
-  if(!token||!/^[A-Za-z0-9_]+$/.test(token)){
-    console.error('GitHub access · none in this session. '+(process.env.DISPATCH_AGENT_GH_ERROR||'No repository token.')+' Commits still open in Review update.');
-    return null;
-  }
-  const dir=ghConfig(lease);
-  const task=exec('docker',['exec','-i',container,'sh','-ec','umask 077; mkdir -p "$1"; cat > "$1/hosts.yml"','write',dir],{timeout:30000});
-  task.child.stdin.end('github.com:\n    oauth_token: '+token+'\n    git_protocol: https\n    user: '+(process.env.DISPATCH_AGENT_GH_LOGIN||'app')+'\n');
-  await task;
-  console.error('GitHub access · '+process.env.DISPATCH_AGENT_GH_LOGIN+' · read-only · code, issues and PRs of '+repo+' · expires '+
-    new Date(process.env.DISPATCH_AGENT_GH_EXPIRES).toLocaleTimeString());
-  return dir;
-}
 async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   progress('Checking PR revision');
   if(await guard()!==prBase||await git('rev-parse','HEAD')!==sha)throw Error('Revision changed during verification.');
   const summary=typeof savedSummary==='string'?savedSummary:await run('docker',[...docker,'cat','.git/dispatcher-ready']);
   const body=summary.slice(0,30000)+'\n\nDispatcher verification passed for '+sha+'.';
   progress('Pushing '+sha.slice(0,8)+' to '+branch);
-  await run('docker',['exec','-e','GH_TOKEN','-w',dir,container,'git','-c','core.hooksPath=/dev/null','push',
-    'https://github.com/'+repo+'.git',sha+':refs/heads/'+branch]);
+  await transport.push({sha,branch,base,expected:pr?expected:undefined,approved:store.read().acceptedCi});
   onPushed?.();
   progress('Posting the summary comment');
   const existing=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
@@ -332,13 +316,12 @@ async function updateFromBase(){
   if(local&&previous.provider!==provider)throw Error('An unpushed update from '+previous.provider+' exists. Use '+previous.provider+' for this merge.');
   step('Checking PR revision');
   base=prBase=await guard();
-  await run('docker',entry('prepare','Prepare checkout'));
   const onto=await baseTip();
-  await run('docker',['exec','-e','GH_TOKEN','-w',dir,container,'git','-c','core.hooksPath=/dev/null','fetch','origin',baseName]);
+  await checkout();
   const {sha,files,summary}=await mergeBase({git,onto,expected,branch,baseName,step,resolve:async files=>
     resources.run('agent',{label,container,onWait:reason=>step('Waiting for '+provider+' · '+reason)},async job=>{
       step(provider+' is resolving '+(files.length?files.join(', '):'the merge'));
-      const task=exec('docker',agentExec(entry('turn',conflictPrompt({number:n,baseName,onto,branch,files})),job.id),{maxBuffer:64<<20});
+      const task=exec('docker',agentExec(entry(conflictPrompt({number:n,baseName,onto,branch,files})),job.id),{maxBuffer:64<<20});
       task.child.stdin.end();
       return readable((await task).stdout).trim().slice(-6000);
     })});
@@ -368,8 +351,7 @@ async function proposalAction(action){
       if(pending.origin!=='proposal'||pending.sha!==sha||pending.base!==base||pending.expected!==expected||
          pending.branch!==branch||state.provider!==provider||pending.id!==decision?.id||!decision.allowed.length)
         throw Error('Resolve the pending review before running security checks.');
-      state.acceptedScan=pending.scan;
-      state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...(pending.audit||[])])];
+      accept(state,pending);
       delete state.pending;delete state.decision;state.held=false;state.reason='';
     }
     try{

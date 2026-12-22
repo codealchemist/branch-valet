@@ -78,7 +78,7 @@ test('unsaved work, dropped PR commits and up to date branches are refused',asyn
 test('the host runner saves the merge as a local update compared with the new base',async t=>{
   const {root,dir,git,base,expected,onto}=await repository(t);
   const remote=join(root,'remote.git'),bin=join(root,'bin');
-  await git('clone','-q','--bare',dir,remote);await git('remote','add','origin',remote);
+  await git('clone','-q','--bare',dir,remote);await exec('git',['-C',remote,'symbolic-ref','HEAD','refs/heads/master']);await git('remote','add','origin',remote);
   mkdirSync(bin);
   writeFileSync(join(bin,'gh'),`#!/bin/sh
 case "$*" in
@@ -97,9 +97,10 @@ while :; do case "$1" in
 esac; done
 shift
 cd '${dir}'
+unset GIT_DIR
+[ "$4" != open ] || set -- "$1" "$2" "$3" open '${dir}' "$6"
 if [ "$1" = /usr/local/bin/agent-entrypoint ]; then
-  if [ "$DISPATCH_PHASE" = turn ]; then echo both > a.txt; git add a.txt; git -c user.name=t -c user.email=t@example.invalid commit -q --no-edit; echo "Kept both values."; fi
-  exit 0
+  echo both > a.txt; git add a.txt; git -c user.name=t -c user.email=t@example.invalid commit -q --no-edit; echo "Kept both values."; exit 0
 fi
 # The hook scan uses GNU find, which macOS lacks.
 case "$*" in *.git/hooks*) exit 0;; esac
@@ -109,7 +110,7 @@ exec "$@"
   const state=join(root,'state');
   const runner=fileURLToPath(new URL('../src/implementation.mjs',import.meta.url));
   const run=(action,sha='')=>exec(process.execPath,[runner,'box','image','key','pr-work','claude','o/r','5','x','topic',expected],
-    {timeout:60000,env:{...process.env,PATH:bin+':'+process.env.PATH,GH_TOKEN:'fixture',PR_APP_KEY_PATH:join(root,'missing.pem'),DISPATCH_STATE_DIR:state,
+    {timeout:60000,env:{...process.env,PATH:bin+':'+process.env.PATH,GH_TOKEN:'fixture',GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'url.'+remote+'.insteadOf',GIT_CONFIG_VALUE_0:'https://github.com/o/r.git',DISPATCH_STATE_DIR:state,
       GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@example.invalid',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@example.invalid',
       DISPATCH_PR_EDIT:base,DISPATCH_PROPOSAL_ACTION:action,DISPATCH_PROPOSAL_SHA:sha}});
   const {stdout}=await run('sync');

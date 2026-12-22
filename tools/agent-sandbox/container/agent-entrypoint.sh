@@ -85,58 +85,11 @@ active_file="$state/issue-$issue_number-$kind.active"
 had_active_marker=false
 if [ -f "$active_file" ]; then had_active_marker=true; fi
 mkdir -p "$workdir"
-if [ "${DISPATCH_PHASE:-}" = turn ]; then
-  cd "$workdir"
-  action=work
-else
-gh auth setup-git
-if [ ! -d "$workdir/.git" ]; then
-  git clone "$repo_url" "$workdir"
-fi
+# The dispatcher prepares every checkout from the host. No GitHub credential
+# enters this container.
+[ -d "$workdir/.git" ] || { echo "Missing checkout $workdir. Start this task from the dispatcher." >&2; exit 1; }
 cd "$workdir"
-
-if [ "$action" = pr-work ]; then
-  branch=$pr_number
-  expected=${6:?Missing PR head SHA}
-  git check-ref-format "refs/heads/$branch"
-  default=$(git symbolic-ref --short refs/remotes/origin/HEAD)
-  [ "origin/$branch" != "$default" ] || { echo "Refusing default branch" >&2; exit 1; }
-  git fetch origin "refs/heads/$branch"
-  [ "$(git rev-parse FETCH_HEAD)" = "$expected" ] || { echo "PR branch moved" >&2; exit 1; }
-  if [ -n "$(git status --porcelain)" ]; then
-    [ "${DISPATCH_PR_EDIT:-}" = 1 ] && [ "$(git branch --show-current)" = "$branch" ] ||
-      { echo "PR workspace has unsaved changes" >&2; exit 1; }
-    # Resume in place only. The ancestry check below still applies.
-  elif git show-ref --verify --quiet "refs/heads/$branch"; then
-    git switch -- "$branch"
-    git merge --ff-only "$expected"
-  else
-    git switch -c "$branch" "$expected"
-  fi
-  git merge-base --is-ancestor "$expected" HEAD || { echo "PR workspace diverged" >&2; exit 1; }
-  action=work
-elif [ "$action" = review ]; then
-  git fetch origin "+refs/pull/$pr_number/head:refs/remotes/origin/pr-$pr_number"
-  if git show-ref --verify --quiet "refs/heads/review/pr-$pr_number"; then
-    git switch "review/pr-$pr_number"
-    git reset --hard "origin/pr-$pr_number"
-  else
-    git switch -c "review/pr-$pr_number" "origin/pr-$pr_number"
-  fi
-else
-  branch="agent/issue-$issue_number"
-  if git show-ref --verify --quiet "refs/heads/$branch"; then
-    git switch "$branch"
-    git fetch origin "$branch" >/dev/null 2>&1 || true
-  elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-    git switch -c "$branch" --track "origin/$branch"
-  elif git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-    git fetch origin "$branch"
-    git switch --track -c "$branch" "origin/$branch"
-  else
-    git switch -c "$branch"
-  fi
-fi
+if [ "$action" = pr-work ]; then action=work; fi
 if [ "$action" = work ] && [ -n "${DISPATCH_NPM_DIR:-}" ]; then
   deps=$DISPATCH_NPM_DIR
   printf '%s' "$deps" | grep -Eq '^/tmp/tmp[.][A-Za-z0-9]+$' || exit 1
@@ -149,12 +102,6 @@ if [ "$action" = work ] && [ -n "${DISPATCH_NPM_DIR:-}" ]; then
   fi
   cp -R "$deps/node_modules" ./node_modules
   echo "Prepared locked npm dependencies without lifecycle scripts."
-fi
-if [ "${DISPATCH_PHASE:-}" = prepare ]; then
-  git config user.name "Issue Dispatcher"
-  git config user.email "issue-dispatcher@users.noreply.github.com"
-  exit 0
-fi
 fi
 if [ "$had_active_marker" = false ]; then touch "$active_file"; fi
 

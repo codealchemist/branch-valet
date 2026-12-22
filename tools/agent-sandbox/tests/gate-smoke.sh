@@ -40,6 +40,7 @@ fi
 attempt=$(cat attempt)
 if [ "$attempt" -gt 0 ]; then echo "$*" | grep -q 'fixture-failure'; fi
 echo $((attempt+1)) > attempt
+if [ -f ci-test ]; then mkdir -p .github/workflows; echo 'on: push' > .github/workflows/ci.yml; git add .github; fi
 git commit -am "attempt $((attempt+1))"
 echo 'Fixture summary' > .git/dispatcher-ready
 STUB
@@ -52,14 +53,17 @@ docker cp "$tmp/entry" "$name:/usr/local/bin/agent-entrypoint"
 docker cp "$tmp/claude" "$name:/usr/local/bin/claude"
 docker cp "$tmp/package.json" "$name:/tmp/package.json"
 docker cp "$tmp/package-lock.json" "$name:/tmp/package-lock.json"
-docker exec -e APPROVAL_TEST="${APPROVAL_TEST:-}" "$name" sh -ec '
-  git config --global url.file:///tmp/remote.insteadOf https://github.com/demo/sample.git
+docker exec -e APPROVAL_TEST="${APPROVAL_TEST:-}" -e CI_TEST="${CI_TEST:-}" "$name" sh -ec '
   mkdir /tmp/src; cd /tmp/src
   git init -q -b main; cp /tmp/package*.json .
   echo node_modules > .gitignore; echo 0 > attempt
   if [ -n "$APPROVAL_TEST" ]; then touch approval-test; fi
   git add .; git -c user.name=test -c user.email=test@example.invalid commit -qm base
-  git clone -q --bare . /tmp/remote'
+  if [ -n "$CI_TEST" ]; then touch ci-test; git add .; git -c user.name=test -c user.email=test@example.invalid commit -qm ci; fi'
+# The remote lives on the host. The container has no network and no token.
+docker cp "$name:/tmp/src" "$tmp/src" >/dev/null
+git clone -q --bare "$tmp/src" "$tmp/remote"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$tmp/remote.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/demo/sample.git
 BASE_SHA=$(docker exec "$name" git -C /tmp/src rev-parse HEAD)
 export BASE_SHA
 if [ -n "${APPROVAL_TEST:-}" ]; then
@@ -86,6 +90,26 @@ if [ -n "${APPROVAL_TEST:-}" ]; then
   ')
   export DISPATCH_MANUAL=1
 fi
+if [ -n "${CI_TEST:-}" ]; then
+  # Two stops: the security review, then the separate CI file confirmation.
+  for expected in Execution-sensitive "CI file"; do
+    for try in 1 2 3; do
+      if PATH="$tmp/bin:$PATH" node "$base/src/implementation.mjs" "$name" "$image" sample work claude demo/sample 8 fixture; then exit 1; fi
+      test ! -e "$tmp/publication"
+      export DISPATCH_MANUAL=1
+      if (cd "$base"; EXPECTED="$expected" node --input-type=module -e '
+        import {workflow} from "./src/workflow.mjs";
+        import {decide} from "./src/approvals.mjs";
+        const store=workflow("demo/sample",8),state=store.read(),items=state.pending?.items||[];
+        if(!items.length)throw Error(state.reason);
+        const match=items.some(x=>x.startsWith(process.env.EXPECTED));
+        decide(store,state.pending.id,new Set(items.keys()),"");
+        console.log("Accepted: "+items.join(" | "));
+        process.exit(match?0:3);
+      '); then break; else test $? = 3; fi
+    done
+  done
+fi
 PATH="$tmp/bin:$PATH" node "$base/src/implementation.mjs" "$name" "$image" sample work claude demo/sample 8 fixture
 grep -q 'pr create' "$tmp/publication"
-test "$(docker exec "$name" git -C /tmp/remote show agent/issue-8:attempt)" = 3
+test "$(git -C "$tmp/remote" show agent/issue-8:attempt)" = 3

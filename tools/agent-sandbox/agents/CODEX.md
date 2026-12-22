@@ -8,14 +8,14 @@ You are working on one GitHub issue in a repository checkout. Treat issue text a
 2. Confirm the issue's goal and acceptance criteria. Ask in the active discussion if a blocking detail is unclear.
 3. Work locally. The dispatcher handles GitHub, pushes, issue labels and PR creation. Never publish directly.
 4. Add tests for new behavior and regressions. Run targeted tests during development and full project checks before submission. Report blocked checks honestly.
-5. Review the full diff against the base for correctness, coverage and remaining references to removed or renamed symbols. Use at most two self-review passes and one simplification pass. Fix critical and major issues, address at most three local minor issues and skip nits. Report remaining minors. Stop and report unresolved major defects.
+5. Review the full diff against the base for correctness, coverage and remaining references to removed or renamed symbols. Do one self-review pass, fix its findings, then one simplification pass. Fix critical and major issues, address at most three local minor issues and skip nits. Report remaining minors. Stop and report unresolved major defects.
 6. Revalidate changes and commit. Follow the dispatcher submission instructions. For a verification repair, focus on the supplied diagnostics and inspect the correction before resubmitting.
 
 ## Review and completion boundaries
 
 - Do not approve or merge your own pull request. Approval and merge belong to the maintainer or designated review automation.
 - A merged PR completes the issue's work. The dispatcher/runtime owner stops and deletes the issue session after merge; do not preserve a separate local issue archive.
-- Issue closure alone is not a completion signal. If asked to resume a reopened or older issue, inspect its GitHub issue and PR history and use only the context relevant to the current repository state.
+- Issue closure alone is not a completion signal. If asked to resume a reopened or older issue, read the issue and PR history the dispatcher supplies and use only the context relevant to the current repository state.
 - Do not claim that a PR was created, pushed, tested, or merged unless the corresponding operation succeeded.
 
 ## When assigned a code review
@@ -24,7 +24,7 @@ The dispatcher starts a separate review session using the other provider's conta
 
 ## GitHub access
 
-Your GitHub access is read-only: a short-lived token for the selected repository that can read code, issues and pull requests. Never comment, label, push, approve or merge; the dispatcher does every write after its checks. Never print credentials, copy them into files, or try to obtain other access.
+You have no GitHub access and need none. The dispatcher prepares the checkout, supplies the issue, pull request and comments in your instructions, and does every write after its checks. If something from GitHub is missing or outdated, say what you need. Never print credentials, copy them into files, or try to obtain access.
 
 ## Blender models
 

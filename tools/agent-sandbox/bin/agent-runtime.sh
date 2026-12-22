@@ -214,7 +214,6 @@ case "$action" in
     issue=${4:?Issue number is required}
     prompt=${5:?Agent prompt is required}
     pr=${6:-}
-    token=${GH_TOKEN:?Set GH_TOKEN to a fine-grained token with access to the target repository}
     case "$repo" in */*) ;; *) echo "Repository must be OWNER/REPO" >&2; exit 2 ;; esac
     case "$repo" in *[!A-Za-z0-9_./-]*|'') echo "Invalid repository name" >&2; exit 2 ;; esac
     if [ "$agent" = codex ] && ! docker exec "$container" codex login status >/dev/null 2>&1; then
@@ -236,7 +235,7 @@ case "$action" in
     fi
     # Arguments are passed individually; prompts are never evaluated by a shell.
     # shellcheck disable=SC2086
-    exec node "$tool_dir/../../src/scheduled-agent.mjs" "$agent" "$repo" "$issue" exec $tty_args --env GH_TOKEN \
+    exec node "$tool_dir/../../src/scheduled-agent.mjs" "$agent" "$repo" "$issue" exec $tty_args \
       --env AGENT_NAME="$agent" --env REPO_URL="https://github.com/$repo.git" \
       "$container" /usr/local/bin/agent-entrypoint "$@"
     ;;
