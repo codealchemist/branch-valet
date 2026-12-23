@@ -26,7 +26,7 @@ flowchart TB
     PRs ~~~ Scheduler
   end
 
-  subgraph Sandboxes["Docker sandboxes · no GitHub token"]
+  subgraph Sandboxes["Docker sandboxes · no GitHub token · each agent reviews the other's PRs"]
     Claude["<b>Claude agent</b>"]
     Codex["<b>Codex agent</b>"]
   end
@@ -35,9 +35,12 @@ flowchart TB
   You --> GH
   GH <-->|"read work · push checked commits, post checked issues and reviews"| Host
   Host <-->|"tasks and context · commits and verdicts"| Sandboxes
+  Duet <-.->|"planned, not built · status on request"| Host
 ```
 
-Both consoles use the privacy and security gate and the scheduler. GitHub is the only link between Claude Duet and BranchValet. The agents never write to GitHub: the host checks their commits, asks you about any [private data](#privacy-check) in them, then pushes them. New issues and agent reviews pass the same private data check before they are posted. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
+Solid lines work today. The dashed line is [planned](docs/duet-connection.md) and not built.
+
+Both consoles use the privacy and security gate and the scheduler. Today, GitHub is the only link between Claude Duet and BranchValet. The agents never write to GitHub: the host checks their commits, asks you about any [private data](#privacy-check) in them, then pushes them. New issues and agent reviews pass the same private data check before they are posted. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
 
 ## Quick start
 
@@ -72,6 +75,10 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 Start in the **Claude Duet** app: chat with Claude about what you want, and Claude creates the GitHub issues. When needed, create an issue manually on GitHub. The Issues console lists open issues from either route on its next poll. It can also draft issues from an idea or a file with **n**. BranchValet checks only the issues it creates itself for [private data](#privacy-check). In Duet or on GitHub, whoever creates the issue checks the text first. See [creating issues](docs/new-issues.md).
 
 ## From issue to merge
+
+**With Auto Send on, labels drive the work until a PR waits for you.** An issue with `status:ready` and one agent label starts on the next poll, and that label decides which agent gets it. When the work passes the checks, the host opens the PR and the other local agent reviews it, so both need to be signed in. Requested changes go back to the author, and after two of those rounds the work waits for you. Auto Send is off by default.
+
+**When the work stops, the console says why.** The issue shows a state such as Privacy, Risk, Deps or Held, **f** shows the reason and the next step, and **U** opens the decision. You see it only in the consoles for now.
 
 1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the privacy and security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
@@ -169,6 +176,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
 - [Creating issues](docs/new-issues.md) covers Claude Duet, GitHub and drafting from ideas, todo lists and notes in the Issues console.
+- [Connection to Claude Duet](docs/duet-connection.md) covers what works today and what is planned.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.

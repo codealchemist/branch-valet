@@ -32,7 +32,11 @@ flowchart TD
   Tests -->|"exit code and log tail"| PRs
   Issues -->|"serialize queued scripts"| Blender
   Human -->|"approve and merge"| GH
+  Duet <-.->|"planned, not built · status on request"| Issues
+  Duet <-.->|"planned, not built · status on request"| PRs
 ```
+
+Dashed lines are [planned](docs/duet-connection.md) and not built.
 
 ## Scheduling and coordination
 
@@ -44,7 +48,7 @@ Each console tracks its own active jobs. A provider handles one at a time, excep
 
 ## Issue lifecycle
 
-Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet, and GitHub is the only link between them. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console). It checks each one for private data before it creates it. Issues from Duet or GitHub have no such step: whoever creates them checks the text.
+Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet, and GitHub is the only link between them today. A [direct connection](docs/duet-connection.md) is planned. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console). It checks each one for private data before it creates it. Issues from Duet or GitHub have no such step: whoever creates them checks the text.
 
 1. **Claim.** Auto Send selects `status:ready` issues with exactly one configured local agent label. Manual **w** can also prompt for a provider on an unassigned ready issue. The launcher rechecks GitHub, claims `status:in-progress` and clears previous review markers.
 2. **Implement.** The agent commits on `agent/issue-N`. After privacy and security checks and isolated tests, the host pushes the branch, opens or updates the PR and moves the issue to `status:in-review`. Work and interactive issue discussion share a persistent workspace and conversation. Discussion can make requested changes. Before resuming, the checkout catches up with the pushed branch. If both have new commits, the runner pauses with a `diverged` request, and [your choice](README.md#when-versions-diverge) is applied on resume.
