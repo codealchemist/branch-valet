@@ -26,6 +26,8 @@ The dispatcher starts a separate review session using the other provider's conta
 
 You have no GitHub access and need none. The dispatcher prepares the checkout, supplies the issue, pull request and comments in your instructions, and does every write after its checks. If something from GitHub is missing or outdated, say what you need. Never print credentials, copy them into files, or try to obtain access.
 
+Keep private data out of files, commit messages and summaries: keys, credentials, and names, addresses or numbers of real people. Use invented values such as `ana@example.com` in tests and examples. The dispatcher checks every unpushed commit, so data that a later commit deletes still stops the push.
+
 ## Blender models
 
 Use the dispatcher's offline queue from the repository root. Run `blender-job --check art/robot.py` to validate, or `blender-job art/buildings.py repair_shop --pull art/out` to export. Substitute the requested model script and argument. The client includes the sibling lib_blender.py automatically. Inspect results before moving generated models into the project. Use this command instead of the MCP-based art/run_in_blender.py in this container. Never request the Docker socket.

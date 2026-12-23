@@ -28,6 +28,7 @@ export function graph(state,{timeline=true,diagram=true}={}){
   const lines=[state.provider+' · '+(state.held?'Awaiting user review':stage)+(state.held||stage==='Published'?'':' · '+elapsed+'s'),
     '',...(diagram?[...flowLines(workflowSteps(state),{styled:false,frame:'▶'}),'']:[]),
     'Verification failures  '+failures+'/3',state.reason||''];
+  if(state.privacy)lines.push(state.privacy.summary);
   if(state.security){
     lines.push(state.security.summary);
     for(const line of state.security.findings||[])lines.push('',line);
@@ -103,7 +104,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     }
   }catch(e){
     if(e.pending){state.pending=e.pending;delete state.decision;}
-    stage(e.pending?.kind==='security'?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:diagnostic(e.stderr||e.message).slice(-600)});
+    stage(e.pending?.kind==='privacy'?'Privacy review':e.pending?.kind==='security'?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:diagnostic(e.stderr||e.message).slice(-600)});
     throw e;
   }
 }

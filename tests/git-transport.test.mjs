@@ -5,10 +5,12 @@ import {chmodSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFi
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {gitTransport,ciChanges} from '../src/git-transport.mjs';
+import {fileURLToPath} from 'node:url';
+import {gitTransport,ciChanges,textPrivacy} from '../src/git-transport.mjs';
+import {scanSecrets} from '../src/secret-scanner.mjs';
 import {issueContext} from '../src/issue-context.mjs';
 
-const exec=promisify(execFile);
+const exec=promisify(execFile),scanner=fileURLToPath(new URL('./fake-scanner.mjs',import.meta.url));
 // Real Git on both sides. docker is a stand-in that drops the token from the
 // environment, as docker exec does, and records what it was asked to run.
 async function setup(t){
@@ -30,6 +32,7 @@ async function setup(t){
   await git(remote,'update-ref','refs/pull/9/head',head);
   writeFileSync(join(bin,'docker'),`#!/bin/sh
 echo "$*" >> '${log}'
+[ "$1" != run ] || exec '${process.execPath}' '${scanner}' "$@"
 shift
 while :; do case "$1" in -i) shift;; -e) export "$2"; shift 2;; -w) cd "$2"; shift 2;; *) break;; esac; done
 shift
@@ -39,8 +42,10 @@ exec env -u GH_TOKEN "$@"
   chmodSync(join(bin,'docker'),0o755);
   const run=(file,args,options={})=>exec(file,args,{...options,env:{...(options.env||process.env),PATH:bin+':'+process.env.PATH,GH_TOKEN:'secretvalue',
     GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'url.'+remote+'.insteadOf',GIT_CONFIG_VALUE_0:'https://github.com/o/r.git'}});
-  const at=folder=>gitTransport({repo:'o/r',container:'box',dir:folder,run,root:join(root,'state')});
-  return {root,remote,seed,dir,git,commit,base,head,at,transport:at(dir),log:()=>readFileSync(log,'utf8')};
+  const scan=(files,options)=>scanSecrets(files,{...options,run,schedule:(kind,opts,work)=>work({container:'scan'})});
+  const at=folder=>gitTransport({repo:'o/r',container:'box',dir:folder,run,scan,root:join(root,'state')});
+  const texts=(options={})=>textPrivacy({repo:'o/r',run,scan,root:join(root,'state'),...options});
+  return {root,remote,seed,dir,texts,git,commit,base,head,at,transport:at(dir),log:()=>readFileSync(log,'utf8')};
 }
 
 test('issue work is prepared, collected and pushed without a token in the container',async t=>{
@@ -140,4 +145,98 @@ test('agents without GitHub access get the issue and PR context, newest comments
   assert.equal(data.pullRequest.inlineComments[0].path,'a.txt');
   assert.ok(text.length<60000);
   assert.equal((await issueContext('o/r',7,undefined,run)).base,undefined);
+});
+
+const token='ghp_'+'k3Y9'.repeat(9),address=['ana','acme-corp.io'].join('@');
+async function gate(t){
+  const root=mkdtempSync(join(tmpdir(),'transport-key-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  process.env.DISPATCH_STATE_DIR=root;
+  const context=await setup(t);
+  await context.transport.checkout({kind:'work',number:7});
+  const {dir,git}=context;
+  return {...context,remove:async name=>{await git(dir,'rm','-q',name);await git(dir,'commit','-qm','remove');return git(dir,'rev-parse','HEAD');}};
+}
+const where=({findings})=>findings.map(item=>[item.type,item.path]);
+
+test('a key added in one commit and deleted in the next still stops the push',async t=>{
+  const {remote,dir,git,commit,remove,base,transport,log}=await gate(t);
+  await commit(dir,{'config.js':'const t="'+token+'";\n'},'add');
+  const sha=await remove('config.js'),push={sha,branch:'agent/issue-7',base};
+  assert.equal(await git(dir,'diff',base,sha),'');
+  const result=await transport.privacy({sha,base});
+  assert.deepEqual(where(result),[['credential','config.js']]);
+  await assert.rejects(transport.push(push),error=>/Private data without your approval: Credential .*config\.js:1/.test(error.message)&&!error.message.includes(token));
+  await assert.rejects(git(remote,'rev-parse','--verify','-q','agent/issue-7'));
+  await assert.rejects(transport.push({...push,cleared:['other']}),/without your approval/);
+  await transport.push({...push,cleared:result.findings.map(item=>item.key)});
+  assert.equal(await git(remote,'rev-parse','agent/issue-7'),sha);
+  assert.ok(!log().includes(token));
+  // What GitHub already has is not asked about again.
+  await transport.checkout({kind:'work',number:7});
+  const next=await commit(dir,{'b.txt':'b\n'},'next');
+  assert.deepEqual((await transport.privacy({sha:next,base})).findings,[]);
+});
+test('Git attributes, a merge or a commit message cannot hide private data',async t=>{
+  const {dir,git,commit,base,transport}=await gate(t);
+  await commit(dir,{'.gitattributes':'* -diff -text\n*.txt binary\n','x.txt':token},'hidden');
+  await git(dir,'switch','-qc','side',base);await commit(dir,{'side.txt':'side\n'},'side');
+  await git(dir,'switch','-q','agent/issue-7');await git(dir,'merge','-q','--no-commit','--no-ff','side');
+  const sha=await commit(dir,{'merged.txt':address+'\n'},'merge\n\nReported by +'+'54 9 11 2345'+'-6789');
+  assert.deepEqual(where(await transport.privacy({sha,base})),[['credential','x.txt'],['email','merged.txt'],['phone','Commit message']]);
+});
+test('an unpublished commit shows the private address of its author, texts are checked too',async t=>{
+  const {dir,git,base,transport}=await gate(t);
+  await git(dir,'-c','user.email='+address,'commit','-q','--allow-empty','-m','mine');
+  const sha=await git(dir,'rev-parse','HEAD'),texts=[{place:'PR summary',text:'Uses '+token}];
+  assert.deepEqual(where(await transport.privacy({sha,base,texts})),[['credential','PR summary'],['email','Commit author']]);
+  await assert.rejects(transport.push({sha,base,branch:'agent/issue-7',texts,cleared:(await transport.privacy({sha,base})).findings.map(item=>item.key)}),/PR summary/);
+});
+test('the policy counts from the base branch only, and published personal data does not ask',async t=>{
+  const {remote,seed,dir,git,commit,transport,base}=await gate(t),policy='.branch-valet/privacy.json';
+  const rules=JSON.stringify({allow:[{path:'AUTHORS',type:'email',reason:'Credits'}]});
+  let sha=await commit(dir,{AUTHORS:address+'\n',[policy]:rules},'loosen its own check');
+  assert.deepEqual(where(await transport.privacy({sha,base})),[['policy',policy],['email','AUTHORS']]);
+  await git(seed,'switch','-q','main');
+  const merged=await commit(seed,{[policy]:rules,'CONTACT':'x@'+'acme-corp.io\n'},'policy');
+  await git(seed,'push','-q',remote,'main');
+  await git(dir,'reset','-q','--hard',base);
+  await transport.checkout({kind:'work',number:7});
+  await git(dir,'merge','-q',merged);
+  sha=await commit(dir,{AUTHORS:address+'\n',README:address+'\nx@'+'acme-corp.io\n'},'work');
+  assert.deepEqual(where(await transport.privacy({sha,base:merged})),[['email','README']]);
+});
+
+test('text for GitHub is checked against the base branch, its policy and its history',async t=>{
+  const {seed,remote,git,commit,texts,log}=await setup(t),token='ghp_'+'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3hJ5';
+  const publish=()=>git(seed,'push','-q',remote,'main');
+  await commit(seed,{'team.txt':'lead@corp.org\n','.branch-valet/privacy.json':JSON.stringify({allow:[
+    {path:'github:issues',type:'phone',reason:'support line'},{path:'**',type:'email',reason:'files only'}]})},'policy');
+  await publish();
+  const at=(text,options={})=>texts()({texts:[{place:'Issue text',scope:'github:issues',text}],...options});
+  assert.deepEqual((await at('Nothing here, ask lead@corp.org or +54 11 4321 8765')).items,[],'published and allowed data does not ask');
+  const {items,remove}=await at('Token '+token+'\nmail ana@corp.org');
+  assert.deepEqual(items.map(item=>[item.type,item.path,item.line,item.allowable]),[['credential','Issue text',1,false],['email','Issue text',2,true]]);
+  assert.doesNotMatch(JSON.stringify(items),new RegExp(token+'|ana@corp'));
+  assert.equal(remove('a '+token+' b ana@corp.org',[items[0].key]),'a [removed] b ana@corp.org');
+  assert.deepEqual((await at('Token '+token+'\nmail ana@corp.org',{cleared:items.map(item=>item.key)})).items,[]);
+  // The policy names issues, not reviews. A value that is only in the PR is public too.
+  await git(seed,'switch','-q','topic');
+  await git(remote,'fetch','-q',seed,'+topic:refs/pull/9/head');
+  const review=text=>texts()({branch:'main',pull:9,texts:[{place:'Review',scope:'github:reviews',text}]});
+  assert.deepEqual((await review('Call +54 11 4321 8765')).items.map(item=>item.type),['phone']);
+  await commit(seed,{'c.txt':'eva@corp.org\n'},'contact');
+  await git(remote,'fetch','-q',seed,'+topic:refs/pull/9/head');
+  assert.deepEqual((await review('Remove eva@corp.org')).items,[]);
+  assert.deepEqual((await at('Remove eva@corp.org')).items.map(item=>item.type),['email']);
+  assert.doesNotMatch(log(),new RegExp(token));
+});
+
+test('text for a repository without commits is still checked, and a failed read stops it',async t=>{
+  const {root,remote,texts}=await setup(t);
+  rmSync(remote,{recursive:true});
+  const text={texts:[{place:'Issue text',scope:'github:issues',text:'ana@corp.org'}]};
+  await assert.rejects(texts()(text));
+  await exec('git',['init','-q','--bare',remote]);
+  assert.equal((await texts({root:join(root,'other')})(text)).items.length,1);
 });

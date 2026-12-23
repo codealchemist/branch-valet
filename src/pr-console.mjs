@@ -1,6 +1,7 @@
 import {handoffContext,prNoteSources} from './handoff.mjs';
-import {pendingLabel,pendingText,status as approvalStatus} from './approvals.mjs';
+import {approved,pendingLabel,pendingText,status as approvalStatus} from './approvals.mjs';
 import {decisionView} from './divergence-view.mjs';
+import {outbox} from './outbox.mjs';
 import {openInSublime,reviewTools as defaultReviewTools} from './review-tools.mjs';
 import {reviewMarkdown} from './pr-review.mjs';
 import {startLiveTest} from './live-test.mjs';
@@ -22,7 +23,7 @@ const field=(value,width)=>shorten(clean(value).replaceAll('\n',' '),width).padE
 const pick=(key,title,action)=>({key,title,action});
 // embed runs this console inside the Issues console for one PR. Its review is the
 // home view: {heading, close(), reviewRequest(): {title, reason, action}|null, pushed(pr)}.
-export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed}) {
+export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo})}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reports:new Map(),busy:new Map(),pending:new Set(),message:'Loading open PRs…',loading:false,updated:'—'};
   const activeJobs=()=>[...s.busy].map(([key,job])=>[job.provider??key,job]);
@@ -333,7 +334,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
           entry.decision=match[1];
           entry.text=match[2].trim();
           stage('Posting '+entry.decision+' to GitHub');
-          return await publish(pr,role,entry,true);
+          return await publish(pr,role,entry,undefined,true);
         }
         const after=await git.view(pr.number);
         if(!sameRevision(pr,after))throw Error('PR changed. The old report cannot be posted.');
@@ -348,14 +349,32 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       s.busy.delete(jobKey);paint();await refresh();
     }
   }
-  async function publish(pr,role,entry,automatic=false){
+  // A report with private data waits in posts until you decide on each value.
+  const postId=(pr,role)=>revision(pr)+' '+role;
+  const heldRole=pr=>['review','test'].find(role=>posts.has(postId(pr,role)));
+  function openHeld(pr){
+    const role=heldRole(pr);
+    if(!role||s.approval)return false;
+    const entry=s.reports.get(revision(pr))[role];
+    s.overlay=null;s.menus=[];
+    s.approval=posts.view(postId(pr,role));
+    s.approval.saved=()=>publish(pr,role,entry,()=>posts.resume(postId(pr,role)));
+    paint();
+    return true;
+  }
+  // send: posts a held report after your decision, instead of the whole entry.
+  async function publish(pr,role,entry,send,automatic=false){
     if(entry.published||entry.posting||!entry.complete)return;
     if(!automatic&&locked(pr,role))throw Error('Wait for the current task to finish.');
     entry.posting=true;
     if(!automatic)record(pr,entry.provider,role,'Posting '+(entry.decision||'comment')+' to GitHub');
     try{
-      await postReport(pr,role,entry);
-      record(pr,entry.provider,role,'Posted '+(entry.decision||'comment')+' on GitHub');
+      const held=await postReport(pr,role,entry,send);
+      record(pr,entry.provider,role,held?'Not posted yet · '+held.length+' privacy finding'+(held.length===1?'':'s')+' waiting for you':'Posted '+(entry.decision||'comment')+' on GitHub');
+      if(held){
+        show('#'+pr.number+' '+role+' has private data and was not posted. Press U to decide.');
+        if(selected()?.number===pr.number&&!s.overlay&&!s.menus.length)openHeld(pr);
+      }
     }catch(err){
       if(!automatic)record(pr,entry.provider,role,'Publication failed · '+err.message);
       throw err;
@@ -363,14 +382,18 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     finally{entry.posting=false;}
     if(!automatic)await refresh();
   }
-  async function postReport(pr,role,entry){
+  // Returns the findings when the report has to wait for a decision.
+  async function postReport(pr,role,entry,send){
     const fresh=await git.verify(pr,role,entry.provider);
     const key=roleKey(role);
     if(route(fresh,key).join()!==entry.provider)throw Error('Assignment changed. Review it first.');
     const body='**'+providerName(entry.provider)+' '+role+(entry.decision?' · '+entry.decision:'')+'** · '+pr.headRefOid+
       (entry.tests?'\n\nTest command '+(entry.tests.ok?'passed':'did not pass')+'.':'')+'\n\n'+entry.text;
     if(body.length>60000)throw Error('Report too long to post.');
-    const event=await git.review(fresh,body,role,entry.provider,entry.decision);
+    const {held,result:event}=await (send?send():posts.send(postId(pr,role),{text:body,place:role==='review'?'Review':'Test report',scope:'github:reviews',
+      branch:fresh.baseRefName,pull:pr.number,provider:entry.provider,target:'PR #'+pr.number+' '+role,
+      post:text=>git.review(fresh,text,role,entry.provider,entry.decision)}));
+    if(held)return held;
     entry.advisory=!!entry.decision&&event==='COMMENT';
     entry.published=true;
     show('Posted '+(entry.advisory?'advisory comment':entry.decision||'comment')+' on #'+pr.number);
@@ -458,7 +481,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   }
   function resumeDecision(pr){
     const state=workflow(repo,pr.number,true).read();
-    if(state.pending?.origin==='proposal'&&state.decision?.allowed.length){
+    if(state.pending?.origin==='proposal'&&approved(state)){
       const flow=state.proposal&&pipelineFor(pr,state.proposal);
       proposalMenu(pr);
       return runPipeline(pr,state.proposal,flow?.actions||['security']);
@@ -589,7 +612,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   // tests, then push and comment. Each step shows its status and current
   // activity. A problem halts the flow at that step with the reason.
   const STEPS=[
-    {id:'security',name:'Security checks',short:'Security',hint:'s Security',done:'No blocking findings'},
+    {id:'security',name:'Privacy and security',short:'Security',hint:'s Security',done:'No blocking findings'},
     {id:'tests',name:'Isolated tests',short:'Tests',hint:'t Tests',done:'Tests passed'},
     {id:'push',name:'Push and comment',short:'Push',hint:'P Run checks and push',done:'Pushed and summary posted'}
   ];
@@ -644,9 +667,9 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
           step.ended=Date.now();
           const state=workflow(repo,pr.number,true).read();
           if(state.pending&&!state.decision){
-            const versions=state.pending.kind==='diverged';
-            Object.assign(step,{status:'held',detail:versions?pendingText(state.pending):'Security review required · '+state.pending.items.length+' finding'+(state.pending.items.length===1?'':'s')});
-            flow.halt={step:step.name,reason:versions?'This checkout and GitHub both have new commits. Press U to compare them and choose how to continue.':'Press U to review the findings. Accepting them reruns the security checks and continues the pipeline. Requesting changes sends the update back to '+p.provider+'.'};
+            const versions=state.pending.kind==='diverged',privacy=state.pending.kind==='privacy';
+            Object.assign(step,{status:'held',detail:versions||privacy?pendingText(state.pending):'Security review required · '+state.pending.items.length+' finding'+(state.pending.items.length===1?'':'s')});
+            flow.halt={step:step.name,reason:privacy?'Press U to decide on the private data that this push would publish. Accepting all of it reruns the checks and continues the pipeline. Rejecting any of it sends the update back to '+p.provider+'.':versions?'This checkout and GitHub both have new commits. Press U to compare them and choose how to continue.':'Press U to review the findings. Accepting them reruns the security checks and continues the pipeline. Requesting changes sends the update back to '+p.provider+'.'};
           }else{
             Object.assign(step,{status:'failed',detail:'Stopped'});
             flow.halt={step:step.name,reason:diagnostic(error.stderr||error.message)};
@@ -832,7 +855,8 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const actions=[];
     const state=workflow(repo,pr.number,true).read();
     const proposal=state.proposal;
-    if(state.pending)actions.push(pick('U',state.decision?'Resume decision':pendingLabel(state.pending),()=>state.decision?resumeDecision(pr):openRequest(pr)));
+    if(heldRole(pr))actions.push(pick('U','Review private data',()=>openHeld(pr)));
+    else if(state.pending)actions.push(pick('U',state.decision?'Resume decision':pendingLabel(state.pending),()=>state.decision?resumeDecision(pr):openRequest(pr)));
     if(proposal)actions.push(pick('u','Review update',()=>{
       proposalMenu(pr);
       const flow=pipelineFor(pr,proposal);
@@ -915,7 +939,8 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       try{
         const result=s.approval.key(k);
         if(result){
-          const {provider,pr}=s.approval;s.approval=null;
+          const {provider,pr,saved}=s.approval;s.approval=null;
+          if(saved){if(result==='saved')return Promise.resolve(saved()).catch(fail);paint();return;}
           if(result==='saved'){s.overlay=null;return Promise.resolve(resumeDecision(pr)).catch(fail);}
           if(result==='discuss'){s.overlay=null;return Promise.resolve(fixInDiscussion(pr,workflow(repo,pr.number,true).read().provider)).catch(fail);}
         }
@@ -923,6 +948,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       paint();return;
     }
     if(k==='U'&&selected()){
+      if(openHeld(selected()))return;
       try{if(workflow(repo,selected().number,true).read().decision)return Promise.resolve(resumeDecision(selected())).catch(fail);if(!openRequest(selected()))show('No undecided request.');}catch(e){show(e.message);}
       return;
     }
@@ -1005,7 +1031,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const both=active.length>1||(pending(item)&&running?.[1].role==='test');
       const state=reviewState(item),review=reports?.review;
       const saved=workflow(repo,item.number,true).read(),held=approvalStatus(saved);
-      const status=held|| (both?'review + test':running?running[1].role+' · '+running[0]:
+      const status=held|| (heldRole(item)?'Privacy [U]':both?'review + test':running?running[1].role+' · '+running[0]:
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
         review&&!review.published?'not posted [L]':
         state!=='unattended'?state:

@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {draftAgent} from './draft-agent.mjs';
+import {textPrivacy} from './git-transport.mjs';
 import {draftSources,findFiles,inspect} from './draft-sources.mjs';
 import {labelDefinitions} from './labels.mjs';
 import {createNewIssuesView} from './new-issues-view.mjs';
@@ -45,6 +46,7 @@ export function newIssues({repo,project,paint,inTerminal,created,announce}){
     files:query=>findFiles(project,query),inspect,
     agent:{...agent,discuss:(...args)=>inTerminal(()=>agent.discuss(...args))},
     issues:async()=>JSON.parse(await gh(['issue','list','-R',repo,'--state','all','--limit','200','--json','number,title,state'])),
+    check:textPrivacy({repo}),
     create:issue=>createIssue(repo,issue),
     open:url=>{spawn('gh',['issue','view',url,'--web'],{stdio:'ignore'}).on('error',()=>{});},
     stop:()=>cancelDrafts(process.pid)});

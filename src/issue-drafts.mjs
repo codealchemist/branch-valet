@@ -68,6 +68,7 @@ const FIELDS=[
   'body: short Markdown with the goal, the current behavior you found and the relevant files. No acceptance criteria here. Do not invent requirements.',
   'acceptance: 2 to 6 criteria that someone can check.',
   'questions: up to 4 open questions for the owner. Never guess an answer that changes the scope.',
+  'Never copy a key, a password, a token or personal data such as an email address into any field. Say where it is instead.',
   'duplicateOf: the number of the existing issue, or null.',
   'parts: for split only, 2 to 8 todo texts that each stand on their own and together cover the item.'
 ];

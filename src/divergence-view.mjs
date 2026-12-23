@@ -7,9 +7,10 @@ import {diffText,prettyDiff} from './diff-view.mjs';
 import {compareVersions,comparisons,explain} from './divergence.mjs';
 import {textLines} from './markdown.mjs';
 import {clean,providerName} from './pr-model.mjs';
+import {privacyView} from './privacy-view.mjs';
 import {approvalView} from './review-screen.mjs';
 
-export const decisionView=(store,tools)=>(store.read().pending?.kind==='diverged'?divergenceView:approvalView)(store,tools);
+export const decisionView=(store,tools)=>({diverged:divergenceView,privacy:privacyView}[store.read().pending?.kind]||approvalView)(store,tools);
 
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
 const pad=(text,cells)=>{const line=fit(text,cells);return line+' '.repeat(Math.max(0,cells-stringWidth(line)));};
@@ -66,7 +67,7 @@ export function divergenceView(store,tools){
   function details(cells){
     if(mode==='confirm'){
       const [title,text]=explain(choice,p,compared);
-      return [color(title,'1;36'),'',...textLines(text,cells),'',...textLines('Then '+providerName(provider)+' continues with the work. Security checks and tests still run before any push.',cells)];
+      return [color(title,'1;36'),'',...textLines(text,cells),'',...textLines('Then '+providerName(provider)+' continues with the work. Privacy and security checks and tests still run before any push.',cells)];
     }
     if(!compared)return [failure?color('Could not compare the versions · '+failure.split('\n')[0],'31'):loadingFrame()+' Comparing the versions…'];
     if(mode==='commits'){

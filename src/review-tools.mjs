@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {consult} from './pr-workers.mjs';
 import {container as providerContainer} from './pr-runtime.mjs';
+import {acceptedHashes,redact} from './privacy.mjs';
 import {repoKey} from './task-output.mjs';
 
 const exec=promisify(execFile);
@@ -32,7 +33,8 @@ export function reviewTools({repo,number,pr=false,store,paint,run=exec,ask=consu
       if(!pending?.base||!pending?.sha)throw Error('The paused request does not record its base commit.');
       const {stdout}=await run('docker',['exec','-w',dir,container,'git','-c','core.hooksPath=/dev/null','--literal-pathspecs',
         'diff','--no-ext-diff','--no-textconv',pending.base,pending.sha,'--',path],{maxBuffer:32<<20,timeout:30000});
-      return stdout;
+      // Shown on screen and sent to the reviewing agent.
+      return redact(stdout,acceptedHashes(store.read()));
     },
     analyze:(name,prompt)=>ask(name,prompt,repo+(pr?' PR #':' #')+number+' security analysis'),
     openText:openInSublime

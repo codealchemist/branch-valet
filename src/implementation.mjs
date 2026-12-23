@@ -4,7 +4,8 @@ import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-vie
 import {describeFinding} from './advisories.mjs';
 import {resources,agentExec} from './resource-scheduler.mjs';
 import {createHash} from 'node:crypto';
-import {requests,validateChange,alerts,pause} from './approvals.mjs';
+import {approved,requests,validateChange,alerts,pause} from './approvals.mjs';
+import {acceptedHashes,describe,redact,summary as privacySummary} from './privacy.mjs';
 import {checkSecurity} from './security.mjs';
 import {resolvePackages} from './dependency-tool.mjs';
 import {execFile,spawn} from 'node:child_process';
@@ -94,8 +95,10 @@ async function inspect(sha,state,stage,submission){
   const original=await readPair(base);
   manifests=await readPair(sha);
   validateChange(await trustedPair(state,original),manifests);
+  // Before the security review, which sends the flagged diffs to another agent.
+  await checkPrivacy(sha,state,stage,context);
   stage('Security scan · inspecting changes and Git hooks');
-  const findings=await scanRange(base,sha,original,manifests);
+  const findings=await scanRange(base,sha,original,manifests,acceptedHashes(state));
   const scan=fingerprint([base,findings]);
   if(findings.length&&scan!==state.acceptedScan)pause('security',{...context,scan},findings);
   if(submission)await checkAudit(state,stage,context);
@@ -105,15 +108,40 @@ async function inspect(sha,state,stage,submission){
   if(ci.key&&ci.key!==state.acceptedCi)pause('security',{...context,scan:state.acceptedScan,ci:ci.key},
     ci.files.map(file=>'CI file a/'+file+' b/'+file));
 }
+// The texts that publish() posts with the commits. The issue title is on GitHub already.
+const publication=async(state,ready)=>{
+  const text=process.env.DISPATCH_PROPOSAL_ACTION?state.proposal?.summary:ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
+  return text?[{place:'PR summary',scope:'github:pulls',text}]:[];
+};
+async function checkPrivacy(sha,state,stage,context){
+  stage('Privacy scan · checking every unpublished commit');
+  const {findings,problems}=await transport.privacy({sha,base,expected:pr?expected:undefined,texts:await publication(state,context.submission?.ready),onWait});
+  for(const problem of problems)console.error('Privacy policy ignored in part: '+problem);
+  const open=findings.filter(item=>!Object.hasOwn(state.acceptedPrivacy||{},item.key));
+  state.privacy={sha,summary:findings.length?'Privacy · '+privacySummary(findings)+(open.length?' · '+open.length+' to decide':' · all accepted'):'Privacy · nothing found'};
+  if(open.length)pause('privacy',context,open);
+}
 const ciFiles=async sha=>ciChanges(await git(...ciDiff(base,sha)),pr?await git(...ciDiff(expected,sha)):undefined);
 // Records what an accepted security review allows.
-function accept(state,pending){
+function accept(state,pending,allowed=pending.items){
+  if(pending.kind==='privacy'){
+    state.acceptedPrivacy={...state.acceptedPrivacy,...Object.fromEntries(allowed.map(item=>[item.key,item.hash]))};
+    return;
+  }
   state.acceptedScan=pending.scan;
   if(Array.isArray(pending.audit))state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...pending.audit])];
   if(pending.ci)state.acceptedCi=pending.ci;
 }
+// What the agent gets after a rejection: where the data is, never the data.
+async function privacyInstructions(items,message){
+  const keep=await remoteHead()||await git('merge-base',base,'HEAD');
+  return 'Privacy review: the owner rejected this private data. Remove it before testing or requesting packages: '+items.map(describe).join('; ').slice(0,4500)+
+    '. A new commit that deletes it is not enough, because a push publishes every commit. Rebuild the commits after '+keep+' so that none of them contains it, in files, messages or author details. '+
+    'Keep '+keep+' and everything before it unchanged, and redo merges of the base branch if you rebuild one. Then check with git log -p '+keep+'..HEAD. '+
+    'Leave the data out of the PR summary, and never repeat its value in your output. If it is a key or a credential, say in the summary that it must be revoked. User instructions: '+message;
+}
 // Script, hook and dependency findings for the commits between from and to.
-async function scanRange(from,to,before,after){
+async function scanRange(from,to,before,after,accepted){
   const [diff,hooks]=await Promise.all([
     git('diff','--no-ext-diff','--no-textconv','--no-renames','--unified=0',from,to,'--'),
     run('docker',[...docker,'sh','-ec',String.raw`
@@ -123,7 +151,7 @@ async function scanRange(from,to,before,after){
     fi
   `])
   ]);
-  const findings=alerts(diff,before,after);
+  const findings=alerts(redact(diff,accepted),before,after);
   if(hooks)findings.push('Local Git hook configuration or executable hooks — '+hooks);
   return findings;
 }
@@ -191,7 +219,17 @@ async function prepare(state,stage){
   }
   const sha=await git('rev-parse','HEAD');
   let write=false;
-  const rejected=pending?.kind==='security'&&!decision.allowed.length;
+  const privacy=pending?.kind==='privacy';
+  const rejected=privacy?!approved(state):pending?.kind==='security'&&!decision.allowed.length;
+  if(privacy){
+    accept(state,pending,decision.allowed);
+    if(rejected){
+      const kept=new Set(decision.allowed.map(item=>item.key));
+      instructions=await privacyInstructions(pending.items.filter(item=>!kept.has(item.key)),decision.message);
+      delete state.candidate;
+    }
+    delete state.pending;delete state.decision;
+  }
   if(pending?.kind==='security'){
     if(decision.allowed.length)accept(state,pending);
     else{
@@ -204,7 +242,7 @@ async function prepare(state,stage){
     manifests=await readPair(sha);
     validateChange(await trustedPair(state,await readPair(base)),manifests);
   }else{
-    await inspect(sha,state,stage,pending?.kind==='security'?pending.submission:null);
+    await inspect(sha,state,stage,['privacy','security'].includes(pending?.kind)?pending.submission:null);
   }
   if(pending?.kind==='dependencies'){
     const declined=pending.items.filter(x=>!decision.allowed.some(y=>x.name===y.name));
@@ -341,8 +379,9 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   // Read before the push, so a failed lookup leaves nothing half published.
   const issue=pr?/^agent\/issue-(\d+)$/.exec(branch)?.[1]:n;
   const title=issue&&await issueTitle(gh,repo,issue);
-  progress('Pushing '+sha.slice(0,8)+' to '+branch);
-  await transport.push({sha,branch,base,expected:pr?expected:undefined,approved:store.read().acceptedCi});
+  progress('Privacy check, then pushing '+sha.slice(0,8)+' to '+branch);
+  await transport.push({sha,branch,base,expected:pr?expected:undefined,approved:store.read().acceptedCi,
+    cleared:Object.keys(store.read().acceptedPrivacy||{}),texts:[{place:'PR summary',scope:'github:pulls',text:summary}],onWait:reason=>progress('Waiting for resources · '+reason)});
   onPushed?.();
   progress('Posting the summary comment');
   const existing=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
@@ -394,16 +433,16 @@ async function proposalAction(action){
     if(state.pending){
       const {pending,decision}=state;
       if(pending.origin!=='proposal'||pending.sha!==sha||pending.base!==base||pending.expected!==expected||
-         pending.branch!==branch||state.provider!==provider||pending.id!==decision?.id||!decision.allowed.length)
+         pending.branch!==branch||state.provider!==provider||pending.id!==decision?.id||!approved(state))
         throw Error('Resolve the pending review before running security checks.');
       accept(state,pending);
       delete state.pending;delete state.decision;state.held=false;state.reason='';
     }
     try{
       await inspect(sha,state,step,{ready:true});proposal.security=true;state.stage='Proposal security passed';
-      console.log('No blocking security findings for '+sha.slice(0,8)+'.'+(state.security?.summary?'\n'+state.security.summary:''));
+      console.log('No blocking security findings for '+sha.slice(0,8)+'.\n'+state.privacy.summary+(state.security?.summary?'\n'+state.security.summary:''));
     }
-    catch(error){if(error.pending){state.pending={...error.pending,origin:'proposal'};delete state.decision;state.provider=provider;state.held=true;state.stage='Security review';}throw error;}
+    catch(error){if(error.pending){state.pending={...error.pending,origin:'proposal'};delete state.decision;state.provider=provider;state.held=true;state.stage=error.pending.kind==='privacy'?'Privacy review':'Security review';}throw error;}
     finally{store.save(state);}
   }else if(action==='tests'){
     delete proposal.tests;store.save(state);

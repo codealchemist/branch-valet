@@ -1,11 +1,14 @@
 // New issues, inside the Issues console: type an idea or import a file, and get
 // one row per possible issue with its preview below. An agent drafts each issue,
 // you accept, edit, discuss or skip it, and only a confirmed submit creates
-// anything on GitHub. Drafting continues while the view is closed.
+// anything on GitHub. The text is checked for private data right before that. Drafting continues while the view is closed.
 import stringWidth from 'string-width';
 import {color,fitWidth as fit,footerRow,loadingFrame,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
 import {markdown,textLines} from './markdown.mjs';
 import {clean,local,providerName} from './pr-model.mjs';
+import {decided,pendingDecision} from './outbox.mjs';
+import {describe} from './privacy.mjs';
+import {privacyView} from './privacy-view.mjs';
 import {editable,issueBody,parseEdited} from './issue-drafts.mjs';
 
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
@@ -15,8 +18,9 @@ const VERDICT={create:'ready',unclear:'has questions',split:'split it',duplicate
 const errorText=error=>clean(error.stderr||error.message).replace(/\s+/g,' ').trim().slice(0,400);
 
 const BACK='Issue list',PARALLEL=2;
-// deps: {repo, sources, files(query), inspect(path), agent, issues(), create({title,body,labels}), created(), editText(text), open(url), stop(), announce(text), paint()}
-export function createNewIssuesView({repo,sources,files,inspect,agent,issues,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
+const ELSEWHERE='Issues created in Claude Duet or on GitHub are not checked for private data here. Whoever creates one checks its text first.';
+// deps: {repo, sources, files(query), inspect(path), agent, issues(), check({texts,cleared}), create({title,body,labels}), created(), editText(text), open(url), stop(), announce(text), paint()}
+export function createNewIssuesView({repo,sources,files,inspect,agent,issues,check,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
   const s={items:[],entries:sources.read(),provider:'claude',index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
   let page=8;
 
@@ -56,7 +60,11 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
   // A lane is one agent working through one source in order. At most two run.
   const lanes=()=>[...s.running,...s.waiting];
   const pending=id=>lanes().some(lane=>lane.active===id||lane.queue.includes(id));
-  const accepted=()=>rows().filter(row=>row.entry.decision==='accepted'&&!row.entry.issue);
+  // Drafts with private data to decide on, by row. In memory only: they hold the
+  // values. After a restart, creating the issue checks it again.
+  const held=new Map();
+  const holding=({id,entry})=>held.get(id)?.draft===entry.draft&&entry.decision==='accepted'&&!entry.issue;
+  const accepted=()=>rows().filter(row=>row.entry.decision==='accepted'&&!row.entry.issue&&!holding(row));
 
   function fill(){
     while(s.running.length<PARALLEL&&s.waiting.length){
@@ -198,32 +206,60 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     return true;
   }
   const labelsFor=route=>route?['agent:'+route,'status:ready']:[];
-  const submit=()=>exclusive('Creating issues',async()=>{
-    const targets=accepted().map(row=>row.id),made=[],held=[];
+  function decidePrivacy(row){
+    const {found,store}=held.get(row.id);
+    s.privacy={id:row.id,store,view:privacyView(store,{target:'New issue',problems:found.problems,outcome:{
+      accept:'Accepting publishes this in the issue.',
+      rejected:'Each rejected value is replaced with [removed] in the draft. Nothing is created until you read the draft and accept it again.',
+      accepted:'The issue is created now with the accepted values.',
+      submit:rejected=>rejected?'Remove '+rejected+' from the draft':'Create the issue on GitHub'
+    }})};
+  }
+  function applyPrivacy(){
+    const {id,store}=s.privacy,row=find(id),{draft,found}=held.get(id),{accepted:kept,rejected}=decided(store);
+    s.privacy=null;held.delete(id);
+    if(row?.entry.draft!==draft)return note('The draft changed meanwhile. Accept it again to check the new text.');
+    update(row,{cleared:[...new Set([...(row.entry.cleared||[]),...kept])]});
+    if(!rejected.length)return void submit([id]);
+    revise(id,parseEdited(found.remove(editable(draft),rejected),draft),'Removed the rejected data. Read the draft, then press a to accept it.');
+  }
+  const submit=(ids=accepted().map(row=>row.id))=>exclusive('Creating issues',async()=>{
+    const targets=ids,made=[],same=[],unsafe=[];
     s.mode='list';s.column=0;
     // Also catches an issue whose creation was interrupted before it was recorded.
     const known=new Map((await issues()).filter(issue=>issue.state==='OPEN').map(issue=>[issue.title.trim().toLowerCase(),issue.number]));
     for(const id of targets){
       const row=find(id),draft=row?.entry.draft;
       if(!draft)continue;
-      s.working='Creating issue '+(made.length+held.length+1)+' of '+targets.length;paint();
+      s.working='Creating issue '+(made.length+same.length+unsafe.length+1)+' of '+targets.length;paint();
       const title=draft.title.trim().toLowerCase();
       if(known.has(title)){
-        held.push(id);
+        same.push(id);
         update(row,{decision:undefined,error:'Open issue #'+known.get(title)+' already has this title. Change the title, or skip the item.'});
         continue;
       }
       let issue;
-      try{issue=await create({title:draft.title,body:issueBody(draft),labels:labelsFor(row.entry.route)});}
+      try{
+        // What was checked is what gets created, also if the draft changes meanwhile.
+        const post={title:draft.title,body:issueBody(draft)},found=await check({cleared:row.entry.cleared||[],texts:[
+          {place:'Issue title',scope:'github:issues',text:post.title},{place:'Issue text',scope:'github:issues',text:post.body}]});
+        if(found.items.length){
+          held.set(id,{draft,found,store:pendingDecision(found.items,draft.provider||s.provider)});unsafe.push(id);
+          continue;
+        }
+        issue=await create({...post,labels:labelsFor(row.entry.route)});
+      }
       catch(error){if(made.length)created();throw Error((made.length?'Created '+made.map(n=>'#'+n).join(', ')+', then stopped at "'+draft.title+'": ':'')+errorText(error));}
       known.set(title,issue.number);made.push(issue.number);
       update(row,{issue,error:undefined});
       settle(row.item);
     }
     s.index=Math.min(s.index,Math.max(0,rows().length-1));
+    if(unsafe.length)select(row=>row.id===unsafe[0]);
     if(made.length)created();
     const left=s.notice.startsWith('Created ')?' '+s.notice:'';
-    report((made.length?'Created '+made.map(n=>'#'+n).join(', ')+'.':'No issues created.')+(held.length?' '+count(held.length,'item')+' held back: same title as an open issue.':'')+left);
+    report((made.length?'Created '+made.map(n=>'#'+n).join(', ')+'.':'No issues created.')+(same.length?' '+count(same.length,'item')+' held back: same title as an open issue.':'')+
+      (unsafe.length?' '+count(unsafe.length,'item')+' held back: private data to decide. Press U.':'')+left);
   });
 
   function choose(mode){s.mode=mode;s.column=s.scroll=0;s.notice='';}
@@ -298,6 +334,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     if(entry.issue)return [{shortcut:'o',label:'Open on GitHub',action:()=>open(entry.issue.url)},...add,quit];
     const busy=pending(row.id);
     return [
+      ...(holding(row)?[{shortcut:'U',label:'Review private data',action:()=>decidePrivacy(row)}]:[]),
       ...(todo.length?[{shortcut:'A',label:'Analyze all · '+todo.length,action:()=>analyze(todo)}]:[]),
       ...(busy?[]:[
         {shortcut:'r',label:entry.draft?'Analyze again':'Analyze',action:()=>again(row)},
@@ -333,6 +370,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     if(entry.issue)return ['✓ #'+entry.issue.number,'32'];
     if(s.running.some(lane=>lane.active===id))return [loadingFrame()+' analyzing','33'];
     if(pending(id))return ['… queued','33'];
+    if(holding({id,entry}))return ['! privacy [U]','31'];
     if(entry.decision==='accepted')return ['✓ accepted','32'];
     if(entry.decision==='skipped')return ['– skipped','90'];
     if(entry.error)return ['! problem','31'];
@@ -347,6 +385,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
         if(entry.draft.questions.length)out.push(color(count(entry.draft.questions.length,'open question')+' not included in the issue','33'));
         if(['duplicate','done'].includes(entry.draft.verdict))out.push(color('The agent marked this as '+VERDICT[entry.draft.verdict],'33'));
       }
+      out.push('',...textLines('Each text is checked for private data first. If it finds any, that issue waits for your decision. '+ELSEWHERE,cells));
       if(accepted().some(row=>row.entry.route))out.push('',...textLines('With Auto Send on, issues with status:ready start on the next poll.',cells));
       return out;
     }
@@ -371,9 +410,13 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
       return out;
     }
     const row=current();
-    if(!row)return ['No new issues yet.','',...textLines('n  Write one: type a rough idea and let an agent draft the issue, or write it yourself.',cells),...textLines('i  Import from a file: a todo list, meeting notes or any other text. Each possible issue becomes a row here.',cells),'',...textLines('Nothing is created on GitHub until you confirm it.',cells)];
+    if(!row)return ['No new issues yet.','',...textLines('n  Write one: type a rough idea and let an agent draft the issue, or write it yourself.',cells),...textLines('i  Import from a file: a todo list, meeting notes or any other text. Each possible issue becomes a row here.',cells),'',...textLines('Nothing is created on GitHub until you confirm it. Each text is checked for private data first.',cells),'',...textLines(ELSEWHERE,cells).map(line=>color(line,'90'))];
     const {entry,text}=row,{draft}=entry;
     if(entry.error)out.push(...textLines(entry.error,cells).map(line=>color(line,'31')),'');
+    if(holding(row)){
+      out.push(...textLines('Private data found. The issue was not created. Press U to decide.',cells).map(line=>color(line,'31')),
+        ...held.get(row.id).found.items.flatMap(item=>textLines('• '+describe(item),cells)),'');
+    }
     const lane=s.running.find(lane=>lane.active===row.id);
     if(lane)out.push(color(loadingFrame()+' '+providerName(lane.provider)+' · '+lane.phase,'33'),'');
     if(draft){
@@ -420,11 +463,11 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     creating:()=>s.working.startsWith('Creating'),
     // What the issue list shows on its New issues button.
     summary(){
-      const open=rows().filter(row=>!row.entry.issue&&!pending(row.id)),undecided=open.filter(row=>!row.entry.decision);
+      const open=rows().filter(row=>!row.entry.issue&&!pending(row.id)),undecided=open.filter(row=>!row.entry.decision),privacy=open.filter(holding).length;
       const failed=undecided.filter(row=>row.entry.error).length+s.unread;
       const decide=undecided.filter(row=>row.entry.draft&&!row.entry.error).length,todo=undecided.filter(row=>!row.entry.draft&&!row.entry.error).length;
       return [...(api.creating()?['creating']:lanes().length?['drafting']:[]),
-        ...[[failed,'failed'],[decide,'to decide'],[accepted().length,'to create'],[todo,'to draft']].filter(([n])=>n).map(([n,word])=>n+' '+word)].join(' · ');
+        ...[[failed,'failed'],[privacy,'privacy'],[decide,'to decide'],[accepted().length,'to create'],[todo,'to draft']].filter(([n])=>n).map(([n,word])=>n+' '+word)].join(' · ');
     },
     async halt(){
       s.stopping=true;s.waiting=[];
@@ -437,6 +480,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     running:()=>Boolean(lanes().length||s.working),
     render(cells,height){
       cells=Math.max(20,cells);height=Math.max(8,height);
+      if(s.privacy)return s.privacy.view.render(cells,height);
       const list=rows();
       s.index=Math.max(0,Math.min(s.index,list.length-1));
       const linked=s.items.filter(item=>item.source.kind==='list').filter(item=>item.issues.length).length,done=s.items.filter(item=>item.done&&!item.issues.length).length;
@@ -465,6 +509,12 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,cre
     },
     key(k){
       if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))api.key(arrow);return;}
+      if(s.privacy){
+        const result=s.privacy.view.key(k);
+        if(result==='saved')applyPrivacy();
+        else if(result)s.privacy=null;
+        return;
+      }
       if(s.mode==='idea'||s.mode==='file')if(typing(k))return;
       if(k==='q')k='\x1b';
       if(k!=='\x1b')s.results=[];

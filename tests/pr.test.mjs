@@ -1,6 +1,7 @@
 import {stripVTControlCharacters} from 'node:util';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {fakePosts} from './fake-check.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {authors,block,ci,reviewState,bot,clean} from '../src/pr-model.mjs';
 import {github} from '../src/pr-github.mjs';
@@ -16,7 +17,7 @@ function setup(overrides={}){
    verify:async p=>p,assign:async(p,key,value)=>{calls.push(key+':'+value);pr.labels=[{name:key+':'+value}];},
    requestCopilot:async()=>calls.push('copilot'),diff:async()=>'+change',
    review:async(_,body)=>calls.push(body),...overrides};
- const app=createConsole({repo,git,analyze:async(_,pr,role)=>role==='review'?'APPROVE\nreport':'report',runTests:async()=>({ok:true,log:'private log'}),
+ const app=createConsole({repo,posts:fakePosts(repo),git,analyze:async(_,pr,role)=>role==='review'?'APPROVE\nreport':'report',runTests:async()=>({ok:true,log:'private log'}),
   paint(){},open(){},quit(){}});
  return {app,pr,calls};
 }
@@ -163,7 +164,7 @@ test('Review shortcut uses the assigned reviewer only and guards against stale l
 });
 test('standalone container controls work without PRs and require stop confirmation',async()=>{
  const calls=[];
- const app=createConsole({repo,git:{list:async()=>[]},paint(){},
+ const app=createConsole({repo,posts:fakePosts(repo),git:{list:async()=>[]},paint(){},
    status:async provider=>({agent:'running',proxy:'running',auth:provider==='claude'}),
    manage:async(provider,action)=>calls.push([provider,action])});
  await app.refresh();
@@ -184,7 +185,7 @@ test('standalone container controls work without PRs and require stop confirmati
 });
 test('failed shared login check blocks assignment before dispatch',async()=>{
  const pr=make();
- const app=createConsole({repo,paint(){},git:{list:async()=>[pr],view:async()=>pr},
+ const app=createConsole({repo,posts:fakePosts(repo),paint(){},git:{list:async()=>[pr],view:async()=>pr},
    ready:async()=>{throw Error('Setup required');}});
  await app.refresh();
  await app.dispatch(pr,'review','claude');
@@ -230,7 +231,7 @@ test('send back confirms the provider and checks the revision again',async()=>{
  const pr=make({headRefName:'feature',reviews:[{state:'COMMENTED'}]});
  const calls=[];
  let head=pr.headRefOid;
- const app=createConsole({repo,paint(){},git:{list:async()=>[pr],view:async()=>({...pr,headRefOid:head})},
+ const app=createConsole({repo,posts:fakePosts(repo),paint(){},git:{list:async()=>[pr],view:async()=>({...pr,headRefOid:head})},
    rework:async(provider,fresh)=>calls.push([provider,fresh.headRefName])});
  await app.refresh();
  app.key('R');app.key('2');assert.equal(calls.length,0);
@@ -245,7 +246,7 @@ test('send back confirms the provider and checks the revision again',async()=>{
 test('invalid decision cannot post and failed publication can be retried',async()=>{
  const pr=make({labels:[{name:'reviewer:claude'}]});
  let output='no decision',posts=0;
- const app=createConsole({repo,paint(){},analyze:async()=>output,git:{
+ const app=createConsole({repo,posts:fakePosts(repo),paint(){},analyze:async()=>output,git:{
    list:async()=>[pr],view:async()=>pr,verify:async()=>pr,diff:async()=>'+change',
    review:async(_,body,role,provider,event)=>{
      assert.equal(event,'REQUEST_CHANGES');
@@ -265,7 +266,7 @@ test('invalid decision cannot post and failed publication can be retried',async(
 test('send back defaults to the implementation agent and overrides last one run',async()=>{
  const pr=make({headRefName:'feature',reviews:[{state:'COMMENTED'}],labels:[{name:'reviewer:claude'}]});
  const calls=[];
- const app=createConsole({repo,paint(){},git:{list:async()=>[pr],view:async()=>pr},
+ const app=createConsole({repo,posts:fakePosts(repo),paint(){},git:{list:async()=>[pr],view:async()=>pr},
    rework:async provider=>calls.push(provider)});
  await app.refresh();
  for(const key of ['\r','1','\r']){
@@ -279,7 +280,7 @@ test('send back defaults to the implementation agent and overrides last one run'
 });
 
 test('menu divider identifies the selected provider and nested action until Esc',async()=>{
- const app=createConsole({repo,git:{list:async()=>[]},paint(){},manage(){},status:async()=>({})});
+ const app=createConsole({repo,posts:fakePosts(repo),git:{list:async()=>[]},paint(){},manage(){},status:async()=>({})});
  const screen=()=>stripVTControlCharacters(app.render(42,16));
  for(const [key,name] of [['c','Claude'],['C','Codex']]){
    await app.key(key);
@@ -296,7 +297,7 @@ test('menu divider identifies the selected provider and nested action until Esc'
 test('header spinner advances during a refresh and disappears on completion',async t=>{
  let finish,now=0;
  t.mock.method(Date,'now',()=>now);
- const app=createConsole({repo:'org/project',paint(){},git:{list:()=>new Promise(resolve=>{finish=resolve;})}});
+ const app=createConsole({repo:'org/project',posts:fakePosts('org/project'),paint(){},git:{list:()=>new Promise(resolve=>{finish=resolve;})}});
  const refresh=app.refresh();
  const header=()=>app.render(90,24).split('\n')[0];
  const first=header();
@@ -325,7 +326,7 @@ test('re-review reloads private discussion notes and current GitHub feedback at 
  const git={list:async()=>[pr],view:async()=>pr,verify:async()=>pr,diff:async()=>'+change',
    linkedIssues:async()=>[],discussion:async()=>({comments:[{body:comment}],inline:[{body:'Check this line'}]}),
    review:async(_pr,body)=>posts.push(body)};
- const app=createConsole({repo,git,paint(){},analyze:async(...args)=>{
+ const app=createConsole({repo,posts:fakePosts(repo),git,paint(){},analyze:async(...args)=>{
    inputs.push(args[5]);return 'APPROVE\nVerified current change';
  }});
  await app.refresh();
@@ -349,7 +350,7 @@ test('polling keeps the selected PR details on screen and skips repaints when no
  let release,paints=0,body='details';
  const pr=make();
  const git={list:async()=>[pr],view:async()=>{await new Promise(resolve=>{release=resolve;});return {...pr,body};}};
- const app=createConsole({repo,git,paint(){paints++;},open(){},quit(){}});
+ const app=createConsole({repo,posts:fakePosts(repo),git,paint(){paints++;},open(){},quit(){}});
  const first=app.refresh();await new Promise(resolve=>setImmediate(resolve));release();await first;
  const shown=app.s.details;
  const second=app.refresh();await new Promise(resolve=>setImmediate(resolve));

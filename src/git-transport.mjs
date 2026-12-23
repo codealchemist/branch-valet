@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {POLICY,describe,inspectFiles,parsePolicy} from './privacy.mjs';
 
 const exec=promisify(execFile);
 const hash=text=>createHash('sha256').update(text).digest('hex');
@@ -75,18 +76,57 @@ elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then git switc
 else git switch -q --no-track -c "$branch" "refs/remotes/origin/$default"; fi
 `;
 
-export function gitTransport({repo,container,dir,run=exec,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet')}){
-  if(!/^[-\w.]+\/[-\w.]+$/.test(repo)||!/^[-\w.]+$/.test(container)||!/^\/[-\w./]+$/.test(dir))throw Error('Invalid checkout.');
+const zero=text=>String(text).split('\0');
+const state=()=>process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
+// The private bare repository of a GitHub repository.
+function bareRepository({repo,run,root}){
+  if(!/^[-\w.]+\/[-\w.]+$/.test(repo))throw Error('Invalid repository.');
   const url='https://github.com/'+repo+'.git',bare=join(root,'git',hash(repo)+'.git');
-  // Each checkout has its own refs, so parallel tasks never contend for them.
-  const space='refs/dispatch/'+hash(container+dir).slice(0,16)+'/';
   const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0'};
   const host=async(...args)=>(await run('git',['--git-dir='+bare,'-c','core.hooksPath=/dev/null',
     '-c','credential.helper=','-c','credential.helper=!gh auth git-credential',...args],{timeout:300000,maxBuffer:32<<20,env})).stdout;
+  const open=()=>run('git',['init','-q','--bare',bare],{timeout:30000,env});
+  const exists=id=>host('cat-file','-e',id+'^{commit}').then(()=>true,()=>false);
+  // Runs a Git command that reads its input from a pipe, so that private values
+  // never show up in the process list.
+  async function feed(args,input,options={}){
+    const task=run('git',['--git-dir='+bare,...args],{timeout:300000,maxBuffer:256<<20,env,...options});
+    task.child.stdin.on('error',()=>{});
+    task.child.stdin.end(input);
+    return (await task).stdout;
+  }
+  // Names and addresses in the published history are the collaborators.
+  async function collaborators(published){
+    const names=new Set(),emails=new Set();
+    if(published.length)for(const line of (await host('log','--format=%an%x00%ae%x00%cn%x00%ce',...published)).split('\n')){
+      const [author,email,committer,mail]=zero(line);
+      for(const name of [author,committer])if(name?.trim().includes(' ')&&!/\[bot\]|^github|\b(?:bot|actions?)\b/i.test(name))names.add(name.trim());
+      for(const address of [email,mail])if(address)emails.add(address);
+    }
+    return {people:[...names].slice(0,2000),emails:[...emails]};
+  }
+  // Finds which values are already in the published files.
+  async function already(values,tips){
+    const found=new Set(),lines=values.filter(value=>value&&!/[\n\0]/.test(value));
+    if(!lines.length||!tips.length)return found;
+    // Exit 1 means that nothing matched.
+    const text=await feed(['grep','-h','-F','--text','-f','-',...tips],lines.join('\n')+'\n').catch(error=>{if(error.code===1)return '';throw error;});
+    for(const value of lines)if(text.includes(value))found.add(value);
+    return found;
+  }
+  // The owner's policy comes from a base branch. A change counts after its merge.
+  const policyAt=async base=>parsePolicy(await host('show',base+':'+POLICY).catch(()=>''));
+  return {url,host,open,exists,feed,collaborators,already,policyAt};
+}
+const BLOB_LIMIT=20<<20;
+export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
+  if(!/^[-\w.]+$/.test(container)||!/^\/[-\w./]+$/.test(dir))throw Error('Invalid checkout.');
+  const {url,host,open,exists,feed,collaborators,already,policyAt}=bareRepository({repo,run,root});
+  // Each checkout has its own refs, so parallel tasks never contend for them.
+  const space='refs/dispatch/'+hash(container+dir).slice(0,16)+'/';
   const inside=(args,options=[])=>run('docker',['exec',...options,'-e','GIT_CONFIG_COUNT=1','-e','GIT_CONFIG_KEY_0=core.hooksPath','-e','GIT_CONFIG_VALUE_0=/dev/null',
     container,...args],{timeout:180000,maxBuffer:8<<20});
   const peer='ext::docker exec -i -w '+dir+' '+container+' git -c core.hooksPath=/dev/null -c receive.autogc=false -c uploadpack.allowAnySHA1InWant=true ';
-  const open=()=>run('git',['init','-q','--bare',bare],{timeout:30000,env});
 
   // Copies every branch, and the PR head for a review, from GitHub to the checkout.
   async function sync(pr){
@@ -115,13 +155,133 @@ export function gitTransport({repo,container,dir,run=exec,root=process.env.DISPA
     await host('-c','protocol.ext.allow=always','fetch','-q','--no-tags','--no-write-fetch-head',peer+'upload-pack .',sha);
   }
   const changes=async(sha,base,expected)=>ciChanges(await host(...ciDiff(base,sha)),expected?await host(...ciDiff(expected,sha)):undefined);
+  // Reads file versions by ID. A version over the limit comes back as null.
+  async function blobs(ids){
+    const found=new Map(),wanted=[...new Set(ids)].filter(id=>!/^0+$/.test(id));
+    if(!wanted.length)return found;
+    const sizes=(await feed(['cat-file','--batch-check=%(objectname) %(objecttype) %(objectsize)'],wanted.join('\n')+'\n')).trim().split('\n').map(line=>line.split(' '));
+    let batch=[],total=0;
+    async function flush(){
+      if(!batch.length)return;
+      const data=await feed(['cat-file','--batch=%(objectname) %(objectsize)'],batch.join('\n')+'\n',{encoding:'buffer'});
+      for(let at=0;at<data.length;){
+        const end=data.indexOf(10,at),[id,size]=data.toString('latin1',at,end).split(' '),length=Number(size);
+        if(!Number.isInteger(length))throw Error('Could not read a file version for the privacy check.');
+        found.set(id,data.subarray(end+1,end+1+length));at=end+2+length;
+      }
+      batch=[];total=0;
+    }
+    for(const [id,type,size] of sizes){
+      if(type!=='blob')throw Error('Could not read a file version for the privacy check.');
+      if(Number(size)>BLOB_LIMIT){found.set(id,null);continue;}
+      if(total+Number(size)>100<<20)await flush();
+      batch.push(id);total+=Number(size);
+    }
+    await flush();
+    return found;
+  }
+  // Every file version, message and author that pushing sha would publish. The
+  // final diff is not enough: it hides what one commit adds and a later one deletes.
+  async function unpublished(sha,published){
+    const files=[];
+    const commits=(await host('rev-list','--reverse',sha,'--not',...published)).split('\n').filter(Boolean);
+    const versions=[];
+    for(const commit of commits){
+      // For a merge, -c lists only the files that differ from every parent.
+      const parts=zero(await host('diff-tree','-r','--root','-c','--raw','-z','--no-abbrev','--no-renames','--no-commit-id',commit));
+      for(let i=0;i+1<parts.length;i+=2){
+        const fields=parts[i].replace(/^:+/,'').split(' '),parents=(fields.length-3)/2;
+        const mode=fields[parents],ids=fields.slice(parents+1,parents*2+2),id=ids.pop();
+        // Deleted files and submodule links publish no content.
+        if(mode==='000000'||mode==='160000')continue;
+        const old=ids.filter((_,n)=>!['000000','160000'].includes(fields[n]));
+        versions.push({commit,path:parts[i+1],id,old});
+      }
+    }
+    const content=await blobs(versions.flatMap(({id,old})=>[id,...old]));
+    for(const {commit,path,id,old} of versions){
+      if(!content.has(id))throw Error('Could not read '+path+' for the privacy check.');
+      files.push({commit,path,id,buffer:content.get(id),before:old.map(item=>content.get(item)).filter(Boolean)});
+    }
+    for(const commit of commits){
+      const [author,email,committer,mail,...message]=zero(await host('show','-s','--format=%an%x00%ae%x00%cn%x00%ce%x00%B',commit));
+      files.push({commit,place:'Commit message',buffer:Buffer.from(message.join('\0')),before:[]});
+      files.push({commit,place:'Commit author',buffer:Buffer.from([...new Set([author+' <'+email+'>',committer+' <'+mail+'>'])].join('\n')),before:[]});
+    }
+    return files;
+  }
+  // texts: [{place, scope, text}] that will be posted next to the commits.
+  async function privacy({sha,base,expected,texts=[],onWait}){
+    await collect(sha);
+    // Only commits read from GitHub count as published. The refs of this
+    // checkout in the bare repository are written by sync() alone.
+    const refs=(await host('for-each-ref','--format=%(objectname)',space)).split('\n').filter(Boolean);
+    const tips=[];
+    for(const id of new Set([base,expected].filter(Boolean)))if(await exists(id))tips.push(id);
+    const published=[...new Set([...tips,...refs])];
+    const files=[...await unpublished(sha,published),...texts.map(({place,scope,text})=>({place,scope,buffer:Buffer.from(String(text||'')),before:[]}))];
+    const policy=await policyAt(base);
+    const findings=await inspectFiles(files,{...await collaborators(tips),policy,known:values=>already(values,tips),scan,label:repo+' privacy scan',onWait});
+    return {findings,problems:policy.problems};
+  }
   // approved: the key of the CI changes you accepted. Checked again here, on
   // the host, because GitHub accepts them from a token with the workflow scope.
-  async function push({sha,branch,base,expected,approved}){
-    await collect(sha);
+  // cleared: the keys of the privacy findings you accepted. Everything the push
+  // and its texts would publish is scanned again right before it.
+  async function push({sha,branch,base,expected,approved,cleared=[],texts,onWait}){
+    const known=new Set(cleared),open=(await privacy({sha,base,expected,texts,onWait})).findings.filter(item=>!known.has(item.key));
+    if(open.length)throw Error('Private data without your approval: '+open.slice(0,5).map(describe).join('; ')+(open.length>5?' and '+(open.length-5)+' more':'')+'. Run the security checks again.');
     const {files,key}=await changes(sha,base,expected);
     if(key&&key!==approved)throw Error('CI files changed without your approval: '+files.join(', ')+'. Run the security checks again.');
     await host('push','-q',url,sha+':refs/heads/'+branch);
   }
-  return {sync,checkout,push};
+  return {sync,checkout,privacy,push};
+}
+
+// Checks text before the host posts it on GitHub: issues, reviews and reports.
+// Same rules, scanner and policy as a push. check() returns the findings without
+// your approval, and remove() takes rejected values out of a text. The values
+// stay in this process.
+export function textPrivacy({repo,run=exec,scan,root=state(),now=Date.now}){
+  const {url,host,open,collaborators,already,policyAt}=bareRepository({repo,run,root});
+  const contexts=new Map();
+  // Both consoles can update a ref at the same moment, so a failure is tried again.
+  async function fetchTip(source){
+    const ref='refs/dispatch/texts/'+hash(source).slice(0,16);
+    const get=()=>host('fetch','-q','--no-tags','--no-write-fetch-head',url,'+'+source+':'+ref);
+    await get().catch(get);
+    return (await host('rev-parse','--verify',ref)).trim();
+  }
+  async function readContext(branch,pull){
+    await open();
+    let source=branch&&'refs/heads/'+branch;
+    if(!source){
+      const refs=await host('ls-remote','--symref',url,'HEAD');
+      // A repository without commits has no policy, files or history yet.
+      if(!refs.trim())return {tips:[],people:{people:[],emails:[]},policy:parsePolicy('')};
+      source=/^ref: (refs\/heads\/\S+)\tHEAD$/m.exec(refs)?.[1];
+      if(!source)throw Error('Could not read the default branch from GitHub.');
+    }
+    const base=await fetchTip(source),tips=[base,...(pull?[await fetchTip('refs/pull/'+Number(pull)+'/head')]:[])];
+    return {tips,people:await collaborators(tips),policy:await policyAt(base)};
+  }
+  // Kept for a minute, so creating several issues reads GitHub once.
+  function context(branch,pull){
+    const key=JSON.stringify([branch,pull]),saved=contexts.get(key);
+    if(saved&&now()-saved.time<60000)return saved.value;
+    const value=readContext(branch,pull);
+    contexts.set(key,{time:now(),value});
+    value.catch(()=>contexts.delete(key));
+    return value;
+  }
+  // branch: the base branch of the PR, or nothing for the default branch.
+  // cleared: the finding keys you accepted for these texts.
+  return async function check({texts,branch,pull,cleared=[],onWait}){
+    const {tips,people,policy}=await context(branch,pull),values=new Map(),known=new Set(cleared);
+    const findings=await inspectFiles(texts.map(({place,scope,text})=>({place,scope,buffer:Buffer.from(String(text)),before:[]})),
+      {...people,policy,known:list=>already(list,tips),scan,label:repo+' privacy scan',onWait,values});
+    return {items:findings.filter(item=>!known.has(item.key)),problems:policy.problems,
+      remove:(text,keys)=>keys.flatMap(key=>[...(values.get(key)||[])]).sort((a,b)=>b.length-a.length)
+        .reduce((left,value)=>left.replaceAll(value,'[removed]'),text)};
+  };
 }

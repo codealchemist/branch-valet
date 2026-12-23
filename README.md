@@ -20,7 +20,7 @@ flowchart TB
   subgraph Host["Your computer · uses your gh token"]
     Issues["<b>Issues console</b><br/>queue and assign"]
     PRs["<b>PR Dispatcher</b><br/>review, test, push"]
-    Gate["<b>Security gate</b><br/>OSV scan and isolated tests<br/>in throwaway containers"]
+    Gate["<b>Privacy and security gate</b><br/>private data check of commits,<br/>issues and reviews, OSV scan<br/>and isolated tests"]
     Scheduler["<b>Shared resource scheduler</b><br/>memory and job slots"]
     Issues ~~~ Gate
     PRs ~~~ Scheduler
@@ -31,13 +31,13 @@ flowchart TB
     Codex["<b>Codex agent</b>"]
   end
 
-  Duet --> GH
+  Duet -->|"issues · checked by whoever creates them"| GH
   You --> GH
-  GH <-->|"read work · push checked commits, post reviews"| Host
+  GH <-->|"read work · push checked commits, post checked issues and reviews"| Host
   Host <-->|"tasks and context · commits and verdicts"| Sandboxes
 ```
 
-Both consoles use the security gate and the scheduler. GitHub is the only link between Claude Duet and BranchValet. The agents never write to GitHub: the host checks their commits, then pushes them. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
+Both consoles use the privacy and security gate and the scheduler. GitHub is the only link between Claude Duet and BranchValet. The agents never write to GitHub: the host checks their commits, asks you about any [private data](#privacy-check) in them, then pushes them. New issues and agent reviews pass the same private data check before they are posted. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
 
 ## Quick start
 
@@ -55,7 +55,7 @@ npm start -- ../horizon-shelter
 
 In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Use **5** in the PR console or **6** in the issue console to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
 
-After starting a provider for the first time, run `npm run security:setup` from this checkout. This pulls the pinned OSV-Scanner image and prepares the [offline npm database](#offline-dependency-scanning).
+After starting a provider for the first time, run `npm run security:setup` from this checkout. This pulls the pinned OSV-Scanner and [Gitleaks](#privacy-check) images and prepares the [offline npm database](#offline-dependency-scanning). If you ran it with an earlier version, run it again: without the Gitleaks image nothing is pushed, and no issue or review is posted.
 
 ### Start the issue queue
 
@@ -69,15 +69,15 @@ Both consoles can run in separate terminals. They poll GitHub every minute by de
 
 ## Create issues
 
-Start in the **Claude Duet** app: chat with Claude about what you want, and Claude creates the GitHub issues. When needed, create an issue manually on GitHub. The Issues console lists open issues from either route on its next poll. It can also draft issues from an idea or a file with **n**. See [creating issues](docs/new-issues.md).
+Start in the **Claude Duet** app: chat with Claude about what you want, and Claude creates the GitHub issues. When needed, create an issue manually on GitHub. The Issues console lists open issues from either route on its next poll. It can also draft issues from an idea or a file with **n**. BranchValet checks only the issues it creates itself for [private data](#privacy-check). In Duet or on GitHub, whoever creates the issue checks the text first. See [creating issues](docs/new-issues.md).
 
 ## From issue to merge
 
 1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
-2. The agent commits on `agent/issue-N`. After the security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
-3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs security checks, tests and the push as one pipeline.
+2. The agent commits on `agent/issue-N`. After the privacy and security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
+3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **R** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
-5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, Tests, Push, Review). The selected issue shows the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
+5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, which includes privacy, Tests, Push, Review). The selected issue shows the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
 ### When versions diverge
 
@@ -89,7 +89,7 @@ Issue work and PR work (**R**, **x**, **D → e**) use separate checkouts of the
 - **u** accepts ours, the version of this checkout. The next push undoes what the other side changed.
 - **D** discusses it with the agent. **Esc** decides later.
 
-Choices need **y**. Every choice keeps GitHub's commits in the history, so nothing is force-pushed, and the security checks and tests still run. If either side moves after you decide, you are asked again.
+Choices need **y**. Every choice keeps GitHub's commits in the history, so nothing is force-pushed, and the privacy and security checks and tests still run. If either side moves after you decide, you are asked again.
 
 ### Read a review and act on it
 
@@ -131,7 +131,7 @@ The mouse wheel or trackpad scrolls diffs, reviews and decision screens in both 
 | **f** | Flow of the issue: every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR: completed steps, history and next actions |
 | **x** | — | Fix conflicts with the base branch, rerun the checks and push |
 | **n** | New issues: draft one from an idea or import from a file | — |
-| **U** | Review security findings or package requests, or compare diverged versions | Same |
+| **U** | Review privacy or security findings or package requests, or compare diverged versions | Same |
 | **v** | Independent review of an issue in review, by the other provider | Start review or re-review |
 | **u** | — | Review an unpushed edit and run the push pipeline (**P**) |
 | **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
@@ -194,6 +194,7 @@ Both work launchers pause on findings. Select the task and press **U**. Both con
 
 | Status | Controls |
 | --- | --- |
+| Privacy [U] | One row per private value that a push, a new issue or a review would publish. See [privacy check](#privacy-check). |
 | Risk [U] | An agent's short summary of the whole run, then one flagged file per row with your decision, the reason and the agent's verdict. The selected file's rules and diff are below, with ⚑ on matching lines. **a** accepts the file, **x** rejects it, **A** accepts the rest and **s** submits. **Tab** moves the arrows into the diff, **v** opens it full screen and **o** opens it in Sublime Text. **i** asks Claude or Codex about one file or repeats the summary. Rejected files go back to the author with your instructions. Accepted files stay accepted in the next review while their content is unchanged. **D** declines and opens an edit discussion with the author to fix the problem in place. A decision is saved only by pressing **y** on the confirmation. |
 | Deps [U] | One package per row with its reason below. **A** approves all. Use the arrows and **Space** to select individual packages, then **Enter** and **y** to confirm. Selecting none declines all. **D** declines and opens an edit discussion instead. |
 | Held | Work stopped for another reason, such as failed verification. **D** in the issue menu opens a discussion with the author's provider that starts from the reason and the last verification output. Resume with **w** afterwards. |
@@ -204,6 +205,50 @@ If any package is declined, type instructions and press **Enter**. For example, 
 Agents can use `npm uninstall --offline --ignore-scripts --no-audit --no-fund NAME` in an already provisioned checkout. If npm needs missing cached files, add `--package-lock-only` to update the manifests and rely on the clean verification install. The latter leaves local modules unchanged. The gate allows strict removals. It stops on unrelated changes to retained lock entries.
 
 Run `APPROVAL_TEST=1 sh tools/agent-sandbox/tests/gate-smoke.sh` to include a script alert, partial package approval and installation from the public registry in the local fixture.
+
+## Privacy check
+
+Before the security review, and again right before every push, BranchValet looks for private data in what the push would publish. It also checks every text it posts on GitHub: [new issues](docs/new-issues.md), agent reviews and test reports. It pauses as **Privacy [U]** and you decide. It works the same in every repository.
+
+**It checks every commit that is not on GitHub yet**, not only the final result. A key that one commit adds and the next one deletes would still be published. Commit messages, commit authors and the PR summary are checked too.
+
+| Data | What happens |
+| --- | --- |
+| Private keys, public keys and certificates, in any file and under any name | Pause. You accept each one on its own |
+| Tokens, passwords, connection addresses with a password, `.env` files | Pause. You accept each one on its own |
+| Email addresses, phone numbers, payment cards, IBAN and CBU accounts, CUIT/CUIL, DNI, passport and US social security numbers | Pause |
+| Names and email addresses of people in the repository's history | Pause |
+| Home folder paths, private IP addresses and internal host names | Pause, marked as low |
+| New images. New or changed documents, databases and archives | Pause, because their contents are not read |
+
+**Decide with U.** Each row shows what was found, the file and line, and a masked preview. **a** accepts, **x** rejects, **A** accepts the rest except keys and credentials, **s** submits and **D** opens a discussion. An accepted value is allowed in that file. A new value, or the same one in another file, asks again. Rejected data goes back to the agent, which gets the place but not the value and has to rebuild its unpushed commits without it.
+
+**Issues, reviews and test reports** use the same screen, right before they are posted:
+
+- A rejected value is replaced with `[removed]`. In a new issue you then read the draft and accept it again. A review or report is checked once more and posted.
+- An accepted value counts for that text only.
+- Nothing is posted while a decision is open, or if the check cannot run. It needs Docker and the Gitleaks image, also for issues you write yourself.
+- A text that waits is kept in memory only. After a restart, creating the issue checks it again, and a review has to run again. The Issues console warns before it quits with a review waiting.
+
+**A leaked key must be revoked.** If a key or credential was ever published or shared, removing it does not help. Revoke or replace it.
+
+**Personal data that belongs in the project** can be allowed in `.branch-valet/privacy.json`:
+
+```json
+{
+  "allow": [
+    {"path": "AUTHORS", "type": "email", "reason": "Public credits"},
+    {"path": "tests/fixtures/**", "type": ["email", "phone"], "reason": "Invented customers"}
+  ]
+}
+```
+
+- The types are `email`, `phone`, `id`, `card`, `bank`, `name`, `path`, `host` and `file`. In a path, `*` matches within a folder and `**` across folders. Every entry needs a reason.
+- Text on GitHub has no path. Use `github:issues`, `github:pulls` (PR summaries) or `github:reviews` (reviews and test reports) instead. File patterns such as `**` never cover it.
+- Keys and credentials cannot be allowed here.
+- Only the version in the base branch counts, and any change to the file pauses for you. An agent cannot loosen its own check.
+
+Personal data already in the files of the base branch does not ask again, and neither do reserved examples such as `example.com` addresses or GitHub `noreply` addresses. A clean result means that no rule matched. Unusual formats, names of people who are not in the history and text inside images can be missed. Manual pushes, and issues or comments written on GitHub or with Claude Duet, are not checked. There is no step between them and GitHub, so [whoever creates the issue](docs/new-issues.md) is responsible for checking it, also when that is an agent. The [security architecture](docs/security-architecture.md#privacy-check) has the details.
 
 ## Shared resource scheduler
 
@@ -216,7 +261,7 @@ The default admission budget is the smaller of 6144 MiB and Docker's reported RA
 | Agent turns, discussions and local reviews | 2 total, either provider can review two different PRs | 1024 |
 | Drafting [new issues](docs/new-issues.md) | 2 total, independent of the row above | 384 |
 | Package resolution and installation | 1 | 640 |
-| OSV scan or npm audit | 1 | 1024 |
+| Privacy scan, OSV scan or npm audit | 1 | 1024 |
 | Verification and PR tests | 2 | 1024 |
 | Blender | 1 | 2304 |
 | OSV database updater | 1 | 800 |

@@ -44,7 +44,7 @@ export function flowSummary(steps,{frame=loadingFrame()}={}){
 export const flowIcons=steps=>steps.map(step=>step.status==='running'?'▶':ICONS[step.status||'pending']).join(' ');
 
 const PHASES=[
-  {name:'Prepare and security',match:/Dependenc|manifest|Security|OSV|audit|Installing|Resolving|Checking PR|version|Waiting for resources/i},
+  {name:'Prepare and check',match:/Dependenc|manifest|Privacy|Security|OSV|audit|Installing|Resolving|Checking PR|version|Waiting for resources/i},
   {name:'Implementation',match:/Implementation|Development tests|Self-review|Simplification|Repair|Interactive|Discussion/i},
   {name:'Verification',match:/Verification|isolated tests/i},
   {name:'Publication',match:/Publication|Published|Push/i}

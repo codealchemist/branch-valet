@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {stripVTControlCharacters as plain} from 'node:util';
 import widthOf from 'string-width';
 import {literalLines,markdown} from '../src/markdown.mjs';
+import {fakePosts} from './fake-check.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 
 test('Markdown formats headings, lists, tasks, links and quoted text',()=>{
@@ -31,7 +32,7 @@ test('PR review and report use Markdown without altering publication text or tes
    statusCheckRollup:[],closingIssuesReferences:[],files:[],body:'- [x] description'};
  let posted;
  const git={list:async()=>[pr],view:async()=>pr,verify:async()=>pr,diff:async()=>'',review:async(_,body)=>{posted=body;}};
- const app=createConsole({repo:'a/b',git,paint(){},runTests:async()=>({ok:true,log:'**raw**'}),analyze:async()=>'## Results\n**OK**'});
+ const app=createConsole({repo:'a/b',posts:fakePosts('a/b'),git,paint(){},runTests:async()=>({ok:true,log:'**raw**'}),analyze:async()=>'## Results\n**OK**'});
  await app.refresh();
  const screen=()=>plain(app.render(90,36));
  assert.match(screen(),/▸ Review/);

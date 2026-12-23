@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {stripVTControlCharacters as plain} from 'node:util';
+import {fakePosts} from './fake-check.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {usage,container} from '../src/pr-runtime.mjs';
 
@@ -15,7 +16,7 @@ const pause=()=>{
 async function setup(options={}){
   const pr=fixtures();
   const app=createConsole({
-    repo:pr.repo,paint(){},status:async()=>({agent:'running',proxy:'running',auth:true}),
+    repo:pr.repo,posts:fakePosts(pr.repo),paint(){},status:async()=>({agent:'running',proxy:'running',auth:true}),
     git:{review:async()=>{},list:async()=>[pr],view:async()=>pr,verify:async()=>pr,diff:async()=>'+change'},
     usage:async names=>new Map(names.map(name=>[name,{cpu:'13.5%',ram:'150MiB'}])),
     ...options

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fakePosts} from './fake-check.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {reviewMarkdown} from '../src/pr-review.mjs';
 import {workflow} from '../src/workflow.mjs';
@@ -25,7 +26,7 @@ async function fixture(t,options={}){
     rmSync(dir,{recursive:true,force:true});
   });
   const calls=[],store=workflow(pr.repo,pr.number,true);
-  const app=createConsole({repo:pr.repo,paint(){},open:item=>calls.push('open '+item.number),
+  const app=createConsole({repo:pr.repo,posts:fakePosts(pr.repo),paint(){},open:item=>calls.push('open '+item.number),
     openText:async(name,text,type)=>{calls.push(['sublime',name+type,text]);return 'Opened it';},
     git:{list:async()=>[pr],view:async()=>pr,diff:async()=>'+x',linkedIssues:async()=>[],discussion:async()=>({inline,comments:[]})},...options});
   await app.refresh();await settle();

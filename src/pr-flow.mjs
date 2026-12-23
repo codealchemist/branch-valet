@@ -150,7 +150,7 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     {status:'pending',detail:'You approve and merge on GitHub'};
   const feedback=feedbackStep({pr,state,issues,log,jobs,now});
   return [
-    {name:'Security checks',short:'Security',...pickStep(security())},
+    {name:'Privacy and security',short:'Security',...pickStep(security())},
     {name:'Tests',short:'Tests',...pickStep(tests())},
     {name:'Push',short:'Push',...pickStep(push)},
     {name:'Review',short:'Review',...pickStep(review()),...(feedback?{children:[feedback]}:{})},

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {fakePosts} from './fake-check.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {github} from '../src/pr-github.mjs';
 import {discuss} from '../src/pr-workers.mjs';
@@ -13,7 +14,7 @@ test('discussion selects reviewer by default, permits override and returns to th
   let head='head';
   const git={list:async()=>[pr],view:async()=>({...pr,headRefOid:head}),diff:async()=>'+change',
     discussion:async()=>({inline:[{body:'question'}],comments:[]}),linkedIssues:async()=>[]};
-  const app=createConsole({repo:pr.repo,git,paint(){},talk:async(...args)=>calls.push(args)});
+  const app=createConsole({repo:pr.repo,posts:fakePosts(pr.repo),git,paint(){},talk:async(...args)=>calls.push(args)});
   await app.refresh();
   app.s.reports.set('30/head/base',{review:{provider:'codex',text:'draft report'}});
   for(const key of ['\r','1']){
@@ -70,7 +71,7 @@ test('edit mode selects a provider and rechecks the branch before launch',async(
   let fresh=current;
   const calls=[];
   const git={list:async()=>[current],view:async()=>fresh,diff:async()=>'+change',discussion:async()=>({}),linkedIssues:async()=>[]};
-  const app=createConsole({repo:pr.repo,git,paint(){},talk:async(...args)=>calls.push(args)});
+  const app=createConsole({repo:pr.repo,posts:fakePosts(pr.repo),git,paint(){},talk:async(...args)=>calls.push(args)});
   await app.refresh();
   app.key('D');app.key('e');await app.key('2');
   assert.equal(calls[0][0],'codex');
@@ -107,7 +108,7 @@ test('security pause opens the decision screen, defers, and resumes the original
   const item={...pr,isCrossRepository:false,headRefName:'topic'};
   const store=workflow(item.repo,item.number,true);
   const calls=[];
-  const app=createConsole({repo:item.repo,paint(){},reviewTools:()=>({target:'PR #30',paint(){}}),git:{
+  const app=createConsole({repo:item.repo,posts:fakePosts(item.repo),paint(){},reviewTools:()=>({target:'PR #30',paint(){}}),git:{
     list:async()=>[item],view:async()=>item,diff:async()=>'',discussion:async()=>({}),linkedIssues:async()=>[]
   },talk:async(provider,_pr,_context,mode)=>{
     calls.push([provider,mode]);
@@ -140,7 +141,7 @@ test('review update browses long file lists with an inline diff and ignores stal
   const paths=Array.from({length:40},(_,i)=>'src/file-'+i);
   workflow(pr.repo,pr.number,true).save({proposal:{sha:'proposal',provider:'codex'}});
   let finish;
-  const app=createConsole({repo:pr.repo,paint(){},git:{list:async()=>[pr],view:async()=>pr},
+  const app=createConsole({repo:pr.repo,posts:fakePosts(pr.repo),paint(){},git:{list:async()=>[pr],view:async()=>pr},
     runProposal:async(_pr,_proposal,action,file)=>{
       if(action==='files')return paths;
       if(file===paths[1])return new Promise(resolve=>{finish=resolve;});
@@ -177,7 +178,7 @@ function pipelineFixture(t,proposal,runProposal,options={}){
     });
     const store=workflow(pr.repo,pr.number,true);
     store.save({proposal:{sha:'proposal1',provider:'codex',branch:'topic',...proposal}});
-    const app=createConsole({repo:pr.repo,paint(){},git:{list:async()=>[pr],view:async()=>pr},runProposal:(...args)=>runProposal(app,store,...args),...options});
+    const app=createConsole({repo:pr.repo,posts:fakePosts(pr.repo),paint(){},git:{list:async()=>[pr],view:async()=>pr},runProposal:(...args)=>runProposal(app,store,...args),...options});
     await app.refresh();
     return {app,store};
   })();
@@ -191,7 +192,7 @@ test('run checks and push flows through every step and skips checks that already
     onStage(action==='security'?'OSV offline scan · candidate':'Pushing proposal to topic');
     const frame=text(app.render(100,30));
     assert.match(frame,action==='security'?/OSV offline scan · candidate/:/Pushing proposal to topic/);
-    assert.match(frame,/Security checks/);assert.match(frame,/Isolated tests\s+Already passed/);
+    assert.match(frame,/Privacy and security/);assert.match(frame,/Isolated tests\s+Already passed/);
     if(action==='push'){const state=store.read();state.proposal.pushed=true;store.save(state);}
     return action==='push'?'Pushed proposal1':'No blocking security findings';
   });
@@ -231,7 +232,7 @@ test('a single check returns to the update menu with a completion message',async
   });
   await app.key('u');await app.key('s');
   const frame=text(app.render(100,24));
-  assert.match(frame,/✓ Security checks passed for proposal · next: t Tests/);
+  assert.match(frame,/✓ Privacy and security passed for proposal · next: t Tests/);
   assert.match(frame,/\[s\] Security ✓/);
   assert.equal(store.read().proposal.security,true);
 });

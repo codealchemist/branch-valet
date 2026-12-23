@@ -2,10 +2,11 @@ import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
+import {redact} from './privacy.mjs';
 import {readable} from './task-output.mjs';
 
 export function diagnostic(value){
-  return readable(String(value))
+  return redact(readable(String(value)))
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,'[redacted]')
     .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,'[redacted]')
     .replace(/((?:token|password|secret|authorization)["']?\s*[:=]\s*["']?)[^"\s,]+/gi,'$1[redacted]')

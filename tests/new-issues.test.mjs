@@ -7,6 +7,7 @@ import {stripVTControlCharacters as plain} from 'node:util';
 import {editable,issueBody,markTodo,parseDraft,parseEdited,parseItems,parseTodo} from '../src/issue-drafts.mjs';
 import {analysisArgs,codexTurn,draftAgent} from '../src/draft-agent.mjs';
 import {draftSources,findFiles,inspect} from '../src/draft-sources.mjs';
+import {fakeCheck} from './fake-check.mjs';
 import {createNewIssuesView} from '../src/new-issues-view.mjs';
 
 const source=`# Project
@@ -108,7 +109,7 @@ test('a discussion that ends with an error keeps a changed draft and reports an 
   await assert.rejects(run(false),/exited with 130/);
 });
 
-function fixture(t,{text='- Add sound\n- Dark mode\n',results={},existing=[],fail,found=[],start=sources=>file=>sources.addList(file)}={}){
+function fixture(t,{text='- Add sound\n- Dark mode\n',results={},existing=[],fail,found=[],check=fakeCheck(),start=sources=>file=>sources.addList(file)}={}){
   const {dir,file}=folder(t,text),created=[],calls=[],sources=draftSources('o/r',join(dir,'.state'));
   start(sources)(file);
   const deps={repo:'o/r',sources,files:query=>findFiles(dir,query),inspect,created:()=>calls.push('created'),
@@ -117,7 +118,7 @@ function fixture(t,{text='- Add sound\n- Dark mode\n',results={},existing=[],fai
       if(result instanceof Error)throw result;return result;}}),
       extract:async(provider,{name})=>{calls.push('extract '+name);return found;},
       discuss:async(provider,item,before)=>({...before,title:'Discussed',questions:[]})},
-    issues:async()=>existing,create:async issue=>{if(fail===issue.title)throw Error('HTTP 502');created.push(issue);return {number:100+created.length,url:'u'};},
+    issues:async()=>existing,check,create:async issue=>{if(fail===issue.title)throw Error('HTTP 502');created.push(issue);return {number:100+created.length,url:'u'};},
     editText:async value=>value.replace(/^# .*/,'# Edited title'),open(){}};
   const app=createNewIssuesView(deps);
   return {app,dir,file,created,calls,deps,sources,screen:(w=110,h=40)=>plain(app.render(w,h)),press:async(...keys)=>{let last;for(const key of keys){last=app.key(key);await settle();}return last;}};
@@ -134,7 +135,7 @@ test('analyze, accept and confirm create the issues and mark the file',async t=>
   assert.match(screen(),/Every item is decided/);
   await press('s','\r');
   assert.equal(created.length,0,'Enter does not confirm');
-  assert.match(screen(),/These issues will be created in o\/r/);
+  assert.match(screen(),/These issues will be created in o\/r[\s\S]*checked for private data first[\s\S]*Claude Duet or on GitHub are not/);
   await press('y');
   assert.deepEqual(created.map(i=>[i.title,i.labels]),[['Issue: Add sound',[]],['Issue: Dark mode',[]]]);
   assert.match(created[0].body,/## Acceptance criteria\n\n- \[ \] Sound plays/);
@@ -142,6 +143,44 @@ test('analyze, accept and confirm create the issues and mark the file',async t=>
   assert.equal(app.rows().length,0);
   assert.equal(calls.at(-1),'created','the issue list is refreshed');
   assert.match(screen(),/2 in the file already have issues[\s\S]*No new issues yet[\s\S]*Created #101, #102\./);
+});
+
+test('an issue with private data waits until each value is decided, the others are created',async t=>{
+  const key='AKIA'+'X'.repeat(16),mail='ana@corp.example.org',check=fakeCheck({[key]:'credential',[mail]:'email'});
+  const {app,deps,file,created,press,screen}=fixture(t,{check,results:{'Add sound':draft({title:'Issue: Add sound',body:'Use '+key+' and ask '+mail})}});
+  await press('A','a','a','s','y');
+  assert.deepEqual(created.map(i=>i.title),['Issue: Dark mode']);
+  assert.match(screen(),/> ! privacy \[U\][\s\S]*The issue was not created[\s\S]*Issue text:1[\s\S]*1 item held back: private data to decide\. Press U/);
+  assert.equal(app.summary(),'1 privacy');
+  assert.doesNotMatch(JSON.stringify(deps.sources.read()),/"items"/,'findings are not saved');
+  await press('U');
+  assert.match(screen(),/Privacy review · New issue · 2 findings/);
+  await press('A','s');
+  assert.match(screen(),/1 finding still to decide/,'a credential is never accepted in bulk');
+  await press('x','s');
+  assert.match(screen(),/Remove 1 from the draft/);
+  await press('\r');assert.equal(created.length,1,'Enter goes back');
+  await press('s','y');
+  const [row]=app.rows();
+  assert.equal(row.entry.decision,undefined);
+  assert.match(row.entry.draft.body,/Use \[removed\] and ask ana@corp/);
+  assert.equal(created.length,1,'the changed draft needs a new decision');
+  await press('a','s','y');
+  assert.match(created[1].body,/\[removed\] and ask ana@corp/);
+  assert.equal(readFileSync(file,'utf8'),'- Add sound (#102)\n- Dark mode (#101)\n');
+  assert.deepEqual(check.calls.at(-1).cleared,[mail.length+'email']);
+});
+
+test('accepting every value creates the issue, and a failed check creates nothing',async t=>{
+  const mail='ana@corp.example.org',{created,press,deps,screen}=fixture(t,{text:'- Add sound\n',check:fakeCheck({[mail]:'email'}),results:{'Add sound':draft({title:'Ask '+mail})}});
+  await press('A','a','s','y','U','a','s');
+  assert.match(screen(),/Create the issue on GitHub/);
+  await press('y');
+  assert.deepEqual(created.map(i=>i.title),['Ask '+mail]);
+  const broken=fixture(t,{check:async()=>{throw Error('Privacy scanner unavailable.');}});
+  await broken.press('A','a','a','s','y');
+  assert.equal(broken.created.length,0);
+  assert.match(broken.screen(),/Creating issues failed · Privacy scanner unavailable/);
 });
 
 test('labels are only added when chosen, and skipped items create nothing',async t=>{
