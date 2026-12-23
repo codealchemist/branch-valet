@@ -18,7 +18,7 @@ const jobs=scheduler({store,maxAge:0,live:()=>false});
 let started=false;
 try{
   await docker('run','-d','--name',name,'--rm','--pull=never','--network','none','--read-only',
-    '--cap-drop','ALL','--memory','128m','--entrypoint','sleep','issue-dispatcher-agent-sandbox:local','60');
+    '--cap-drop','ALL','--memory','128m','--entrypoint','sleep','branch-valet-agent-sandbox:local','60');
   started=true;
   await docker(...agentExec(['exec','-d',name,'sleep','40'],id));
   await store.update(state=>{

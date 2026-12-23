@@ -1,11 +1,11 @@
-# BranchValete security architecture
+# BranchValet security architecture
 
-The [two BranchValete consoles](../issue_agent_orchestration_flow.md) share a Docker environment for each provider. Claude and Codex use separate environments. Each provider has two long-lived containers. The **agent** edits code and runs commands. Its **Squid proxy** decides which outbound connections to allow. This keeps the network policy outside the environment that executes repository code. GitHub-hosted Copilot runs outside this architecture.
+The [two BranchValet consoles](../issue_agent_orchestration_flow.md) share a Docker environment for each provider. Claude and Codex use separate environments. Each provider has two long-lived containers. The **agent** edits code and runs commands. Its **Squid proxy** decides which outbound connections to allow. This keeps the network policy outside the environment that executes repository code. GitHub-hosted Copilot runs outside this architecture.
 
 ## Network layout
 
 ```text
-BranchValete host (Issue Dispatcher and PR Dispatcher)
+BranchValet host (Issues console and PR Dispatcher)
   │
   ├─ GitHub CLI ── repository reads, labels, requests, PRs and comments
   ├─ Git transport ── fetches and pushes; copies commits to and from the agents
@@ -18,7 +18,7 @@ BranchValete host (Issue Dispatcher and PR Dispatcher)
   └─ Shared Blender queue ── temporary headless worker (no external network)
 ```
 
-For example, starting Claude brings up both `issue-dispatcher-agent-claude` and `issue-dispatcher-proxy-claude`. The agent joins only its internal network. The proxy joins both networks and answers to `agent-egress:3128` on the internal one. Codex resolves that same alias to its own proxy. Keeping these networks separate lets each proxy enforce a different provider allowlist.
+For example, starting Claude brings up both `branch-valet-agent-claude` and `branch-valet-proxy-claude`. The agent joins only its internal network. The proxy joins both networks and answers to `agent-egress:3128` on the internal one. Codex resolves that same alias to its own proxy. Keeping these networks separate lets each proxy enforce a different provider allowlist.
 
 The [runtime launcher](../tools/agent-sandbox/bin/agent-runtime.sh) sets proxy environment variables for applications. Removing them does not create a direct internet route. A client that ignores the proxy generally loses internet access. Docker's [internal network documentation](https://docs.docker.com/reference/cli/docker/network/create/#network-internal-mode---internal) also describes an important exception. Peers on that network and services exposed on its host gateway can still be reachable. Keep privileged host services off those interfaces.
 
@@ -27,12 +27,13 @@ The [runtime launcher](../tools/agent-sandbox/bin/agent-runtime.sh) sets proxy e
 | Operation | Credentials and data |
 | --- | --- |
 | Host console | Uses your GitHub CLI token for every GitHub read and write, never passing it to a container. The host also controls Docker. |
-| Git transport | Fetches and pushes run on the host in a private bare repository under `~/.issue-dispatcher/git` ([`git-transport.mjs`](../src/git-transport.mjs)), with the token supplied by `gh auth git-credential`. Commits are copied to and from the container through `docker exec`. The bare repository has no checkout and ignores hooks and global Git configuration, so nothing an agent writes runs on the host. Pushes never force, and send exactly the commit ID that passed the checks. |
+| Git transport | Fetches and pushes run on the host in a private bare repository under `~/.branch-valet/git` ([`git-transport.mjs`](../src/git-transport.mjs)), with the token supplied by `gh auth git-credential`. Commits are copied to and from the container through `docker exec`. The bare repository has no checkout and ignores hooks and global Git configuration, so nothing an agent writes runs on the host. Pushes never force, and send exactly the commit ID that passed the checks. |
 | CI files | Changes to `.github/workflows` or `.github/actions` need their own confirmation after the security review. The host compares them again right before the push and refuses content you did not accept. Files already on the PR or merged from the base branch are not asked about again. |
 | Issue work | The host prepares the checkout and publishes. No phase of the work receives a GitHub token. |
 | Issue discussion and Auto Send review | Get no GitHub token. The host prepares the checkout and includes the issue comments and the open PR with its reviews and comments in the prompt. Reopen a discussion for newer data. Discussions edit code locally and the verified work command publishes. Reviews end with a verdict block that the host posts as an advisory comment, moving the issue to `status:ready` when changes are requested. |
-| New issue analysis and discussion | Agents get no GitHub token. The host prepares a disposable copy of the default branch and passes the item with the titles of other items and issues. Analysis can only read: Claude gets Read, Grep and Glob, Codex its read-only sandbox. A discussion can run commands in its own disposable copy and returns only a draft, which the host validates. Issues are created by the host after you confirm. An imported file is read by the host and its text goes to the provider you choose, without a copy of the code. Claude gets no tools, Codex its read-only sandbox. |
-| PR review and test analysis | The host sends the model a description, diff and optional test output. The command gets no GitHub token. Model access uses the provider’s shared sign-in. |
+| Issues created in Claude Duet or on GitHub | Created outside BranchValet, with the [Claude GitHub App](new-issues.md#connect-duet-to-github) or your own GitHub sign-in. The app's access is separate from your GitHub CLI token and limited to the repositories you select. BranchValet shares no credentials with Duet. Agents receive the issue text as untrusted data. |
+| New issue analysis and discussion in the Issues console | Agents get no GitHub token. The host prepares a disposable copy of the default branch and passes the item with the titles of other items and issues. Analysis can only read: Claude gets Read, Grep and Glob, Codex its read-only sandbox. A discussion can run commands in its own disposable copy and returns only a draft, which the host validates. Issues are created by the host after you confirm. An imported file is read by the host and its text goes to the provider you choose, without a copy of the code. Claude gets no tools, Codex its read-only sandbox. |
+| PR review and test analysis | The host sends the model a description, diff and optional test output. Reviews also get recent comments and saved discussion notes, and can open the PR head in a sandboxed live browser. The command gets no GitHub token. Model access uses the provider’s shared sign-in. |
 | Security review summary | Opening a paused security review sends the flagged files' names, reasons and diffs to one agent, preferably not the author's provider. It gets no tools and no GitHub token. Its text is shown as an untrusted opinion and never accepts or rejects anything. The result is saved with the request, so reopening it does not run again. |
 | PR **D** discussion | The host copies review context and the diff to a temporary directory. Claude gets Read or Codex runs read-only. The CLI gets no GitHub token. The snapshot is removed on exit. Provider history can persist. |
 | PR **R** follow-up | The dispatcher provides a separate persistent checkout and handles publication after verification. |
@@ -88,7 +89,7 @@ Use **c** for Claude or **C** for Codex, then **3** for Details to identify whic
 
 ## Headless Blender
 
-Both providers submit scripts through a local socket in their own container. Issue Dispatcher reads requests through a Docker exec relay and runs one job at a time. The [queue](../src/blender.mjs) supplies fixed Docker arguments and passes the job through standard input. The agent never needs Docker credentials.
+Both providers submit scripts through a local socket in their own container. The Issues console reads requests through a Docker exec relay and runs one job at a time. The [queue](../src/blender.mjs) supplies fixed Docker arguments and passes the job through standard input. The agent never needs Docker credentials.
 
 Each [worker](../src/blender-worker.py) starts from a local image with networking disabled, a read-only root, bounded temporary storage, no host or agent volume mounts and no agent credentials. It has a 3 GiB memory limit, three CPUs and a 240-second timeout. The agent client validates returned filenames and GLB structure before writing files. PNG checking covers only the signature. Treat all artifacts as untrusted.
 

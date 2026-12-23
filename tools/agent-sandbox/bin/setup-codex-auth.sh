@@ -2,9 +2,9 @@
 set -eu
 
 tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-image=${AGENT_SANDBOX_IMAGE:-issue-dispatcher-agent-sandbox:local}
-proxy_image=${AGENT_SANDBOX_PROXY_IMAGE:-issue-dispatcher-egress-proxy:codex}
-auth_volume=${CODEX_AUTH_VOLUME:-issue-dispatcher-codex-auth}
+image=${AGENT_SANDBOX_IMAGE:-branch-valet-agent-sandbox:local}
+proxy_image=${AGENT_SANDBOX_PROXY_IMAGE:-branch-valet-egress-proxy:codex}
+auth_volume=${CODEX_AUTH_VOLUME:-branch-valet-codex-auth}
 container="codex-auth-setup-$(date +%s)"
 internal_network="${container}-internal"
 egress_network="${container}-egress"
@@ -15,6 +15,12 @@ proxy_url="http://$proxy_host:3128"
 if [ ! -t 0 ] || [ ! -t 1 ]; then
   echo "Run this setup from an interactive terminal so you can enter the one-time device code." >&2
   exit 2
+fi
+
+if [ -z "${CODEX_AUTH_VOLUME:-}" ] && docker volume inspect issue-dispatcher-codex-auth >/dev/null 2>&1 &&
+  ! docker volume inspect "$auth_volume" >/dev/null 2>&1; then
+  echo "Old sign-in found. Run npm run migrate first." >&2
+  exit 1
 fi
 
 docker build --tag "$image" --file "$tool_dir/Dockerfile" "$tool_dir"

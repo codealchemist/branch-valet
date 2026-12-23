@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { stdin, stdout } from 'node:process';
+import { requireMigrated } from './migrate.mjs';
 
 const folder = process.argv[2];
 if (!folder) {
@@ -12,6 +13,8 @@ if (!stdin.isTTY || !stdout.isTTY) {
   process.exit(2);
 }
 
+requireMigrated();
+
 const options = [
   { label: 'Issues', key: 'i', script: 'dispatcher.mjs' },
   { label: 'Pull requests', key: 'p', script: 'pr-dispatcher.mjs' },
@@ -19,7 +22,7 @@ const options = [
 let selected = 0;
 function draw() {
   const width = Math.max(42, Math.min(stdout.columns || 80, 72));
-  const art = readFileSync(new URL('../assets/branch-valete.txt', import.meta.url), 'utf8').trimEnd();
+  const art = readFileSync(new URL('../assets/branch-valet.txt', import.meta.url), 'utf8').trimEnd();
   const lines = ['\x1b[2J\x1b[H', '\x1b[36m' + art + '\x1b[0m', '', 'Choose a workspace'];
   options.forEach((option, i) => {
     const row = `  ${option.key.toUpperCase()}  ${option.label}`.padEnd(width - 2);

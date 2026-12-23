@@ -65,7 +65,7 @@ export function findFiles(project,query='',home=homedir()){
 }
 
 // Saved outside the project, so drafts survive a restart.
-export function draftSources(repo,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.issue-dispatcher')){
+export function draftSources(repo,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet')){
   const dir=join(root,'drafts'),path=join(dir,hash(repo)+'.json');
   let data={sources:[],entries:{}};
   try{data=JSON.parse(readFileSync(path,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}

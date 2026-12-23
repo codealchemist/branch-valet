@@ -1,6 +1,6 @@
-# BranchValete PR Dispatcher
+# BranchValet PR Dispatcher
 
-Run the PR console on its own or alongside [Issue Dispatcher](../README.md). From the BranchValete checkout, install dependencies once and start the console.
+Run the PR console on its own or alongside the [Issues console](../README.md). From the BranchValet checkout, install dependencies once and start the console.
 
 ```sh
 npm ci
@@ -27,6 +27,10 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 | L | View recent PR logs, then press r to reload |
 | d / e | Inspect the diff or this session's local reports |
 | P then y | Post a test comment or retry a failed review decision |
+| u | Review an unpushed update, then run its checks and push |
+| U | Decide on security findings, package requests or diverged versions |
+| b | Live test the PR head in a sandboxed container |
+| J | Show shared jobs from both consoles |
 | c / C | Manage shared Claude / Codex containers |
 | o / r / q | Open on GitHub, refresh or quit |
 | Tab / Shift+Tab, ←/→, Enter | Navigate action rows, select and activate |
@@ -54,7 +58,7 @@ Use **l** to change labels without starting work. Each dispatch records `reviewe
 
 Select a PR and press **Shift+D**. Press **Enter** for the highlighted provider (the assigned local reviewer comes first when available), **1** for Claude or **2** for Codex. The provider must be running and signed in. Use **/exit** to return to the PR list. Lowercase **d** opens the diff. Discussion is available even before a review has been posted, when no local job is active on that PR.
 
-Each discussion starts a fresh interactive CLI session with the PR description, reviews, conversation and inline comments, diff and current local reports. The host loads a snapshot before opening the discussion. By default the CLI runs in a temporary directory with Claude restricted to Read or Codex in read-only mode. BranchValete passes no GitHub credentials to this CLI and removes the temporary snapshot on exit. An issue discussion instead uses the implementation workspace and can make changes. The provider may retain conversation history. Read-only discussion does not publish a decision or send changes back.
+Each discussion starts a fresh interactive CLI session with the PR description, reviews, conversation and inline comments, diff and current local reports. The host loads a snapshot before opening the discussion. By default the CLI runs in a temporary directory with Claude restricted to Read or Codex in read-only mode. BranchValet passes no GitHub credentials to this CLI and removes the temporary snapshot on exit. An issue discussion instead uses the implementation workspace and can make changes. The provider may retain conversation history. Read-only discussion does not publish a decision or send changes back.
 
 For an open, non-draft PR from this repository with no pending review request, press **Shift+D**, **e**, then **1** for Claude or **2** for Codex. Edit mode uses the selected provider’s persistent PR fixes checkout and the same dependency and security checks as **R**. Ask the agent to try edits and run tests.
 
@@ -73,15 +77,15 @@ For an open, non-draft PR from this repository with no pending review request, p
 
 ### Read the result and send work back
 
-The row shows the latest decision on the current head. Later comments leave that decision visible. **New commits** means the previous review is out of date. The details pane shows GitHub’s overall decision and review bodies, newest first. **Not posted** means you should check **e** for the local report. If publication failed, press **L** for the error and check GitHub for an existing review. Press **e**, choose the report, then **P** and **y** to retry. A malformed decision requires a new review.
+The row shows the latest decision on the current head. Later comments leave that decision visible. **needs re-review** means the PR has commits that no review covers. The details pane shows GitHub’s overall decision and review bodies, newest first. **Not posted** means you should check **e** for the local report. If publication failed, press **L** for the error and check GitHub for an existing review. Press **e**, choose the report, then **P** and **y** to retry. A malformed decision requires a new review.
 
-Use **o** to discuss findings on GitHub, add instructions or merge an approved PR yourself. The tool never merges. To request changes on an open, reviewed, same-repository PR, press **R**. If the PR and linked issue labels identify a single Claude or Codex author, **Enter** selects that original agent. Otherwise choose a provider. **1** always selects Claude and **2** always selects Codex. Confirm with **y**. An override applies only to this run. The dispatcher supplies review feedback to a separate PR session. It verifies local commits before pushing fixes to the existing branch. Press **f** to inspect the workflow. After three failures, inspect the diagnostics and explicitly send back again to resume. Keep the implementation agent and next reviewer independent. Labels stay unchanged. Discussion transcripts are not included in the handoff. Put any additional instructions in a GitHub comment first. Use **r** when you want another review.
+Use **o** to discuss findings on GitHub, add instructions or merge an approved PR yourself. The tool never merges. To request changes on an open, reviewed, same-repository PR, press **R**. If the PR and linked issue labels identify a single Claude or Codex author, **Enter** selects that original agent. Otherwise choose a provider. **1** always selects Claude and **2** always selects Codex. Confirm with **y**. An override applies only to this run. The dispatcher supplies review feedback to a separate PR session. It verifies local commits before pushing fixes to the existing branch. Press **f** to inspect the workflow. After three failures, inspect the diagnostics and explicitly send back again to resume. Keep the implementation agent and next reviewer independent. Labels stay unchanged. Discussion transcripts are not included in the handoff. Put any additional instructions in a GitHub comment first. Use **v** when you want another review.
 
 ## Diagnose failed work
 
 Select a PR and press **L** (uppercase). Use PgUp/PgDn to scroll, **r** to reload and Esc to return. The newest event appears first. Look for the last stage, provider, commit prefix, decision, test exit or GitHub error. A stage without a completion event can indicate work still running or an interruption.
 
-Logs are local to this user under `~/.issue-dispatcher/pr-logs`. Each repository and PR retains up to 100 events across restarts. Error excerpts may contain sensitive project output. Common credentials are masked. Reports themselves stay in memory, so retry a failed publication before closing the console.
+Logs are local to this user under `~/.branch-valet/pr-logs`. Each repository and PR retains up to 100 events across restarts. Error excerpts may contain sensitive project output. Common credentials are masked. Reports themselves stay in memory, so retry a failed publication before closing the console.
 
 ```sh
 npm run prs -- ../horizon-shelter logs 30
@@ -89,15 +93,15 @@ npm run prs -- ../horizon-shelter logs 30
 
 ## Live usage and available actions
 
-Press **m** and toggle **1** Machine, **2** Agents or **3** Containers. Press **Esc** to return. Each console has its own [stats settings](../README.md#cpu-and-ram) for the session. Active PR jobs show the provider, number, role, elapsed time and current step even with all stats hidden. Docker samples refresh independently of GitHub polling, every two seconds when the previous sample has finished. A dash means no measurement is available. **Shared** readings include other work in the same agent container, including Issue Dispatcher tasks. **Worker** readings come from the temporary dependency or test container. GitHub-hosted Copilot has no local CPU or RAM reading.
+Press **m** and toggle **1** Machine, **2** Agents or **3** Containers. Press **Esc** to return. Each console has its own [stats settings](../README.md#cpu-and-ram) for the session. Active PR jobs show the provider, number, role, elapsed time and current step even with all stats hidden. Docker samples refresh independently of GitHub polling, every two seconds when the previous sample has finished. A dash means no measurement is available. **Shared** readings include other work in the same agent container, including Issues console tasks. **Worker** readings come from the temporary dependency or test container. GitHub-hosted Copilot has no local CPU or RAM reading.
 
-The first menu row changes with the selected PR. During a review, use **a** for Activity. Duplicate starts and label changes are hidden while work is active. A test can run alongside a review when another eligible provider is available. The shared provider menu offers Details and Activity while that provider has a PR job. Use Esc to return. Issue Dispatcher reviews and outstanding Copilot requests show their pending state without a local start time.
+The first menu row changes with the selected PR. During a review, use **a** for Activity. Duplicate starts and label changes are hidden while work is active. A test can run alongside a review when another eligible provider is available. The shared provider menu offers Details and Activity while that provider has a PR job. Use Esc to return. Issues console reviews and outstanding Copilot requests show their pending state without a local start time.
 
 **w** appears for runnable assignments and **e** for reports on the current revision. When work finishes, review the report before choosing **Re-review** or **Retest**. A new revision starts with no local reports.
 
 ## Independence and evidence
 
-Authorship comes from the PR's `agent:` label, linked issues in the same repository and recognized Copilot bot authors. Unknown or conflicting authorship blocks review and test dispatch. Verify provenance before using **l → Author**. Use `agent:human` only for a human author. Each reviewer and tester must differ from the author. A pending issue review blocks another review. These checks supplement the existing issue scheduler. The two processes do not share a lock. Avoid scheduling the same PR in both.
+Authorship comes from the PR's `agent:` label, linked issues in the same repository and recognized Copilot bot authors. Unknown or conflicting authorship blocks review and test dispatch. Verify provenance before using **l → Author**. Use `agent:human` only for a human author. Each reviewer and tester must differ from the author. A pending issue review blocks another review. The [shared scheduler](../README.md#shared-resource-scheduler) makes jobs from both consoles wait for a busy provider, but it does not stop both from picking up the same PR. Avoid scheduling the same PR in both.
 
 The console compares head and base commits before review or test dispatch and before publishing a report. New revisions need a fresh report. Local reports stay in process memory and disappear on exit. Test reports require manual publication. Check them for sensitive content first. The console excludes the raw test log attachment, though an agent can quote it. Copilot uses GitHub's [review request API](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-code-review) and posts its own findings on GitHub. No Copilot coding-agent assignment token is involved.
 
@@ -114,7 +118,7 @@ Each local review or test analysis starts a fresh ephemeral CLI session in a tem
 
 ## Review and test limits
 
-Local reviews use the title, description and diff without a repository checkout. The analysis prompt, including any test output, is capped at 350,000 bytes. Reviews and tests are separate actions. An approval does not imply that tests ran.
+Local reviews use the title, description, diff, recent comments and [discussion notes](#private-discussion-handoff-version-1), without a checkout to edit. The reviewer can open the PR head in a sandboxed live browser. The analysis prompt, including any test output, is capped at 350,000 bytes. Reviews and tests are separate actions. An approval does not imply that tests ran.
 
 Test mode scans the base lockfile before installation using the shared [offline security setup](../README.md#offline-dependency-scanning). Existing advisories appear in the test log. Known malicious packages stop the manual run without an override. Send-back work compares the candidate to the selected base and pauses on new blocking risks. Test mode supports standalone npm projects with an unchanged package.json and package-lock.json v2 or v3. A disposable networked container installs integrity-pinned registry dependencies from the base revision using npm ci with lifecycle scripts disabled. A second container receives the PR archive at the selected SHA, copies the read-only dependencies into disposable storage and runs npm run check when available. Otherwise it runs typecheck if present, npm test and an optional build. It has no external network, agent home, GitHub credentials or host workspace. The test timeout is five minutes. The provider analyzes the last 48,000 characters of output. Inspect the report and test log with **e**. To publish the report as a comment using the GitHub CLI identity, press **P** then **y**. Dependency changes, private registries, workspaces, required install hooks, browser services and other ecosystems require separate verification. An unsuccessful run is not proof of a code defect.
 

@@ -8,7 +8,7 @@ import {browserSession} from '../../../src/browser-session.mjs';
 const exec=promisify(execFile);
 const docker=async(...args)=>(await exec('docker',args,{timeout:240000})).stdout.trim();
 const id=randomUUID(),agent='browser-fixture-'+id;
-const image=process.env.AGENT_SANDBOX_IMAGE||'issue-dispatcher-agent-sandbox:local';
+const image=process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local';
 await docker('run','-d','--rm','--network','none','--name',agent,'-v',resolve('tools/agent-sandbox/container/browser-tool')+':/usr/local/bin/browser-tool:ro','--entrypoint','sleep',image,'infinity');
 let finish;
 try{

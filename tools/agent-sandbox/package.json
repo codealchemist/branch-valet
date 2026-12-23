@@ -1,5 +1,5 @@
 {
-  "name": "issue-dispatcher-agent-sandbox-host-tools",
+  "name": "branch-valet-agent-sandbox-host-tools",
   "private": true,
   "type": "module",
   "dependencies": {

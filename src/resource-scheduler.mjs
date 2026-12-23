@@ -46,7 +46,7 @@ export function agentExec(args,id){
   return ['exec','-e','DISPATCH_LEASE='+id,...args.slice(1)];
 }
 export async function cancelAgent(pid,provider){
-  const job=registry().read().jobs.find(j=>j.kind==='agent'&&j.running&&j.pid===pid&&j.container==='issue-dispatcher-agent-'+provider);
+  const job=registry().read().jobs.find(j=>j.kind==='agent'&&j.running&&j.pid===pid&&j.container==='branch-valet-agent-'+provider);
   if(job)await agentProcesses(job,'stop');
 }
 // Stops every draft of this console.

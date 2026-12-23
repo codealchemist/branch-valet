@@ -8,7 +8,7 @@ export function alive(pid){
   try{process.kill(pid,0);return true;}catch(e){return e.code!=='ESRCH';}
 }
 
-export function registry(dir=join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.issue-dispatcher'),'resources')){
+export function registry(dir=join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'resources')){
   const file=join(dir,'jobs.json'),lock=join(dir,'lock');
   function read(){
     try{return JSON.parse(readFileSync(file,'utf8'));}

@@ -1,6 +1,6 @@
-# BranchValete labels and routing
+# BranchValet labels and routing
 
-[Issue Dispatcher](../README.md) creates missing standard issue labels at startup. Press **l** for the manual subset. [PR Dispatcher](pr-dispatcher.md) creates PR assignment labels as needed. Creating labels requires repository label write permission. Workflow labels are intentionally excluded from the picker so assigning them cannot claim, complete, or advance an issue by hand.
+The [Issues console](../README.md) creates missing standard issue labels at startup. Press **l** for the manual subset. [PR Dispatcher](pr-dispatcher.md) creates PR assignment labels as needed. Creating labels requires repository label write permission. Workflow labels are intentionally excluded from the picker so assigning them cannot claim, complete, or advance an issue by hand.
 
 ## Manually assignable in the dispatcher
 
@@ -24,16 +24,18 @@ Exactly one `agent:` label may be used on a locally dispatched issue. Auto Send 
 | Label | Owner | When it is applied |
 | --- | --- | --- |
 | `status:in-progress` | Agent-start automation. | The local dispatcher claims a ready issue immediately before starting its configured agent. A cloud runner should apply it when that agent starts. The manual picker cannot assign it. |
-| `status:in-review` | Working agent. | The agent applies it after pushing its branch and opening or updating a pull request that is ready for review. The agent stops implementation and resumes only for requested review or test changes. |
-| `status:done` | Issue Dispatcher or maintainer. | Issue Dispatcher applies it after the pull request is merged and GitHub has closed the issue. An issue that stays open keeps no status, so you decide whether more work is needed. Merge is also the lifecycle boundary for stopping and deleting that issue's agent session. Issue closure alone does not complete the session. An agent should not mark work done while its pull request is still open. |
+| `status:in-review` | Issues console. | The host applies it after the checks pass, the branch is pushed and the pull request is opened or updated. Pushing fixes from the review view (**V**) also returns a requeued issue to this status. |
+| `status:done` | Issues console or maintainer. | The Issues console applies it after the pull request is merged and GitHub has closed the issue. An issue that stays open keeps no status, so you decide whether more work is needed. Merge is also the lifecycle boundary for stopping and deleting that issue's agent session. Issue closure alone does not complete the session. An agent should not mark work done while its pull request is still open. |
 | `review:pending` | Dispatcher. | An independent provider is reviewing the open PR in a separate session. |
-| `review:complete` | Dispatcher. | The issue review process exited successfully. This can include requests for fixes. Reclaiming a ready issue or cleaning up after merge removes it. |
+| `review:complete` | Dispatcher. | The review was posted on the pull request. It can request fixes. Reclaiming a ready issue, pushing fixes from the review view or cleaning up after merge removes it. |
 
 The dispatcher creates all workflow labels along with the manual labels at startup, so agent and dispatcher status updates do not depend on someone creating them separately.
 
-The dispatcher uses these status labels for display. If a local process cannot be started, it attempts to restore `status:ready`. Successful process exit does not itself change `status:in-progress`; the implementation agent moves the issue to `status:in-review` when its pull request is ready. In Auto Send mode, or when you press **v**, the other configured provider reviews the PR in a distinct session. If it identifies required changes, it returns the issue to `status:ready`; otherwise the issue stays in review until merge.
+The dispatcher uses these status labels for display. If a local process cannot be started, it attempts to restore `status:ready`. Successful process exit does not itself change `status:in-progress`; the host moves the issue to `status:in-review` when it publishes the pull request. In Auto Send mode, or when you press **v**, the other configured provider reviews the PR in a distinct session. If the review requests changes, the dispatcher returns the issue to `status:ready`; otherwise the issue stays in review until merge.
 
 ## Routing behavior
+
+[New issues](new-issues.md) from Claude Duet or GitHub follow the same rules. Give them their labels when you create them, or press **l** in the Issues console afterwards.
 
 Auto Send requires readiness and exactly one configured local route for new implementation work. It also handles independent reviews and can recover saved in-progress sessions. Manual **w** lets you choose a provider for an unassigned ready issue.
 
@@ -49,7 +51,7 @@ Resolve multiple `status:` labels before starting work. The picker leaves unrela
 
 ## PR Dispatcher labels
 
-On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:human` identifies the author. **Review** uses one of `reviewer:claude`, `reviewer:codex` or `reviewer:copilot`. Test assignments use `tester:claude` or `tester:codex`. Each assignment replaces only labels in its own family. PR Dispatcher leaves linked issue workflow labels to Issue Dispatcher.
+On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:human` identifies the author. **Review** uses one of `reviewer:claude`, `reviewer:codex` or `reviewer:copilot`. Test assignments use `tester:claude` or `tester:codex`. Each assignment replaces only labels in its own family. PR Dispatcher leaves linked issue workflow labels to the Issues console.
 
 
 The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. An assignment label alone never launches a PR job.

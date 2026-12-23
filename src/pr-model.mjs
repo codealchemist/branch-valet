@@ -33,7 +33,7 @@ export function block(pr,role,provider) {
     return 'Verify authorship. Set one agent label on the PR and resolve any linked issue conflicts.';
   if (pr.owners.includes(provider)) return 'Choose a provider other than the author.';
   if (role==='review' && copilotRequested(pr)) return 'Copilot review is already requested.';
-  if (role==='review' && pr.legacyPending) return 'Issue Dispatcher already has a pending review.';
+  if (role==='review' && pr.legacyPending) return 'The Issues console already has a pending review.';
   return '';
 }
 

@@ -18,7 +18,7 @@ test('only services that do no work on their own are ignored',()=>{
 });
 test('leftover processes can be overruled, a task of an open console cannot',()=>{
   const exec=args=>args[0]==='exec'?JSON.stringify([{name:'ba\x1b[31msh',seconds:7300}]):'running\n';
-  const jobs=[{pid:1,container:'issue-dispatcher-agent-codex',label:'o/r PR #3 discussion'}];
+  const jobs=[{pid:1,container:'branch-valet-agent-codex',label:'o/r PR #3 discussion'}];
   assert.deepEqual(blocker('codex',{jobs:[],exec}),{code:3,text:'codex container still has: ba31msh (2 h)'});
   assert.equal(blocker('codex',{jobs:[],exec,force:true}),null);
   assert.equal(blocker('codex',{jobs,live:()=>false,exec,force:true}),null,'its console is gone');
@@ -63,5 +63,5 @@ test('the runtime script stops only when idle or forced',t=>{
   assert.equal(refused.status,3);assert.match(refused.stderr,/bash \(under 1 min\)/);
   assert.throws(()=>readFileSync(log),/ENOENT/);
   assert.equal(run('force-stop').status,0);
-  assert.match(readFileSync(log,'utf8'),/stop --time 2 issue-dispatcher-agent-codex issue-dispatcher-proxy-codex/);
+  assert.match(readFileSync(log,'utf8'),/stop --time 2 branch-valet-agent-codex branch-valet-proxy-codex/);
 });

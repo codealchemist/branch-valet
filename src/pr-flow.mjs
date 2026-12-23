@@ -23,7 +23,7 @@ function reviewStep(pr,local,reports){
   const last=pr.reviews?.findLast(review=>review.commit?.oid)?.commit.oid;
   return {
     draft:{status:'pending',detail:'Draft'},
-    'issue review':{status:'running',detail:'Issue Dispatcher review pending'},
+    'issue review':{status:'running',detail:'Issues console review pending'},
     'Copilot queued':{status:'running',detail:'Copilot review requested'},
     requested:{status:'pending',detail:'Review requested on GitHub'},
     'new commits':{status:'pending',detail:'Needs re-review'+(last?' · last review covered '+short(last):'')},

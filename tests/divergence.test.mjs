@@ -181,7 +181,7 @@ test('only merged PR checkouts without unpublished work are removed',async()=>{
   const calls=[];
   const run=async(file,args)=>{
     calls.push(args.join(' '));
-    if(args.includes('list'))return {stdout:args.includes('issue-dispatcher-agent-claude')?[1,2,3,4].map(n=>'/workspace/k-pr/issue-'+n+'-work').join('\n')+'\n':''};
+    if(args.includes('list'))return {stdout:args.includes('branch-valet-agent-claude')?[1,2,3,4].map(n=>'/workspace/k-pr/issue-'+n+'-work').join('\n')+'\n':''};
     return {stdout:args.includes('check')&&args.some(arg=>arg.endsWith('issue-2-work'))?'keep\n':''};
   };
   const result=await cleanMergedPrs('o/r',{run,github:async args=>JSON.stringify({state:args[2]==='3'?'OPEN':'MERGED',headRefOid:'f'.repeat(40)}),jobs:()=>[{container:'workspace:/workspace/k-pr/issue-4-work'}]});

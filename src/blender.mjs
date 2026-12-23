@@ -8,7 +8,7 @@ const worker = readFileSync(new URL('./blender-worker.py', import.meta.url), 'ut
 const failure = report => JSON.stringify({ok: false, report, files: {}}) + '\n';
 
 const image = 'blender-mcp-sandbox:5.3.1-lab1.0.3';
-const workerName = 'issue-dispatcher-blender';
+const workerName = 'branch-valet-blender';
 export const workerArgs = [
   'run', '--rm', '-i', '--pull=never', '--name', workerName,
   '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
@@ -79,7 +79,7 @@ const connections = new Map();
 // Called by the existing container status poll. Reconnect after agent restarts.
 export function connectBlender(provider) {
   if (!['claude', 'codex'].includes(provider) || connections.has(provider)) return;
-  const relay = spawn('docker', ['exec', '-i', 'issue-dispatcher-agent-' + provider,
+  const relay = spawn('docker', ['exec', '-i', 'branch-valet-agent-' + provider,
     '/usr/bin/python3', '-I', '/opt/dispatcher/blender-relay.py'], {stdio: ['pipe','pipe','ignore']});
   connections.set(provider, relay);
   relay.once('close', () => connections.delete(provider));

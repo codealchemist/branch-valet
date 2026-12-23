@@ -35,7 +35,7 @@ export function describe(found){
 // force ignores leftover processes, but never a task of a console that is open.
 export function blocker(provider,{force=false,jobs=registry().read().jobs,live=alive,
   exec=args=>execFileSync('docker',args,{encoding:'utf8',timeout:20000,stdio:['ignore','pipe','pipe']})}={}){
-  const container='issue-dispatcher-agent-'+provider;
+  const container='branch-valet-agent-'+provider;
   const job=jobs.find(j=>live(j.pid)&&(j.provider===provider||j.container===container));
   if(job)return {code:1,text:provider+' is working on '+(job.label||'a task')+'. Stop or finish it first. [J] lists the jobs.'};
   if(force)return null;

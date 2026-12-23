@@ -169,7 +169,7 @@ test('review tools read the diff from the paused checkout and never guess a base
   const store={read:()=>({provider:'claude',pending:{base:'b1',sha:'s2'}})},calls=[];
   const tools=reviewTools({repo:'org/app',number:7,pr:true,store,run:async(file,args)=>{calls.push([file,args]);return {stdout:'patch'};},ask:async()=>'ok'});
   assert.equal(await tools.loadDiff('src/a.ts'),'patch');
-  assert.deepEqual(calls[0][1].slice(0,4),['exec','-w',workspace('org/app',7,true),'issue-dispatcher-agent-claude']);
+  assert.deepEqual(calls[0][1].slice(0,4),['exec','-w',workspace('org/app',7,true),'branch-valet-agent-claude']);
   assert.deepEqual(calls[0][1].slice(-4),['b1','s2','--','src/a.ts']);
   assert.match(workspace('org/app',7,true),/^\/workspace\/[0-9a-f]{20}-pr\/issue-7-work$/);
   const missing=reviewTools({repo:'org/app',number:7,store:{read:()=>({provider:'claude',pending:{sha:'s2'}})},run:assert.fail});

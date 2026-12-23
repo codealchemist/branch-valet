@@ -2,6 +2,8 @@
 
 Date: 2026-12-22 · Scope: the six items in `todo.md`, plus small navigation fixes · Status: not committed. The working tree also contains the Node 26 and image viewer changes from earlier in the same session.
 
+> **Historical record.** The code has moved on since this report. The GitHub App (`src/pr-app.mjs`) is gone: the host now uses your GitHub CLI token, and agents have no GitHub access. The flow view is **f** in both consoles. For current behavior see the [README](../../README.md) and the [security architecture](../security-architecture.md).
+
 ## Goal
 
 Make both consoles straightforward to use and consistent with each other. While several agents work, you should see the whole development process on screen, and you should be able to act at the key steps: security decisions, tests, push and review.
@@ -21,14 +23,14 @@ Make both consoles straightforward to use and consistent with each other. While 
 
 - **Problem:** every repaint cleared the whole terminal. Each PR poll also reset the details pane to "Loading details…" until the response arrived.
 - **Change:** `screen()` in `src/dashboard.mjs` keeps the previous frame and rewrites only the rows that changed. A poll that changes nothing writes nothing. A spinner frame rewrites one row. Both consoles use it, and it resets after a discussion, shell or sign-in hands the terminal back.
-- **PR details:** `details()` in `src/pr-console.mjs` keeps the current data on screen during a poll. It replaces the data and repaints only when the response differs. The Issue Dispatcher already cached details by `updatedAt`. It now also benefits from the row-level repaint.
+- **PR details:** `details()` in `src/pr-console.mjs` keeps the current data on screen during a poll. It replaces the data and repaints only when the response differs. The Issues console already cached details by `updatedAt`. It now also benefits from the row-level repaint.
 - **Tests:** `tests/flow.test.mjs` (screen writer) and `tests/pr.test.mjs` ("polling keeps the selected PR details…").
 
 ### 4 · Animation while the review agent starts
 
 - **Both consoles:** the selected PR or issue now shows an animated banner above its details for each active job. It shows the provider, role, current phase and elapsed time, for example `⠋ Claude review · Reviewing diff · 0:42   a Activity`. Job lines at the top of the PR console also animate.
 - **New phases:** PR reviews and tests now report phases that were invisible before: `Starting Claude agent` while the container comes up, and `Waiting for claude · <reason>` while the resource scheduler holds the job. `analyze()` in `src/pr-workers.mjs` accepts a stage callback for this.
-- **Issue Dispatcher:** runners record a start time, so work, independent review and discussion show elapsed time.
+- **Issues console:** runners record a start time, so work, independent review and discussion show elapsed time.
 
 ### 1 + 5 · Interactive security review screen
 
@@ -89,7 +91,7 @@ Make both consoles straightforward to use and consistent with each other. While 
 
 ### Small navigation and consistency fixes
 
-- **Same screen in both consoles:** security and package decisions now look and behave the same in both consoles. **U** in the Issue Dispatcher now says "No undecided request for issue #N" instead of a bare error.
+- **Same screen in both consoles:** security and package decisions now look and behave the same in both consoles. **U** in the Issues console now says "No undecided request for issue #N" instead of a bare error.
 - **Space** flags files in the security list, matching **Space** in the package and label lists.
 - **Full-width menus:** decision menus wrap instead of cutting off buttons at narrow widths.
 - **README:** the keyboard reference now lists **U**, **u** with **P**, and **g**/**G** for each console.
@@ -126,7 +128,7 @@ Make both consoles straightforward to use and consistent with each other. While 
 
 A background review found five issues. You approved fixes for items 1, 2, 4 and 5 and asked for an explanation of item 3.
 
-1. **The Issue Dispatcher screen could come back garbled** after a container shell, discussion or Claude/Codex setup. Each of those handovers now forces a full repaint when the console returns.
+1. **The Issues console screen could come back garbled** after a container shell, discussion or Claude/Codex setup. Each of those handovers now forces a full repaint when the console returns.
 2. **The edit discussion's GitHub access is limited.**
    - The agent now gets a short-lived GitHub App installation token for this repository only, with Contents and Pull requests write access (`agentToken()` in `src/pr-app.mjs`). There is no fallback to your `gh` login, `GH_TOKEN` or `GITHUB_TOKEN`.
    - The token travels on stdin into a private `gh` configuration (`GH_CONFIG_DIR`, mode 700) in the container. That configuration is deleted when the session ends. Codex no longer gets `ignore_default_excludes`, and gets network access only when a token exists.
@@ -148,7 +150,7 @@ Every screen where processing halts for you now offers **D** to open an edit dis
 - **Security and package decision screen, both consoles:** **D** declines the request with a note and opens an edit discussion with the author's provider.
 - **PR push pipeline halt:** **D** opens an edit discussion with the step, reason and last output in `review.json`. The discussion reopens the same checkout, so the agent sees the unpushed commits.
 - **PR fix job errors and findings in pushed commits:** the error window offers **D**.
-- **Issue Dispatcher held issue:** **D** appears in the main menu when no decision is pending. The discussion prompt includes the hold reason, the findings, your instructions and the latest failed verification log. Resume with **w** afterwards.
+- **Issues console, held issue:** **D** appears in the main menu when no decision is pending. The discussion prompt includes the hold reason, the findings, your instructions and the latest failed verification log. Resume with **w** afterwards.
 
 Tests: 120 pass, including new tests for the scoped token, explicit confirmation, the decision screen's **D** and the pipeline halt handoff.
 
@@ -195,4 +197,4 @@ Optional. Press **b** in Review update to test the commit that passed the checks
 - **In the console:** the view shows the progress, the URL and the dev server log. Keys: **o** reopens the browser, **l** refreshes the log, **P** stops the app and runs the push pipeline, **D** stops it and opens an edit discussion, **Esc** stops everything. After the tests pass, the completion message also suggests **b**. One live test runs at a time, and a watchdog removes the containers if the console dies.
 - **Verified:** an end-to-end run against the local Docker daemon with a throwaway source repository. The app started in about 3 seconds, parallel requests passed through the relay, and stopping removed the container and network. Unit tests cover browser selection and the console flow.
 - **Not verified:** a real Vite app with hot-reload websockets through the relay, and the PR-head path with the dependency builder.
-- **Not in the Issue Dispatcher:** issue work publishes automatically once verified. Its PRs appear in PR Dispatcher, where **b** tests them before you approve.
+- **Not in the Issues console:** issue work publishes automatically once verified. Its PRs appear in PR Dispatcher, where **b** tests them before you approve.

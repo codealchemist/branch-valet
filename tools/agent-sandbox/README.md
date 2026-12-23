@@ -1,6 +1,6 @@
-# BranchValete agent sandbox
+# BranchValet agent sandbox
 
-The [BranchValete consoles](../../README.md) share one persistent Claude container and one persistent Codex container. Each has a persistent Docker workspace volume and private home volume; issue branches and CLI session histories survive dispatcher exits and container stops. The selected host project and host home are never mounted. GitHub credentials never enter the containers.
+The [BranchValet consoles](../../README.md) share one persistent Claude container and one persistent Codex container. Each has a persistent Docker workspace volume and private home volume; issue branches and CLI session histories survive dispatcher exits and container stops. The selected host project and host home are never mounted. GitHub credentials never enter the containers.
 
 ## Build and launch
 
@@ -16,9 +16,9 @@ For the first Codex run, start the headless ChatGPT sign-in from an interactive 
 
     tools/agent-sandbox/bin/setup-codex-auth.sh
 
-The script runs `codex login --device-auth` inside a container. Open the displayed URL, sign in with the same ChatGPT account, and enter the one-time code. Device code sign-in may need to be enabled in your ChatGPT security settings. The credentials stay in Docker's named volume `issue-dispatcher-codex-auth` (or the volume named by `CODEX_AUTH_VOLUME`); they are never mounted from the host filesystem. Keep that volume private. To remove the saved sign-in, remove that volume with `docker volume rm issue-dispatcher-codex-auth` after stopping agent runs.
+The script runs `codex login --device-auth` inside a container. Open the displayed URL, sign in with the same ChatGPT account, and enter the one-time code. Device code sign-in may need to be enabled in your ChatGPT security settings. The credentials stay in Docker's named volume `branch-valet-codex-auth` (or the volume named by `CODEX_AUTH_VOLUME`); they are never mounted from the host filesystem. Keep that volume private. To remove the saved sign-in, remove that volume with `docker volume rm branch-valet-codex-auth` after stopping agent runs.
 
-Press **c** for Claude or **C** for Codex in either console. Sign-in is **6** in Issue Dispatcher and **5** in PR Dispatcher. Use **1** to start the agent and proxy. For the PR console you can also run `npm run prs -- ../horizon-shelter login codex` or substitute `claude` from the BranchValete checkout.
+Press **c** for Claude or **C** for Codex in either console. Sign-in is **6** in the Issues console and **5** in PR Dispatcher. Use **1** to start the agent and proxy. For the PR console you can also run `npm run prs -- ../horizon-shelter login codex` or substitute `claude` from the BranchValet checkout.
 
 The following direct launcher examples use the host's GitHub CLI token. They start real implementation work outside the issue scheduler. Replace the repository and number before use.
 
@@ -26,7 +26,7 @@ The following direct launcher examples use the host's GitHub CLI token. They sta
 
     tools/agent-sandbox/bin/agent-runtime.sh work codex OWNER/REPO 123 "Implement issue 123"
 
-The agent containers are named `issue-dispatcher-agent-claude` and `issue-dispatcher-agent-codex`; issue workspaces and home/session state use matching named Docker volumes. The CONTAINERS row shows each provider's agent and proxy status. Select a provider to start or stop its containers, view details and agent output, or open an interactive shell inside the agent container. Containers stay running after the dispatcher exits; the dispatcher does not start either provider just to open the UI. Issue Dispatcher can start a stopped provider on demand. PR Dispatcher requires a running, signed-in provider for local jobs. Image source fingerprints avoid rebuilding unchanged images. The dispatcher deletes an issue's workspace and CLI session data after its PR is merged when the provider container is available; cleanup waits until a stopped provider is next started.
+The agent containers are named `branch-valet-agent-claude` and `branch-valet-agent-codex`; issue workspaces and home/session state use matching named Docker volumes. The CONTAINERS row shows each provider's agent and proxy status. Select a provider to start or stop its containers, view details and agent output, or open an interactive shell inside the agent container. Containers stay running after the dispatcher exits; the dispatcher does not start either provider just to open the UI. The Issues console can start a stopped provider on demand. PR Dispatcher requires a running, signed-in provider for local jobs. Image source fingerprints avoid rebuilding unchanged images. The dispatcher deletes an issue's workspace and CLI session data after its PR is merged when the provider container is available; cleanup waits until a stopped provider is next started.
 
 The runtime has a read-only root filesystem and persistent named writable volumes for `/workspace` and `/home/agent`, plus a temporary `/tmp`. No host directory is mounted. The runtime has no extra Linux capabilities, `no-new-privileges`, and process, memory, and CPU limits. Codex ChatGPT credentials use the configured auth volume mounted under the Codex home.
 
@@ -46,7 +46,7 @@ The [PR console](../../docs/pr-dispatcher.md) runs reviews and test analysis in 
 
 **Send back** uses the `pr-work` launcher action with a repository key ending in `-pr` and the PR number. It checks the requested branch and expected head, refuses the default branch and dirty worktrees, and only fast-forwards existing branches. The dispatcher pushes verified commits to the selected branch. This session is separate from the original issue implementation and survives issue cleanup.
 
-The consoles do not share a job lock. Check both before stopping, rebuilding or opening a shell in a provider. See the [architecture guide](../../issue_agent_orchestration_flow.md) for the session lifecycle.
+The consoles share a [resource scheduler](../../README.md#shared-resource-scheduler), but not their lists of tasks. Check both before stopping, rebuilding or opening a shell in a provider. See the [architecture guide](../../issue_agent_orchestration_flow.md) for the session lifecycle.
 
 ## Host/container handoff
 

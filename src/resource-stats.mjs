@@ -53,7 +53,7 @@ export function resourceStats(initial,usage,paint){
       if(!readings.size)rows.push(failed?'Docker stats unavailable':'No running dispatcher containers');
       for(const name of [...readings.keys()].sort()){
         if(enabled.has('Agents')&&agents.includes(name))continue;
-        const label=name.replace(/^issue-dispatcher-/,'').replace(/^(pr-tests-.{8}).{28}/,'$1');
+        const label=name.replace(/^branch-valet-/,'').replace(/^(pr-tests-.{8}).{28}/,'$1');
         rows.push(label+'  '+metrics(name));
       }
     }
@@ -90,7 +90,7 @@ export function queueLines(state){
   for(const j of [...waiting,...jobs.filter(x=>x.running)]){
     const age=Math.max(0,Math.floor((Date.now()-j.created)/1000));
     const measured=state.sample?.memory[j.container];
-    const kind=['agent','draft'].includes(j.kind)?j.container.replace(/^issue-dispatcher-agent-/,'')+(j.kind==='draft'?' draft':''):j.kind;
+    const kind=['agent','draft'].includes(j.kind)?j.container.replace(/^branch-valet-agent-/,'')+(j.kind==='draft'?' draft':''):j.kind;
     const status=j.orphan?'Recovering':j.running?'Running':'Waiting';
     const info=j.running?(measured===undefined?'starting':measured+' MiB measured'):(j.reason||'checking capacity');
     lines.push(status+' · '+kind+' · '+j.label+' · '+age+'s · '+info+' · '+j.mib+' MiB estimate');

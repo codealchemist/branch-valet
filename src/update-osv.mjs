@@ -1,6 +1,9 @@
 import {execFileSync} from 'node:child_process';
 import {advisories} from './security.mjs';
 import {scannerImage} from './osv-scanner.mjs';
+import {requireMigrated} from './migrate.mjs';
+
+requireMigrated();
 
 const setup=process.argv.includes('--setup');
 if(setup){

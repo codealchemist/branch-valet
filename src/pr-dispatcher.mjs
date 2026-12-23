@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {requireMigrated} from './migrate.mjs';
 import {scheduleUpdates} from './security.mjs';
 import {resolve} from 'node:path';
 import {realpathSync} from 'node:fs';
@@ -20,6 +21,7 @@ async function main(){
     return;
   }
   if(command!=='logs'&&(!process.stdin.isTTY||!process.stdout.isTTY))throw Error('Interactive terminal required.');
+  requireMigrated();
   if(command==='login')return login(provider);
   if(command&&command!=='logs')throw Error('Unknown PR command.');
   process.chdir(realpathSync(resolve(folder)));

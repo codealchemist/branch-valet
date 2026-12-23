@@ -1,13 +1,13 @@
 import {collectNote,handoffContext,prNoteSources,reviewEvidenceGuide,writerGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
 import {gitTransport} from './git-transport.mjs';
-// Host launcher for Issue Dispatcher review and interactive discussion.
+// Host launcher for BranchValet review and interactive discussion.
 import {spawn} from 'node:child_process';
 import {resources,agentExec} from './resource-scheduler.mjs';
 import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-viewer.mjs';
 
 const [provider,repo,issue,...args]=process.argv.slice(2);
-const container='issue-dispatcher-agent-'+provider;
+const container='branch-valet-agent-'+provider;
 const label=repo+' #'+issue+' '+args[args.indexOf('/usr/local/bin/agent-entrypoint')+1];
 const onWait=reason=>console.error('Waiting for resources: '+reason);
 const launch=()=>resources.run('agent',{container,label,onWait},async job=>{

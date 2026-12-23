@@ -15,9 +15,9 @@ case "$action" in list) ;; *) case "$issue_number" in *[!0-9]*|'') echo "ISSUE m
 case "$action" in work|pr-work|discuss|review|cleanup|cancel|recover|list) ;; *) echo "Unknown action: $action" >&2; exit 2 ;; esac
 
 root="/workspace/$repo_key"
-state="/home/agent/.issue-dispatcher/$repo_key"
+state="/home/agent/.branch-valet/$repo_key"
 if [ "$action" = cancel ]; then
-  active_pid_file=/home/agent/.issue-dispatcher/active.pid
+  active_pid_file=/home/agent/.branch-valet/active.pid
   if [ -f "$active_pid_file" ]; then
     active_pid=$(cat "$active_pid_file")
     case "$active_pid" in *[!0-9]*|'') ;; *) kill -TERM "$active_pid" 2>/dev/null || true ;; esac
@@ -26,7 +26,7 @@ if [ "$action" = cancel ]; then
   exit 0
 fi
 if [ "$action" = recover ]; then
-  active_pid_file=/home/agent/.issue-dispatcher/active.pid
+  active_pid_file=/home/agent/.branch-valet/active.pid
   if [ -f "$active_pid_file" ]; then
     active_pid=$(cat "$active_pid_file")
     case "$active_pid" in *[!0-9]*|'') ;; *) if [ "$active_pid" -gt 1 ] && [ "$active_pid" != "$$" ]; then kill -TERM "$active_pid" 2>/dev/null || true; fi ;; esac
@@ -106,7 +106,7 @@ fi
 if [ "$had_active_marker" = false ]; then touch "$active_file"; fi
 
 if [ -f "$session_file" ]; then session_id=$(cat "$session_file"); else session_id=; fi
-active_pid_file=/home/agent/.issue-dispatcher/active.pid
+active_pid_file=/home/agent/.branch-valet/active.pid
 run_agent() {
   "$@" &
   active_pid=$!

@@ -13,7 +13,7 @@ export function diagnostic(value){
 }
 
 // Keep the last 100 events per PR, including incomplete runs across restarts.
-export function prLog(repo,root=join(homedir(),'.issue-dispatcher','pr-logs')){
+export function prLog(repo,root=join(homedir(),'.branch-valet','pr-logs')){
   const dir=join(root,createHash('sha256').update(repo).digest('hex'));
   function file(number){
     if(!Number.isSafeInteger(number)||number<1)throw Error('Invalid PR number');

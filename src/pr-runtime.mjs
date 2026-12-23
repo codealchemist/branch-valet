@@ -9,7 +9,7 @@ const exec=promisify(execFile);
 const script=name=>fileURLToPath(new URL('../tools/agent-sandbox/bin/'+name+'.sh',import.meta.url));
 export function container(provider){
   if(!local.includes(provider))throw Error('Unknown provider');
-  return 'issue-dispatcher-agent-'+provider;
+  return 'branch-valet-agent-'+provider;
 }
 async function runtime(action,provider){
   container(provider);
@@ -59,7 +59,7 @@ export async function control(provider,action){
   if(action==='details'){
     const format='{{.Name}} | {{.State.Status}} | {{.Config.Image}} | started {{.State.StartedAt}}';
     const rows=[];
-    for(const target of [name,'issue-dispatcher-proxy-'+provider]){
+    for(const target of [name,'branch-valet-proxy-'+provider]){
       try{rows.push((await exec('docker',['inspect','--type','container','--format',format,target],{timeout:10000})).stdout.trim());}
       catch(e){rows.push(e.stderr||e.message);}
     }
@@ -81,7 +81,7 @@ export async function usage(targets, run=exec) {
   for(const line of stdout.split('\n')){
     const [name,cpu,memory]=line.split('|');
     if(targets===null){
-      if(!valid(name)&&!/^issue-dispatcher-(proxy-(claude|codex)|blender)$/.test(name))continue;
+      if(!valid(name)&&!/^branch-valet-(proxy-(claude|codex)|blender)$/.test(name))continue;
     }else if(!names.includes(name))continue;
     const ram=memory?.split('/')[0].trim();
     if(!/^\d+(\.\d+)?%$/.test(cpu)||!/^\d+(\.\d+)?\s*[KMGT]?i?B$/i.test(ram))continue;

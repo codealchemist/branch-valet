@@ -3,7 +3,7 @@ set -eu
 
 tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 runtime="$tool_dir/bin/agent-runtime.sh"
-container=issue-dispatcher-agent-claude
+container=branch-valet-agent-claude
 
 if [ ! -t 0 ] || [ ! -t 1 ]; then
   echo "Run this setup from an interactive terminal so you can complete browser sign-in." >&2

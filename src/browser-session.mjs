@@ -60,7 +60,7 @@ print(json.dumps(rows))
     await docker(['build','-q','-f',context+'browser.Dockerfile','-t','dispatcher-live-browser',context]);
     await docker(['network','create','--internal',prefix]);
     await docker(['run','-d',...limits,'--network',prefix,'--network-alias','app','--name',app,
-      '--entrypoint','sleep',process.env.AGENT_SANDBOX_IMAGE||'issue-dispatcher-agent-sandbox:local','infinity']);
+      '--entrypoint','sleep',process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local','infinity']);
     await docker(['exec',app,'mkdir','/tmp/app']);
     if(options.sha){
       const archive=spawn('gh',['api','repos/'+options.repo+'/tarball/'+options.sha],{stdio:['ignore','pipe','ignore']});
@@ -73,7 +73,7 @@ print(json.dumps(rows))
       const head=options.sha||(await docker(['exec','-w',dir,container,'git','rev-parse','HEAD'])).trim();
       if(head!==info.headRefOid)throw Error('Review checkout differs from current PR head');
       const builder=context+'bin/prepare-codex-npm.mjs';
-      const {stdout}=await exec(process.execPath,[builder,options.repo,app,info.baseRefOid,process.env.AGENT_SANDBOX_IMAGE||'issue-dispatcher-agent-sandbox:local'],{timeout:200000});
+      const {stdout}=await exec(process.execPath,[builder,options.repo,app,info.baseRefOid,process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local'],{timeout:200000});
       const deps=stdout.trim();
       if(!/^\/tmp\/tmp\.[a-zA-Z0-9]+$/.test(deps))throw Error('Unexpected dependency directory');
       await docker(['exec','-w','/tmp/app',app,'sh','-ec','cmp package.json "$1/package.json"; cmp package-lock.json "$1/package-lock.json"; mv "$1/node_modules" .','sh',deps]);

@@ -44,8 +44,8 @@ align(){
   echo "DIVERGED $(git rev-parse HEAD) $1"
 }
 git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default"
-git config user.name "Issue Dispatcher"
-git config user.email "issue-dispatcher@users.noreply.github.com"
+git config user.name "BranchValet"
+git config user.email "branch-valet@users.noreply.github.com"
 if [ "$kind" = pr-work ]; then
   git check-ref-format "refs/heads/$branch"
   [ "$branch" != "$default" ] || fail "Refusing default branch"
@@ -75,7 +75,7 @@ elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then git switc
 else git switch -q --no-track -c "$branch" "refs/remotes/origin/$default"; fi
 `;
 
-export function gitTransport({repo,container,dir,run=exec,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.issue-dispatcher')}){
+export function gitTransport({repo,container,dir,run=exec,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet')}){
   if(!/^[-\w.]+\/[-\w.]+$/.test(repo)||!/^[-\w.]+$/.test(container)||!/^\/[-\w./]+$/.test(dir))throw Error('Invalid checkout.');
   const url='https://github.com/'+repo+'.git',bare=join(root,'git',hash(repo)+'.git');
   // Each checkout has its own refs, so parallel tasks never contend for them.

@@ -13,7 +13,7 @@ const exec=promisify(execFile);
 export const workspace=(repo,number,pr)=>'/workspace/'+repoKey(repo)+(pr?'-pr':'')+'/issue-'+Number(number)+'-work';
 
 export async function openInSublime(name,text,type='.diff'){
-  const file=join(await mkdtemp(join(tmpdir(),'branch-valete-')),String(name).replace(/[^A-Za-z0-9._-]+/g,'_').slice(-80)+type);
+  const file=join(await mkdtemp(join(tmpdir(),'branch-valet-')),String(name).replace(/[^A-Za-z0-9._-]+/g,'_').slice(-80)+type);
   await writeFile(file,text,{mode:0o600});
   try{await exec('subl',[file]);}
   catch(e){if(e.code!=='ENOENT'||process.platform!=='darwin')throw e;await exec('open',['-a','Sublime Text',file]);}

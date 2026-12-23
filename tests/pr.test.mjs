@@ -86,7 +86,7 @@ test('branch moves while reviewing invalidate reports',async()=>{
 test('PR sessions reuse authenticated agents and offline tests receive no agent credentials',()=>{
  for(const provider of ['claude','codex']){
    const args=providerArgs(provider);
-   assert.deepEqual(args.slice(0,5),['exec','-i','--workdir','/tmp','issue-dispatcher-agent-'+provider]);
+   assert.deepEqual(args.slice(0,5),['exec','-i','--workdir','/tmp','branch-valet-agent-'+provider]);
    assert.match(args.join(' '),/mktemp -d/);
    assert.ok(args.includes(provider==='claude'?'--no-session-persistence':'--ephemeral'));
    assert.doesNotMatch(args.join(' '),/GH_TOKEN|--resume|--mount/);

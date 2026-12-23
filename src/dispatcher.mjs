@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {issueFlowLines} from './issue-flow.mjs';
+import {requireMigrated} from "./migrate.mjs";
 import {scheduleUpdates} from './security.mjs';
 import {pendingLabel,pendingText,status as approvalStatus} from './approvals.mjs';
 import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
@@ -107,7 +108,7 @@ function reviewView(issue,pr){
    if(ACTIVE.includes(latestRunner(issue)?.status))throw Error("Issue #"+issue+" has an active agent. Wait for it or stop it first.");
    return ready(provider);
   },
-  embed:{heading:"Issue Dispatcher  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
+  embed:{heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
    close(){s.review=null;draw();},
    reviewRequest(){
     const button=reviewButtonFor(s.issues.find(q=>q.number===issue));
@@ -348,7 +349,7 @@ function draw(){
  const active=[...s.runners.values()].filter(x=>["running","stopping","discussing","reviewing"].includes(x.status));
  const running=Boolean(pendingCommands||drafts?.running()||active.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
- const a=[color((running?loadingFrame()+" ":"")+"Issue Dispatcher  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
+ const a=[color((running?loadingFrame()+" ":"")+"Issues console  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
  "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
  color("─".repeat(Math.min(w,160)),"90"),color("   #  STATUS          ASSIGNMENT      AGENT        "+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE","1;36")];
  const footer=footerLines(),bottomLines=footer.length+1;
@@ -509,7 +510,7 @@ async function startRuntimeContainer(agent){
 }
 async function showContainerDetails(agent){
  s.containerDetails={agent,text:"Loading container details…"};s.detailScroll=0;draw();
- const names=["issue-dispatcher-agent-"+runtimeProvider(agent),"issue-dispatcher-proxy-"+runtimeProvider(agent)],rows=[];
+ const names=["branch-valet-agent-"+runtimeProvider(agent),"branch-valet-proxy-"+runtimeProvider(agent)],rows=[];
  for(const name of names){
   try{const out=(await exec("docker",["inspect","--format","{{.Name}} | status={{.State.Status}} | image={{.Config.Image}} | started={{.State.StartedAt}} | restarts={{.RestartCount}}\nmounts: {{range .Mounts}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}:{{.Destination}} {{end}}","--type","container",name],{cwd:project,timeout:10000})).stdout.trim();rows.push(out);}
   catch{rows.push("/"+name+" | missing");}
@@ -518,7 +519,7 @@ async function showContainerDetails(agent){
 }
 function openContainerShell(agent){
  if(s.containerShellRunning)return;
- const name="issue-dispatcher-agent-"+runtimeProvider(agent);
+ const name="branch-valet-agent-"+runtimeProvider(agent);
  s.containerShellRunning=true;suspendTerminal();process.stdout.write("\x1b[?25h\n--- Shell in "+name+" (exit to return) ---\n");
  const child=spawn("docker",["exec","--interactive","--tty",name,"/bin/bash"],{cwd:project,stdio:"inherit"});let finished=false;
  const finish=(problem)=>{if(finished)return;finished=true;process.stdin.setRawMode(false);process.stdin.pause();s.containerShellRunning=false;resumeTerminal();refreshContainerStatus(agent);msg(problem?"Container shell failed: "+problem:"Returned from "+agent+" container shell.");};
@@ -820,7 +821,7 @@ async function checkClaudeAuth(){
  if(!Object.hasOwn(cfg.agentCommands||{},"agent:claude")){s.claudeAuthReady=true;return true;}
  try{
   if(s.containerStates["agent:claude"]?.agent!=="running"){s.claudeAuthReady=null;return false;}
-  await exec("docker",["exec","issue-dispatcher-agent-claude","claude","auth","status"],{timeout:10000});
+  await exec("docker",["exec","branch-valet-agent-claude","claude","auth","status"],{timeout:10000});
   s.claudeAuthReady=true;
  }catch{s.claudeAuthReady=false;}
  return s.claudeAuthReady;
@@ -849,7 +850,7 @@ async function checkCodexAuth(){
  if(!Object.hasOwn(cfg.agentCommands||{},"agent:codex")){s.codexAuthReady=true;return true;}
  try{
   if(s.containerStates["agent:codex"]?.agent!=="running"){s.codexAuthReady=null;return false;}
-  await exec("docker",["exec","issue-dispatcher-agent-codex","codex","login","status"],{timeout:10000});
+  await exec("docker",["exec","branch-valet-agent-codex","codex","login","status"],{timeout:10000});
   s.codexAuthReady=true;
  }catch{s.codexAuthReady=false;}
  return s.codexAuthReady;
@@ -984,6 +985,7 @@ function cleanup(){animate(false);terminal.wheel(false);clearInterval(pt);clearI
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 export {linkedPrs,reviews,reviewAgain,s as dashboard,key,menuRows,footerLines,statusFor};
 if(interactive){
+requireMigrated();
 try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
 if(!process.stdin.isTTY||!process.stdout.isTTY){console.error("Interactive TTY required.");process.exit(2);}
 try{await ensureStandardLabels();}catch(e){console.error("Could not create or list standard issue labels. Ensure the GitHub credentials can write repository labels.\n"+(e.stderr||e.message));process.exit(1);}

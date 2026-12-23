@@ -55,7 +55,7 @@ test('both interactive sessions use a TTY and clean up even on failure',async()=
     };
     await assert.rejects(discuss(provider,pr,{comments:['private feedback'],diff:'private patch'},'read-only',run,launch,async(kind,options,execute)=>{
       assert.equal(kind,'agent');
-      assert.equal(options.container,'issue-dispatcher-agent-'+provider);
+      assert.equal(options.container,'branch-valet-agent-'+provider);
       await execute({id:'discussion'});
     }),/aborted/);
     assert.match(calls[1][1],/private feedback/);
@@ -256,7 +256,7 @@ test('a halted pipeline opens an edit discussion with the halt details',async t=
 
 test('live test serves the checked commit and Esc stops it',async t=>{
   const events=[];
-  const {app}=await pipelineFixture(t,{dir:'/workspace/x',container:'issue-dispatcher-agent-codex'},async()=>'ok',{
+  const {app}=await pipelineFixture(t,{dir:'/workspace/x',container:'branch-valet-agent-codex'},async()=>'ok',{
     liveTest:async(source,{onStage})=>{
       events.push(['start',source]);onStage('Starting npm run dev');
       return {url:'http://127.0.0.1:5123/',browser:'Chromium',reopen:async()=>'Chromium',log:async()=>'VITE ready',stop:async()=>events.push(['stop'])};
@@ -271,7 +271,7 @@ test('live test serves the checked commit and Esc stops it',async t=>{
   assert.match(frame,/throwaway Chromium profile/);
   assert.match(frame,/VITE ready/);
   assert.match(frame,/Stop and push/);
-  assert.deepEqual(events[0],['start',{kind:'checkout',container:'issue-dispatcher-agent-codex',dir:'/workspace/x',sha:'proposal1'}]);
+  assert.deepEqual(events[0],['start',{kind:'checkout',container:'branch-valet-agent-codex',dir:'/workspace/x',sha:'proposal1'}]);
   await app.key('\x1b');
   for(let i=0;i<20&&events.length<2;i++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.deepEqual(events[1],['stop']);

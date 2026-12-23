@@ -2,7 +2,7 @@
 # Disposable fixture. No GitHub or model credentials, no external remotes.
 set -eu
 base=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
-image=issue-dispatcher-agent-sandbox:local
+image=branch-valet-agent-sandbox:local
 tmp=$(mktemp -d)
 name=gate-smoke-$$
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT

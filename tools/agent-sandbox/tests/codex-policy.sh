@@ -43,7 +43,7 @@ run work
 unset DISPATCH_NPM_DIR
 cd /workspace/demo/issue-6-work
 test -e node_modules/sample
-id=$(cat /home/agent/.issue-dispatcher/demo/issue-6-work.session)
+id=$(cat /home/agent/.branch-valet/demo/issue-6-work.session)
 timeout 45 codex exec -s read-only -c 'approval_policy="on-request"' resume --json "$id" baseline
 run work
 run review

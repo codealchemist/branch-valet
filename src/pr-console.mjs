@@ -174,7 +174,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       if(job.head)lines.push('Commit '+job.head);
       lines.push('');
     }
-    if(pr.legacyPending)lines.push('Issue Dispatcher review pending. Check the Issues console for its progress.');
+    if(pr.legacyPending)lines.push('Issue review pending. Check the Issues console for its progress.');
     if(copilotRequested(pr)||s.pending.has(revision(pr)))lines.push('Copilot review requested on GitHub. Cloud resource usage is unavailable.');
     if(!lines.length)lines.push('No active tasks. Press Esc to return to the PR.');
     return lines.join('\n');
@@ -820,7 +820,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const items=[pick('d','Diff',()=>act('diff')),pick('o','Sublime',()=>act('sublime')),pick('f','Files',()=>act('files'))];
     if(flow)items.push(pick('p','Pipeline',()=>showPipeline(flow)));
     // A pushed update stays testable here while it is still the PR head.
-    if(!p.pushed||pr.headRefOid===p.sha)items.push(pick('b','Live test',()=>startLive(pr,{kind:'checkout',container:p.container,dir:p.dir,sha:p.sha},p)));
+    if(!p.pushed||pr.headRefOid===p.sha)items.push(pick('b','Live test',()=>startLive(pr,{kind:'checkout',container:container(p.provider),dir:p.dir,sha:p.sha},p)));
     if(pr.headRefOid===p.sha||p.pushed)items.push(newReview(pr));
     else items.push(pick('s','Security'+(p.security?' ✓':''),()=>act('security')),pick('t','Tests'+(p.tests?' ✓':''),()=>act('tests')),
       pick('P','Run checks and push',()=>act('all')));
@@ -1027,7 +1027,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(pr&&!s.overlay&&!fileView()){
       if(!s.menus.length)out.push(shorten('  '+flowSummary(stepsFor(pr),{frame:'▶'})+'   f Flow',width));
       for(const [provider,job] of jobs(pr))out.push(color(shorten('  '+loadingFrame()+' '+providerName(provider)+' '+job.role+' · '+(job.phase||'Starting')+' · '+elapsed(job)+'   a Activity',width),'1;33'));
-      if(pending(pr)&&!jobs(pr).length)out.push(color(shorten('  '+loadingFrame()+' '+(pr.legacyPending?'Issue Dispatcher review pending':'Copilot review requested · waiting for GitHub'),width),'1;33'));
+      if(pending(pr)&&!jobs(pr).length)out.push(color(shorten('  '+loadingFrame()+' '+(pr.legacyPending?'Issues console review pending':'Copilot review requested · waiting for GitHub'),width),'1;33'));
       const next=!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,new Set(rows.flat().map(item=>item.key)));
       if(next)out.push(color(shorten('  '+next,width),'1;36'));
     }

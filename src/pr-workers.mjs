@@ -10,7 +10,7 @@ import {container,interactive,editDiscussion} from './pr-runtime.mjs';
 import {clean} from './pr-model.mjs';
 
 const exec=promisify(execFile);
-const image=process.env.AGENT_SANDBOX_IMAGE||'issue-dispatcher-agent-sandbox:local';
+const image=process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local';
 const limits=['--rm','--pull=never','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
   '--memory','3g','--pids-limit','256','--cpus','3'];
 const volume=name=>'type=volume,source='+name+',target=/home/agent';

@@ -1,10 +1,10 @@
-# BranchValete architecture
+# BranchValet architecture
 
-[BranchValete](README.md) runs two independent Node.js terminal processes against a GitHub repository. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
+[BranchValet](README.md) runs two independent Node.js terminal processes against a GitHub repository. `npm start` is a launcher that opens one of them. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
 
 ```mermaid
 flowchart TD
-  Issues["Issue Dispatcher · npm start"]
+  Issues["Issues console · npm run issues"]
   PRs["PR Dispatcher · npm run prs"]
   GH["GitHub issues, labels, PRs and comments"]
   Local["Shared Claude and Codex containers"]
@@ -13,7 +13,11 @@ flowchart TD
   Tests["Offline npm test worker"]
   Blender["Offline Blender worker"]
   Human["Maintainer"]
+  Duet["Claude Duet app"]
 
+  Human -->|"chat about the work"| Duet
+  Duet -->|"create issues"| GH
+  Human -->|"create issues manually when needed"| GH
   Issues <-->|"gh · poll, claim and update issues"| GH
   PRs <-->|"gh · inspect PRs and assign providers"| GH
   Issues -->|"work, discussion, issue review"| Local
@@ -32,27 +36,29 @@ flowchart TD
 
 ## Scheduling and coordination
 
-[Issue Dispatcher](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) leaves Auto Send off. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work. After each poll it also reads the open PRs and links each to the issues it closes or to the issue its `agent/issue-N` branch names. Their [progress](src/issue-prs.mjs) comes from the same saved records and steps as the PR console. A review or test running inside the PR console shows up once it is recorded or posted.
+The [Issues console](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) leaves Auto Send off. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work. After each poll it also reads the open PRs and links each to the issues it closes or to the issue its `agent/issue-N` branch names. Their [progress](src/issue-prs.mjs) comes from the same saved records and steps as the PR console. A review or test running inside the PR console shows up once it is recorded or posted.
 
 [PR Dispatcher](src/pr-dispatcher.mjs) polls up to 100 open PRs and 200 open issues every minute. It refreshes linked issues when a PR is selected. Assigning a PR label alone never starts a job. The [console](src/pr-console.mjs) tracks active tasks, pending Copilot requests, menus and reports in memory. The [GitHub adapter](src/pr-github.mjs) handles reads, label changes, requests and publication.
 
-Each console tracks one active job per local provider independently. A PR review and test can run together on different providers when both are eligible. The consoles share containers and credentials, with **no cross-process scheduler lock**. The PR console checks linked issue `review:pending` labels and outstanding Copilot requests before starting another review. These signals do not cover every possible race. Keep one console responsible for a given task.
+Each console tracks its own active jobs. A provider handles one at a time, except that it can review two different PRs at once. A PR review and test can run together on different providers when both are eligible. The consoles share containers, credentials and a [resource scheduler](README.md#shared-resource-scheduler). It makes jobs from both wait for a busy provider or checkout and for free memory. It **does not coordinate which console picks up a task**. The PR console checks linked issue `review:pending` labels and outstanding Copilot requests before starting another review. These signals do not cover every possible race. Keep one console responsible for a given task.
 
 ## Issue lifecycle
+
+Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet, and GitHub is the only link between them. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console).
 
 1. **Claim.** Auto Send selects `status:ready` issues with exactly one configured local agent label. Manual **w** can also prompt for a provider on an unassigned ready issue. The launcher rechecks GitHub, claims `status:in-progress` and clears previous review markers.
 2. **Implement.** The agent commits on `agent/issue-N`. After security checks and isolated tests, the host pushes the branch, opens or updates the PR and moves the issue to `status:in-review`. Work and interactive issue discussion share a persistent workspace and conversation. Discussion can make requested changes. Before resuming, the checkout catches up with the pushed branch. If both have new commits, the runner pauses with a `diverged` request, and [your choice](README.md#when-versions-diverge) is applied on resume.
 3. **Review.** Auto Send, or **v** on an issue in review, looks up an open PR by that branch name and schedules the other provider in a separate issue review workspace. It sets `review:pending`. The reviewer gets the PR checkout and its comments, has no GitHub access and ends with a verdict block. The host posts it as an advisory review pinned to the reviewed commit, in the format PR Dispatcher reads, and returns the issue to `status:ready` when changes are requested. A posted review replaces the pending marker with `review:complete`. Failed or stopped reviews clear the pending marker. Inspect **e** to see the actual outcome.
 4. **Resume.** Requeued work can reuse the implementation session. Resuming interrupted `status:in-progress` work requires the original provider and a saved work session. On its first scheduling pass, Auto Send also looks for recoverable work and clears stale pending markers on in-review issues.
-5. **Clean up.** Issue Dispatcher checks for a merged PR on the issue branch. It skips ready or in-progress issues and branches with an open PR. Eligible cleanup removes issue work and review sessions from available providers and clears review markers. An issue GitHub has closed gets `status:done`. PR checkouts of merged PRs are removed too, by either console, unless they are in use or hold work that was never pushed. Offline providers wait until available. Closing an issue alone does not trigger cleanup.
+5. **Clean up.** The Issues console checks for a merged PR on the issue branch. It skips ready or in-progress issues and branches with an open PR. Eligible cleanup removes issue work and review sessions from available providers and clears review markers. An issue GitHub has closed gets `status:done`. PR checkouts of merged PRs are removed too, by either console, unless they are in use or hold work that was never pushed. Offline providers wait until available. Closing an issue alone does not trigger cleanup.
 
-The [label guide](docs/labels.md) covers issue and PR routing. Repositories can implement external Copilot coding-agent workflows for `agent:copilot`. BranchValete leaves that issue route to GitHub. The PR console’s Copilot review request is a separate operation.
+The [label guide](docs/labels.md) covers issue and PR routing. Repositories can implement external Copilot coding-agent workflows for `agent:copilot`. BranchValet leaves that issue route to GitHub. The PR console’s Copilot review request is a separate operation.
 
 ## PR lifecycle
 
 | Action | Inputs and execution | Result |
 | --- | --- | --- |
-| **v** Review | A fresh local CLI analyzes the title, description and diff. No PR checkout is made for this analysis. | The host validates a leading decision and nonempty report, rechecks head, base and assignment, then posts an advisory review comment. Copilot requests follow GitHub’s own review flow. |
+| **v** Review | A fresh local CLI analyzes the title, description, diff, recent comments and saved discussion notes. It gets no checkout to edit, but can open the PR head in a sandboxed live browser. | The host validates a leading decision and nonempty report, rechecks head, base and assignment, then posts an advisory review comment. Copilot requests follow GitHub’s own review flow. |
 | **t** Test | The host fetches base manifests and the PR archive. A networked installer prepares dependencies for a separate offline test worker. The selected provider interprets the output. | A local test report can be published as a comment with **e**, select report, **P**, **y**. The log attachment stays local. |
 | **D** Discuss | The host stages a fresh temporary snapshot of the PR, diff, reviews, conversation, inline comments and local report text. It hands the terminal to the chosen provider. | A read-only discussion returns to the console on exit. The snapshot is removed. The conversation does not update GitHub or the implementation session. |
 | **D → e** Edit | The chosen provider works in its persistent PR checkout without GitHub access. | Commits open in Review update. When the agent marks them ready, the pipeline runs security checks, tests, then the host pushes and comments. |
@@ -67,11 +73,14 @@ The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and
 | State | Location and lifetime |
 | --- | --- |
 | Routing, commits, PR comments and decisions | GitHub, shared across consoles |
-| Auto Send preference | `.dispatcher-state.json` in the BranchValete checkout |
+| Auto Send preference | `.dispatcher-state.json` in the BranchValet checkout |
 | Provider login and issue sessions | Named Docker volumes, retained across container stops |
 | PR follow-up work | Separate repository key ending in `-pr`, keyed by PR number and provider. Removed after the PR is merged, unless it holds unpublished work. |
+| Issue drafts and decisions | `~/.branch-valet/drafts` |
+| Work, approval and verification records, discussion notes | `~/.branch-valet/verification`, separate for issues and PRs |
+| Running and waiting jobs | `~/.branch-valet/resources`, shared by both consoles |
 | PR reports | Process memory keyed by PR number, head and base commits |
-| PR events | `~/.issue-dispatcher/pr-logs/<repository-hash>/<PR>.json`, latest 100 events |
+| PR events | `~/.branch-valet/pr-logs/<repository-hash>/<PR>.json`, latest 100 events |
 | Issue output | Owner-only temporary files, latest 64 KiB shown by the viewer |
 | Stats selections, busy flags and Blender queue | Memory of the responsible console |
 

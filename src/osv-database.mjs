@@ -6,8 +6,8 @@ import {spawn} from 'node:child_process';
 import {resources} from './resource-scheduler.mjs';
 
 export const publicDatabase='https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip';
-export const databaseRoot=process.env.DISPATCH_OSV_DIR||join(homedir(),'.issue-dispatcher','osv');
-const updater=process.env.AGENT_SANDBOX_IMAGE||'issue-dispatcher-agent-sandbox:local';
+export const databaseRoot=process.env.DISPATCH_OSV_DIR||join(homedir(),'.branch-valet','osv');
+const updater=process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local';
 
 export async function download(path,worker){
   // Only the fixed public archive is requested. The updater gets no mounts.

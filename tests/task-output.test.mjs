@@ -37,8 +37,8 @@ test('old output requires repository evidence and shows a blocked successful tur
  const text=['/workspace/'+id+'/issue-6-work/src/file.ts',
   JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Blocked.\nNo changes.'}}),
   JSON.stringify({type:'turn.completed',usage:{}})].join('\n');
- await writeFile(join(dir,'issue-dispatcher-6-1797747031908.log'),text);
- await writeFile(join(dir,'issue-dispatcher-6-1797747031909.log'),'other repository');
+ await writeFile(join(dir,'branch-valet-6-1797747031908.log'),text);
+ await writeFile(join(dir,'branch-valet-6-1797747031909.log'),'other repository');
  const data=await lastOutput(repo,6,null,dir);
  assert.match(data.text,/Blocked\.\nNo changes/);
  assert.doesNotMatch(data.text,/other repository|turn.completed/);

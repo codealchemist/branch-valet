@@ -6,7 +6,7 @@ import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
-export function workflow(repo,number,pr=false,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.issue-dispatcher','verification')){
+export function workflow(repo,number,pr=false,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet','verification')){
   const dir=join(root,createHash('sha256').update(repo).digest('hex'),(pr?'pr-':'issue-')+Number(number));
   const file=join(dir,'state.json');
   function read(){

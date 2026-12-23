@@ -11,7 +11,7 @@ const limit=64*1024;
 export function taskPath(repo,issue,kind,agent,dir=os.tmpdir()){
  const provider=agent.replace(/^agent:/,'');
  if(!/^[a-z0-9_-]+$/i.test(provider))throw Error('Invalid provider');
- return path.join(dir,['issue-dispatcher',key(repo),issue,Date.now(),kind,provider,randomUUID()].join('-')+'.log');
+ return path.join(dir,['branch-valet',key(repo),issue,Date.now(),kind,provider,randomUUID()].join('-')+'.log');
 }
 
 // Both pipes must drain before the file closes, even when one stream ends early.
@@ -74,7 +74,7 @@ export function reviewVerdict(raw){
 }
 
 export async function lastOutput(repo,issue,runner,dir=os.tmpdir()){
- const prefix='issue-dispatcher-'+key(repo)+'-'+issue+'-';
+ const prefix='branch-valet-'+key(repo)+'-'+issue+'-';
  let file=runner?.logfile,agent=runner?.agent,kind=runner?.kind;
  if(!file){
   const files=await fs.promises.readdir(dir);
@@ -85,7 +85,7 @@ export async function lastOutput(repo,issue,runner,dir=os.tmpdir()){
    kind=parts[1];agent='agent:'+parts[2];
   }else{
    // Older filenames had no repository identity. Require the sandbox workspace marker.
-   const legacy=new RegExp('^issue-dispatcher-(review-)?'+issue+'-([0-9]{13})[.]log$');
+   const legacy=new RegExp('^branch-valet-(review-)?'+issue+'-([0-9]{13})[.]log$');
    const matches=files.map(x=>x.match(legacy)).filter(Boolean).sort((a,b)=>Number(b[2])-Number(a[2]));
    for(const match of matches){
     const candidate=path.join(dir,match[0]);

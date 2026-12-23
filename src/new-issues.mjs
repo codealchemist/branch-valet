@@ -32,7 +32,7 @@ async function createIssue(repo,{title,body,labels}){
 // finished while the view was closed.
 export function newIssues({repo,project,paint,inTerminal,created,announce}){
   async function editText(text){
-    const dir=await mkdtemp(join(tmpdir(),'branch-valete-')),path=join(dir,'issue.md');
+    const dir=await mkdtemp(join(tmpdir(),'branch-valet-')),path=join(dir,'issue.md');
     try{
       await writeFile(path,text,{mode:0o600});
       const editor=process.env.VISUAL||process.env.EDITOR||'vi';

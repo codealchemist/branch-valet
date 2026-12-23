@@ -17,7 +17,7 @@ import {promisify} from 'node:util';
 
 const exec=promisify(execFile);
 const PORT=4173;
-const image=()=>process.env.AGENT_SANDBOX_IMAGE||'issue-dispatcher-agent-sandbox:local';
+const image=()=>process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local';
 const limits=['--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','1g','--cpus','2','--pids-limit','256','--tmpfs','/tmp:rw,exec,nosuid,size=1g'];
 const bridge="const s=require('net').connect("+PORT+",'127.0.0.1');process.stdin.pipe(s);s.pipe(process.stdout);s.on('error',()=>process.exit(1));s.on('close',()=>process.exit(0));";
 const closed=child=>new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Transfer failed with exit '+code)));});
@@ -108,7 +108,7 @@ export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,doc
     });
     await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
     const url='http://127.0.0.1:'+server.address().port+'/';
-    profile=await mkdtemp(join(tmpdir(),'branch-valete-live-'));
+    profile=await mkdtemp(join(tmpdir(),'branch-valet-live-'));
     const browser=await open(url,profile).catch(()=>null);
     return {url,browser,
       reopen:()=>open(url,profile).catch(()=>null),

@@ -129,7 +129,7 @@ test('stats toggles are local to the console and avoid hidden Docker sampling',a
 
 test('container stats include dispatcher workers only and avoid repeating agent readings',async()=>{
  const {app,screen}=await setup({usage:names=>usage(names,async()=>({stdout:[
-   'issue-dispatcher-agent-codex','issue-dispatcher-proxy-claude','issue-dispatcher-blender','other-service'
+   'branch-valet-agent-codex','branch-valet-proxy-claude','branch-valet-blender','other-service'
  ].map(n=>n+'|2%|50MiB / 2GiB').join('\n')}))});
  app.key('m');await app.key('3');
  assert.match(screen(),/proxy-claude .*50MiB/);

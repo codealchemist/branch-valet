@@ -2,19 +2,19 @@
 set -eu
 
 tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-image=${AGENT_SANDBOX_IMAGE:-issue-dispatcher-agent-sandbox:local}
+image=${AGENT_SANDBOX_IMAGE:-branch-valet-agent-sandbox:local}
 action=${1:?Usage: agent-runtime.sh status|start|stop|force-stop|work|pr-work|discuss|review|cleanup|list AGENT ...}
 agent=${2:?Agent must be claude or codex}
 case "$agent" in claude|codex) ;; *) echo "Agent must be claude or codex" >&2; exit 2 ;; esac
 
-container="issue-dispatcher-agent-$agent"
-proxy="issue-dispatcher-proxy-$agent"
-internal_network="issue-dispatcher-agent-$agent-internal"
-egress_network="issue-dispatcher-agent-$agent-egress"
-workspace_volume="issue-dispatcher-agent-$agent-workspace"
-home_volume="issue-dispatcher-agent-$agent-home"
-exchange_volume="issue-dispatcher-agent-$agent-exchange"
-proxy_image=${AGENT_SANDBOX_PROXY_IMAGE:-issue-dispatcher-egress-proxy:$agent}
+container="branch-valet-agent-$agent"
+proxy="branch-valet-proxy-$agent"
+internal_network="branch-valet-agent-$agent-internal"
+egress_network="branch-valet-agent-$agent-egress"
+workspace_volume="branch-valet-agent-$agent-workspace"
+home_volume="branch-valet-agent-$agent-home"
+exchange_volume="branch-valet-agent-$agent-exchange"
+proxy_image=${AGENT_SANDBOX_PROXY_IMAGE:-branch-valet-egress-proxy:$agent}
 proxy_url=http://agent-egress:3128
 repo_key_for() { node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.argv[1]).digest("hex").slice(0,20))' "$1"; }
 source_fingerprint() { node -e 'const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),files=[];function walk(p){const st=fs.statSync(p);if(st.isDirectory())for(const n of fs.readdirSync(p))walk(path.join(p,n));else files.push(p)}for(const p of process.argv.slice(1))walk(p);files.sort();const h=crypto.createHash("sha256");for(const f of files){h.update(f);h.update(fs.readFileSync(f));}process.stdout.write(h.digest("hex"))' "$@"; }
@@ -27,16 +27,16 @@ fi
 
 build_images() {
   agent_fingerprint=$(source_fingerprint "$tool_dir/Dockerfile" "$tool_dir/container" "$tool_dir/agents")
-  agent_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.issue-dispatcher.agent-source"}}' "$image" 2>/dev/null || true)
+  agent_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$image" 2>/dev/null || true)
   if [ "$agent_fingerprint" != "$agent_image_fingerprint" ]; then
-    docker build --label "io.issue-dispatcher.agent-source=$agent_fingerprint" --tag "$image" --file "$tool_dir/Dockerfile" "$tool_dir"
+    docker build --label "io.branch-valet.agent-source=$agent_fingerprint" --tag "$image" --file "$tool_dir/Dockerfile" "$tool_dir"
   fi
   proxy_fingerprint=$(source_fingerprint "$tool_dir/proxy.Dockerfile" "$tool_dir/proxy")
   proxy_fingerprint=$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.argv.slice(1).join("\n")).digest("hex"))' "$proxy_fingerprint" "$model_domain" "$auth_domain" "$service_domain")
-  proxy_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.issue-dispatcher.proxy-source"}}' "$proxy_image" 2>/dev/null || true)
+  proxy_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.proxy-source"}}' "$proxy_image" 2>/dev/null || true)
   if [ "$proxy_fingerprint" != "$proxy_image_fingerprint" ]; then
     docker build --build-arg "MODEL_DOMAIN=$model_domain" --build-arg "AUTH_DOMAIN=$auth_domain" \
-      --build-arg "SERVICE_DOMAIN=$service_domain" --label "io.issue-dispatcher.proxy-source=$proxy_fingerprint" \
+      --build-arg "SERVICE_DOMAIN=$service_domain" --label "io.branch-valet.proxy-source=$proxy_fingerprint" \
       --tag "$proxy_image" --file "$tool_dir/proxy.Dockerfile" "$tool_dir"
   fi
 }
@@ -63,12 +63,20 @@ require_idle() {
   node "$tool_dir/../../src/runtime-idle.mjs" "$agent" "$@"
 }
 
+# Saved sign-ins and sessions of the old project name must be copied first.
+require_migrated() {
+  if docker volume inspect "issue-dispatcher-agent-$agent-home" >/dev/null 2>&1 && ! docker volume inspect "$home_volume" >/dev/null 2>&1; then
+    echo "Old data found. Run npm run migrate first." >&2; exit 1
+  fi
+}
+
 ensure_instance() {
+  require_migrated
   if [ "$(docker container inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)" = running ]; then container_was_running=true; fi
   auth_mount=
   auth_volume=
   if [ "$agent" = codex ]; then
-    auth_volume=${CODEX_AUTH_VOLUME:-issue-dispatcher-codex-auth}
+    auth_volume=${CODEX_AUTH_VOLUME:-branch-valet-codex-auth}
     if docker volume inspect "$auth_volume" >/dev/null 2>&1; then
       auth_mount="--mount type=volume,source=$auth_volume,target=/home/agent/.codex"
     else
@@ -128,7 +136,7 @@ if [ "$action" = status ]; then
   actual=$(docker container inspect --format '{{.Image}}' "$container" 2>/dev/null || true)
   if [ -n "$actual" ]; then
     expected=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
-    built=$(docker image inspect --format '{{index .Config.Labels "io.issue-dispatcher.agent-source"}}' "$actual" 2>/dev/null || true)
+    built=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$actual" 2>/dev/null || true)
     source=$(source_fingerprint "$tool_dir/Dockerfile" "$tool_dir/container" "$tool_dir/agents")
     if [ "$actual" != "$expected" ] || [ "$built" != "$source" ]; then outdated=true; fi
   fi
@@ -139,7 +147,7 @@ if [ "$action" = has-work ]; then
   repo_key=$(repo_key_for "${3:?Repository required}")
   issue=${4:?Issue required}
   case "$issue" in *[!0-9]*) exit 2 ;; esac
-  base="/home/agent/.issue-dispatcher/$repo_key/issue-$issue-work"
+  base="/home/agent/.branch-valet/$repo_key/issue-$issue-work"
   docker exec "$container" sh -c 'test -s "$1.session" || test -f "$1.active"' sh "$base"
   exit 0
 fi
