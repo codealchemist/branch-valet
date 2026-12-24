@@ -12,7 +12,7 @@ import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
-import {issueJobs,jobLines,nextJob,rowStart,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
+import {issueJobs,jobLines,nextJob,pullStatus,rowStart,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
 import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
@@ -144,6 +144,8 @@ async function claimed(number,run){
  claims.add(number);
  try{return await run();}finally{claims.delete(number);}
 }
+// The jobs that run on the pull requests of an issue.
+const prJobs=number=>pullWorkJobs(pullWork.busy).filter(job=>job.issues.includes(number));
 // Something really works on the issue or its PR here. The label alone does not count.
 const issueWorking=number=>issueAgent(number)||Boolean(prWork(number));
 const issueAgent=number=>ACTIVE.includes(latestRunner(number)?.status)||claims.has(number);
@@ -318,6 +320,21 @@ function statusFor(q, requested) {
  return work;
 }
 // What the list and the flow say about an issue that no agent works on.
+const undecided=state=>Boolean(state.pending&&!state.decision);
+// Work on its PR is what happens with the issue now.
+const pullRuns=q=>prJobs(q.number).length>0&&!undecided(issueState(q.number));
+// The Agent column. Work that runs now comes before how the last work ended,
+// but never hides a decision that waits.
+function rowStatus(q,state,work=statusFor(q)){
+ const runner=latestRunner(q.number),[job]=prJobs(q.number);
+ if(reviewHeld(q.number))return {short:"Privacy [U]",tone:"35"};
+ if(ACTIVE.includes(runner?.status))return {short:runner.status==="running"&&state.stage?state.stage:work.state,tone:"33"};
+ if(!undecided(state)){
+  if(job)return pullStatus(job);
+  if(claims.has(q.number))return {short:"starting",tone:"33"};
+ }
+ return shownStatus(q,state,work);
+}
 function shownStatus(q,state,work=statusFor(q)){
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
  return issueStatus({labels:labels(q),state,work,auto:autoOn(),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
@@ -415,9 +432,9 @@ const flowButton=()=>({label:"Flow",shortcut:"f",active:Boolean(s.flow),disabled
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
  return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),state,auto:autoOn(),
-  canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)?null:shownStatus(q,state),
+  canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)||pullRuns(q)?null:shownStatus(q,state),
   running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
-  prs:linkedPrs().of(q.number),prsLoaded:linkedPrs().loaded(),prNext:linkedPrs().summary(q.number,find(q,"status:"))?.next,prLines:linkedPrs().lines(q.number,find(q,"status:"),width)},width);
+  prs:linkedPrs().of(q.number),prsLoaded:linkedPrs().loaded(),prNext:pullRuns(q)?"":linkedPrs().summary(q.number,find(q,"status:"))?.next,prLines:linkedPrs().lines(q.number,find(q,"status:"),width)},width);
 }
 // Independent review on request, also with Auto Send off.
 function reviewerFor(q){
@@ -538,8 +555,7 @@ function draw(){
   for(let i=start;i<Math.min(s.issues.length,start+listRows);i++){
    const q=s.issues[i],st=find(q,"status:");
    const progress=workflow(s.repo,q.number).read();
-   const runner=latestRunner(q.number),work=statusFor(q);
-   const now=reviewHeld(q.number)?{short:"Privacy [U]",tone:"35"}:ACTIVE.includes(runner?.status)?{short:runner.status==="running"&&progress.stage?progress.stage:work.state,tone:"33"}:shownStatus(q,progress,work);
+   const now=rowStatus(q,progress);
    const start=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,11).padEnd(11)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+clip(q.title,Math.max(8,w-(w>=100?70:59)));
    const statusColor=st==="status:ready"?"32":st==="status:in-progress"?"33":st==="status:in-review"?"36":st==="status:done"?"90":"37";
    const [before,state,after]=row.split("\0");
@@ -554,10 +570,12 @@ function draw(){
   const stage=r.kind==="work"?issueState(r.issue).stage:r.kind==="review"?"Independent review of PR #"+r.pr:"";
   a.push(color(clip("  "+loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · "+stage:"")+" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output",w),"1;33"));
  }
+ if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)
+  for(const line of jobLines(prJobs(selected.number),w-2,{frame:loadingFrame()}))a.push(color("  "+line,"1;33"));
  if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:")),runner=latestRunner(selected.number);
-  if(!ACTIVE.includes(runner?.status)&&!reviewHeld(selected.number)){const now=shownStatus(selected,issueState(selected.number));if(now.text)a.push(color(clip("  "+now.text,w),"1;"+now.tone));}
-  if(link){a.push(clip("  "+link.flow+"   f Flow",w));if(link.next)a.push(color(clip("  Next: "+link.next,w),"1;36"));}
+  if(!ACTIVE.includes(runner?.status)&&!reviewHeld(selected.number)&&!pullRuns(selected)){const now=shownStatus(selected,issueState(selected.number));if(now.text)a.push(color(clip("  "+now.text,w),"1;"+now.tone));}
+  if(link){a.push(clip("  "+link.flow+"   f Flow",w));if(link.next&&!pullRuns(selected))a.push(color(clip("  Next: "+link.next,w),"1;36"));}
  }
  const detailAvailable=Math.max(1,h-a.length-bottomLines),maxScroll=Math.max(0,detailLines.length-detailAvailable);
  s.detailScroll=Math.max(0,Math.min(s.detailScroll,maxScroll));
@@ -1320,7 +1338,7 @@ function duetActions(){
 }
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,s as dashboard,key,menuRows,footerLines,statusFor};
+export {workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,s as dashboard,key,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}

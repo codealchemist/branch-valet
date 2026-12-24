@@ -7,10 +7,14 @@ const oneLine=text=>clean(text||'').replace(/\s+/g,' ').trim();
 const cut=(text,width)=>text.length<=width?text:text.slice(0,Math.max(0,width-1))+'…';
 
 // busy is the shared work of the PR consoles. A job without a number changes containers.
-export const pullJobs=busy=>[...busy].map(([key,job])=>({on:'pr',provider:job.provider??key,number:job.number,
-  phase:oneLine(job.phase)||job.role,started:job.started}));
+export const pullJobs=busy=>[...busy].map(([key,job])=>({on:'pr',provider:job.provider??key,number:job.number,issues:job.issues||[],
+  role:job.role,phase:oneLine(job.phase)||job.role,started:job.started}));
 export const issueJobs=(runners,stage=()=>'')=>runners.map(r=>({on:'issue',provider:r.agent.replace(/^agent:/,''),number:r.issue,
   phase:r.status==='stopping'?'stopping':r.kind==='work'&&oneLine(stage(r.issue))||r.kind,started:r.started}));
+
+// What a job on its PR means for the issue, short enough for the table.
+const DOING={fix:'feedback',review:'reviewing',test:'testing',discussion:'discussing',pipeline:'updating PR',proposal:'updating PR'};
+export const pullStatus=job=>({short:DOING[job.role]||'PR work',tone:'33'});
 
 const target=job=>job.number?(job.on==='pr'?'PR':'Issue')+' #'+job.number:'containers';
 // Only the phase gives way when the line is too long.

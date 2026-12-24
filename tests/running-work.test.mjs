@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {dashboard as s,key,linkedPrs,pullWork} from '../src/dispatcher.mjs';
+import {dashboard as s,key,linkedPrs,pullWork,rowStatus} from '../src/dispatcher.mjs';
 import {issueJobs,jobLines,nextJob,pullJobs,quitNotice,rowStart} from '../src/running-work.mjs';
 import {consoleWork,createConsole} from '../src/pr-console.mjs';
 
@@ -107,4 +107,22 @@ test('the PR list animates a PR with a job or with work on its issue, and only t
   assert.deepEqual([moving(),app.running()],[[],false]);
   work.busy.set('claude',{number:60,role:'fix',phase:'x'});assert.deepEqual(moving(),[60]);
   work.busy.clear();issueWork=true;assert.deepEqual([moving(),app.running()],[[58],true],'the frames keep coming');
+});
+
+test('the Agent column shows the work on the PR of an issue, not how the last work ended',t=>{
+  const dir=fs.mkdtempSync(join(tmpdir(),'running-')),state=process.env.DISPATCH_STATE_DIR;process.env.DISPATCH_STATE_DIR=dir;
+  t.after(()=>{if(state===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=state;
+    pullWork.busy.clear();s.runners.clear();s.issues=[];linkedPrs().set([]);fs.rmSync(dir,{recursive:true,force:true});});
+  const issue={number:40,title:'T',url:'u',labels:['agent:claude','status:in-review']},short=(saved={})=>rowStatus(issue,saved).short;
+  s.repo='o/r';s.runners.clear();s.issues=[issue];linkedPrs().set([{...pr(64),headRefName:'agent/issue-40'}]);
+  assert.equal(short(),'✓ PR opened');
+  for(const [role,text] of [['fix','feedback'],['review','reviewing'],['test','testing'],['discussion','discussing'],['pipeline','updating PR'],['proposal','updating PR']]){
+    pullWork.busy.set('claude',{number:64,issues:[40],role,phase:'x'});
+    assert.equal(short(),text);assert.ok(text.length<=11,'fits the column');
+  }
+  assert.doesNotMatch(short({pending:{kind:'security',items:[]}}),/updating/,'a decision that waits stays visible');
+  s.runners.set(1,{issue:40,agent:'agent:claude',kind:'work',status:'running'});
+  assert.equal(short({stage:'Self-review'}),'Self-review');
+  s.runners.clear();pullWork.busy.set('claude',{number:9,issues:[7],role:'fix'});assert.equal(short(),'✓ PR opened','work on another PR does not count');
+  pullWork.busy.clear();assert.equal(short(),'✓ PR opened');
 });
