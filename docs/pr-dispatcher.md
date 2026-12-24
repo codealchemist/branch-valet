@@ -117,7 +117,7 @@ The console compares head and base commits before review or test dispatch and be
 
 ## Local providers
 
-Listing PRs, viewing diffs and requesting Copilot need no local agent login. Press **c** for Claude or **C** for Codex, even with no open PRs. Use **1** to start the agent and proxy, **2** then **y** to stop both, **3** for details, **4** for a shell, **5** for sign-in setup and **6** for running processes. Status refreshes every 15 seconds. Both consoles use the same credentials. If already signed in, skip setup. Alternatively run setup from a terminal.
+Listing PRs, viewing diffs and requesting Copilot need no local agent login. Press **c** for Claude or **C** for Codex, even with no open PRs. Use **1** to start the agent and proxy, **2** then **y** to stop both, **r** then **y** to restart both, **3** for details, **4** for a shell, **5** for sign-in setup and **6** for running processes. Status refreshes every 15 seconds, or every 10 in the Issues console. Both consoles use the same credentials. If already signed in, skip setup. Alternatively run setup from a terminal.
 
 ```sh
 npm run prs -- ../horizon-shelter login claude

@@ -1,6 +1,6 @@
 # BranchValet labels and routing
 
-The [Issues console](../README.md) creates missing standard issue labels at startup. Press **l** for the manual subset. [PR Dispatcher](pr-dispatcher.md) creates PR assignment labels as needed. Creating labels requires repository label write permission. Workflow labels are intentionally excluded from the picker so assigning them cannot claim, complete, or advance an issue by hand.
+The [Issues console](../README.md) creates missing standard issue labels at startup. Press **l** for the manual subset, or [set them from Claude Duet](duet-connection.md#act-from-duet). [PR Dispatcher](pr-dispatcher.md) creates PR assignment labels as needed. Creating labels requires repository label write permission. Workflow labels are intentionally excluded from the picker so assigning them cannot claim, complete, or advance an issue by hand.
 
 ## Manually assignable in the dispatcher
 

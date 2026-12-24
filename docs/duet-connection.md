@@ -102,7 +102,7 @@ Duet sends the line back in a message, and Claude shows you that message before 
 | --- | --- |
 | Refresh, pause, resume dispatch, turn Auto Send off, stop an agent | No |
 | Start or resume work, review, test, send back, fix conflicts, check and push an update, post a test report | No |
-| Set or remove agent, priority and `status:ready` labels | No |
+| Set the agent of an issue, and set or remove its priority and `status:ready` labels | No |
 | Start, stop and restart the containers | No |
 | Reject findings or packages, merge both versions of a diverged branch, continue after a decision | No |
 | Accept anything the privacy check found: keys, credentials, personal data, policy changes, unreadable files | **Yes** |
@@ -115,7 +115,7 @@ Duet sends the line back in a message, and Claude shows you that message before 
 
 Findings are accepted or rejected one by one or together. A key or a credential is always accepted on its own. Security findings go together, as in the console. An approval that is longer than 6,000 characters is not offered, so that you never accept what the button could not show.
 
-Some things stay in the consoles: discussions, a shell and signing in, because they need the terminal; live tests, because they open a browser there; drafting issues, which Duet does on GitHub; force-stopping containers; the author, reviewer and tester labels of a PR; and reading diffs, logs and agent output. Work that an edit discussion paused also continues there. BranchValet never merges.
+Some things stay in the consoles: discussions, a shell and signing in, because they need the terminal; live tests, because they open a browser there; drafting issues, which Duet does on GitHub; force-stopping containers; the author, reviewer and tester labels of a PR; and reading diffs, logs and agent output. Work that an edit discussion paused also continues there. So does rejecting a finding in an unpushed update or a conflict fix, because the fix needs a discussion. BranchValet never merges.
 
 ### The confirmation button
 
@@ -129,7 +129,7 @@ The other actions rest on the message that Claude shows you. That works only whi
 
 ### How a request runs
 
-The session writes the line in `~/.branch-valet/bridge/requests`. The open console of that repository takes it, checks that it still offers exactly that action, and runs it with the same code as its keys. The answer returns through `answers`, and `events.jsonl` keeps what ran and whether it used the button. Without an open console, the request is withdrawn after 20 seconds.
+The session writes the line in `~/.branch-valet/bridge/requests`. The open console of that repository takes it, checks that it still offers exactly that action, and runs it with the same code as its keys. The answer returns through `answers`, with the message or error that the console shows, cut to 300 characters and with keys and personal data replaced. `events.jsonl` keeps what ran and whether it used the button. Without an open console, the request is withdrawn after 20 seconds.
 
 ## What limits the session
 
@@ -139,4 +139,4 @@ The session writes the line in `~/.branch-valet/bridge/requests`. The open conso
 - It has its own settings folder, sign-in and empty working folder. Your settings, plugins, hooks and connectors are not loaded, and API keys in your environment are left out.
 - Claude Code's [advisor](https://code.claude.com/docs/en/advisor), which sends the conversation to a second model, is turned off.
 
-**Claude Code enforces these limits, not the operating system.** Its process runs as your user, and its sign-in is your Claude account. If the limits failed, it could reach your files and your other sessions. Running it in a container is a possible later step. A program that runs as your user could also write a request file by itself, as it could already use your GitHub sign-in. What the session reads becomes part of its conversation, which Anthropic stores. That includes the findings on a button.
+**Claude Code enforces these limits, not the operating system.** Its process runs as your user, and its sign-in is your Claude account. If the limits failed, it could reach your files and your other sessions. Running it in a container is a possible later step. A program that runs as your user could also write a request file by itself, as it could already use your GitHub sign-in. What the session reads becomes part of its conversation, which Anthropic stores. That includes the findings on a button and the console's answers to an action.

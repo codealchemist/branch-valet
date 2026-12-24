@@ -32,8 +32,8 @@ flowchart TD
   Tests -->|"exit code and log tail"| PRs
   Issues -->|"serialize queued scripts"| Blender
   Human -->|"approve and merge"| GH
-  Issues -->|"state, events"| Status["Status files"]
-  PRs -->|"state, events"| Status
+  Issues <-->|"state, events · requests from Duet"| Status["Status and request files"]
+  PRs <-->|"state, events · requests from Duet"| Status
   Issues -->|"alerts"| Human
   PRs -->|"alerts"| Human
   Status <-.->|"limited session · off until checked"| Duet
@@ -53,7 +53,7 @@ Each console process tracks its own active jobs. A provider handles one at a tim
 
 ## Issue lifecycle
 
-Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet. GitHub links them, and so does an optional [limited session](docs/duet-connection.md), off until its check passes. It reads the status and sends the console the actions that you confirm. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console). It checks each one for private data before it creates it. Issues from Duet or GitHub have no such step: whoever creates them checks the text.
+Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet. GitHub links them, and so does an optional [limited session](docs/duet-connection.md), off until its check passes. It reads the status and sends the console the actions that you ask for. The console runs one only if it still offers it, with the same code as its keys, and sensitive actions also need a button. If you turn on the [state labels](docs/labels.md#state-labels-for-claude-duet), the console shows each change of state on GitHub too. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console). It checks each one for private data before it creates it. Issues from Duet or GitHub have no such step: whoever creates them checks the text.
 
 1. **Claim.** Auto Send selects `status:ready` issues with exactly one configured local agent label. Manual **w** can also prompt for a provider on an unassigned ready issue. The launcher rechecks GitHub, claims `status:in-progress` and clears previous review markers.
 2. **Implement.** The agent commits on `agent/issue-N`. After privacy and security checks and isolated tests, the host pushes the branch, opens or updates the PR and moves the issue to `status:in-review`. Work and interactive issue discussion share a persistent workspace and conversation. Discussion can make requested changes. Before resuming, the checkout catches up with the pushed branch. If both have new commits, the runner pauses with a `diverged` request, and [your choice](README.md#when-versions-diverge) is applied on resume.
@@ -90,11 +90,14 @@ The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and
 | Key for the hashes of accepted private data | `~/.branch-valet/privacy.key`, owner-only. Without it, accepted values ask again |
 | Personal data a project allows | `.branch-valet/privacy.json` in the base branch of the target repository |
 | Running and waiting jobs | `~/.branch-valet/resources`, shared by both consoles |
+| Status, events and requests from Duet | `~/.branch-valet/bridge`, shared by both consoles. It also holds the alert settings, the state labels already sent and the sign-in of the Duet session, which `npm run duet -- clean` deletes |
+| Private copy of the repository for fetches and pushes | `~/.branch-valet/git`. Rebuilt when needed |
+| Offline advisory database | `~/.branch-valet/osv`, or the folder in `DISPATCH_OSV_DIR` |
 | PR reports | Process memory keyed by PR number, head and base commits |
 | PR events | `~/.branch-valet/pr-logs/<repository-hash>/<PR>.json`, latest 100 events |
 | Issue output | Owner-only temporary files, latest 64 KiB shown by the viewer |
 | Stats selections, busy flags and Blender queue | Memory of the responsible console |
 
-[Resource stats](src/resource-stats.mjs) sample host and Docker usage. Both consoles show the same shared agent totals when enabled. [Blender](docs/blender.md) requires the issue console’s relay. The PR console can display worker usage independently.
+[Resource stats](src/resource-stats.mjs) sample host and Docker usage. Both consoles show the same shared agent totals when enabled. [Blender](docs/blender.md) requires the Issues console’s relay. The PR console can display worker usage independently.
 
 See [security architecture](docs/security-architecture.md) for credential and network boundaries, [sandbox setup](tools/agent-sandbox/README.md) for provider lifecycle and the [PR guide](docs/pr-dispatcher.md) for operator controls.

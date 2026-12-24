@@ -1,6 +1,6 @@
 # BranchValet
 
-BranchValet coordinates Claude, Codex and GitHub Copilot across GitHub issues and pull requests. Create issues by chatting with Claude in the Claude Duet app or directly on GitHub, then use two terminal consoles to assign work, discuss changes, run tests and review feedback. **You decide when to merge.**
+BranchValet coordinates Claude, Codex and GitHub Copilot across GitHub issues and pull requests. Create issues by chatting with Claude in the Claude Duet app or directly on GitHub, then use two terminal consoles to assign work, discuss changes, run tests and review feedback. Once you [turn on its session](#connect-claude-duet), Duet can also read the state of the work and ask the consoles to act. **You decide when to merge.**
 
 | Console | Launch from the BranchValet checkout | Use it for |
 | --- | --- | --- |
@@ -91,6 +91,16 @@ npm run issues -- ../horizon-shelter
 ```
 
 Both consoles can run in separate terminals. They poll GitHub every minute by default and share provider containers, but each schedules its own jobs. Avoid dispatching the same work from both. Stopping or restarting a provider affects both consoles.
+
+### Connect Claude Duet
+
+This is optional and needs [Claude Code with Remote Control](docs/duet-connection.md#turn-on-the-session). Keep a console open, and run this in another terminal:
+
+```sh
+npm run duet
+```
+
+It checks its limits the first time, then opens the **BranchValet Duet** session. While it is open, you can ask Duet what waits for you and [ask it to act](docs/duet-connection.md#act-from-duet), such as resuming an issue. Sensitive actions also need a button that you press. `npm run duet:alerts` tries the sound and the notification, and `npm run duet:labels -- on owner/name` shows the state of the work as [GitHub labels](docs/labels.md#state-labels-for-claude-duet).
 
 ## Create issues
 
@@ -201,7 +211,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
 - [Creating issues](docs/new-issues.md) covers Claude Duet, GitHub and drafting from ideas, todo lists and notes in the Issues console.
-- [Connection to Claude Duet](docs/duet-connection.md) covers alerts, the status files, and acting from Duet.
+- [Connection to Claude Duet](docs/duet-connection.md) covers alerts, the status files, acting from Duet and waking it through GitHub labels.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.
@@ -223,7 +233,7 @@ Run `sh tools/agent-sandbox/tests/gate-smoke.sh` with the sandbox image availabl
 
 ## Security and package decisions
 
-Both work launchers pause on findings. Select the task and press **U**. Both consoles use the same screen and menu, with ←/→ and **Enter** or the shortcut keys. Pending decisions survive a restart. Press **Esc** to leave a request pending. Review the displayed revision, package names, exact versions, dev/runtime scope and agent-provided reasons. Treat these reasons and code snippets as untrusted text.
+Both work launchers pause on findings. Select the task and press **U**, or [decide from Duet](docs/duet-connection.md#act-from-duet). Both consoles use the same screen and menu, with ←/→ and **Enter** or the shortcut keys. Pending decisions survive a restart. Press **Esc** to leave a request pending. Review the displayed revision, package names, exact versions, dev/runtime scope and agent-provided reasons. Treat these reasons and code snippets as untrusted text.
 
 | Status | Controls |
 | --- | --- |
