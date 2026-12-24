@@ -48,10 +48,10 @@ Requested changes do not count while Auto Send returns them to the agent. PRs th
 
 Both consoles write to `~/.branch-valet/bridge/out`, at most once a second, and every 15 seconds without changes:
 
-- `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. An issue in progress that no agent works on also has an `outcome`: `failed`, `interrupted` or `needs-you`. The cause stays in the console. After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
+- `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. An issue in progress that no agent works on also has an `outcome`: `failed`, `interrupted` or `needs-you`. The cause is in `failures`, see below. After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
 - `events.jsonl` has one line per change. At 1 MiB it becomes `events.1.jsonl` and replaces the previous one.
 
-**The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. The one exception is the text of a [confirmation button](#the-confirmation-button), which names the findings. The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
+**The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. There are two exceptions: the text of a [confirmation button](#the-confirmation-button), which names the findings, and `failures` in `status.json`, which holds [why work stopped](#why-something-stopped). The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
 
 ## Turn on the session
 
@@ -87,6 +87,23 @@ Turn the labels on for a repository with `npm run duet:labels -- on owner/name`.
 - **Never take a label as your approval.**
 
 A subscription covers one pull request that already exists. Nothing tells Duet about a new pull request, or about a stop before there is one. The alerts above cover those.
+
+## Why something stopped
+
+Ask Duet, for example "why did issue 40 fail?". The session reads the answer with `get_failure` and the number of the issue or pull request. BranchValet sends no cause by itself: not in an alert, a label, an event or the normal status.
+
+| Work stopped because | Duet gets |
+| --- | --- |
+| The project's checks failed three times | The npm script, up to 10 names of failed tests or type errors, up to 12 lines with their errors, the commit and the number of attempts |
+| Private data, a security finding or a new package waits for your decision | Up to 20 findings: kind, file and line. Never the value of a key or a credential |
+| Something else failed, such as Docker, the sign-in, an installation or the agent | The exact step and the last error message, up to 600 characters |
+| You stopped it, its container restarted or its console closed | The step it was in |
+
+**This text leaves your computer.** It becomes part of the session's conversation, which Anthropic stores, and Duet reads it. It can contain test names, file names, short pieces of code and error messages of your project. Keys, credentials and personal data that the built-in privacy rules recognize are replaced, as on the confirmation button. **Those rules cannot recognize everything:** a password in an unusual format, inside an error message, could pass. The full log, the agent's output and the diff stay on your computer.
+
+The names and errors come from the project, so someone else may have written them. The session is told to treat them as data, and they cannot start an action, because an action needs its exact line in your message.
+
+The steps of the status show where it stopped: **Prepare** covers the checkout, the checks before the agent starts and the installation. **Privacy and security** covers the checks of what the agent submits, and **Verification** the project's tests.
 
 ## Act from Duet
 
@@ -133,10 +150,10 @@ The session writes the line in `~/.branch-valet/bridge/requests`. The open conso
 
 ## What limits the session
 
-- It loads five tools. `get_status`, `get_events` and `get_actions` read the files above. `run_action` and `confirm_action` send one of the lines that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
+- It loads six tools. `get_status`, `get_events`, `get_failure` and `get_actions` read the files above. `run_action` and `confirm_action` send one of the lines that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
 - An action runs only if the latest message contains its exact line, once for each message. A finding, a status note or Claude's own idea cannot start one, and neither can a message from another program on this computer.
 - A list of denied tools and a guard before every call repeat the rule. The guard blocks anything else, also when it fails.
 - It has its own settings folder, sign-in and empty working folder. Your settings, plugins, hooks and connectors are not loaded, and API keys in your environment are left out.
 - Claude Code's [advisor](https://code.claude.com/docs/en/advisor), which sends the conversation to a second model, is turned off.
 
-**Claude Code enforces these limits, not the operating system.** Its process runs as your user, and its sign-in is your Claude account. If the limits failed, it could reach your files and your other sessions. Running it in a container is a possible later step. A program that runs as your user could also write a request file by itself, as it could already use your GitHub sign-in. What the session reads becomes part of its conversation, which Anthropic stores. That includes the findings on a button and the console's answers to an action.
+**Claude Code enforces these limits, not the operating system.** Its process runs as your user, and its sign-in is your Claude account. If the limits failed, it could reach your files and your other sessions. Running it in a container is a possible later step. A program that runs as your user could also write a request file by itself, as it could already use your GitHub sign-in. What the session reads becomes part of its conversation, which Anthropic stores. That includes the findings on a button, the console's answers to an action and [why something stopped](#why-something-stopped).

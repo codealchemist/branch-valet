@@ -67,6 +67,9 @@ export function masked(text){
   // What two rules only find together is left out as a whole.
   return detect(out).length?'[withheld]':out;
 }
+// For text that others wrote, such as test output: also breaks what looks like an
+// action, so that nobody can send it by mistake.
+export const outbound=text=>masked(text).replace(/\bDo ([0-9A-F]{6}):/gi,'Do-$1');
 const cut=text=>text.length>FINDING?text.slice(0,FINDING)+'… (cut)':text;
 // A key or a credential shows its kind and place. Personal data also a masked start.
 const privacyText=item=>{
@@ -75,6 +78,7 @@ const privacyText=item=>{
     item.count>1?'found '+item.count+' times':'',strict?'value not shown':item.preview,item.published?'ALREADY PUBLISHED: revoke or replace it':''].filter(Boolean).join(' · ');
 };
 const itemText={privacy:privacyText,security:item=>cut(masked(item)),dependencies:item=>item.name+'@'+item.version+(item.dev?' (dev)':'')+' · '+cut(masked(item.reason))};
+export const findingText=(kind,item)=>itemText[kind](item);
 const WHAT={privacy:'privacy finding',security:'security finding',dependencies:'package'};
 const ITEM={privacy:item=>TYPES[item.type].label.toLowerCase(),dependencies:item=>item.name+'@'+item.version};
 const REFUSE={privacy:'Remove the rejected data.',security:'Fix these findings.',dependencies:'Continue without the declined packages.'};

@@ -20,14 +20,25 @@ test('flow lines show each step with its status, activity and elapsed time',()=>
 
 test('workflow stages map onto the implementation pipeline, including holds',()=>{
   const status=state=>workflowSteps(state).map(s=>s.status).join(' ');
-  assert.equal(status({stage:'Security scan · inspecting changes and Git hooks'}),'running pending pending pending');
-  assert.equal(status({stage:'Self-review'}),'passed running pending pending');
-  assert.equal(status({stage:'Verification 2/3'}),'passed passed running pending');
-  assert.equal(status({stage:'Published'}),'passed passed passed passed');
-  assert.equal(status({stage:'Pushed by agent'}),'passed passed passed passed');
-  assert.equal(status({stage:'Security review',held:true,pending:{items:[]}}),'held pending pending pending');
-  assert.equal(status({stage:'Awaiting user review',held:true,events:[{name:'Implementation'},{name:'Self-review'}]}),'passed failed pending pending');
+  assert.equal(status({stage:'Security scan · inspecting changes and Git hooks'}),'running pending pending pending pending');
+  assert.equal(status({stage:'Self-review'}),'passed running pending pending pending');
+  assert.equal(status({stage:'Verification 2/3'}),'passed passed passed running pending');
+  assert.equal(status({stage:'Published'}),'passed passed passed passed passed');
+  assert.equal(status({stage:'Pushed by agent'}),'passed passed passed passed passed');
+  assert.equal(status({stage:'Security review',held:true,pending:{items:[]}}),'held pending pending pending pending');
+  assert.equal(status({stage:'Awaiting user review',held:true,events:[{name:'Implementation'},{name:'Self-review'}]}),'passed failed pending pending pending');
   assert.deepEqual(workflowSteps({}),[]);
+});
+
+test('the same check belongs to Prepare before the agent works, and to its own step afterwards',()=>{
+  const failed=(names,more={})=>workflowSteps({stage:'Awaiting user review',held:true,events:names.map(name=>({name})),...more}).find(step=>['failed','held'].includes(step.status))?.name;
+  const scan='Security scan · inspecting changes and Git hooks',earlier=['Dependencies','Implementation',scan,'Published'];
+  assert.equal(failed(['Dependencies','Checking package manifests',scan]),'Prepare');
+  assert.equal(failed(['Dependencies','Implementation','Self-review','Checking package manifests',scan]),'Privacy and security');
+  assert.equal(failed([...earlier,'Dependencies',scan]),'Prepare','an earlier run does not count');
+  assert.equal(failed(['Dependencies','Implementation','Checking package manifests','Dependency approval'],{stage:'Dependency approval',pending:{kind:'dependencies',items:[]}}),'Privacy and security');
+  assert.equal(failed(['Dependencies','Privacy review'],{stage:'Privacy review',pending:{kind:'privacy',items:[],submission:{ready:true}}}),'Privacy and security','submitted work that was checked again');
+  assert.equal(failed(['Dependencies','Installing dependencies']),'Prepare');
 });
 
 test('the screen writer repaints only changed rows and redraws fully after a reset or resize',()=>{

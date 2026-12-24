@@ -35,7 +35,7 @@ export const KINDS={
 };
 const PENDING=['privacy','security','dependencies','diverged'];
 const AGENTS=['claude','codex','copilot'];
-const STEPS=['Prepare and check','Implementation','Verification','Publication','Privacy and security','Tests','Push','Review','Address feedback','Merge'];
+const STEPS=['Prepare','Implementation','Verification','Publication','Privacy and security','Tests','Push','Review','Address feedback','Merge'];
 const STATUS=['pending','running','passed','failed','held','skipped'];
 // How the last work on an issue in progress ended. The cause stays on this computer.
 const OUTCOMES=['failed','interrupted','needs-you'];

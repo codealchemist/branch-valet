@@ -26,7 +26,8 @@ const firstLine=text=>line(String(text||'').replace(/^Workflow stopped: /,'').sp
 // Returns {short, text, tone}. short fits the table, text is the whole sentence.
 // labels are the ones of the issue, work comes from workState, pr is its open pull
 // request and next the next step of that one. prsRead is when the PRs were read.
-export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFailed=false}){
+// cause is the line that failure.mjs found.
+export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFailed=false,cause=''}){
   const has=name=>labels.includes('status:'+name),end=outcome(state),step=lastStep(state);
   if(end==='decision')return {short:pendingStatus(state),text:'! '+pendingText(state.pending)+' · U decides',tone:'35'};
   if(end==='resume'){
@@ -35,7 +36,7 @@ export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFai
   }
   if(end==='interrupted'&&(state.held||has('in-progress')||state.interrupted&&!has('in-review')))return {short:'Interrupted',tone:'33',
     text:'Interrupted'+(step?' during '+step:'')+' · '+CAUSES[state.interrupted?.by||'console']+' · w resumes'};
-  if(end==='failed')return {short:'✗ Failed',text:'✗ Failed'+(step?' at '+step:'')+' · '+(firstLine(state.reason)||'no cause was recorded, e shows the output')+' · D fixes it with the agent, w resumes',tone:'31'};
+  if(end==='failed')return {short:'✗ Failed',text:'✗ Failed'+(step?' at '+step:'')+' · '+(cause||firstLine(state.reason)||'no cause was recorded, e shows the output')+' · D fixes it with the agent, w resumes',tone:'31'};
   if(end==='needs-you')return {short:'! Needs you',text:'! '+firstLine(state.reason)+' · e shows the output, w resumes',tone:'33'};
   if(has('in-review')){
     if(reviewFailed)return {short:'✗ Review',text:'✗ The review failed · e shows its output, v tries again',tone:'31'};

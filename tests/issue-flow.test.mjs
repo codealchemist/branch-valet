@@ -23,7 +23,7 @@ test('every issue shows its whole path and what is missing',()=>{
 test('a stopped step names its reason and key, a running one asks for nothing',()=>{
   const state={provider:'codex',stage:'Security review',held:true,failures:1,history:[],updated:1,events:[],reason:'Risky script',pending:{kind:'security',items:[1]}};
   const held=show(['agent:codex','status:in-progress'],{state});
-  assert.match(held,/Next: Decide how the work continues · U[\s\S]*! +Prepare and check +Security review[\s\S]*Agent work[\s\S]*Risky script/);
+  assert.match(held,/Next: Decide how the work continues · U[\s\S]*! +Prepare +Security review[\s\S]*Agent work[\s\S]*Risky script/);
   assert.match(nextStep(input(['agent:codex','status:in-progress'],{state:{...state,pending:undefined}})),/· D, or continue the work · w/);
   const busy=show(['agent:codex','status:in-progress'],{running:'codex · running',state:{...state,held:false,pending:undefined,stage:'Implementation'}});
   assert.match(busy,/codex · running[\s\S]*▶ +Implementation/);assert.doesNotMatch(busy,/Next:/);

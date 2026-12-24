@@ -4,7 +4,7 @@ import {flowLines,workflowSteps} from './flow.mjs';
 import {textLines} from './markdown.mjs';
 import {graph} from './workflow.mjs';
 
-const WORK=['Prepare and check','Implementation','Verification','Publication'];
+const WORK=['Prepare','Implementation','Privacy and security','Verification','Publication'];
 const name=agent=>agent.replace(/^agent:/,'').replace(/^./,c=>c.toUpperCase());
 
 // What to do now, with the key that does it. Empty while an agent works.

@@ -1,5 +1,5 @@
 import {diagnostic} from './pr-log.mjs';
-import {pendingText} from './approvals.mjs';
+import {failureLines,runSummary} from './failure.mjs';
 import {flowLines,workflowSteps} from './flow.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
@@ -21,20 +21,27 @@ export function workflow(repo,number,pr=false,root=process.env.DISPATCH_STATE_DI
   }
   return {read,save,dir};
 }
+// The end of what a failed command printed, from a whole line on. A command that
+// said nothing gives its exit code, not its text, which can be a long script.
+export function errorText(error){
+  const silent=!error.stderr?.trim()&&/^Command failed/.test(error.message);
+  const text=silent?(error.cmd||error.message.replace(/^Command failed: /,'')).split(/\s/)[0].slice(0,80)+(error.killed?' was stopped because it took too long':' failed without a message, exit '+(error.code??'unknown')):error.stderr?.trim()||error.message;
+  const all=diagnostic(text),end=all.slice(-600);
+  return all.length>600&&end.includes('\n')?end.slice(end.indexOf('\n')+1):end;
+}
 export function graph(state,{timeline=true,diagram=true}={}){
   const {history,stage,failures}=state;
   if(!stage)return 'No implementation recorded yet.';
   const elapsed=Math.floor((Date.now()-state.updated)/1000);
   const lines=[state.provider+' · '+(state.held?'Awaiting user review':stage)+(state.held||stage==='Published'?'':' · '+elapsed+'s'),
     '',...(diagram?[...flowLines(workflowSteps(state),{styled:false,frame:'▶'}),'']:[]),
-    'Verification failures  '+failures+'/3',state.reason||''];
+    'Verification failures  '+failures+'/3',...(state.held||state.interrupted?['',...failureLines(state),'']:[state.reason||''])];
   if(state.privacy)lines.push(state.privacy.summary);
   if(state.security){
     lines.push(state.security.summary);
     for(const line of state.security.findings||[])lines.push('',line);
     for(const line of state.security.warnings||[])lines.push('',line);
   }
-  if(state.pending&&!state.decision)lines.push(pendingText(state.pending)+' · press U.');
   if(timeline)for(const event of (state.events||[]).slice(-14)){
     lines.push('│  '+new Date(event.time).toLocaleTimeString()+'  '+event.name);
   }
@@ -44,7 +51,7 @@ export function graph(state,{timeline=true,diagram=true}={}){
     if(decision.kind==='dependencies')for(const item of decision.items)
       lines.push((decision.allowed.some(a=>a.name===item.name)?'Approved ':'Declined ')+item.name+'@'+item.version);
   }
-  for(const h of history.slice(-6))lines.push(h.sha.slice(0,9)+'  '+h.result+'  '+diagnostic(h.log).slice(-500));
+  for(const h of history.slice(-6))lines.push(h.sha.slice(0,9)+'  '+h.result+'  '+runSummary(h));
   return lines.join('\n');
 }
 
@@ -104,7 +111,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     }
   }catch(e){
     if(e.pending){state.pending=e.pending;delete state.decision;}
-    stage(e.pending?.kind==='privacy'?'Privacy review':e.pending?.kind==='security'?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:diagnostic(e.stderr||e.message).slice(-600)});
+    stage(e.pending?.kind==='privacy'?'Privacy review':e.pending?.kind==='security'?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:errorText(e)});
     throw e;
   }
 }

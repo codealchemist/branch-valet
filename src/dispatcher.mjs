@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {issueFlowLines} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
+import {causeLine} from './failure.mjs';
 import {requireMigrated} from "./migrate.mjs";
 import {scheduleUpdates} from './security.mjs';
 import {pendingLabel,pendingText} from './approvals.mjs';
@@ -281,7 +282,7 @@ function statusFor(q, requested) {
 // What the list and the flow say about an issue that no agent works on.
 function shownStatus(q,state,work=statusFor(q)){
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
- return issueStatus({labels:labels(q),state,work,pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
+ return issueStatus({labels:labels(q),state,work,cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
 }
 function workButton(agent,shortcut="w"){
  const work=statusFor(currentIssue(),agent);
