@@ -12,7 +12,7 @@ const image=process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local';
 await docker('run','-d','--rm','--network','none','--name',agent,'-v',resolve('tools/agent-sandbox/container/browser-tool')+':/usr/local/bin/browser-tool:ro','--entrypoint','sleep',image,'infinity');
 let finish;
 try{
-  await docker('exec','-w','/tmp',agent,'sh','-ec',`mkdir project; cd project; git init; mkdir node_modules; echo '{"scripts":{"dev":"node server.cjs"}}' >package.json
+  await docker('exec','-w','/tmp',agent,'sh','-ec',`mkdir project; cd project; git init; mkdir node_modules; echo '{"scripts":{"dev":"node server.cjs","check":"echo checked"}}' >package.json
 echo "require('http').createServer((q,r)=>{r.setHeader('Content-Type','text/html');r.end('<button onclick=\\"this.innerText=42\\">try</button>')}).listen(4173,'0.0.0.0')" >server.cjs`);
   finish=browserSession(agent,'/tmp/project',id);
   const command=async(...args)=>JSON.parse(await docker('exec','-e','DISPATCH_LEASE='+id,agent,'browser-tool',...args));
@@ -25,6 +25,11 @@ echo "require('http').createServer((q,r)=>{r.setHeader('Content-Type','text/html
   await command('sync');
   await docker('exec','live-'+id+'-app','test','!','-e','/tmp/app/changed.txt');
   assert.equal((await command('text')).text,'42');
+  assert.equal((await command('eval','1+1')).value,'2');
+  const tool=(...args)=>docker('exec','-e','DISPATCH_LEASE='+id,agent,'browser-tool',...args);
+  assert.match(await tool('run','check'),/checked[\s\S]*exit code 0$/);
+  // The agent reads the file that the relay saved.
+  assert.match(await docker('exec',agent,'head','-c','4',await tool('screenshot')),/PNG/);
   console.log('Interactive session retained page state. WebGL probe:',await command('webgl'));
 }finally{
   try{await finish?.();}finally{await docker('rm','-f',agent);}

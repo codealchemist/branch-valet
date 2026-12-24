@@ -30,7 +30,7 @@ for line in sys.stdin:
     if method=='initialize':
         result={'protocolVersion':req['params']['protocolVersion'],'capabilities':{'tools':{}},'serverInfo':{'name':'live','version':'1'}}
     elif method=='tools/list':
-        result={'tools':[{'name':'browser','description':'Use the live app browser: open, reload, click SELECTOR, point X Y, key KEY, text, logs, screenshot, webgl.','inputSchema':{'type':'object','properties':{'args':{'type':'array','items':{'type':'string'}}},'required':['args']}}, blender_tool]}
+        result={'tools':[{'name':'browser','description':'Use the live app browser: open, reload, click SELECTOR, point X Y, key KEY, text, logs, screenshot, webgl, wait SELECTOR_OR_MS, fill SELECTOR TEXT, size WIDTH HEIGHT, eval JAVASCRIPT, run NPM_SCRIPT. run executes a package.json script such as check or test in the offline app container, with the project dependencies installed.','inputSchema':{'type':'object','properties':{'args':{'type':'array','items':{'type':'string'}}},'required':['args']}}, blender_tool]}
     elif method=='tools/call':
         try:
             if req['params']['name'] == 'blender_check':

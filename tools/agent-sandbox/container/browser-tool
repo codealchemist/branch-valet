@@ -1,6 +1,25 @@
 #!/usr/bin/env python3
-import json, os, select, socket, sys
+import base64, json, os, select, shutil, socket, sys, time
+from pathlib import Path
 path = '/tmp/browser-' + os.environ['DISPATCH_LEASE'] + '.sock'
+shots = Path('/tmp/browser-shots')
+
+def save(line):
+    """Write a screenshot for the caller, whose own sandbox may be read-only."""
+    reply = json.loads(line)
+    if 'image' not in reply: return line
+    try:
+        for old in shots.glob('*'):
+            if time.time() - old.stat().st_mtime > 86400: shutil.rmtree(old, ignore_errors=True)
+        folder = shots / os.environ['DISPATCH_LEASE']
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        file = folder / ('%d.png' % (time.time_ns() // 1_000_000))
+        file.write_bytes(base64.b64decode(reply['image']))
+        reply['path'] = str(file)
+    except OSError as error:
+        reply['unsaved'] = str(error)
+    return json.dumps(reply) + '\n'
+
 if sys.argv[1:] == ['--relay']:
     with socket.socket(socket.AF_UNIX) as server:
         server.bind(path)
@@ -16,17 +35,18 @@ if sys.argv[1:] == ['--relay']:
                 print(line.decode().strip(), flush=True)
                 reply = sys.stdin.readline()
                 if not reply: break
-                try: client.sendall(reply.encode())
+                try: client.sendall(save(reply).encode())
                 except BrokenPipeError: pass
 else:
     with socket.socket(socket.AF_UNIX) as client:
         client.connect(path)
         client.sendall((json.dumps(sys.argv[1:])+'\n').encode())
         result=json.loads(client.makefile().readline())
-        if 'image' in result:
-            import base64, tempfile
-            with tempfile.NamedTemporaryFile(prefix='browser-', suffix='.png',delete=False) as f:
-                f.write(base64.b64decode(result['image']))
-                print(f.name)
-        else: print(json.dumps(result))
+        if 'path' in result: print(result['path'])
+        elif 'image' in result: result = {'error': 'Could not save the screenshot: ' + result['unsaved']}
+        if 'output' in result:
+            print(result['output'])
+            print('exit code', result['exit'])
+            sys.exit(int(result['exit'] != 0))
+        if 'image' not in result: print(json.dumps(result))
         sys.exit(int('error' in result))

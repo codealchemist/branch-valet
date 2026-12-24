@@ -2,11 +2,33 @@ import {execFile,fork,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+import {workflow} from './workflow.mjs';
 const exec=promisify(execFile);
-const docker=async args=>(await exec('docker',args,{timeout:180000,maxBuffer:8<<20})).stdout;
+const docker=async args=>(await exec('docker',args,{timeout:180000,maxBuffer:32<<20})).stdout;
+const commands=['open','reload','sync','click','point','key','text','logs','screenshot','webgl','wait','fill','size','eval','run'];
+const RUN_SECONDS=300;
 const limits=['--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','1g','--cpus','2','--pids-limit','256','--tmpfs','/tmp:rw,exec,nosuid,size=1g'];
 const client="const s=require('net').connect('/tmp/browser.sock',()=>s.write(process.argv[1]+'\\n'));s.pipe(process.stdout)";
 const closed=p=>new Promise((resolve,reject)=>{p.once('error',reject);p.once('close',c=>c===0?resolve():reject(Error('Snapshot transfer failed')));});
+
+// The manifests the reviewed revision may install: those of the base branch now,
+// those of the commit the PR started from, or the pair the owner approved for
+// this issue or PR. A lockfile that only the PR contains is never installed.
+export async function trustedManifests(found,{repo,pr,base,head,branch},{api,state=(number,isPr)=>workflow(repo,number,isPr).read()}){
+  const same=pair=>pair?.length===2&&pair.every((text,i)=>text===found[i]);
+  const at=sha=>Promise.all(['package.json','package-lock.json'].map(file=>api('repos/'+repo+'/contents/'+file+'?ref='+sha,'raw')));
+  const issue=/^agent\/issue-(\d+)$/.exec(branch)?.[1];
+  const sources=[()=>at(base),
+    async()=>at(JSON.parse(await api('repos/'+repo+'/compare/'+base+'...'+head)).merge_base_commit.sha),
+    ()=>state(pr,true).authorized?.pair,...(issue?[()=>state(issue,false).authorized?.pair]:[])];
+  let problem;
+  for(const source of sources){
+    try{if(same(await source()))return found;}catch(error){problem??=error;}
+  }
+  throw Error('The dependencies of this revision are not the ones of the base branch and were not approved, so the app cannot start here.'+
+    (problem?' '+String(problem.stderr||problem.message).slice(0,300):''));
+}
+const github=async(path,raw)=>(await exec('gh',['api',path,...(raw?['-H','Accept: application/vnd.github.raw+json']:[])],{timeout:30000,maxBuffer:8<<20})).stdout;
 
 // Each provider already has one exclusive agent lease. Workers are created on first use.
 export function browserSession(container,dir,id,options={}){
@@ -69,12 +91,15 @@ print(json.dumps(rows))
       await Promise.all([closed(archive),closed(target)]);
     }else await snapshot(!options.review);
     if(options.review){
-      const info=JSON.parse((await exec('gh',['pr','view',String(options.pr),'-R',options.repo,'--json','headRefOid,baseRefOid'])).stdout);
+      const info=JSON.parse((await exec('gh',['pr','view',String(options.pr),'-R',options.repo,'--json','headRefOid,baseRefOid,headRefName'])).stdout);
       const head=options.sha||(await docker(['exec','-w',dir,container,'git','rev-parse','HEAD'])).trim();
       if(head!==info.headRefOid)throw Error('Review checkout differs from current PR head');
       const builder=context+'bin/prepare-codex-npm.mjs';
-      const {stdout}=await exec(process.execPath,[builder,options.repo,app,info.baseRefOid,process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local'],{timeout:200000});
-      const deps=stdout.trim();
+      const found=JSON.parse(await docker(['exec','-w','/tmp/app',app,'node','-e',"process.stdout.write(JSON.stringify(['package.json','package-lock.json'].map(f=>require('fs').readFileSync(f,'utf8'))))"]));
+      const pair=await trustedManifests(found,{repo:options.repo,pr:options.pr,base:info.baseRefOid,head,branch:info.headRefName},{api:github});
+      const task=exec(process.execPath,[builder,options.repo,app,'-',process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local'],{timeout:200000});
+      task.child.stdin.on('error',()=>{});task.child.stdin.end(JSON.stringify(pair));
+      const deps=(await task).stdout.trim();
       if(!/^\/tmp\/tmp\.[a-zA-Z0-9]+$/.test(deps))throw Error('Unexpected dependency directory');
       await docker(['exec','-w','/tmp/app',app,'sh','-ec','cmp package.json "$1/package.json"; cmp package-lock.json "$1/package-lock.json"; mv "$1/node_modules" .','sh',deps]);
     }
@@ -82,12 +107,23 @@ print(json.dumps(rows))
     const ip=(await docker(['inspect','--format','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',app])).trim();
     if(!/^\d+\.\d+\.\d+\.\d+$/.test(ip))throw Error('Missing session app address');
     await docker(['run','-d',...limits,'-e','APP_ORIGIN=http://'+ip+':4173','--security-opt','seccomp='+context+'browser-seccomp.json','--network',prefix,'--name',browser,'-e','HOME=/tmp','dispatcher-live-browser']);
-    for(let i=0;i<50;i++){
+    for(let i=0;i<120;i++){
       try{await docker(['exec',browser,'test','-S','/tmp/browser.sock']);await docker(['exec',app,'curl','-fsS','-o','/dev/null','http://localhost:4173']);return;}catch{}
-      await new Promise(r=>setTimeout(r,200));
+      await new Promise(r=>setTimeout(r,500));
     }
     const log=await exec('docker',['logs','--tail','15',browser]);
     throw Error('Browser or app failed to start. '+(log.stderr+log.stdout).slice(-1200)+(await docker(['exec',app,'tail','-c','1200','/tmp/server.log'])));
+  }
+  // The project's own checks, where its code already runs: offline, with its
+  // dependencies, a writable /tmp and no credentials.
+  async function script([name,...args]){
+    if(!/^[\w][\w:.-]*$/.test(name||''))throw Error('Name a script from package.json, for example run check');
+    if(!options.review)await snapshot(false);
+    const command=['exec','-w','/tmp/app','-e','HOME=/tmp','-e','CI=1',app,'timeout','-k','5',String(RUN_SECONDS),'sh','-c','npm run "$@" 2>&1','sh',name,...(args.length?['--',...args]:[])];
+    const {code,stdout,stderr}=await exec('docker',command,{timeout:(RUN_SECONDS+20)*1000,maxBuffer:32<<20})
+      .then(done=>({code:0,...done}),error=>error);
+    if(typeof code!=='number')throw Error('The script could not run or printed too much');
+    return {exit:code,output:(stdout+stderr).slice(-12000)+(code===124?'\nStopped after '+RUN_SECONDS+' seconds.':'')};
   }
   const requests=(async()=>{
     for await(const line of createInterface({input:relay.stdout})){
@@ -95,9 +131,10 @@ print(json.dumps(rows))
       let result;
       try{
         const args=JSON.parse(line);
-        if(!Array.isArray(args)||!['open','reload','sync','click','point','key','text','logs','screenshot','webgl'].includes(args[0]))throw Error('Unknown browser command');
+        if(!Array.isArray(args)||!commands.includes(args[0]))throw Error('Unknown browser command');
         if(!active){starting=true;await start();active=true;}
         if(args[0]==='sync'){if(options.review)throw Error('Review session uses the selected commit');await snapshot(false);result={synced:true};}
+        else if(args[0]==='run')result=await script(args.slice(1));
         else result=JSON.parse(await docker(['exec',browser,'node','-e',client,JSON.stringify(args)]));
       }catch(e){result={error:e.message.slice(-2400)};if(starting&&!active)await cleanup();}
       if(!stopped)relay.stdin.write(JSON.stringify(result)+'\n');
