@@ -12,7 +12,7 @@ import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
-import {issueJobs,jobLines,nextJob,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
+import {issueJobs,jobLines,nextJob,rowStart,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
 import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
@@ -144,6 +144,8 @@ async function claimed(number,run){
  claims.add(number);
  try{return await run();}finally{claims.delete(number);}
 }
+// Something really works on the issue or its PR here. The label alone does not count.
+const issueWorking=number=>issueAgent(number)||Boolean(prWork(number));
 const issueAgent=number=>ACTIVE.includes(latestRunner(number)?.status)||claims.has(number);
 function issueBusy(pr){
  const number=issuesOf(pr).find(issueAgent);
@@ -500,7 +502,7 @@ function draw(){
  if(s.review){animate(s.review.app.running());terminal.paint(s.review.app.render(w,h),w,h);return;}
  if(s.approval){animate(s.approval.running?.());terminal.paint(s.approval.render(w,h),w,h);return;}
  const jobs=runningWork();
- const running=Boolean(pendingCommands||drafts?.running()||jobs.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
+ const running=Boolean(pendingCommands||drafts?.running()||jobs.length||claims.size||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
  const a=[color((running?loadingFrame()+" ":"")+"Issues console  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
  "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  U approvals · J jobs  |  agents "+jobs.filter(job=>job.number).length+(s.error?"  |  "+clip(s.error,50):""),
@@ -538,10 +540,10 @@ function draw(){
    const progress=workflow(s.repo,q.number).read();
    const runner=latestRunner(q.number),work=statusFor(q);
    const now=reviewHeld(q.number)?{short:"Privacy [U]",tone:"35"}:ACTIVE.includes(runner?.status)?{short:runner.status==="running"&&progress.stage?progress.stage:work.state,tone:"33"}:shownStatus(q,progress,work);
-   const row=(i===s.sel?">":" ")+String(q.number).padStart(5)+"  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,11).padEnd(11)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+clip(q.title,Math.max(8,w-(w>=100?70:59)));
+   const start=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,11).padEnd(11)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+clip(q.title,Math.max(8,w-(w>=100?70:59)));
    const statusColor=st==="status:ready"?"32":st==="status:in-progress"?"33":st==="status:in-review"?"36":st==="status:done"?"90":"37";
    const [before,state,after]=row.split("\0");
-   a.push(i===s.sel?color((before+state+after).padEnd(w),"30;103"):color(before,statusColor)+color(state,now.tone||statusColor)+color(after,statusColor));
+   a.push(i===s.sel?color((start+before+state+after).padEnd(w),"30;103"):color(start,issueWorking(q.number)?"1;33":statusColor)+color(before,statusColor)+color(state,now.tone||statusColor)+color(after,statusColor));
   }
  }
  const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · f to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));

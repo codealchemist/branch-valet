@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {dashboard as s,key,linkedPrs,pullWork} from '../src/dispatcher.mjs';
-import {issueJobs,jobLines,nextJob,pullJobs,quitNotice} from '../src/running-work.mjs';
+import {issueJobs,jobLines,nextJob,pullJobs,quitNotice,rowStart} from '../src/running-work.mjs';
 import {consoleWork,createConsole} from '../src/pr-console.mjs';
 
 const job=(number,provider='claude',extra={})=>({on:'pr',number,provider,phase:'Isolated tests',started:Date.now()-65000,...extra});
@@ -84,4 +84,27 @@ test('the issue list goes to a running issue, and first to what holds up quittin
   assert.match(plain(app.render(150,40)),/Can't quit yet: Claude is working on PR #60 \(Isolated tests\)/);
   pullWork.leaving=false;app.key('g');
   assert.equal(s.review,null,'the next job is on an issue');assert.equal(s.issues[s.sel].number,43);
+});
+
+test('the animation of a row takes a free cell and never moves the row',()=>{
+  const issues={width:6,right:true},pulls={width:8};
+  assert.deepEqual([rowStart(42,false,'*',issues),rowStart(42,true,'*',issues),rowStart(42,true,false,issues)],[' *  42','>*  42','>   42']);
+  assert.deepEqual([rowStart(61,false,'*',pulls),rowStart(61,true,'*',pulls),rowStart(61,false,false,pulls)],[' * 61   ','>* 61   ','   61   ']);
+  for(const layout of [issues,pulls])for(const number of [7,123,1234,12345])for(const selected of [true,false])for(const frame of [false,'*']){
+    const start=rowStart(number,selected,frame,layout);
+    assert.equal(start.length,layout.width);assert.ok(start.includes(number));
+    if(selected)assert.equal(start[0],'>');
+    if(frame&&!(selected&&number>9999))assert.ok(start.includes('*'));
+  }
+});
+
+test('the PR list animates a PR with a job or with work on its issue, and only those',async()=>{
+  const work=consoleWork(),prs=[pr(61),pr(60),pr(58)];let issueWork=false;
+  const app=createConsole({repo:'o/r',work,paint(){},quit(){},open(){},embed:{list:true,close(){},reviewRequest:()=>null,issueWork:item=>issueWork&&item.number===58?{kind:'work',text:'Issue #7'}:null},
+    git:{list:async()=>prs,view:async n=>prs.find(x=>x.number===n)}});
+  await app.refresh();
+  const moving=()=>plain(app.render(150,40)).split('\n').filter(line=>/^[> ][⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] \d/.test(line)).map(line=>Number(line.slice(3,8)));
+  assert.deepEqual([moving(),app.running()],[[],false]);
+  work.busy.set('claude',{number:60,role:'fix',phase:'x'});assert.deepEqual(moving(),[60]);
+  work.busy.clear();issueWork=true;assert.deepEqual([moving(),app.running()],[[58],true],'the frames keep coming');
 });

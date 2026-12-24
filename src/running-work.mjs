@@ -25,6 +25,14 @@ export function jobLines(jobs,width,{frame='',limit=3}={}){
   return lines;
 }
 
+// The start of a list row. The animation takes a free cell, so the row never moves.
+export function rowStart(number,selected,frame,{width,right=false}){
+  const mark=selected?'>':' ',id=String(number),room=width-1-id.length;
+  if(room<1)return (frame&&!selected?frame:mark)+id;
+  const cell=frame||' ';
+  return mark+cell+(right?id.padStart(width-2):(room>2?' ':'')+id).padEnd(width-2);
+}
+
 // The job after the selected one, from the first again after the last.
 export function nextJob(jobs,current){
   const places=jobs.filter((job,i)=>job.number&&jobs.findIndex(x=>x.on===job.on&&x.number===job.number)===i);

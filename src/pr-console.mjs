@@ -21,7 +21,7 @@ import {issuesOf} from './issue-prs.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {busyText} from './agent-capacity.mjs';
-import {nextJob,pullJobs,quitNotice} from './running-work.mjs';
+import {nextJob,pullJobs,quitNotice,rowStart} from './running-work.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
@@ -52,7 +52,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   const show=text=>{s.message=clean(text).replaceAll('\n',' ');paint();};
   const closeMenu=()=>{s.menus=[];s.column=s.row=0;};
   let invoking,commands=0;
-  const running=()=>Boolean(commands||s.busy.size||s.loading||s.approval?.running?.()||s.live?.starting);
+  const running=()=>Boolean(commands||s.busy.size||s.prs.some(pr=>embed?.issueWork?.(pr))||s.loading||s.approval?.running?.()||s.live?.starting);
   const push=(title,items)=>{if(s.overlay?.review)s.overlay=null;s.menus.push({title,items,parent:invoking?.title||title});s.column=s.row=0;paint();};
   const back=()=>{
     if(s.overlay?.live&&s.live){stopLive();return;}
@@ -1058,8 +1058,8 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       }
       for(const line of stats.lines(height-footer.length-out.length-5))out.push(color(shorten(line,width),'36'));
     }
-    if(!s.overlay)out.push(rule,color(shorten(compact?'  #     REVIEWER    S T P R  REVIEW          TITLE':
-      '  #     AUTHOR    REVIEWER     TESTER    CI       S T P R  REVIEW          TITLE',width),'1;36'));
+    if(!s.overlay)out.push(rule,color(shorten(compact?'   #    REVIEWER    S T P R  REVIEW          TITLE':
+      '   #    AUTHOR    REVIEWER     TESTER    CI       S T P R  REVIEW          TITLE',width),'1;36'));
     const count=s.overlay?0:Math.max(0,Math.min(s.prs.length,Math.ceil((height-footer.length-out.length)/3),height-footer.length-out.length-2));
     const start=Math.max(0,Math.min(s.index-Math.floor(count/2),s.prs.length-count));
     for(const item of s.prs.slice(start,start+count)){
@@ -1078,7 +1078,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const reviewer=route(item,'reviewer').join()||'—';
       const columns=compact?field(reviewer,12):field(item.owners.join('/')||'?',10)+
         field(reviewer,13)+field(route(item,'tester').join()||'—',10)+field(ci(item),9);
-      const row=(item===pr?'> ':'  ')+field(item.number,6)+columns+field(flowIcons(stepsFor(item,saved).slice(0,4)),9)+field(status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,16)+item.title;
+      const row=rowStart(item.number,item===pr,(running||embed?.issueWork?.(item))&&loadingFrame(),{width:8})+columns+field(flowIcons(stepsFor(item,saved).slice(0,4)),9)+field(status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,16)+item.title;
       const tone=running?'33':ci(item)==='failed'||['changes','advisory fixes','not posted [L]'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(field(row,width),item===pr?'30;103':tone));

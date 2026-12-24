@@ -48,7 +48,7 @@ test('the screen writer repaints only changed rows and redraws fully after a res
   assert.equal(terminal.paint('a\nb\nc',10,3),0);
   assert.equal(writes.length,1);
   terminal.paint('a\nB\nc',10,3);
-  assert.equal(writes[1],'\x1b[2;1H\x1b[2KB\x1b[0m');
+  assert.equal(writes[1],'\x1b[2;1HB\x1b[0m');
   terminal.paint('a\nB\nc',12,3);
   assert.match(writes[2],/\x1b\[2J/);
   terminal.reset();terminal.paint('a\nB\nc',12,3);

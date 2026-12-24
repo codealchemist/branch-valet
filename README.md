@@ -197,7 +197,7 @@ The mouse wheel or trackpad scrolls diffs, reviews and decision screens in both 
 | **g** | Go to the running work: the PR or issue of each job in turn | Same. PR Dispatcher only has PR work |
 | **o** / **q** | Open on GitHub / quit | Open on GitHub / quit |
 
-The header is animated while anything runs. Under it, the issue list has a line for each job, with its agent, issue or PR, current step and time. Work on a PR has to finish before the console can quit. Until then, a notice names it, and **g** goes to it.
+The header is animated while anything runs. Under it, the issue list has a line for each job, with its agent, issue or PR, current step and time. In both lists, the animation at the left of a row marks an issue or PR that something works on here. A `status:in-progress` label alone does not show it. Work on a PR has to finish before the console can quit. Until then, a notice names it, and **g** goes to it.
 
 In the issue label picker, toggle with **Space** or **Enter**, press **a** to apply or **Esc** to cancel. Priority labels are informational. See the [label and routing guide](docs/labels.md).
 

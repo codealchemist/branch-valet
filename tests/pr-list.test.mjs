@@ -37,7 +37,7 @@ test('the list shows every open PR with the actions of PR Dispatcher and returns
   const {calls,open}=fixture(t,[make(31,{headRefName:'agent/issue-7'}),make(32)]);
   const app=open({status:()=>'AUTO ON'});
   app.focus(32);await app.refresh();
-  assert.match(app.frame(),/Pull requests {2}org\/project {2}\| {2}2 open {2}\| {2}AUTO ON[\s\S]*PR 31[\s\S]*> 32[\s\S]*PR 32/,'no review opens by itself');
+  assert.match(app.frame(),/Pull requests {2}org\/project {2}\| {2}2 open {2}\| {2}AUTO ON[\s\S]*PR 31[\s\S]*> +32[\s\S]*PR 32/,'no review opens by itself');
   assert.match(app.frame(),/\[v\] Review[\s\S]*\[D\] Discuss[\s\S]*\[t\] Test[\s\S]*\[b\] Live test[\s\S]*\[i\] Issues/);
   await app.key('d');app.key('\x1b');assert.deepEqual(calls,[],'Esc closes what is open first');
   app.key('\x1b');app.key('i');app.key('q');

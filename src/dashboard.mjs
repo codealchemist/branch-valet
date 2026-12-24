@@ -124,7 +124,8 @@ export function screen(write=text=>process.stdout.write(text)){
    if(key!==size){size=key;last=[];out="\x1b[?25l\x1b[H\x1b[2J";}
    for(let i=0;i<Math.max(lines.length,last.length);i++){
     const line=lines[i]??"";
-    if(line!==last[i])out+="\x1b["+(i+1)+";1H\x1b[2K"+line+"\x1b[0m";
+    // Clearing only a row that gets shorter keeps animated rows from flickering.
+    if(line!==last[i])out+="\x1b["+(i+1)+";1H"+(stringWidth(line)<stringWidth(last[i]??"")?"\x1b[2K":"")+line+"\x1b[0m";
    }
    last=lines;
    if(out)write(out);

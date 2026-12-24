@@ -342,7 +342,7 @@ test('the PR list and flow view show completed steps and history',async t=>{
     log:{read:()=>['2026-12-22T02:00:00.000Z · claude · pipeline · head · Isolated tests passed'],record(){}}});
   let frame=text(app.render(120,40));
   assert.match(frame,/S T P R/);
-  assert.match(frame,/> 30 .*✓ ✓ ✓ ○/);
+  assert.match(frame,/> +30 .*✓ ✓ ✓ ○/);
   assert.match(frame,/✓ Security ─ ✓ Tests ─ ✓ Push ─ ○ Review ─ ○ Merge/);
   await app.key('f');
   frame=text(app.render(120,40));
