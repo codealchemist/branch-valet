@@ -2,6 +2,7 @@
 // cause and what is needed to fix it. Everything comes from the saved workflow, so
 // it also explains work that stopped before this file existed.
 import {findingText,outbound} from './duet-actions.mjs';
+import {limitText,resetText} from './agent-end.mjs';
 import {lastStep,outcome} from './issue-status.mjs';
 import {pendingText} from './approvals.mjs';
 import {diagnostic} from './pr-log.mjs';
@@ -76,18 +77,18 @@ function checked(run){
 }
 // The names of the failed tests of one saved run, or the end of its output.
 export const runSummary=run=>{const {tests}=run.result==='Failed'?checked(run):{tests:[]};return tests.length?tests.map(name=>diagnostic(name)).join(' · ').slice(0,300):diagnostic(run.log).slice(-500);};
-// Returns null while nothing stopped. cause is one of: tests, environment, agent,
+// Returns null while nothing stopped. cause is one of: usage-limit, tests, environment, agent,
 // no-submission, interrupted, limit, error, or the kind of the pending decision.
 export function explain(state={}){
   const end=outcome(state);
   if(!['failed','needs-you','interrupted','decision','resume'].includes(end))return null;
   const run=(state.history||[]).at(-1),reason=state.reason||'',pending=state.pending,step=lastStep(state);
-  const cause=pending&&FINDINGS.includes(pending.kind)?pending.kind:end==='interrupted'?'interrupted':
+  const cause=pending&&FINDINGS.includes(pending.kind)?pending.kind:end==='interrupted'?'interrupted':state.limit?'usage-limit':
     /^Verification failed three times/.test(reason)?'tests':/^Agent stopped without submitting/.test(reason)?'no-submission':/^Agent exited/.test(reason)?'agent':
     /^Two automatic review rework/.test(reason)?'limit':run?.result==='Infrastructure'&&/^Verification/.test(step)?'environment':'error';
   // An agent that stopped during a repair still has the failed tests to fix.
   const failed=run?.result==='Failed'&&state.repair?{...checked(run),attempts:state.failures,commit:run.sha}:null;
-  return {outcome:end,step,cause,reason:/^Decision saved/.test(reason)?'':reason,updated:state.updated,checks:failed,pending};
+  return {outcome:end,step,cause,reason:/^Decision saved/.test(reason)?'':reason,updated:state.updated,checks:failed,pending,limit:cause==='usage-limit'?state.limit:undefined};
 }
 const testLine=({failed,script,attempts})=>(failed?count(failed,script&&/type|lint|tsc/.test(script)?'problem':'test')+' failed':'The checks failed')+(script?' in npm run '+script:'')+(attempts>1?', after '+attempts+' attempts':'');
 
@@ -105,7 +106,7 @@ export function failureLines(state){
   const {checks,pending}=why,open=pending&&!state.decision,all=lines(why.reason);
   return ['Stopped at  '+(why.step||'the start'),
     ...(open?[pendingText(pending)+' · press U.']:[]),
-    ...(why.cause==='tests'&&checks?[]:all.slice(0,8).map(line=>'Cause  '+line).map((line,i)=>i?line.replace('Cause','     '):line)),
+    ...(why.limit?['Cause  '+limitText(why.limit)+' · '+resetText(why.limit),'  The account is shared with your other '+(why.limit.provider==='codex'?'Codex':'Claude')+' sessions. The work is kept, and w resumes it.']:why.cause==='tests'&&checks?[]:all.slice(0,8).map(line=>'Cause  '+line).map((line,i)=>i?line.replace('Cause','     '):line)),
     ...(checks?[(why.cause==='tests'?'Cause  ':'Still to fix  ')+testLine(checks),...checks.tests.map(name=>'  ✗ '+name),...(checks.failed>checks.tests.length?['  … and '+(checks.failed-checks.tests.length)+' more']:[]),...checks.output.map(line=>'    '+line)]:[])].map(line=>diagnostic(line));
 }
 
@@ -116,6 +117,7 @@ export function failureRecord({on,number,state}){
   const {checks,pending}=why,findings=pending&&pending.kind!=='diverged'?pending.items:[];
   return {on,number,outcome:why.outcome,step:outbound(why.step)||undefined,cause:why.cause,at:Number.isFinite(why.updated)?new Date(why.updated).toISOString():undefined,
     message:why.cause==='tests'?undefined:cut(outbound(lines(why.reason).slice(0,8).join(' / ')),600)||undefined,
+    ...(why.limit?{limit:{agent:why.limit.provider,window:why.limit.window&&outbound(why.limit.window),resetsAt:why.limit.resetsAt?new Date(why.limit.resetsAt).toISOString():undefined}}:{}),
     ...(checks?{checks:{commit:/^[0-9a-f]{40}$/.test(checks.commit)?checks.commit.slice(0,10):undefined,attempts:checks.attempts,script:checks.script&&outbound(checks.script),failed:checks.failed||undefined,tests:checks.tests.map(outbound),output:checks.output.map(outbound)}}:{}),
     ...(findings.length?{findings:findings.slice(0,LIMIT.findings).map(item=>{try{return outbound(findingText(pending.kind,item));}catch{return 'See the console.';}}),
       ...(findings.length>LIMIT.findings?{moreFindings:findings.length-LIMIT.findings}:{})}:{})};

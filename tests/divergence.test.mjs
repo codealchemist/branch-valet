@@ -109,6 +109,7 @@ async function runner(t){
 case "$*" in
   "repo view "*) echo '{"defaultBranchRef":{"name":"main"}}';;
   "api repos/o/r/commits/main") echo '{"sha":"${data.base}"}';;
+  "pr list "*) if [ -e '${root}/agent.sh' ]; then echo '[]'; else echo "stop here $*" >&2; exit 1; fi;;
   *) echo "stop here $*" >&2; exit 1;;
 esac
 `);
@@ -119,7 +120,7 @@ shift
 cd '${dir}'
 unset GIT_DIR
 [ "$4" != open ] || set -- "$1" "$2" "$3" open '${dir}' "$6"
-if [ "$1" = /usr/local/bin/agent-entrypoint ]; then echo "\${5}" >> '${root}/agent.log'; exit 0; fi
+if [ "$1" = /usr/local/bin/agent-entrypoint ]; then echo "\${5}" >> '${root}/agent.log'; if [ -e '${root}/agent.sh' ]; then . '${root}/agent.sh'; fi; exit 0; fi
 case "$*" in *.git/hooks*) exit 0;; esac
 exec "$@"
 `);
@@ -188,6 +189,24 @@ test('only merged PR checkouts without unpublished work are removed',async()=>{
   assert.deepEqual([result.removed.map(x=>x.number),result.kept.map(x=>x.number)],[[1],[2]]);
   assert.equal(calls.filter(call=>/ cleanup /.test(call)).length,1);
   assert.match(cleanupText(result),/Removed .*#1 \(Claude\)\. Kept.*never pushed: #2 \(Claude\)/);
+});
+
+test('an agent that reaches its usage limit is held with the reason, in both places where agents work',async t=>{
+  const {root,git,theirs,run,store}=await runner(t),limited="You've hit your 5-hour limit · resets 10:25pm (UTC)";
+  writeFileSync(join(root,'agent.sh'),'echo "'+limited+'"; exit 1\n');
+  await assert.rejects(run());
+  answer(store,'merge');
+  // The agent that resolves the conflict stops: the versions still wait for a choice.
+  await assert.rejects(run());
+  assert.match(store.read().pending.note,/5-hour limit/);
+  await git('merge','--abort').catch(()=>{});await git('reset','-q','--hard',theirs);
+  const head=await git('rev-parse','HEAD'),{base}=store.read().pending;
+  // A rejected finding goes straight to the agent, without an installation.
+  store.save({...store.read(),stage:'Security review',held:true,provider:'claude',pending:{kind:'security',id:'s',base,branch,sha:head,items:['x']},decision:{id:'s',allowed:[],message:'Fix it'}});
+  await assert.rejects(run(),error=>error.stdout.includes(limited)&&error.stderr.includes('Workflow stopped: '+limited));
+  const state=store.read();
+  assert.deepEqual([state.stage,state.limit.provider,state.limit.window,state.reason],['Awaiting user review','claude','5-hour',limited]);
+  assert.ok(state.limit.resetsAt>Date.now()-60000);
 });
 
 test('a paused divergence has its own message',()=>{

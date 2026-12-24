@@ -79,7 +79,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     if(state.events?.at(-1)?.name!==name)state.events=[...(state.events||[]),{time:state.updated,name}].slice(-100);
     store.save(state);
   };
-  stage('Dependencies',{held:false,reason:'',interrupted:undefined});
+  stage('Dependencies',{held:false,reason:'',interrupted:undefined,limit:undefined});
   try{
     while(state.failures<3){
       const sha=await implement(state.repair,stage,state);
@@ -111,7 +111,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     }
   }catch(e){
     if(e.pending){state.pending=e.pending;delete state.decision;}
-    stage(e.pending?.kind==='privacy'?'Privacy review':e.pending?.kind==='security'?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:errorText(e)});
+    stage(e.pending?.kind==='privacy'?'Privacy review':e.pending?.kind==='security'?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:errorText(e),limit:e.limit});
     throw e;
   }
 }

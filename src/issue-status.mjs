@@ -1,5 +1,6 @@
 // The state of an issue in words: what ended, what comes next and who acts.
 // "Interrupted" is only for work that something cut short, "Failed" only for errors.
+import {limitText,resetText} from './agent-end.mjs';
 import {pendingText,status as pendingStatus} from './approvals.mjs';
 
 const WAITS=/^(Awaiting user review|Privacy review|Security review|Versions diverged|Dependency approval)$/;
@@ -14,6 +15,7 @@ export const lastStep=state=>[...(state.events||[]).map(event=>event.name),WAITS
 export function outcome(state={}){
   if(state.pending)return state.decision?'resume':'decision';
   if(state.interrupted)return 'interrupted';
+  if(state.held&&state.limit)return 'needs-you';
   if(state.held)return NOT_AN_ERROR.test(state.reason||'')?'needs-you':'failed';
   if(!state.stage)return '';
   // Every end is saved, so work without one stopped together with its console.
@@ -37,6 +39,7 @@ export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFai
   if(end==='interrupted'&&(state.held||has('in-progress')||state.interrupted&&!has('in-review')))return {short:'Interrupted',tone:'33',
     text:'Interrupted'+(step?' during '+step:'')+' · '+CAUSES[state.interrupted?.by||'console']+' · w resumes'};
   if(end==='failed')return {short:'✗ Failed',text:'✗ Failed'+(step?' at '+step:'')+' · '+(cause||firstLine(state.reason)||'no cause was recorded, e shows the output')+' · D fixes it with the agent, w resumes',tone:'31'};
+  if(end==='needs-you'&&state.limit)return {short:'Usage limit',text:'! '+limitText(state.limit)+(step?' during '+step:'')+' · '+resetText(state.limit)+' · w resumes'+(state.limit.resetsAt>Date.now()?' after that':''),tone:'33'};
   if(end==='needs-you')return {short:'! Needs you',text:'! '+firstLine(state.reason)+' · e shows the output, w resumes',tone:'33'};
   if(has('in-review')){
     if(reviewFailed)return {short:'✗ Review',text:'✗ The review failed · e shows its output, v tries again',tone:'31'};

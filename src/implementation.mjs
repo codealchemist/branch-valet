@@ -1,3 +1,4 @@
+import {agentEnd,agentError,agentRun} from './agent-end.mjs';
 import {collectNote,handoffContext,prNoteSources,writerGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
 import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-viewer.mjs';
@@ -169,7 +170,8 @@ const resolveConflicts=(baseName,onto,step)=>files=>
     const prompt=conflictPrompt({number:n,target:pr?undefined:'the work on issue #'+n,baseName,onto,branch,files});
     const task=exec('docker',agentExec(entry(prompt),job.id),{maxBuffer:64<<20});
     task.child.stdin.end();
-    return readable((await task).stdout).trim().slice(-6000);
+    const {stdout}=await task.catch(error=>{const output=error.stdout+'\n'+error.stderr;throw agentEnd(provider,output).message?agentError(provider,error.code,output):error;});
+    return readable(stdout).trim().slice(-6000);
   });
 const remoteHead=()=>pr?expected:git('rev-parse','-q','--verify','refs/remotes/origin/'+branch).catch(()=>'');
 let versionNote='';
@@ -316,7 +318,9 @@ async function implement(repair,stage,state){
     if(interactive)console.log('Discussion · Ctrl+\\ to view shared images · exit the agent CLI to return.');
     const command=agentExec(args,job.id);
     const task=interactive?spawn('python3',terminalArgs(command),{stdio:['inherit','inherit','inherit','pipe','pipe']}):
-      spawn('docker',command,{stdio:'inherit'});
+      spawn('docker',command,{stdio:['inherit','pipe','pipe']});
+    const ended=agentRun(provider,task,!interactive);
+    ended.catch(()=>{});
     const shortcuts=interactive?handleShortcuts(task,{images:()=>viewImages({container,lease:job.id})}):null;
     let busy=false;
     const timer=setInterval(async()=>{
@@ -328,10 +332,7 @@ async function implement(repair,stage,state){
       }catch{}finally{busy=false;}
     },3000);
     try{
-      await new Promise((resolve,reject)=>{
-        task.once('error',reject);
-        task.once('close',code=>code===0?resolve():reject(Error('Agent exited '+code)));
-      });
+      await ended;
       if(shortcuts)await shortcuts();
       if(edit)await collectNote(container,job.id,repo,n,true,provider);
     }finally{

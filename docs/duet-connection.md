@@ -97,6 +97,7 @@ Ask Duet, for example "why did issue 40 fail?". The session reads the answer wit
 | The project's checks failed three times | The npm script, up to 10 names of failed tests or type errors, up to 12 lines with their errors, the commit and the number of attempts |
 | Private data, a security finding or a new package waits for your decision | Up to 20 findings: kind, file and line. Never the value of a key or a credential |
 | Something else failed, such as Docker, the sign-in, an installation or the agent | The exact step and the last error message, up to 600 characters |
+| The account of Claude or Codex reached a usage limit | Which agent, which limit, and when it resets if the agent said it |
 | You stopped it, its container restarted or its console closed | The step it was in |
 
 **This text leaves your computer.** It becomes part of the session's conversation, which Anthropic stores, and Duet reads it. It can contain test names, file names, short pieces of code and error messages of your project. Keys, credentials and personal data that the built-in privacy rules recognize are replaced, as on the confirmation button. **Those rules cannot recognize everything:** a password in an unusual format, inside an error message, could pass. The full log, the agent's output and the diff stay on your computer.
