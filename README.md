@@ -118,6 +118,17 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
 5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, which includes privacy, Tests, Push, Review). The column before it says how the work stands: `✓ PR opened`, `✓ Ready` to merge, `Interrupted`, `✗ Failed` or a decision for you. The selected issue shows the whole sentence, such as `✓ PR #61 opened · review next`, with the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
+### After a usage limit
+
+When the Claude or Codex account reaches its limit, the work is kept and the issue shows **Usage limit** with the reset time. What happens next depends on Auto Send:
+
+- **Off or paused:** nothing starts by itself. Resume with **w** after the reset.
+- **On:** the console resumes the issue with the same agent about five minutes after the reset, on its next poll. It does so once for each limit reached. Until then it starts no other work or review with that agent, and the other agent goes on.
+
+**It needs the console open and the computer awake** at that time. Otherwise it resumes when both are back. If the agent did not say when the limit resets, or needs more credits, the work waits for you. As with all work of Auto Send, resumed work uses your quota and pushes when its checks pass.
+
+The limit belongs to your account, so your own Claude or Codex sessions count too. BranchValet learns about it only when one of its agents runs into it.
+
 ### When versions diverge
 
 Issue work and PR work (**R**, **x**, **D → e**) use separate checkouts of the same branch. A checkout that is only behind catches up before the agent starts. If it and GitHub both have new commits, the work stops before the agent starts. Press **U** to compare them:
@@ -241,7 +252,7 @@ Both work launchers pause on findings. Select the task and press **U**, or [deci
 | Risk [U] | An agent's short summary of the whole run, then one flagged file per row with your decision, the reason and the agent's verdict. The selected file's rules and diff are below, with ⚑ on matching lines. **a** accepts the file, **x** rejects it, **A** accepts the rest and **s** submits. **Tab** moves the arrows into the diff, **v** opens it full screen and **o** opens it in Sublime Text. **i** asks Claude or Codex about one file or repeats the summary. Rejected files go back to the author with your instructions. Accepted files stay accepted in the next review while their content is unchanged. **D** declines and opens an edit discussion with the author to fix the problem in place. A decision is saved only by pressing **y** on the confirmation. |
 | Deps [U] | One package per row with its reason below. **A** approves all. Use the arrows and **Space** to select individual packages, then **Enter** and **y** to confirm. Selecting none declines all. **D** declines and opens an edit discussion instead. |
 | ✗ Failed | An error stopped the work, such as failed verification or an agent that could not start. The line under the list says at which step and why, for example which test failed. **f** shows the exact step, the failed tests with their errors, or the findings. **D** in the issue menu opens a discussion with the author's provider that starts from the reason and the last verification output. Resume with **w** afterwards. |
-| Usage limit | The Claude or Codex account reached its limit. The line under the list says which one and when it resets, in your local time. The work is kept: resume with **w** after that. BranchValet does not resume it by itself. |
+| Usage limit | The Claude or Codex account reached its limit. The line under the list says which one and when it resets, in your local time. The work is kept: resume with **w** after that. With [Auto Send on](#after-a-usage-limit), it resumes by itself. |
 | ! Needs you | Nothing broke, but the agent ended without submitting, for example to ask something, or a limit was reached. **e** shows the output. **D** and **w** work as above. |
 | Resume | A decision was saved. If the automatic launch was unavailable, use **w** for issue work or **R** with the same provider for PR fixes. |
 

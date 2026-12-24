@@ -2,7 +2,7 @@
 // cause and what is needed to fix it. Everything comes from the saved workflow, so
 // it also explains work that stopped before this file existed.
 import {findingText,outbound} from './duet-actions.mjs';
-import {limitText,resetText} from './agent-end.mjs';
+import {limitText,resetText,resumesItself} from './agent-end.mjs';
 import {lastStep,outcome} from './issue-status.mjs';
 import {pendingText} from './approvals.mjs';
 import {diagnostic} from './pr-log.mjs';
@@ -106,22 +106,22 @@ export function failureLines(state){
   const {checks,pending}=why,open=pending&&!state.decision,all=lines(why.reason);
   return ['Stopped at  '+(why.step||'the start'),
     ...(open?[pendingText(pending)+' · press U.']:[]),
-    ...(why.limit?['Cause  '+limitText(why.limit)+' · '+resetText(why.limit),'  The account is shared with your other '+(why.limit.provider==='codex'?'Codex':'Claude')+' sessions. The work is kept, and w resumes it.']:why.cause==='tests'&&checks?[]:all.slice(0,8).map(line=>'Cause  '+line).map((line,i)=>i?line.replace('Cause','     '):line)),
+    ...(why.limit?['Cause  '+limitText(why.limit)+' · '+resetText(why.limit),'  The account is shared with your other '+(why.limit.provider==='codex'?'Codex':'Claude')+' sessions. The work is kept.']:why.cause==='tests'&&checks?[]:all.slice(0,8).map(line=>'Cause  '+line).map((line,i)=>i?line.replace('Cause','     '):line)),
     ...(checks?[(why.cause==='tests'?'Cause  ':'Still to fix  ')+testLine(checks),...checks.tests.map(name=>'  ✗ '+name),...(checks.failed>checks.tests.length?['  … and '+(checks.failed-checks.tests.length)+' more']:[]),...checks.output.map(line=>'    '+line)]:[])].map(line=>diagnostic(line));
 }
 
 // What Claude Duet gets when it asks. Every text goes through outbound().
-export function failureRecord({on,number,state}){
+export function failureRecord({on,number,state,auto=false}){
   const why=explain(state);
   if(!why)return null;
   const {checks,pending}=why,findings=pending&&pending.kind!=='diverged'?pending.items:[];
   return {on,number,outcome:why.outcome,step:outbound(why.step)||undefined,cause:why.cause,at:Number.isFinite(why.updated)?new Date(why.updated).toISOString():undefined,
     message:why.cause==='tests'?undefined:cut(outbound(lines(why.reason).slice(0,8).join(' / ')),600)||undefined,
-    ...(why.limit?{limit:{agent:why.limit.provider,window:why.limit.window&&outbound(why.limit.window),resetsAt:why.limit.resetsAt?new Date(why.limit.resetsAt).toISOString():undefined}}:{}),
+    ...(why.limit?{limit:{agent:why.limit.provider,window:why.limit.window&&outbound(why.limit.window),resetsAt:why.limit.resetsAt?new Date(why.limit.resetsAt).toISOString():undefined,resumesByItself:resumesItself(state,auto)}}:{}),
     ...(checks?{checks:{commit:/^[0-9a-f]{40}$/.test(checks.commit)?checks.commit.slice(0,10):undefined,attempts:checks.attempts,script:checks.script&&outbound(checks.script),failed:checks.failed||undefined,tests:checks.tests.map(outbound),output:checks.output.map(outbound)}}:{}),
     ...(findings.length?{findings:findings.slice(0,LIMIT.findings).map(item=>{try{return outbound(findingText(pending.kind,item));}catch{return 'See the console.';}}),
       ...(findings.length>LIMIT.findings?{moreFindings:findings.length-LIMIT.findings}:{})}:{})};
 }
 // input is what a console gives to consolePart.
-export const failures=({issues=[],pulls=[]})=>[...issues.map(({number,state,running})=>!running&&failureRecord({on:'issue',number,state})),
+export const failures=({issues=[],pulls=[],auto,paused})=>[...issues.map(({number,state,running})=>!running&&failureRecord({on:'issue',number,state,auto:auto&&!paused})),
   ...pulls.map(({pr,state,running})=>!running&&failureRecord({on:'pr',number:pr.number,state}))].filter(Boolean);

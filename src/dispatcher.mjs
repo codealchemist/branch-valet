@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {issueFlowLines} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
+import {agentEnd,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
 import {requireMigrated} from "./migrate.mjs";
 import {scheduleUpdates} from './security.mjs';
@@ -246,11 +247,25 @@ function toggleAutoDispatch(){
  if(s.autoDispatch)return setAutoDispatch(false);
  s.menuMode="auto";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
 }
+const autoOn=()=>s.autoDispatch&&!s.paused;
+// An independent review has no workflow record, so its limit is kept only in memory.
+const reviewLimits=new Map();
+// When Auto Send can use an agent again, or 0. Work that you resumed clears its limit.
+function limitedUntil(agent,now=Date.now()){
+ const states=[...s.issues.map(q=>workflow(s.repo,q.number).read()),...linkedPrs().details().map(item=>item.state)].filter(state=>state?.held&&state.limit&&"agent:"+state.limit.provider===agent);
+ const until=Math.max(0,...[...states.map(state=>state.limit),reviewLimits.get(agent)].map(limit=>resumeAt(limit)||0));
+ return until>now?until:0;
+}
+// Work that a usage limit stopped, once the limit has reset.
+function limitReady(q,agent,now=Date.now()){
+ const state=workflow(s.repo,q.number).read(),routes=labels(q).filter(x=>x.startsWith("agent:"));
+ return resumesItself(state,true)&&resumeAt(state.limit)<=now&&"agent:"+state.provider===agent&&routes.length===1&&routes[0]===agent&&find(q,"status:")==="status:in-progress"&&!prWork(q.number)&&!linkedPrs().unpushed(q.number);
+}
 const autoReady=(q,agent)=>!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
  (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
 function autoQuestion(){
  const agents=Object.keys(cfg.agentCommands||{}),list=items=>items.slice(0,4).join(", ")+(items.length>4?" and "+(items.length-4)+" more":"");
- const work=s.issues.flatMap(q=>agents.filter(agent=>autoReady(q,agent)).map(agent=>"#"+q.number+" "+runtimeProvider(agent)));
+ const work=s.issues.flatMap(q=>agents.filter(agent=>!limitedUntil(agent)&&(limitReady(q,agent)||autoReady(q,agent))).map(agent=>"#"+q.number+" "+runtimeProvider(agent)));
  const reviews=s.issues.filter(q=>find(q,"status:")==="status:in-review"&&!labels(q).includes("review:complete")&&agents.some(agent=>labels(q).includes(agent))).map(q=>"#"+q.number);
  const now=[...(work.length?["work on "+list(work)]:[]),...(reviews.length?["review "+list(reviews)]:[])].join(" · ");
  return "Turn Auto on? Agents start work and reviews without asking. "+(s.paused?"Paused, so nothing starts until you resume. ":"")+(now?"Waiting: "+now:"Nothing is waiting now.");
@@ -282,7 +297,7 @@ function statusFor(q, requested) {
 // What the list and the flow say about an issue that no agent works on.
 function shownStatus(q,state,work=statusFor(q)){
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
- return issueStatus({labels:labels(q),state,work,cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
+ return issueStatus({labels:labels(q),state,work,auto:autoOn(),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
 }
 function workButton(agent,shortcut="w"){
  const work=statusFor(currentIssue(),agent);
@@ -376,7 +391,7 @@ const openPr=()=>currentIssue()&&linkedPrs().of(currentIssue().number)[0];
 const flowButton=()=>({label:"Flow",shortcut:"f",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("f")});
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
- return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),state,auto:s.autoDispatch,
+ return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),state,auto:autoOn(),
   canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)?null:shownStatus(q,state),
   running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
   prs:linkedPrs().of(q.number),prsLoaded:linkedPrs().loaded(),prNext:linkedPrs().summary(q.number,find(q,"status:"))?.next,prLines:linkedPrs().lines(q.number,find(q,"status:"),width)},width);
@@ -762,6 +777,9 @@ async function startWork(agent,issueNumber,resume,manual){
  catch(e){msg("Could not assign or claim issue: "+clip(e.stderr||e.message,70));return;}
  q.labels=[...labels(q).filter(x=>x!=="status:ready"&&!oldAgents.includes(x)&&!remove.includes(x)),agent,"status:in-progress"];syncIssueDetails(q);}
  const prompt=makePrompt(q,d,agent,"work")+(resume?" Resume this issue's existing session and continue from its current worktree and conversation.":""),v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,model:labels(q).find(x=>x.startsWith("model:"))?.slice(6)||""};
+ // Before the agent process, which saves the same record.
+ const store=workflow(s.repo,q.number),held=store.read();
+ if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
  const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=taskPath(s.repo,q.number,"work",agent); const child=spawn(runtimeCommand(agent),runtimeArgs,{cwd:project,stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32",env:{...process.env,DISPATCH_MANUAL:manual?"1":"0"}});
  const r={id:id,issue:q.number,agent:agent,kind:"work",started:Date.now(),pid:child.pid,child:child,status:"running",logfile:logfile,logFlushed:false};trackOutput(r);
  // A process that cannot start closes too, and workEnded saves why.
@@ -795,7 +813,7 @@ async function workEnded(r,code,signal){
    state=store.read();save({interrupted:{by:"container"},held:true,reason:state.reason||"The agent container stopped."});
   }else if(!own()||!state.held){
    const reason=diagnostic(await failureText(r.logfile,code,signal)).trim().slice(0,600);
-   if(state.held)save({reason,interrupted:undefined});
+   if(state.held)save({reason,interrupted:undefined,limit:undefined});
    else save({stage:"Awaiting user review",held:true,interrupted:undefined,reason,provider:runtimeProvider(r.agent),events:[...(state.events||[]),{time:Date.now(),name:"Awaiting user review"}].slice(-100)});
   }
   r.status=state.interrupted?"interrupted":state.held?"awaiting user review":"failed";
@@ -836,12 +854,16 @@ function maybeAutoDispatch(){
    const reviewer=agents.find(x=>x!==route);
    if(!route||!reviewer)continue;
    if(activeRunner(route)){waitingReview.add(reviewer);continue;}
+   if(limitedUntil(reviewer))continue;
    if(activeRunner(reviewer)){waitingReview.add(reviewer);continue;}
    const pr=await findOpenPullRequest(q.number);if(!on())return;if(pr){await launchReview(reviewer,q.number,pr);}
   }
   for(const agent of agents){
    if(!on())return;
-   if(activeRunner(agent)||waitingReview.has(agent))continue;
+   if(activeRunner(agent)||waitingReview.has(agent)||limitedUntil(agent))continue;
+   const stopped=s.issues.find(issue=>limitReady(issue,agent));
+   // The work is held, so it resumes the way the w key does.
+   if(stopped){await launchWorkCore(agent,stopped.number,true,true);continue;}
    const q=s.issues.find(issue=>autoReady(issue,agent));
    if(q){const resume=find(q,"status:")==="status:in-progress";s.recoveryIssues.delete(q.number);await launchWorkCore(agent,q.number,resume);}
   }
@@ -927,6 +949,11 @@ async function startReview(agent,issueNumber,pr){
   if(r.status==="failed")return;
   r.status=r.status==="stopping"?"stopped":code===0?"finished":"failed";
   if(r.status==="finished")return postReview(q,pr,agent,r,context);
+  if(r.status==="failed"){
+   await r.flushed;
+   const {limit}=agentEnd(runtimeProvider(agent),await fs.promises.readFile(logfile,"utf8").then(text=>text.slice(-65536).replace(/\n\[Process ended · .*\]\s*$/,""),()=>""));
+   if(limit)reviewLimits.set(agent,limit);
+  }
   await changeReviewLabels(q,[],["review:pending"]);
   draw();msg("PR #"+pr.number+" review "+r.status+" · e for output");});
  msg("Started "+agent+" review of PR #"+pr.number+" for issue #"+q.number+".");return true;

@@ -1,6 +1,6 @@
 // The state of an issue in words: what ended, what comes next and who acts.
 // "Interrupted" is only for work that something cut short, "Failed" only for errors.
-import {limitText,resetText} from './agent-end.mjs';
+import {limitText,resetText,resumesItself} from './agent-end.mjs';
 import {pendingText,status as pendingStatus} from './approvals.mjs';
 
 const WAITS=/^(Awaiting user review|Privacy review|Security review|Versions diverged|Dependency approval)$/;
@@ -28,8 +28,8 @@ const firstLine=text=>line(String(text||'').replace(/^Workflow stopped: /,'').sp
 // Returns {short, text, tone}. short fits the table, text is the whole sentence.
 // labels are the ones of the issue, work comes from workState, pr is its open pull
 // request and next the next step of that one. prsRead is when the PRs were read.
-// cause is the line that failure.mjs found.
-export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFailed=false,cause=''}){
+// cause is the line that failure.mjs found, auto says that Auto Send is on.
+export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFailed=false,cause='',auto=false}){
   const has=name=>labels.includes('status:'+name),end=outcome(state),step=lastStep(state);
   if(end==='decision')return {short:pendingStatus(state),text:'! '+pendingText(state.pending)+' · U decides',tone:'35'};
   if(end==='resume'){
@@ -39,7 +39,7 @@ export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFai
   if(end==='interrupted'&&(state.held||has('in-progress')||state.interrupted&&!has('in-review')))return {short:'Interrupted',tone:'33',
     text:'Interrupted'+(step?' during '+step:'')+' · '+CAUSES[state.interrupted?.by||'console']+' · w resumes'};
   if(end==='failed')return {short:'✗ Failed',text:'✗ Failed'+(step?' at '+step:'')+' · '+(cause||firstLine(state.reason)||'no cause was recorded, e shows the output')+' · D fixes it with the agent, w resumes',tone:'31'};
-  if(end==='needs-you'&&state.limit)return {short:'Usage limit',text:'! '+limitText(state.limit)+(step?' during '+step:'')+' · '+resetText(state.limit)+' · w resumes'+(state.limit.resetsAt>Date.now()?' after that':''),tone:'33'};
+  if(end==='needs-you'&&state.limit)return {short:'Usage limit',text:'! '+limitText(state.limit)+(step?' during '+step:'')+' · '+resetText(state.limit)+(resumesItself(state,auto)?' · Auto Send resumes it a few minutes later':' · w resumes'+(state.limit.resetsAt>Date.now()?' after that':'')),tone:'33'};
   if(end==='needs-you')return {short:'! Needs you',text:'! '+firstLine(state.reason)+' · e shows the output, w resumes',tone:'33'};
   if(has('in-review')){
     if(reviewFailed)return {short:'✗ Review',text:'✗ The review failed · e shows its output, v tries again',tone:'31'};

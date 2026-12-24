@@ -2,6 +2,7 @@
 import {color} from './dashboard.mjs';
 import {flowLines,workflowSteps} from './flow.mjs';
 import {textLines} from './markdown.mjs';
+import {resumesItself} from './agent-end.mjs';
 import {graph} from './workflow.mjs';
 
 const WORK=['Prepare','Implementation','Privacy and security','Verification','Publication'];
@@ -11,6 +12,7 @@ const name=agent=>agent.replace(/^agent:/,'').replace(/^./,c=>c.toUpperCase());
 export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss}){
   if(running)return '';
   if(state.pending&&!state.decision)return 'Decide how the work continues · U';
+  if(state.held&&state.limit)return resumesItself(state,auto)?'Wait: Auto Send continues it after the limit resets, or continue it now · w':'Continue the work when the limit has reset · w';
   if(state.held)return (canDiscuss?'Fix it with the agent · D, or continue the work · w':'Continue the work · w');
   const agents=labels.filter(x=>x.startsWith('agent:')),has=status=>labels.includes('status:'+status);
   if(agents.length>1)return agents.length+' agents are assigned: '+agents.map(name).join(' and ')+'. Keep one · l';

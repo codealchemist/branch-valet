@@ -73,6 +73,12 @@ export function agentRun(provider,task,piped=true,[out,err]=[process.stdout,proc
   });
 }
 
+// Auto Send resumes the work a few minutes after the reset, once for each limit it
+// reached. used says that something already resumed it. Without a time it waits for you.
+const RESUME_AFTER=5*60000;
+export const resumeAt=limit=>limit?.resetsAt?limit.resetsAt+RESUME_AFTER:undefined;
+export const resumesItself=(state,auto)=>Boolean(auto&&state.held&&!state.pending&&resumeAt(state.limit)&&!state.limit.used);
+
 const name=limit=>limit.provider.replace(/^./,c=>c.toUpperCase());
 // "Claude reached its 5-hour limit"
 export const limitText=limit=>name(limit)+' reached its '+(limit.window?limit.window+' ':'usage ')+'limit';
