@@ -21,6 +21,7 @@ import {issuesOf} from './issue-prs.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {busyText} from './agent-capacity.mjs';
+import {nextJob,pullJobs,quitNotice} from './running-work.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
@@ -30,9 +31,10 @@ const pick=(key,title,action)=>({key,title,action});
 // embed runs this console inside the Issues console: {close(), pushed(pr), busy(pr):
 // why an issue's agent keeps the PR locked, reviewRequest(pr): {title, reason, action}|null}.
 // For one PR its review is the home view, under embed.heading. With embed.list it shows
-// all open PRs, plus {status(): text, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
+// all open PRs, plus {jump(): goes to the next running job, status(): text, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
 // work is what consoles of one process share, so that none starts what another runs.
-export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null});
+// Its leaving is set when quitting had to wait for that work.
+export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
 export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{}}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
@@ -963,6 +965,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     // Fast key repeat can deliver several arrows at once.
     if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))key(arrow);return;}
     if(k==='\x03')return quit();
+    if(!s.busy.size)work.leaving=false;
     home();
     if(s.approval){
       try{
@@ -995,6 +998,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
         block(pr,'review',assigned[0]||'claude')||'Reviewer unavailable.');
     }
     if(k==='\t'||k==='\x1b[Z'){s.row=(s.row+(k==='\t'?1:rows.length-1))%rows.length;s.column=0;paint();return;}
+    if(k==='g'&&!single&&!rows.flat().some(item=>item.key==='g'))return embed?.jump?embed.jump():jump();
     const row=rows[s.row]||rows[0];
     if(k==='\x1b[D'||k==='\x1b[C'){s.column=(s.column+(k==='\x1b[D'?row.length-1:1))%row.length;paint();return;}
     const item=k==='\r'?row[s.column]:rows.flat().find(item=>item.key===k);
@@ -1039,6 +1043,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       buttonRows.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
     const files=fileView();
     const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
+      ...(work.leaving?[shorten(quitNotice(pullJobs(s.busy),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
       field(s.message||(embed?'':'Manual dispatch · labels alone do not start jobs'),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
     const out=[color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open'+(embed?.status?'  |  '+embed.status():''))+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
@@ -1223,5 +1228,14 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(index<0){wanted=number;return;}
     if(index!==s.index){s.index=index;s.row=s.column=s.scroll=0;details().catch(fail);}
   }
-  return {remote,remoteAll,agents,s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running,progress,about,focus};
+  // Shows a PR in the list, without the views open over it.
+  function reveal(number){
+    s.overlay=null;closeMenu();s.scroll=0;s.message='';
+    focus(number);paint();
+  }
+  function jump(){
+    const job=nextJob(pullJobs(s.busy),{on:'pr',number:selected()?.number});
+    return job?reveal(job.number):show('No PR work is running.');
+  }
+  return {remote,remoteAll,agents,reveal,s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

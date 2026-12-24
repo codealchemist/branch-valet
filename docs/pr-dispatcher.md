@@ -42,7 +42,8 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 | b | Live test the PR head in a sandboxed container |
 | J | Show shared jobs from both consoles |
 | c / C | Manage shared Claude / Codex containers |
-| o / r / q | Open on GitHub, refresh or quit |
+| g | Go to the next PR with running work |
+| o / r / q | Open on GitHub, refresh or quit. While PR work runs, **q** names it and the console stays open |
 | Tab / Shift+Tab, ←/→, Enter | Navigate action rows, select and activate |
 | PgUp / PgDn, Esc | Scroll details and return one level |
 | ↑/↓, Space, Home / End | Scroll an open view such as a diff, log or flow |

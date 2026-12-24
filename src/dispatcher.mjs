@@ -12,6 +12,7 @@ import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
+import {issueJobs,jobLines,nextJob,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
 import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
@@ -191,7 +192,7 @@ function pullsView(){
   cleanMerged:()=>{s.cleanPrs=true;return cleanPrCheckouts();},
   git:{...git,list:()=>savePrs(git.list())},
   waiting:()=>waitingLine(bridge?.waiting()||[]),
-  embed:{list:true,close:closePulls,busy:issueBusy,
+  embed:{list:true,close:closePulls,jump:jumpToWork,busy:issueBusy,
    status:()=>(s.autoDispatch?"🚀 AUTO ON":"auto OFF")+(s.paused?" · PAUSED":"")+" · issue agents "+[...s.runners.values()].filter(r=>ACTIVE.includes(r.status)).length,
    issueWork(pr){
     const r=issuesOf(pr).map(latestRunner).find(r=>ACTIVE.includes(r?.status));
@@ -219,6 +220,24 @@ function openPulls(){
  if(pr)app.focus(pr.number);
  s.review=pullList;draw();void app.poll();
  return app.refresh();
+}
+// Everything that runs here. PR work comes first, because it holds up quitting.
+const activeRunners=()=>[...s.runners.values()].filter(r=>ACTIVE.includes(r.status));
+const runningWork=()=>[...pullWorkJobs(pullWork.busy),...issueJobs(activeRunners(),number=>issueState(number).stage)];
+// Goes to the next running job: its PR in the PR list, or its issue.
+function jumpToWork(){
+ const jobs=pullWork.leaving&&pullWork.busy.size?pullWorkJobs(pullWork.busy):runningWork();
+ const app=pullsOpen()&&pullList.app,at=app?{on:"pr",number:app.s.prs[app.s.index]?.number}:{on:"issue",number:currentIssue()?.number};
+ const job=nextJob(jobs,at);
+ if(!job)return msg(jobs.length?"Only containers are changing.":"Nothing is running.");
+ if(job.on==="pr"){
+  const opened=pullsOpen()?undefined:openPulls();
+  pullList.app.reveal(job.number);return opened;
+ }
+ const index=s.issues.findIndex(q=>q.number===job.number);
+ if(index<0)return msg("Issue #"+job.number+" is not in the list of open issues.");
+ if(s.review)closePulls();
+ s.jobsView=s.flow=false;selectIssue(index);draw();
 }
 // Containers from the PR list. The issue agents and drafts use the same ones.
 async function managePr(provider,action){
@@ -480,13 +499,14 @@ function draw(){
  if(s.drafting){animate(drafts.running());terminal.paint(drafts.render(w,h),w,h);return;}
  if(s.review){animate(s.review.app.running());terminal.paint(s.review.app.render(w,h),w,h);return;}
  if(s.approval){animate(s.approval.running?.());terminal.paint(s.approval.render(w,h),w,h);return;}
- const active=[...s.runners.values()].filter(x=>["running","stopping","discussing","reviewing"].includes(x.status));
- const running=Boolean(pendingCommands||drafts?.running()||active.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
+ const jobs=runningWork();
+ const running=Boolean(pendingCommands||drafts?.running()||jobs.length||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
  const a=[color((running?loadingFrame()+" ":"")+"Issues console  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
- "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
+ "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  U approvals · J jobs  |  agents "+jobs.filter(job=>job.number).length+(s.error?"  |  "+clip(s.error,50):""),
  color("─".repeat(Math.min(w,160)),"90"),color("   #  STATUS          ASSIGNMENT      AGENT        "+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE","1;36")];
  const footer=footerLines(),bottomLines=footer.length+1;
+ a.splice(2,0,...jobLines(jobs,w,{frame:loadingFrame(),limit:h<24?1:3}).map(line=>color(line,"1;33")));
  const wait=waitingLine(bridge?.waiting()||[]);if(wait)a.splice(1,0,color(clip(wait,w),"1;93"));
  a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
@@ -549,7 +569,7 @@ function draw(){
   s.forceStop?s.forceStop+(s.forcePower==="restart"?". Restart anyway?":". Stop anyway?"):
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
   focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":"Press w to choose a local agent.");
- a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
+ a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:pullWork.leaving?quitNotice(pullWorkJobs(pullWork.busy),w):hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
  terminal.paint(a.slice(0,h).map(line=>terminalSafe(line).length>w?clip(terminalSafe(line),w):line).join("\n"),w,h);
 }
 async function repo(){return (await exec("gh",["repo","view","--json","nameWithOwner","--jq",".nameWithOwner"],{cwd:project,timeout:15000})).stdout.trim();}
@@ -1117,7 +1137,13 @@ let quitting=0,leaving=0;
 function quit(){
  const say=text=>{if(s.drafting)return drafts.note(text);if(s.review)s.review.app.s.message=text;msg(text);},exit=()=>{cleanup();process.exit(0);};
  if(drafts?.creating())return say("Wait until the issues are created.");
- if(pullWork.busy.size)return say("Wait for the pull request work to finish before closing.");
+ if(pullWork.busy.size){
+  // The notice stays in both views until this work ends.
+  pullWork.leaving=true;s.msgUntil=0;
+  if(s.drafting)return drafts.note(quitNotice(pullWorkJobs(pullWork.busy),process.stdout.columns||120,"Press Esc, then g,"));
+  if(s.review)s.review.app.s.message="";
+  return draw();
+ }
  // A held review exists only in this process.
  const lost=heldReviews?.ids()||[];
  if(lost.length&&Date.now()-leaving>6000){leaving=Date.now();return say("A review with private data was not posted (issue "+lost.map(n=>"#"+n).join(", ")+"). U decides. Press again to discard it and quit.");}
@@ -1146,6 +1172,7 @@ function key(k){
  frameStates.clear();
  if(s.discussion||s.containerShellRunning)return;
  if(k==="\u0003"){quit();return;}
+ if(!pullWork.busy.size)pullWork.leaving=false;
  if(s.drafting){if(drafts.key(k)==="close")s.drafting=false;draw();return;}
  if(s.review)return s.review.app.key(k);
  if(s.approval){
@@ -1198,6 +1225,7 @@ function key(k){
   s.menuRow=(s.menuRow+(k==="\t"?1:count-1))%count;
   draw();return;
  }
+ if(k==="g")return jumpToWork();
  const shortcut=menuRows().flat().find(item=>item.shortcut===k);
  if(shortcut)return runMenuItem(shortcut);
  if(k==="q"){quit();return;}

@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {realpathSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {prLog} from './pr-log.mjs';
-import {createConsole} from './pr-console.mjs';
+import {consoleWork,createConsole} from './pr-console.mjs';
 import {gh,github} from './pr-github.mjs';
 import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
 import {jobSummaries,saveLog} from './job-logs.mjs';
@@ -47,7 +47,7 @@ async function main(){
   }
   function quit(){
     if(suspended)return;
-    if(app.s.busy.size){app.s.message='Wait for active PR tasks to finish before closing.';paint();return;}
+    if(app.s.busy.size){work.leaving=true;app.s.message='';paint();return;}
     cleanup();process.exit(0);
   }
   function cleanup(){
@@ -80,7 +80,8 @@ async function main(){
   }
   const talk=(...args)=>inTerminal(()=>discuss(...args));
   let bridge;
-  const app=createConsole({repo,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:github(repo,gh),rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
+  const work=consoleWork();
+  const app=createConsole({repo,work,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:github(repo,gh),rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
   const onInput=withWheel(app.key,app.wheel);
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);
