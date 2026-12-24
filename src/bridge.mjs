@@ -9,6 +9,7 @@ import {locked} from './resource-registry.mjs';
 import {allWaiting,changes,consolePart,describeAll,live,screen,withheld} from './bridge-state.mjs';
 import {alertYou} from './alerts.mjs';
 import {labelSync} from './github-labels.mjs';
+import {actionFiles,actionRunner,published} from './duet-actions.mjs';
 
 export const bridgeRoot=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'bridge');
 const HEARTBEAT=15000,GROUP=30000,ROTATE=1<<20,FORGET=14*86400000;
@@ -17,6 +18,10 @@ const readJson=(file,fallback)=>{try{return JSON.parse(readFileSync(file,'utf8')
 export function bridgeFiles(root=bridgeRoot()){
   const out=join(root,'out'),status=join(out,'status.json'),events=join(out,'events.jsonl'),older=join(out,'events.1.jsonl');
   const settings=join(root,'settings.json');
+  function append(log){
+    try{if(statSync(events).size>ROTATE)renameSync(events,older);}catch(e){if(e.code!=='ENOENT')throw e;}
+    appendFileSync(events,log.map(record=>JSON.stringify(screen(record))+'\n').join(''),{mode:0o600});
+  }
   const lines=file=>{try{return readFileSync(file,'utf8').split('\n').filter(Boolean);}catch(e){if(e.code==='ENOENT')return [];throw e;}};
   return {
     root,
@@ -33,6 +38,7 @@ export function bridgeFiles(root=bridgeRoot()){
       writeFileSync(temp,JSON.stringify({...this.readSettings(),...change},null,2)+'\n',{mode:0o600});
       renameSync(temp,settings);
     },
+    logEvent:record=>locked(root,()=>append([{time:new Date().toISOString(),...record}]),'The status files are busy'),
     // Replaces the part of one console and logs what is different. Returns what
     // waits for you now, and which of it is new.
     publishStatus(part,{startedAt,now=Date.now()}){
@@ -53,10 +59,7 @@ export function bridgeFiles(root=bridgeRoot()){
         for(const [event,items] of [['waiting-began',began],['waiting-ended',ended]])for(const item of items)log.push({time:at,event,...item});
         writeFileSync(temp,JSON.stringify({version:1,updatedAt:at,consoles,waitingOnYou:waiting},null,1)+'\n',{mode:0o600});
         renameSync(temp,status);
-        if(log.length){
-          try{if(statSync(events).size>ROTATE)renameSync(events,older);}catch(e){if(e.code!=='ENOENT')throw e;}
-          appendFileSync(events,log.map(record=>JSON.stringify(screen(record))+'\n').join(''),{mode:0o600});
-        }
+        if(log.length)append(log);
         return {waiting,began,consoles};
       },'The status files are busy');
     }
@@ -64,17 +67,19 @@ export function bridgeFiles(root=bridgeRoot()){
 }
 
 // read returns the input of consolePart, or null while the console still loads.
+// actions returns what Duet can ask for now: see offer() in duet-actions.mjs.
 // A problem here never stops a console: it is reported once and tried again.
-export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files=bridgeFiles(),now=Date.now,every=1000,labels=labelSync}){
+export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files=bridgeFiles(),now=Date.now,every=1000,labels=labelSync,actions=()=>[]}){
   const startedAt=new Date(now()).toISOString(),fresh=new Map();
   let last='',written=0,waiting=[],busy=false,problem='',hidden=0,since=0,consoles=[],sync=null;
+  const runner=actionRunner({files:actionFiles(files.root),say,now,log:record=>files.logEvent(record).catch(()=>{})});
   async function tick(){
     if(busy)return;
     busy=true;
     try{
       const input=read();
       if(!input)return;
-      const part=consolePart(input),text=JSON.stringify(part);
+      const offered=actions(),part={...consolePart(input),actions:offered.filter(item=>!item.derived).map(item=>screen(published(item)))},text=JSON.stringify(part);
       if(text!==last||now()-written>=HEARTBEAT){
         const result=await files.publishStatus(part,{startedAt,now:now()});
         last=text;written=now();
@@ -87,6 +92,7 @@ export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files
         if(result.began.length&&!fresh.size)since=now();
         for(const item of result.began)fresh.set(item.waitId,item);
       }
+      void runner.tick({console:input.console,repo:input.repo},offered).catch(error=>say('A request from Duet failed: '+error.message));
       // Several stops in a short time become one alert.
       if(fresh.size&&now()-since>=GROUP){
         const items=waiting.filter(item=>fresh.has(item.waitId));

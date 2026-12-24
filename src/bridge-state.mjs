@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {ci} from './pr-model.mjs';
 import {detect} from './privacy.mjs';
 import {workflowSteps} from './flow.mjs';
+import {manualLabels} from './duet-actions.mjs';
 import {awaitingUpdate} from './pr-flow.mjs';
 
 export const STALE=60000;
@@ -64,7 +65,7 @@ export function issueRecord(repo,{number:id,labels,state={},running,heldReview})
   const stop=running?undefined:heldReview?waiting(repo,'issue',id,'held-review',heldReview):
     decision(repo,'issue',id,state)||(state.held?waiting(repo,'issue',id,'stopped',[state.updated,state.failures]):undefined);
   return {record:{number:id,url:link(repo,'issue',id),status:status.length===1?known(LABELS,status[0]):undefined,agent:agents.length===1?known(AGENTS,agents[0]):undefined,
-    running:known(['work','review','discussion'],running),updated:date(state.updated),steps:steps(workflowSteps(state))},waiting:stop};
+    running:known(['work','review','discussion'],running),labels:manualLabels(labels),updated:date(state.updated),steps:steps(workflowSteps(state))},waiting:stop};
 }
 
 // pull: {pr, state, steps, issue, heldReview, reports, running, auto}. auto says

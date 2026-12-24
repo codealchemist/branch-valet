@@ -36,7 +36,7 @@ flowchart TD
   PRs -->|"state, events"| Status
   Issues -->|"alerts"| Human
   PRs -->|"alerts"| Human
-  Status -.->|"read-only session · off until checked"| Duet
+  Status <-.->|"limited session · off until checked"| Duet
 ```
 
 The dashed line is built but [off until you check it](docs/duet-connection.md#turn-on-the-session) on your computer.
@@ -53,7 +53,7 @@ Each console process tracks its own active jobs. A provider handles one at a tim
 
 ## Issue lifecycle
 
-Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet. GitHub links them, and so does an optional [read-only session](docs/duet-connection.md), off until you check it. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console). It checks each one for private data before it creates it. Issues from Duet or GitHub have no such step: whoever creates them checks the text.
+Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet. GitHub links them, and so does an optional [limited session](docs/duet-connection.md), off until its check passes. It reads the status and sends the console the actions that you confirm. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console). It checks each one for private data before it creates it. Issues from Duet or GitHub have no such step: whoever creates them checks the text.
 
 1. **Claim.** Auto Send selects `status:ready` issues with exactly one configured local agent label. Manual **w** can also prompt for a provider on an unassigned ready issue. The launcher rechecks GitHub, claims `status:in-progress` and clears previous review markers.
 2. **Implement.** The agent commits on `agent/issue-N`. After privacy and security checks and isolated tests, the host pushes the branch, opens or updates the PR and moves the issue to `status:in-review`. Work and interactive issue discussion share a persistent workspace and conversation. Discussion can make requested changes. Before resuming, the checkout catches up with the pushed branch. If both have new commits, the runner pauses with a `diverged` request, and [your choice](README.md#when-versions-diverge) is applied on resume.

@@ -36,12 +36,12 @@ flowchart TB
   GH <-->|"read work · push checked commits, post checked issues and reviews"| Host
   Host <-->|"tasks and context · commits and verdicts"| Sandboxes
   Host -->|"alerts when work waits for you"| You
-  Host -.->|"read-only status · off until checked"| Duet
+  Host <-.->|"status · actions you confirm · off until checked"| Duet
 ```
 
 Solid lines work today. The dashed line is built but [off until you check it](docs/duet-connection.md#turn-on-the-session) on your computer.
 
-Both consoles use the privacy and security gate and the scheduler. Claude Duet reaches BranchValet through GitHub and, once you turn it on, through a session that can only read the [status](docs/duet-connection.md). The agents never write to GitHub: the host checks their commits, asks you about any [private data](#privacy-check) in them, then pushes them. New issues and agent reviews pass the same private data check before they are posted. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
+Both consoles use the privacy and security gate and the scheduler. Claude Duet reaches BranchValet through GitHub and, once you turn it on, through a limited session that reads the status and [sends the actions you confirm](docs/duet-connection.md#act-from-duet). The agents never write to GitHub: the host checks their commits, asks you about any [private data](#privacy-check) in them, then pushes them. New issues and agent reviews pass the same private data check before they are posted. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
 
 ## Quick start
 
@@ -180,7 +180,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
 - [Creating issues](docs/new-issues.md) covers Claude Duet, GitHub and drafting from ideas, todo lists and notes in the Issues console.
-- [Connection to Claude Duet](docs/duet-connection.md) covers alerts, the status files and the read-only session.
+- [Connection to Claude Duet](docs/duet-connection.md) covers alerts, the status files, and acting from Duet.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.

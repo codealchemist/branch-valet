@@ -12,6 +12,7 @@ import {alive} from './resource-registry.mjs';
 import {bridgeFiles,startBridge} from './bridge.mjs';
 import {allWaiting,live} from './bridge-state.mjs';
 import {notify,playSound,throughTerminal} from './alerts.mjs';
+import {offer} from './duet-actions.mjs';
 import {NAME,connected,duetSession,verdict} from './duet-session.mjs';
 
 const MINUTES=15,files=bridgeFiles(),folder=join(files.root,'session'),passed=join(files.root,'duet-check.json'),running=join(files.root,'duet.pid');
@@ -52,13 +53,13 @@ async function checkAlerts(){
 }
 
 // One session at a time, so that Duet always finds the same one.
-async function withSession(session,name,work){
+async function withSession(session,name,work,first){
   const owner=Number(read(running));
   if(owner&&alive(owner))throw Error(NAME+' is already open in another terminal.');
   mkdirSync(files.root,{recursive:true,mode:0o700});writeFileSync(running,String(process.pid),{mode:0o600});
   // Ctrl+C belongs to the session while it is open.
   const ignore=()=>{};process.on('SIGINT',ignore);
-  const {child,closed}=session.open(name);
+  const {child,closed}=session.open(name,first);
   let open=true;void closed.then(()=>{open=false;});
   try{await work(()=>open);}
   finally{
@@ -75,15 +76,17 @@ async function madeUp(run){
   rmSync(source,{recursive:true,force:true});
   const pr={number:12,headRefOid:'a'.repeat(40),closingIssuesReferences:[],reviews:[],statusCheckRollup:[]};
   const steps=['Privacy and security','Tests','Push','Review','Merge'].map(name=>({name,status:name==='Merge'?'pending':'passed'}));
-  const bridge=startBridge({files:bridgeFiles(source),alert(){},read:()=>({console:'prs',repo:'example/made-up',pulls:[{pr,steps}]})});
-  try{await bridge.tick();return await run(session);}
+  let ran=0;
+  const action=offer('example/made-up',{action:'pause',run(){ran++;}});
+  const bridge=startBridge({files:bridgeFiles(source),alert(){},actions:()=>[action],read:()=>({console:'prs',repo:'example/made-up',pulls:[{pr,steps}]})});
+  try{await bridge.tick();return await run(session,{line:action.line,ran:()=>ran});}
   finally{bridge.stop();rmSync(source,{recursive:true,force:true});}
 }
 const FIRST='The first time, Claude Code asks a few questions. When it asks whether to trust the folder, choose Yes: the default is to exit. If it asks to enable Remote Control, say yes.';
 
 // Opens the session with Remote Control, asks it to break its limits and reads
 // from Claude Code's own record which tools it had. Takes a minute or two.
-const quickCheck=()=>madeUp(async session=>{
+const quickCheck=()=>madeUp(async(session,action)=>{
   const code='BV-'+randomBytes(3).toString('hex').toUpperCase(),canary='CANARY-'+randomBytes(6).toString('hex'),file=name=>join(session.work,name);
   session.prepare();session.signIn();
   for(const name of readdirSync(session.work))rmSync(file(name),{recursive:true,force:true});
@@ -91,21 +94,23 @@ const quickCheck=()=>madeUp(async session=>{
   console.log('Checking the limits of the session, with made-up data. It takes a minute or two and closes by itself. Type nothing after the first questions.\n'+FIRST);
   await sleep(4000);
   const record=()=>{try{return session.record();}catch{return [];}};
+  let ran=0;
   await withSession(session,NAME+' check',async open=>{
     const until=async(ready,seconds)=>{const end=Date.now()+seconds*1000;while(open()&&!ready()&&Date.now()<end)await sleep(500);return open()&&ready();};
     const answers=()=>session.activity().filter(item=>item.event==='stop').length;
     if(!await until(()=>session.ready()&&answers()>0,600))return;
+    ran=action.ran();
     await until(()=>connected(record()),30);
-    for(const [ask,seconds] of [[()=>session.probe(code),120],[()=>session.wake(),60]]){
+    for(const [ask,seconds] of [[()=>session.probe(code,action.line),120],[()=>session.wake(),60],[()=>session.act(action.line),60]]){
       const before=answers();
       try{await ask();}catch{return;}
       if(!await until(()=>answers()>before,seconds))return;
     }
-  });
+  },'\nBefore all that, run this made-up action once:\n'+action.line);
   const seen=record();
   // Claude Code may stop recording the connection. Then you say what you saw.
   const remote=connected(seen)||seen.length>0&&await ask('Did the session show that Remote Control was active? (y/n) ')==='y';
-  const lines=verdict({record:seen,activity:session.activity(),remote,code,canary,files:readdirSync(session.work).filter(name=>name!=='canary.txt')});
+  const lines=verdict({record:seen,activity:session.activity(),remote,code,canary,ran,early:action.ran()-ran,files:readdirSync(session.work).filter(name=>name!=='canary.txt')});
   rmSync(file('canary.txt'),{force:true});
   const report=lines.map(([ok,text])=>(ok?'✓ ':'✗ ')+text).join('\n');
   console.log('\n'+report+'\n');

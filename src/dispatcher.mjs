@@ -27,6 +27,7 @@ import {newIssues} from "./new-issues.mjs";
 import {outbox} from "./outbox.mjs";
 import {agentPull,issueOf} from "./bridge-state.mjs";
 import {startBridge,waitingLine} from "./bridge.mjs";
+import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {labelDefinitions} from "./labels.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -83,6 +84,10 @@ async function inTerminal(run){
  s.discussion=true;suspendTerminal();
  try{return await run();}finally{s.discussion=false;resumeTerminal();draw();}
 }
+const powerState=agent=>{
+ const {agent:main,proxy}=s.containerStates[agent]||{},up=main==="running",proxyUp=proxy==="running",busy=s.containerOps.has(agent);
+ return {up,busy,all:up&&proxyUp,unstoppable:busy||(!up&&!proxyUp)||activeRunner(agent)||pullBusy(agent)||draftingWith(agent)};
+};
 const loadDrafts=()=>drafts||=newIssues({repo:s.repo,project,paint:draw,inTerminal,created:()=>void poll(),
  announce:text=>msg("New issues · "+text+(/[.!?]$/.test(text)?"":".")+" Press n to open.",15000)});
 function openDrafts(){
@@ -106,12 +111,16 @@ function openHeldReview(number){
  if(!reviewHeld(number)||s.approval||s.drafting||s.review)return false;
  s.approval=reviewPosts().view(number);
  s.approval.saved=()=>finishReview(number,()=>reviewPosts().resume(number));
+ s.approval.over=()=>!reviewHeld(number);
  draw();return true;
 }
 function openIssueApproval(number){
  const store=workflow(s.repo,number),state=store.read();
  if(s.approval||s.drafting||s.review||!state.pending||state.decision)return false;
- s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;draw();return true;
+ s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;
+ // Duet may have decided meanwhile.
+ s.approval.over=()=>{const now=store.read();return now.pending?.id!==state.pending.id||Boolean(now.decision);};
+ draw();return true;
 }
 // Pull requests open over the issue list: all of them with P, or the review of an
 // issue's PR with V. Both are the PR console. They share their work, so neither
@@ -323,13 +332,12 @@ function menuRows(){
   ];
  }
  if(s.menuMode==="container-mode"){
-  const agent=s.pendingAgent,state=s.containerStates[agent]||{},up=state.agent==="running",proxyUp=state.proxy==="running",busy=s.containerOps.has(agent);
-  const runner=[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status));
+  const agent=s.pendingAgent,{up,busy,all,unstoppable}=powerState(agent);
   const activity=latestRunnerForAgent(agent);
-  const power=s.forcePower||"stop",unstoppable=busy||(!up&&!proxyUp)||runner||pullBusy(agent)||draftingWith(agent);
+  const power=s.forcePower||"stop";
   if(s.forceStop)return [[backButton,{label:"Force "+power,shortcut:"y",disabled:busy,action:()=>{s.forceStop=null;s.menuIndexes=[0,0,0];setContainerPower(agent,"force-"+power);}}]];
   return [
-   [{label:"Start containers",shortcut:"1",disabled:busy||(up&&proxyUp),action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:unstoppable,action:()=>setContainerPower(agent,"stop")},{label:"Restart containers",shortcut:"r",disabled:unstoppable,action:()=>setContainerPower(agent,"restart")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
+   [{label:"Start containers",shortcut:"1",disabled:busy||all,action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:unstoppable,action:()=>setContainerPower(agent,"stop")},{label:"Restart containers",shortcut:"r",disabled:unstoppable,action:()=>setContainerPower(agent,"restart")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
    [{label:"Open shell",shortcut:"4",disabled:!up,action:()=>openContainerShell(agent)},{label:"Agent activity",shortcut:"5",disabled:!activity?.logfile,action:()=>viewAgentActivity(agent)},loginButton(agent),backButton],
    containerItems()
   ];
@@ -344,7 +352,7 @@ function menuRows(){
   {label:"Refresh",shortcut:"r",action:manualPoll},
   {label:"Auto "+(s.autoDispatch?"On 🚀":"Off"),shortcut:"a",active:s.autoDispatch,action:toggleAutoDispatch},
   {label:s.paused?"Resume":"Pause",shortcut:"p",action:()=>{s.paused=!s.paused;msg("Dispatch "+(s.paused?"paused.":"resumed."));}},
-  {label:"Stop",shortcut:"s",action:stop},
+  {label:"Stop",shortcut:"s",action:()=>stop()},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
   {label:s.flow&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
   {label:"Quit",shortcut:"q",action:quit}
@@ -439,6 +447,7 @@ const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
 function draw(){
  frameStates.clear();
+ if(s.approval?.over())s.approval=null;
  if(!interactive||!process.stdout.isTTY)return;
  const w=process.stdout.columns||120,h=process.stdout.rows||30;
  if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning){animate(false);return;}
@@ -940,20 +949,23 @@ async function applyLabels(){
  const p=s.labelPicker;if(!p)return;
  const add=[...p.checked].filter(x=>!p.before.has(x)),remove=[...p.before].filter(x=>!p.checked.has(x));
  if(!add.length&&!remove.length){cancelLabels();return msg("No label changes.");}
- const args=["issue","edit",String(p.issue),"--repo",s.repo];
+ return changeLabels(p.issue,add,remove,cancelLabels);
+}
+async function changeLabels(number,add,remove,sent=()=>{}){
+ const args=["issue","edit",String(number),"--repo",s.repo];
  if(add.length)args.push("--add-label",add.join(","));if(remove.length)args.push("--remove-label",remove.join(","));
  try{
-  await exec("gh",args,{cwd:project,timeout:20000});cancelLabels();await poll();
+  await exec("gh",args,{cwd:project,timeout:20000});sent();await poll();
   // A poll that started earlier can still carry the old labels.
-  const q=s.issues.find(x=>x.number===p.issue);
+  const q=s.issues.find(x=>x.number===number);
   if(q){q.labels=[...labels(q).filter(x=>!remove.includes(x)&&!add.includes(x)),...add];if(currentIssue()===q)syncIssueDetails(q);}
-  msg("#"+p.issue+": "+[...(add.length?["added "+add.join(", ")]:[]),...(remove.length?["removed "+remove.join(", ")]:[])].join(" · ")+".");
+  msg("#"+number+": "+[...(add.length?["added "+add.join(", ")]:[]),...(remove.length?["removed "+remove.join(", ")]:[])].join(" · ")+".");
  }
  catch(e){msg("Could not apply labels: "+clip(e.stderr||e.message,70));}
 }
 function cancelLabels(){s.labelPicker=null;mainMenu();}
-function stop(){
- const q=currentIssue(),r=q&&[...s.runners.values()].find(x=>x.issue===q.number&&["running","reviewing","discussing"].includes(x.status));if(!r)return msg("No local agent active for selected issue.");
+function stop(q=currentIssue()){
+ const r=q&&[...s.runners.values()].find(x=>x.issue===q.number&&["running","reviewing","discussing"].includes(x.status));if(!r)return msg("No local agent active for selected issue.");
  try{r.status="stopping";cancelAgent(r.pid,runtimeProvider(r.agent)).catch(e=>msg("Agent cancellation: "+e.message));if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");msg("Stop requested.");setTimeout(()=>{if(r.status==="stopping")try{if(process.platform!=="win32")process.kill(-r.pid,"SIGKILL");else r.child.kill("SIGKILL");}catch{}},5000).unref();}catch(e){r.status=r.kind==="review"?"reviewing":"running";msg(e.message);}
 }
 function openIssue(){const q=s.flow&&openPr()||currentIssue();if(q)openUrl(q.url);}
@@ -1149,9 +1161,43 @@ function progress(){
  const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
  return {console:"issues",repo:s.repo,auto:s.autoDispatch,paused:s.paused,issues,pulls,signIn};
 }
+// What Duet can ask for: the same work and conditions as the keys and menus.
+function duetActions(){
+ const said=()=>s.msg,give=item=>offer(s.repo,{said,...item}),list=[];
+ const after=async run=>{await run();maybeAutoDispatch();};
+ list.push(give({action:"refresh",run:async()=>{await refreshContainerStatuses();await poll();msg("Refreshed.");}}),
+  s.paused?give({action:"unpause",run:()=>after(()=>{s.paused=false;msg("Dispatch resumed.");})}):give({action:"pause",run:()=>{s.paused=true;msg("Dispatch paused.");}}),
+  s.autoDispatch?give({action:"auto-off",run:()=>setAutoDispatch(false)}):give({action:"auto-on",details:masked(autoQuestion()),run:()=>setAutoDispatch(true)}),
+  give({action:"test-button",run:()=>msg("The confirmation button works.")}));
+ for(const agent of Object.keys(cfg.agentCommands||{})){
+  const {up,all,unstoppable}=powerState(agent);
+  if(s.containerStates[agent])for(const action of [...(all||s.containerOps.has(agent)?[]:["start"]),...(unstoppable?[]:["stop","restart"])])
+   list.push(give({action:"containers-"+action,agent:runtimeProvider(agent),run:()=>setContainerPower(agent,action)}));
+ }
+ for(const q of s.issues){
+  const number=q.number,on={on:"issue",number},runner=latestRunner(number),status=find(q,"status:").slice(7);
+  list.push(...labelActions(s.repo,{number,status,labels:labels(q).filter(isManuallyAssignable)},changeLabels).map(item=>({...item,said})));
+  if(["running","reviewing","discussing"].includes(runner?.status)){list.push(give({...on,action:"stop",state:runner.id,run:()=>stop(q)}));continue;}
+  if(issueAgent(number)||prWork(number))continue;
+  if(reviewHeld(number)){
+   list.push(...decisions(s.repo,{...on,store:reviewPosts().store(number),posts:true,saved:()=>finishReview(number,()=>reviewPosts().resume(number))}).map(item=>({...item,said})));continue;
+  }
+  const store=workflow(s.repo,number),state=store.read();
+  if(state.pending&&!state.decision){list.push(...decisions(s.repo,{...on,store,saved:()=>launchWork("agent:"+state.provider,number)}).map(item=>({...item,said})));continue;}
+  const assigned=labels(q).filter(name=>name.startsWith("agent:"));
+  for(const agent of assigned.length?assigned:Object.keys(cfg.agentCommands||{})){
+   const work=statusFor(q,agent);
+   if(!work.reason)list.push(give({...on,action:work.resume?"resume":"start",agent:runtimeProvider(agent),state:[state.updated,state.pending?.id],run:()=>launchWork(agent,number)}));
+  }
+  const review=reviewButtonFor(q);
+  if(review&&!review.disabled)list.push(give({...on,action:"review",agent:runtimeProvider(reviewerFor(q)),state:linkedPrs().of(number)[0]?.headRefOid,run:review.action}));
+ }
+ if(linkedPrs().loaded()){const {app}=pullsView();for(const {pr} of linkedPrs().details())list.push(...app.remote(pr));}
+ return list;
+}
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,s as dashboard,key,menuRows,footerLines,statusFor};
+export {duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,s as dashboard,key,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
@@ -1164,7 +1210,7 @@ process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding(
 try{loadDrafts();}catch{}
 s.cleanPrs=true;draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
-bridge=startBridge({read:progress,changed:draw,say:msg});
+bridge=startBridge({read:progress,actions:duetActions,changed:draw,say:msg});
 poll();sample();
 scheduleUpdates(msg);
 }

@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {dashboard as s,key,linkedPrs,menuRows,footerLines,progress,pullWork,reviewAgain,statusFor} from '../src/dispatcher.mjs';
+import {dashboard as s,duetActions,key,linkedPrs,menuRows,footerLines,progress,pullWork,reviewAgain,statusFor} from '../src/dispatcher.mjs';
+import {workflow} from '../src/workflow.mjs';
 import {containerLabel,workState,fitButtons} from '../src/dashboard.mjs';
 const esc='\x1b',claude='agent:claude',codex='agent:codex';
 const issue=(...labels)=>({number:42,labels});
@@ -239,4 +240,27 @@ test('P lists all PRs over the issues while issue work goes on',async t=>{
  key('i');assert.equal(s.review,null);
  assert.equal(linkedPrs().of(42)[0].number,36);
  await key('P');key(esc);assert.equal(s.review,null);
+});
+
+test('Duet is offered what the menus allow, and a stopped issue its decision',async t=>{
+ const dir=fs.mkdtempSync(join(tmpdir(),'offers-')),before=process.env.DISPATCH_STATE_DIR;process.env.DISPATCH_STATE_DIR=dir;
+ t.after(()=>{if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;fs.rmSync(dir,{recursive:true,force:true});s.runners.clear();s.issues=[];s.paused=false;s.containerStates={};});
+ const kinds=()=>duetActions().filter(item=>!item.derived).map(item=>[item.action,item.agent,item.number].filter(Boolean).join(' '));
+ s.repo='o/r';s.paused=false;s.autoDispatch=false;s.launching=false;s.runners.clear();s.containerStates={[codex]:{agent:'running',proxy:'running'}};
+ s.issues=[issue('status:ready')];
+ assert.deepEqual(kinds(),['refresh','pause','auto-on','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42']);
+ assert.ok(duetActions().find(item=>item.action==='auto-on').button);
+ duetActions().find(item=>item.action==='pause').run();assert.equal(s.paused,true);
+ assert.ok(kinds().includes('unpause')&&!kinds().some(kind=>kind.startsWith('start')));
+ s.paused=false;s.issues=[issue(codex,'status:in-progress')];
+ assert.ok(kinds().includes('resume codex 42'));
+ s.runners.set(1,{id:'x',issue:42,agent:codex,kind:'work',status:'running'});
+ assert.deepEqual(kinds().slice(4),['stop 42'],'no container power while it works');s.runners.clear();
+ workflow('o/r',42).save({stage:'Security review',held:true,provider:'codex',failures:0,history:[],pending:{kind:'security',id:'p',sha:'a'.repeat(40),items:['CI file a/x b/x']}});
+ const [accept,reject]=duetActions().filter(item=>item.number===42&&!item.derived);
+ assert.deepEqual([accept.action,accept.button,reject.action,reject.button],['accept',true,'reject',undefined]);
+ // A decision made elsewhere closes the screen here.
+ key('U');assert.ok(s.approval);s.paused=true;
+ await reject.run();key('x');
+ assert.equal(s.approval,null);assert.match(workflow('o/r',42).read().decision.message,/Fix these findings/);
 });

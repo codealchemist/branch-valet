@@ -28,6 +28,7 @@ export function outbox({repo,check=textPrivacy({repo})}){
     return {held:found.items};
   }
   return {send,has:id=>waiting.has(id),ids:()=>[...waiting.keys()],
+    store:id=>waiting.get(id)?.store,
     view(id){
       const {message,found,store}=waiting.get(id);
       return privacyView(store,{target:message.target,problems:found.problems,outcome:{

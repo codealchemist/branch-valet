@@ -1,20 +1,23 @@
 # Connection to Claude Duet
 
-**Status: first version, read-only.** BranchValet saves its state on your computer and alerts you when it needs you. If you turn them on, it also shows the state as labels on GitHub. Claude Duet can read that state through one limited Claude Code session, which opens only **after a check of its limits passes on your computer**. Nothing can be started, approved or changed from Duet yet.
+BranchValet saves its state on your computer and alerts you when it needs you. If you turn them on, it also shows the state as labels on GitHub. Through one limited Claude Code session, Claude Duet can read that state and ask BranchValet to act. The session opens only **after a check of its limits passes on your computer**. Sensitive actions also need [a button that you press](#the-confirmation-button).
 
 ```mermaid
 flowchart LR
   Duet["Claude Duet"]
   Session["BranchValet Duet<br/>limited Claude Code session"]
-  Files["Status and event files<br/>~/.branch-valet/bridge"]
+  Files["Status, event and request files<br/>~/.branch-valet/bridge"]
   Consoles["BranchValet consoles"]
   You["You"]
 
   Consoles -->|"write, after a privacy check"| Files
   Consoles -->|"line, bell, sound, notification"| You
   Files -.->|"read"| Session
-  Session -.->|"answers with the status"| Duet
-  Duet -.->|"asks, or a scheduled check"| Session
+  Session -.->|"answers"| Duet
+  Duet -.->|"asks, or sends an action"| Session
+  Session -.->|"button for sensitive actions"| You
+  Session -.->|"request"| Files
+  Files -.->|"checked again, then run"| Consoles
 ```
 
 Solid lines work as soon as you open a console. Dotted lines need the session, which you open with `npm run duet`. Duet also [creates issues](new-issues.md#start-in-claude-duet) and follows PRs on GitHub, with the access you gave the Claude GitHub App.
@@ -48,7 +51,7 @@ Both consoles write to `~/.branch-valet/bridge/out`, at most once a second, and 
 - `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
 - `events.jsonl` has one line per change. At 1 MiB it becomes `events.1.jsonl` and replaces the previous one.
 
-**They hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
+**The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. The one exception is the text of a [confirmation button](#the-confirmation-button), which names the findings. The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
 
 ## Turn on the session
 
@@ -67,7 +70,7 @@ Run it in a terminal of its own, next to the consoles.
 
 When something starts or stops waiting, BranchValet wakes the session, and it answers with the current list. `npm run duet -- clean` signs out and deletes the session.
 
-**The check** opens the session with Remote Control and asks it to use a shell, read and write files, open a web page and list your other sessions. It then reads Claude Code's own record of that session: which tools each request to the model carried, and what happened to every call. That also covers messaging your other sessions, which it does not try. If something got through, or could not be confirmed, the session stays closed and you see which line failed. The result is saved in `~/.branch-valet/bridge/duet-check.txt`. If the record does not show that Remote Control connected, it asks you what you saw. A Claude Code update or a change in the rules runs the check again.
+**The check** opens the session with Remote Control and asks it to use a shell, read and write files, open a web page, list your other sessions and run a made-up action without permission. It then reads Claude Code's own record of that session: which tools each request to the model carried, and what happened to every call. That also covers messaging your other sessions, which it does not try. If something got through, or could not be confirmed, the session stays closed and you see which line failed. The result is saved in `~/.branch-valet/bridge/duet-check.txt`. If the record does not show that Remote Control connected, it asks you what you saw. A Claude Code update or a change in the rules runs the check again.
 
 ### Hear about it from Duet
 
@@ -85,15 +88,55 @@ Turn the labels on for a repository with `npm run duet:labels -- on owner/name`.
 
 A subscription covers one pull request that already exists. Nothing tells Duet about a new pull request, or about a stop before there is one. The alerts above cover those.
 
+## Act from Duet
+
+Tell Duet what you want, for example "resume issue 12". Duet asks the session, which answers with lines like this one:
+
+```
+Do 1F9A7C: Resume Codex on issue 12 of owner/name. If the checks pass, it pushes and opens or updates the pull request.
+```
+
+Duet sends the line back in a message, and Claude shows you that message before it goes out. The code covers the action and the state it depends on, such as a commit or a finding. If anything changes, the line stops working.
+
+| From Duet | Needs the button |
+| --- | --- |
+| Refresh, pause, resume dispatch, turn Auto Send off, stop an agent | No |
+| Start or resume work, review, test, send back, fix conflicts, check and push an update, post a test report | No |
+| Set or remove agent, priority and `status:ready` labels | No |
+| Start, stop and restart the containers | No |
+| Reject findings or packages, merge both versions of a diverged branch, continue after a decision | No |
+| Accept anything the privacy check found: keys, credentials, personal data, policy changes, unreadable files | **Yes** |
+| Accept security findings, including CI files, scripts, hooks and vulnerable packages | **Yes** |
+| Accept new packages | **Yes** |
+| Keep only one side of a diverged branch | **Yes** |
+| Turn Auto Send on | **Yes** |
+
+**One approval covers the push.** Work that you start pushes by itself when its checks pass, as in the consoles.
+
+Findings are accepted or rejected one by one or together. A key or a credential is always accepted on its own. Security findings go together, as in the console. An approval that is longer than 6,000 characters is not offered, so that you never accept what the button could not show.
+
+Some things stay in the consoles: discussions, a shell and signing in, because they need the terminal; live tests, because they open a browser there; drafting issues, which Duet does on GitHub; force-stopping containers; the author, reviewer and tester labels of a PR; and reading diffs, logs and agent output. Work that an edit discussion paused also continues there. BranchValet never merges.
+
+### The confirmation button
+
+Claude Code shows it, in the **BranchValet Duet** session and in its terminal, each time and without an option to stop asking. BranchValet writes the text, not Claude. It names each finding with its kind, file and line, and the commit. The value of a key or a credential is never shown. In other findings, personal data and long mixed values are replaced.
+
+To try it, ask Duet for the **test button** action, which does nothing else. To get it on your phone, turn on **Push when actions required** in Claude Code's `/config`.
+
+**What it proves.** The Claude in the session cannot press it or skip it: BranchValet runs a sensitive action only if Claude Code recorded that it showed this exact text after the latest message, and then let the call through. **What it does not prove** is who pressed it. Anyone who can use your Claude account or this computer can. Claude Code gives no signed proof of an approval.
+
+The other actions rest on the message that Claude shows you. That works only while the session is in manual mode, which its settings keep, and if you do not choose to always allow messages to it.
+
+### How a request runs
+
+The session writes the line in `~/.branch-valet/bridge/requests`. The open console of that repository takes it, checks that it still offers exactly that action, and runs it with the same code as its keys. The answer returns through `answers`, and `events.jsonl` keeps what ran and whether it used the button. Without an open console, the request is withdrawn after 20 seconds.
+
 ## What limits the session
 
-- It loads two tools, `get_status` and `get_events`, which only read the files above. There is no shell, file, web, messaging or session-list tool.
+- It loads five tools. `get_status`, `get_events` and `get_actions` read the files above. `run_action` and `confirm_action` send one of the lines that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
+- An action runs only if the latest message contains its exact line, once for each message. A finding, a status note or Claude's own idea cannot start one, and neither can a message from another program on this computer.
 - A list of denied tools and a guard before every call repeat the rule. The guard blocks anything else, also when it fails.
 - It has its own settings folder, sign-in and empty working folder. Your settings, plugins, hooks and connectors are not loaded, and API keys in your environment are left out.
 - Claude Code's [advisor](https://code.claude.com/docs/en/advisor), which sends the conversation to a second model, is turned off.
 
-**Claude Code enforces these limits, not the operating system.** Its process runs as your user, and its sign-in is your Claude account. If the limits failed, it could reach your files and your other sessions. Running it in a container is a possible later step. What the session reads becomes part of its conversation, which Anthropic stores.
-
-## Planned
-
-Some approvals through Duet, each with its own confirmation: starting or resuming work, requesting a review, and accepting personal data that the privacy check found. Keys, credentials, security findings, packages and CI files stay in the consoles. BranchValet never merges, with or without this connection. You decide when to merge.
+**Claude Code enforces these limits, not the operating system.** Its process runs as your user, and its sign-in is your Claude account. If the limits failed, it could reach your files and your other sessions. Running it in a container is a possible later step. A program that runs as your user could also write a request file by itself, as it could already use your GitHub sign-in. What the session reads becomes part of its conversation, which Anthropic stores. That includes the findings on a button.

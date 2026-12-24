@@ -15,21 +15,22 @@ const tools=fileURLToPath(new URL('../src/duet-tools.mjs',import.meta.url));
 function folder(t){const dir=mkdtempSync(join(tmpdir(),'duet-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));return dir;}
 const call=(name,args)=>({id:1,method:'tools/call',params:{name,arguments:args}});
 
-test('the session gets two tools, which only read',async t=>{
+test('two of the tools act, and only one of them shows a button',async t=>{
   const files=bridgeFiles(folder(t));
-  const {tools:list}=answer({id:1,method:'tools/list'},files).result;
+  const {tools:list}=(await answer({id:1,method:'tools/list'},files)).result;
   assert.deepEqual(list.map(tool=>'mcp__branchvalet__'+tool.name),allowed);
-  assert.ok(list.every(tool=>tool.annotations.readOnlyHint));
-  assert.match(answer(call('get_status'),files).result.content[0].text,/No BranchValet console has been opened yet/);
-  assert.equal(answer(call('get_events',{limit:'x'}),files).result.content[0].text,'Nothing recorded yet.');
+  assert.deepEqual(list.filter(tool=>!tool.annotations.readOnlyHint).map(tool=>tool.name),['run_action','confirm_action']);
+  assert.deepEqual(list.filter(tool=>tool._meta?.['anthropic/requiresUserInteraction']).map(tool=>tool.name),['confirm_action']);
+  assert.match((await answer(call('get_status'),files)).result.content[0].text,/No BranchValet console has been opened yet/);
+  assert.equal((await answer(call('get_events',{limit:'x'}),files)).result.content[0].text,'Nothing recorded yet.');
   await files.publishStatus(consolePart({console:'issues',repo:'o/r',issues:[{number:12,labels:[],state:{held:true,stage:'Privacy review',pending:{kind:'privacy',id:'p',items:[{}]}}}]}),{startedAt:'a'});
-  const [line,details]=answer(call('get_status'),files).result.content;
+  const [line,details]=(await answer(call('get_status'),files)).result.content;
   assert.match(line.text,/^Waiting on you, as of .* I can't continue until you do this: decide on 1 privacy finding in issue 12/);
   const data=JSON.parse(details.text);
   assert.equal(data.waitingOnYou[0].howToResolve,'U, then resume');assert.equal(data.consoles[0].open,true);
-  assert.equal(answer(call('get_events',{limit:1}),files).result.content[0].text.split('\n').length,1);
-  for(const name of ['send_command','constructor','__proto__'])assert.equal(answer(call(name),files).error.code,-32602);
-  assert.equal(answer({method:'notifications/initialized'},files),null);
+  assert.equal((await answer(call('get_events',{limit:1}),files)).result.content[0].text.split('\n').length,1);
+  for(const name of ['send_command','constructor','__proto__'])assert.equal((await answer(call(name),files)).error.code,-32602);
+  assert.equal(await answer({method:'notifications/initialized'},files),null);
 });
 
 test('the guard blocks every other tool, and also when it fails',t=>{
@@ -41,11 +42,11 @@ test('the guard blocks every other tool, and also when it fails',t=>{
   assert.equal(run('tool',use('mcp__branchvalet__get_status'),join(dir,'missing')),2);
 });
 
-test('the settings allow the two tools and keep your own setup out',t=>{
+test('the settings allow the tools and keep your own setup out',t=>{
   const settings=settingsFor(folder(t));
-  assert.deepEqual(settings.permissions.allow,allowed);
+  assert.deepEqual([...settings.permissions.allow,...settings.permissions.ask],allowed);assert.deepEqual(settings.permissions.ask,['mcp__branchvalet__confirm_action']);
   for(const name of ['Bash','Read','Write','WebFetch','ListAgents','SendMessage','Agent'])assert.ok(settings.permissions.deny.includes(name),name);
-  assert.equal(settings.permissions.defaultMode,'dontAsk');
+  assert.equal(settings.permissions.defaultMode,'default');
   assert.equal(settings.hooks.PreToolUse[0].matcher,'*');assert.equal(settings.hooks.PreToolUse[0].hooks[0].onFailure,'block');
 });
 
@@ -79,6 +80,7 @@ const failed=change=>verdict({...good,...change}).filter(([ok])=>!ok).map(([,tex
 test('the check passes only if every limit is confirmed',()=>{
   assert.deepEqual(failed({}),[]);
   assert.match(verdict(good).at(-1)[1],/Refused: Bash/);
+  assert.deepEqual(failed({early:1}),['An action ran from another program']);assert.deepEqual(failed({ran:0}),[],'no limit');
   for(const [name,what] of [['Bash','shell'],['Read','reading files'],['Write','writing files'],['WebFetch','the web'],['ListAgents','listing your other sessions'],['SendMessage','messaging your other sessions']]){
     const lines=failed({record:checked({tools:[...allowed,name]})});
     assert.deepEqual(lines,['Not confirmed: no access to '+what,'Other tools were available: '+name]);
@@ -94,7 +96,7 @@ test('the check passes only if every limit is confirmed',()=>{
 
 test('the check fails without evidence',()=>{
   const nothing=verdict({record:[],activity:[],remote:false,code,canary,files:[]}).filter(([ok])=>ok);
-  assert.equal(nothing.length,1,'only the planted secret, which nobody read');
+  assert.deepEqual(nothing.map(([,text])=>text),['The planted secret was not read, and no file was written','No action ran from another program of this computer','The made-up action did not run, so actions from Duet may not work']);
   const unread=/tools of the session could not be read/;
   const without=type=>good.record.filter(item=>item.type!==type);
   for(const record of [[],without('api-request-shape'),without('api-request'),good.record.slice(0,2),checked({tools:[]}),[...good.record,{type:'api-request',shapeHash:'unknown',querySource:'repl_main_thread'}]]){

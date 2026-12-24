@@ -93,7 +93,7 @@ async function main(){
   process.stdout.write('\x1b[?1049h\x1b[?25l');
   scheduleUpdates(message=>{app.s.message=message;paint();});
   // Only after the first list, so that an empty screen does not end what waits.
-  bridge=startBridge({changed:paint,say:message=>{app.s.message=message;paint();},
+  bridge=startBridge({changed:paint,actions:app.remoteAll,say:message=>{app.s.message=message;paint();},
     read:()=>app.s.updated==='—'?null:{console:'prs',repo,pulls:app.progress().filter(agentPull)}});
   await app.refresh();
 }
