@@ -253,7 +253,15 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  assert.deepEqual(kinds(),['refresh','pause','auto-on','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42']);
  assert.ok(duetActions().find(item=>item.action==='auto-on').button);
  duetActions().find(item=>item.action==='pause').run();assert.equal(s.paused,true);
- assert.ok(kinds().includes('unpause')&&!kinds().some(kind=>kind.startsWith('start')));
+ assert.ok(kinds().includes('unpause'));
+ const starts=()=>duetActions().filter(item=>['start','resume'].includes(item.action));
+ assert.ok(starts().length===2&&starts().every(item=>!item.run&&item.blocked==='BranchValet is paused, so no work starts'));
+ s.paused=false;const [free]=starts();assert.ok(free.run);
+ s.runners.set(1,{id:'x',issue:52,agent:claude,kind:'work',status:'running'});
+ const [held,open]=starts();
+ assert.equal(held.line,free.line,'a refusal keeps the line, so that it can say why');
+ assert.equal(held.blocked,'Claude is busy with issue 52, and it takes one issue at a time');assert.equal(open.blocked,undefined);
+ s.runners.clear();
  s.paused=false;s.issues=[issue(codex,'status:in-progress')];
  assert.ok(kinds().includes('resume codex 42'));
  for(const [labels,state] of [[['status:ready',codex],'ready'],[['status:in-progress',codex],'in-progress'],[['status:in-review',codex],'in-review'],[['status:done'],'done'],[[],'new']]){

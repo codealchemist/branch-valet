@@ -19,6 +19,7 @@ import {issueOf} from './bridge-state.mjs';
 import {issuesOf} from './issue-prs.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
+import {busyText} from './agent-capacity.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
@@ -1160,6 +1161,9 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     Object.assign(s,{overlay,menus,row,column,scroll});paint();
     return result;
   }
+  // What each agent does on pull requests, for the status and for refusals.
+  const agents=()=>local.map(agent=>({agent,pulls:activeJobs().filter(([owner])=>owner===agent).map(([,job])=>({number:job.number,work:job.role}))}));
+  const heldBy=(provider,role,pr)=>occupied(provider,role,pr)&&busyText(provider,'pr',agents().find(item=>item.agent===provider)?.pulls[0]);
   // What Duet can ask for on this PR: the same work and conditions as the keys.
   function remote(pr){
     if(embed?.busy?.(pr)||pr.state!=='OPEN')return [];
@@ -1172,22 +1176,24 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       saved:()=>publish(pr,role,s.reports.get(revision(pr))[role],()=>posts.resume(postId(pr,role)))}));
     // Work of an edit discussion continues in the terminal.
     if(request?.origin==='edit')return [];
-    if(request&&state.provider&&occupied(state.provider))return [];
-    const talks=['proposal','sync'].includes(request?.origin);
-    if(request&&!state.decision)return asked(decisions(repo,{on:'pr',number:pr.number,store:workflow(repo,pr.number,true),reject:!talks,
+    const talks=['proposal','sync'].includes(request?.origin),wait=request&&state.provider&&heldBy(state.provider);
+    const stay=list=>wait?list.map(({run,...item})=>item.line?{...item,blocked:wait}:item):list;
+    if(request&&!state.decision)return stay(asked(decisions(repo,{on:'pr',number:pr.number,store:workflow(repo,pr.number,true),reject:!talks,
       // Part of a request can be rejected. The rest of that work needs a discussion.
-      saved:()=>talks&&request.kind!=='diverged'&&!approved(workflow(repo,pr.number,true).read())?show('Decision saved for #'+pr.number+'. Continue in the console with U.'):resumeDecision(pr)}));
-    if(request)return !talks||approved(state)||state.decision?.choice&&state.decision.choice!=='discuss'?[give({action:'continue',run:()=>resumeDecision(pr)})]:[];
+      saved:()=>talks&&request.kind!=='diverged'&&!approved(workflow(repo,pr.number,true).read())?show('Decision saved for #'+pr.number+'. Continue in the console with U.'):resumeDecision(pr)})));
+    if(request)return !talks||approved(state)||state.decision?.choice&&state.decision.choice!=='discuss'?stay([give({action:'continue',run:()=>resumeDecision(pr)})]):[];
     const list=[],waits=awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid);
-    if(waits&&!occupied(p.provider))list.push(give({action:'push',state:p.sha,run:()=>runPipeline(pr,p,STEPS.map(step=>step.id))}));
-    if(canFixConflicts(pr,state))for(const provider of local.filter(provider=>!occupied(provider)&&(!awaitingUpdate(pr,p)||provider===p.provider)))
-      for(const push of [true,false])list.push(give({action:'conflicts',agent:provider,push,run:()=>runPipeline(pr,{provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},['sync','security','tests',...(push?['push']:[])])}));
+    if(waits)list.push(give({action:'push',state:p.sha,blocked:heldBy(p.provider),run:()=>runPipeline(pr,p,STEPS.map(step=>step.id))}));
+    if(canFixConflicts(pr,state))for(const provider of local.filter(provider=>!awaitingUpdate(pr,p)||provider===p.provider))
+      for(const push of [true,false])list.push(give({action:'conflicts',agent:provider,push,blocked:heldBy(provider),run:()=>runPipeline(pr,{provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},['sync','security','tests',...(push?['push']:[])])}));
     if(rework&&!awaitingUpdate(pr,p)&&!pending(pr)&&!pr.isDraft&&!pr.isCrossRepository&&pr.reviews.length)
-      for(const provider of local.filter(provider=>!occupied(provider)))list.push(give({action:'send-back',agent:provider,run:()=>fix(pr,provider)}));
-    for(const role of ['review','test'])if(canStart(pr,role)&&!(role==='review'&&(single||embed?.reviewRequest(pr)))){
+      for(const provider of local)list.push(give({action:'send-back',agent:provider,blocked:heldBy(provider),run:()=>fix(pr,provider)}));
+    for(const role of ['review','test']){
       const chosen=route(pr,roleKey(role));
+      if(locked(pr,role)||chosen.length>1||role==='review'&&single)continue;
+      const elsewhere=role==='review'&&embed?.reviewRequest(pr)&&'Ask for this review on issue '+issueOf(pr)+', not on the PR';
       for(const provider of role==='review'&&chosen.length?chosen:assignments[roleKey(role)])
-        if(!occupied(provider,role,pr)&&!block(pr,role,provider))list.push(give({action:role,agent:provider,run:()=>dispatch(pr,role,provider)}));
+        if(!block(pr,role,provider))list.push(give({action:role,agent:provider,blocked:elsewhere||heldBy(provider,role,pr),run:()=>dispatch(pr,role,provider)}));
     }
     const report=s.reports.get(revision(pr))?.test;
     if(report?.complete&&!report.published&&!report.posting)list.push(give({action:'post-report',role:'test',state:[revision(pr),report.text],run:()=>publish(pr,'test',report)}));
@@ -1209,5 +1215,5 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(index<0){wanted=number;return;}
     if(index!==s.index){s.index=index;s.row=s.column=s.scroll=0;details().catch(fail);}
   }
-  return {remote,remoteAll,s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running,progress,about,focus};
+  return {remote,remoteAll,agents,s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

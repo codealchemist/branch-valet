@@ -154,7 +154,7 @@ The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` a
 | PR is | Requests |
 | --- | --- |
 | `open`, `ready-to-merge` | `review`, `test`, `send-back` |
-| `draft` | `review`, `test` |
+| `draft` | `conflicts-push`, `conflicts-hold`, if it has conflicts |
 | `changes-requested`, `tests-failed`, `failed` | `send-back`, `review`, `test` |
 | `conflicts` | `conflicts-push`, `conflicts-hold` (keeps the result for you before the push), `send-back`, `review`, `test` |
 | `update-ready` | `push` |
@@ -166,6 +166,21 @@ The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` a
 For the repository there is no state, as in `Do pause on owner/name.`: `refresh`, `pause`, `unpause`, `auto-on`, `auto-off`, `test-button`, `containers-start`, `containers-stop` and `containers-restart`.
 
 The tables show what usually fits. The console decides, because a busy agent, a pause or a missing review also counts.
+
+### How much runs at the same time
+
+| Limit | What happens over it |
+| --- | --- |
+| An agent takes one issue at a time | Refused |
+| An agent takes one PR job at a time: a conflict fix, a send-back, tests or a push. Reviews of different PRs can overlap | Refused |
+| All agents of both consoles share 2 turns, and an agent does one turn at a time except for reviews | It starts, and waits in line by itself |
+| Memory for Docker | It starts, and waits in line by itself |
+
+An agent can have one issue and one PR job together. The first two limits are fixed. The turns and the memory are in the [resource settings](../README.md#shared-resource-scheduler).
+
+A refusal says why, for example "Codex is busy with PR 62, and it takes one PR job at a time". Nothing is queued: Duet sends the request again when that work ends. If a request names no agent and one of them is busy, it does not go to the other one by itself.
+
+Duet can look before it asks: `capacity` in `status.json` has what each agent does, whether it can take another issue or PR, when its [usage limit](../README.md#after-a-usage-limit) resets, and which turns run or wait. Each console knows only the PR work that it started.
 
 ### Exact lines
 

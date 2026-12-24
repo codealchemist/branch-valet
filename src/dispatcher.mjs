@@ -18,6 +18,7 @@ import {loadingAnimation, loadingFrame, containerLabel, workState, fitButtons, c
 import {withWheel} from "./wheel.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
+import {busyText,capacity} from "./agent-capacity.mjs";
 import {resourceStats} from "./resource-stats.mjs";
 import {usage,ready,rework,control,status as runtimeStatus} from "./pr-runtime.mjs";
 import {createConsole,consoleWork} from "./pr-console.mjs";
@@ -1241,7 +1242,15 @@ function progress(){
    auto:s.autoDispatch&&!s.paused&&Boolean(q)&&find(q,"status:")!=="status:in-review"};
  });
  const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
- return {console:"issues",repo:s.repo,auto:s.autoDispatch,paused:s.paused,issues,pulls,signIn};
+ const agents=Object.keys(cfg.agentCommands||{}).map(agent=>({agent:runtimeProvider(agent),issues:issuesOfAgent(agent),pulls:pullJobs(agent),until:limitedUntil(agent)}));
+ return {console:"issues",repo:s.repo,auto:s.autoDispatch,paused:s.paused,issues,pulls,signIn,capacity:capacity(agents)};
+}
+const issuesOfAgent=agent=>[...s.runners.values()].filter(r=>r.agent===agent&&ACTIVE.includes(r.status)).map(r=>({number:r.issue,work:r.kind}));
+const pullJobs=agent=>[...pullWork.busy].filter(([key,job])=>(job.provider??key)===runtimeProvider(agent)).map(([,job])=>({number:job.number,work:job.role}));
+// Why work that fits an issue cannot start now.
+function whyNot(agent,reason){
+ const [held]=issuesOfAgent(agent);
+ return s.paused?"BranchValet is paused, so no work starts":s.launching?"BranchValet is preparing another launch. Try again in a moment":held?busyText(runtimeProvider(agent),"issue",held):reason.replace(/\.$/,"");
 }
 // What Duet can ask for: the same work and conditions as the keys and menus.
 function duetActions(){
@@ -1269,10 +1278,11 @@ function duetActions(){
   const assigned=labels(q).filter(name=>name.startsWith("agent:"));
   for(const agent of assigned.length?assigned:Object.keys(cfg.agentCommands||{})){
    const work=statusFor(q,agent);
-   if(!work.reason)list.push(give({...on,action:work.resume?"resume":"start",agent:runtimeProvider(agent),state:[state.updated,state.pending?.id],run:()=>launchWork(agent,number)}));
+   if(!workState(labels(q),Object.keys(cfg.agentCommands||{}),agent).reason)list.push(give({...on,action:work.resume?"resume":"start",agent:runtimeProvider(agent),state:[state.updated,state.pending?.id],
+    blocked:work.reason&&whyNot(agent,work.reason),run:()=>launchWork(agent,number)}));
   }
   const review=reviewButtonFor(q);
-  if(review&&!review.disabled)list.push(give({...on,action:"review",agent:runtimeProvider(reviewerFor(q)),state:linkedPrs().of(number)[0]?.headRefOid,run:review.action}));
+  if(review)list.push(give({...on,action:"review",blocked:review.disabled&&whyNot(reviewerFor(q),review.reason),agent:runtimeProvider(reviewerFor(q)),state:linkedPrs().of(number)[0]?.headRefOid,run:review.action}));
  }
  if(linkedPrs().loaded()){const {app}=pullsView();for(const {pr} of linkedPrs().details())list.push(...app.remote(pr));}
  return list;

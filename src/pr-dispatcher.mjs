@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {capacity} from './agent-capacity.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {scheduleUpdates} from './security.mjs';
 import {resolve} from 'node:path';
@@ -94,7 +95,7 @@ async function main(){
   scheduleUpdates(message=>{app.s.message=message;paint();});
   // Only after the first list, so that an empty screen does not end what waits.
   bridge=startBridge({changed:paint,actions:app.remoteAll,say:message=>{app.s.message=message;paint();},
-    read:()=>app.s.updated==='—'?null:{console:'prs',repo,pulls:app.progress().filter(agentPull)}});
+    read:()=>app.s.updated==='—'?null:{console:'prs',repo,pulls:app.progress().filter(agentPull),capacity:capacity(app.agents())}});
   await app.refresh();
 }
 main().catch(err=>{console.error(clean(err.message));process.exitCode=1;});

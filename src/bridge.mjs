@@ -80,7 +80,7 @@ export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files
     try{
       const input=read();
       if(!input)return;
-      const offered=actions(),part={...consolePart(input),actions:offered.filter(item=>!item.derived).map(item=>screen(published(item))),failures:failures(input).map(item=>screen(JSON.parse(JSON.stringify(item))))},text=JSON.stringify(part);
+      const offered=actions(),part={...consolePart(input),...(input.capacity?{capacity:screen(input.capacity)}:{}),actions:offered.filter(item=>!item.derived).map(item=>screen(published(item))),failures:failures(input).map(item=>screen(JSON.parse(JSON.stringify(item))))},text=JSON.stringify(part);
       if(text!==last||now()-written>=HEARTBEAT){
         const result=await files.publishStatus(part,{startedAt,now:now()});
         last=text;written=now();

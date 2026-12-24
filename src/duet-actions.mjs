@@ -10,6 +10,7 @@ import {choose,decide} from './approvals.mjs';
 import {labelDefinitions} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {TYPES,detect,redact} from './privacy.mjs';
+import {TURNS} from './agent-capacity.mjs';
 
 const DETAILS=6000,FINDING=300,EACH=20;
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
@@ -59,7 +60,7 @@ export const FITS={
   repo:['refresh','pause','unpause','auto-on','auto-off','test-button','containers-start','containers-stop','containers-restart'],
   issue:{new:['add status:ready'],ready:['start','remove status:ready'],failed:['resume'],interrupted:['resume'],'needs-you':['resume'],'in-progress':['resume'],decided:['resume'],'in-review':['review'],
     working:['stop'],reviewing:['stop'],discussing:['stop'],privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],blocked:[],done:[]},
-  pr:{open:['review','test','send-back'],draft:['review','test'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'tests-failed':['send-back','review','test'],
+  pr:{open:['review','test','send-back'],draft:['conflicts-push','conflicts-hold'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'tests-failed':['send-back','review','test'],
     conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
     privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]}
 };
@@ -81,6 +82,12 @@ ${LABELS}
 For a PR, by state:
 ${rows(FITS.pr)}
 
+How much runs at the same time:
+- An agent takes one issue and one PR job at a time. A request over that is refused, and the answer says what the agent is doing. Send it again when that ends.
+- Reviews of different PRs can overlap, unless the agent does other PR work.
+- All agents share ${TURNS} turns. Work over that starts, and waits in line by itself.
+"capacity" in get_status shows who is busy with what, and what waits in line. Look at it before you ask for several things, and name the agent.
+
 start, resume, send-back, push and conflicts-push push to GitHub if the checks pass. review and post-test-report write on GitHub. Tell the owner that before you send one.
 ${Object.keys(ACTIONS).filter(name=>ACTIONS[name].sensitive).join(', ')} also need a button that the owner presses in the BranchValet Duet session.
 If several findings wait, the answer to accept or reject lists one exact line for each choice.`;
@@ -89,13 +96,14 @@ const on=({on:kind,number,repo})=>(kind==='pr'?'PR ':'issue ')+number+' of '+rep
 
 // item: {action, on, number, agent, state, details, run}. state is what the action
 // depends on, such as a commit, so that a change gives another code. run stays here.
+// blocked says why it cannot run now although it fits. Its line stays the same.
 export function offer(repo,item){
   const rule=ACTIONS[item.action],effect=rule.say({...item,repo})+'.';
-  const text=effect.replace(/\.\.$/,'.'),{run,said,state,derived,...rest}=item;
+  const text=effect.replace(/\.\.$/,'.'),{run,said,state,derived,blocked,...rest}=item;
   const code=createHash('sha256').update(JSON.stringify([repo,rest,state,text])).digest('hex').slice(0,6).toUpperCase();
   const {action,on,number,agent,details=''}=item;
   return {code,line:'Do '+code+': '+text,action,name:nameOf(item),...(number?{on,number}:{}),...(agent?{agent}:{}),
-    ...(rule.sensitive?{button:true,details:details||text}:{}),run,said,derived};
+    ...(rule.sensitive?{button:true,details:details||text}:{}),...(blocked?{blocked}:{run}),said,derived};
 }
 export const published=({run,said,derived,...item})=>item;
 
