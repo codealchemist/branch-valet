@@ -1,6 +1,6 @@
 # BranchValet PR Dispatcher
 
-Run the PR console on its own or alongside the [Issues console](../README.md). From the BranchValet checkout, install dependencies once and start the console.
+Open the PR list with **P** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. From the BranchValet checkout, install dependencies once and start the console.
 
 ```sh
 npm ci
@@ -8,6 +8,16 @@ npm run prs -- ../horizon-shelter
 ```
 
 Starting this console leaves the issue queue and Auto Send setting unchanged. The consoles share agent containers. PR Dispatcher polls GitHub every minute. It reads up to 100 open PRs and 200 open issues. Selecting a PR refreshes its linked issue labels individually. Use an authenticated GitHub CLI with repository read access. Label changes, review requests and posting comments also require write permissions.
+
+## Inside the Issues console
+
+Press **P** in the Issues console to switch from the issues to all open PRs, including PRs without an issue. It opens on the PR of the selected issue. **i** or **Esc** returns to the issues. Everything on this page works there, with these differences:
+
+- **Issue work goes on.** Polling, Auto Send and running agents continue while the list is open, and PR work continues when you leave it. The header shows Auto Send and the number of active issue agents. Messages from the issues appear at the bottom, marked **Issues**.
+- **One task per PR.** While an agent works on an issue, its PRs show **issue work**, **issue review** or **issue discussion**, and no review, test, discussion, fix or push starts on them. While a PR is being worked on, no agent starts on its issues. This covers the PR list, the review view (**V** on an issue) and Auto Send. It does not cover PR Dispatcher in another terminal, so use one of the two for a PR.
+- **Reviews keep the issue's labels in step.** On the branch of an issue in review, **v** starts the review of the Issues console by the other provider, and a push returns the issue to review. Other PRs are reviewed as described here.
+- **Decisions of the issue** show up as **U** on its PR. They open over the issue list.
+- **Containers** used by an issue agent or a draft cannot be stopped from here.
 
 ## Find unattended work
 

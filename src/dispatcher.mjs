@@ -16,15 +16,17 @@ import {withWheel} from "./wheel.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
 import {resourceStats} from "./resource-stats.mjs";
-import {usage,ready,rework} from "./pr-runtime.mjs";
-import {createConsole} from "./pr-console.mjs";
+import {usage,ready,rework,control,status as runtimeStatus} from "./pr-runtime.mjs";
+import {createConsole,consoleWork} from "./pr-console.mjs";
 import {analyze,runTests,discuss as discussPr} from "./pr-workers.mjs";
 import {prLog} from "./pr-log.mjs";
 import {issueContext} from "./issue-context.mjs";
-import {issuePrs} from "./issue-prs.mjs";
+import {branchIssue,issuePrs,issuesOf} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
 import {newIssues} from "./new-issues.mjs";
 import {outbox} from "./outbox.mjs";
+import {agentPull,issueOf} from "./bridge-state.mjs";
+import {startBridge,waitingLine} from "./bridge.mjs";
 import {labelDefinitions} from "./labels.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -49,8 +51,15 @@ const sample=()=>stats.sample();
 let prs=null,loadingPrs=null;
 const linkedPrs=()=>prs||=issuePrs(s.repo);
 const loadPrs=()=>loadingPrs||=readPrs();
+// The issue poll and the PR list both read the PRs. The read that started last counts.
+let prRead=0;
+async function savePrs(read){
+ const turn=++prRead,list=await read;
+ if(turn===prRead)linkedPrs().set(list);
+ return list;
+}
 async function readPrs(){
- try{linkedPrs().set(await github(s.repo).list(s.issues.map(q=>({number:q.number,labels:labels(q).map(name=>({name}))}))));}
+ try{await savePrs(github(s.repo).list(s.issues.map(q=>({number:q.number,labels:labels(q).map(name=>({name}))}))));}
  catch(e){s.error="PRs: "+clip(e.message,70);}
  finally{loadingPrs=null;draw();}
 }
@@ -83,7 +92,12 @@ function openDrafts(){
 }
 const draftingWith=agent=>Boolean(drafts?.providers().includes(runtimeProvider(agent)));
 const draftsLabel=()=>["New issues",drafts?.summary()].filter(Boolean).join(" · ");
-function msg(x,ms=6000){s.msg=x;s.msgUntil=Date.now()+ms;draw();}
+function msg(x,ms=6000){
+ s.msg=x;s.msgUntil=Date.now()+ms;
+ // The PR list covers the message line, and issue work goes on meanwhile.
+ if(pullList&&s.review===pullList)pullList.said=pullList.app.s.message="Issues · "+terminalSafe(x).replace(/\s+/g," ");
+ draw();
+}
 // Reviews with private data wait here until you decide on each value.
 let heldReviews=null;
 const reviewPosts=()=>heldReviews||=outbox({repo:s.repo});
@@ -99,28 +113,44 @@ function openIssueApproval(number){
  if(s.approval||s.drafting||s.review||!state.pending||state.decision)return false;
  s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;draw();return true;
 }
-// The review of an issue's PR opens over the issue list. It is the PR console for
-// that one PR, so discussions, checks and pushes work the same in both.
+// Pull requests open over the issue list: all of them with P, or the review of an
+// issue's PR with V. Both are the PR console. They share their work, so neither
+// starts what the other one runs, and issue agents and PR work keep off each other.
 const ACTIVE=["running","stopping","discussing","reviewing"],reviews=new Map();
-const prWork=number=>[...reviews.values()].some(view=>view.issue===number&&view.app.s.busy.size)?"Its pull request is being worked on. V shows it.":"";
-function reviewView(issue,pr){
- if(reviews.has(pr.number))return reviews.get(pr.number);
- const git=github(s.repo),view={issue};
- let said="";
+const pullWork=consoleWork();
+let pullList=null,pullPosts=null;
+const prWork=number=>[...pullWork.busy.values()].some(job=>job.issues?.includes(number))?"Its pull request is being worked on. P shows it.":"";
+const pullBusy=agent=>[...pullWork.busy].some(([key,job])=>(job.provider??key)===runtimeProvider(agent));
+// Issues whose agent is being prepared. Its runner is only listed once it starts.
+const claims=new Set();
+async function claimed(number,run){
+ if(prWork(number)){msg("Issue #"+number+": "+prWork(number));return false;}
+ if(claims.has(number)){msg("Issue #"+number+" is already starting.");return false;}
+ claims.add(number);
+ try{return await run();}finally{claims.delete(number);}
+}
+const issueAgent=number=>ACTIVE.includes(latestRunner(number)?.status)||claims.has(number);
+function issueBusy(pr){
+ const number=issuesOf(pr).find(issueAgent);
+ return number?"Issue #"+number+" has an active agent. Wait for it or stop it first.":"";
+}
+function prConsole(view,prefix,options){
+ view.said="";
  const paint=()=>{
   // Work that goes on after leaving the view reports in the message line.
   const text=view.app?.s.message;
-  if(text&&text!==said&&s.review!==view&&!s.discussion){said=text;return msg("PR #"+pr.number+" · "+text);}
-  said=text;draw();
+  if(text&&text!==view.said&&s.review!==view&&!s.discussion){view.said=text;return msg(prefix+text);}
+  view.said=text;draw();
  };
- view.app=createConsole({repo:s.repo,paint,quit,log:prLog(s.repo),analyze,runTests,rework,open:item=>openUrl(item.url),
+ return view.app=createConsole({repo:s.repo,work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready,
+  open:item=>openUrl(item.url),talk:(...args)=>inTerminal(()=>discussPr(...args)),...options});
+}
+function reviewView(issue,pr){
+ if(reviews.has(pr.number))return reviews.get(pr.number);
+ const git=github(s.repo),view={issue};
+ prConsole(view,"PR #"+pr.number+" · ",{
   git:{...git,list:async()=>[await git.view(pr.number)]},
-  talk:(...args)=>inTerminal(()=>discussPr(...args)),
-  ready:async provider=>{
-   if(ACTIVE.includes(latestRunner(issue)?.status))throw Error("Issue #"+issue+" has an active agent. Wait for it or stop it first.");
-   return ready(provider);
-  },
-  embed:{heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
+  embed:{busy:issueBusy,heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
    close(){s.review=null;draw();},
    reviewRequest(){
     const button=reviewButtonFor(s.issues.find(q=>q.number===issue));
@@ -133,8 +163,64 @@ function reviewView(issue,pr){
 function openReview(){
  const q=currentIssue(),pr=openPr();if(!q||!pr)return;
  const view=reviewView(q.number,pr);
- if(!view.app.s.prs.length||!view.app.s.busy.size)view.app.s.prs=[pr];
+ if(!view.app.s.prs.length||![...pullWork.busy.values()].some(job=>job.number===pr.number))view.app.s.prs=[pr];
  s.review=view;draw();return view.app.refresh();
+}
+// All open PRs, with or without an issue. A PR on the branch of an issue in review
+// gets its reviews from the Issues console, which also moves the issue's labels.
+const ownIssue=pr=>s.issues.find(q=>q.number===branchIssue(pr));
+function pullsView(){
+ if(pullList)return pullList;
+ const git=github(s.repo),view={};
+ prConsole(view,"PRs · ",{
+  usage,status:runtimeStatus,manage:managePr,
+  cleanMerged:()=>{s.cleanPrs=true;return cleanPrCheckouts();},
+  git:{...git,list:()=>savePrs(git.list())},
+  waiting:()=>waitingLine(bridge?.waiting()||[]),
+  embed:{list:true,close:closePulls,busy:issueBusy,
+   status:()=>(s.autoDispatch?"🚀 AUTO ON":"auto OFF")+(s.paused?" · PAUSED":"")+" · issue agents "+[...s.runners.values()].filter(r=>ACTIVE.includes(r.status)).length,
+   issueWork(pr){
+    const r=issuesOf(pr).map(latestRunner).find(r=>ACTIVE.includes(r?.status));
+    return r?{kind:r.kind,text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
+   },
+   decision(pr){
+    const number=issuesOf(pr).find(n=>s.issues.some(q=>q.number===n)&&(reviewHeld(n)||(state=>state.pending&&!state.decision)(issueState(n))));
+    if(!number)return null;
+    return {title:(reviewHeld(number)?"Review private data":pendingLabel(issueState(number).pending))+" · issue #"+number,action(){
+     closePulls();selectIssue(s.issues.findIndex(q=>q.number===number));
+     if(!openHeldReview(number))openIssueApproval(number);
+    }};
+   },
+   reviewRequest(pr){
+    const button=reviewButtonFor(ownIssue(pr));
+    return button&&{title:button.label,reason:button.reason,action:async()=>{await button.action();return view.app.refresh();}};
+   },
+   async pushed(pr){if(ownIssue(pr))await reviewAgain(branchIssue(pr));}}});
+ return pullList=view;
+}
+function closePulls(){s.review=null;s.msgUntil=0;draw();}
+const pullsOpen=()=>Boolean(pullList&&s.review===pullList);
+function openPulls(){
+ const {app}=pullsView(),pr=openPr();
+ if(pr)app.focus(pr.number);
+ s.review=pullList;draw();void app.poll();
+ return app.refresh();
+}
+// Containers from the PR list. The issue agents and drafts use the same ones.
+async function managePr(provider,action){
+ const agent="agent:"+provider;
+ if(["details","activity"].includes(action))return control(provider,action);
+ if(action==="shell")return inTerminal(()=>control(provider,action));
+ if(s.containerOps.has(agent))throw Error(agent+" is "+(s.containerStates[agent]?.operation||"busy")+".");
+ if(["stop","force-stop"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
+ s.containerOps.add(agent);
+ try{return await (action==="setup"?inTerminal(()=>control(provider,action)):control(provider,action));}
+ finally{
+  s.containerOps.delete(agent);await refreshContainerStatus(agent);
+  if(["start","setup"].includes(action)&&s.containerStates[agent]?.agent==="running"){
+   await (provider==="claude"?checkClaudeAuth():checkCodexAuth());await loadRuntimeSessions();maybeAutoDispatch();
+  }
+ }
 }
 // Fixes pushed from the review go back to review instead of to the agent.
 async function reviewAgain(number){
@@ -242,7 +328,7 @@ function menuRows(){
   const activity=latestRunnerForAgent(agent);
   if(s.forceStop)return [[backButton,{label:"Force stop",shortcut:"y",disabled:busy,action:()=>{s.forceStop=null;s.menuIndexes=[0,0,0];setContainerPower(agent,"force-stop");}}]];
   return [
-   [{label:"Start containers",shortcut:"1",disabled:busy||(up&&proxyUp),action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:busy||(!up&&!proxyUp)||runner||draftingWith(agent),action:()=>setContainerPower(agent,"stop")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
+   [{label:"Start containers",shortcut:"1",disabled:busy||(up&&proxyUp),action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:busy||(!up&&!proxyUp)||runner||pullBusy(agent)||draftingWith(agent),action:()=>setContainerPower(agent,"stop")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
    [{label:"Open shell",shortcut:"4",disabled:!up,action:()=>openContainerShell(agent)},{label:"Agent activity",shortcut:"5",disabled:!activity?.logfile,action:()=>viewAgentActivity(agent)},loginButton(agent),backButton],
    containerItems()
   ];
@@ -264,7 +350,7 @@ function menuRows(){
  ];
  return [
   [...haltButtons(),workButton(),...readReviewButton(),...reviewButtons(),flowButton(),...agentItems,...fixed.slice(1,4)],
-  [fixed[0],...fixed.slice(4)],
+  [fixed[0],{label:"Pull requests",shortcut:"P",action:openPulls},...fixed.slice(4)],
   containerItems()
  ];
 }
@@ -299,7 +385,7 @@ async function reviewIssue(q,agent){
  try{
   s.error="";
   const pr=await findOpenPullRequest(q.number);
-  if(!pr)return msg(s.error||"No open pull request on agent/issue-"+q.number+". Use the PR console for PRs from other branches.");
+  if(!pr)return msg(s.error||"No open pull request on agent/issue-"+q.number+". P lists the PRs from other branches.");
   if(!await launchReview(agent,q.number,pr)&&Date.now()>=s.msgUntil)msg("The review did not start. Check that "+agent+" is running and signed in.");
  }finally{s.launching=false;draw();}
 }
@@ -367,6 +453,7 @@ function draw(){
  "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  U approvals · J jobs  |  agents "+active.length+(s.error?"  |  "+clip(s.error,50):""),
  color("─".repeat(Math.min(w,160)),"90"),color("   #  STATUS          ASSIGNMENT      AGENT        "+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE","1;36")];
  const footer=footerLines(),bottomLines=footer.length+1;
+ const wait=waitingLine(bridge?.waiting()||[]);if(wait)a.splice(1,0,color(clip(wait,w),"1;93"));
  a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
  const selected=currentIssue(),detailWidth=Math.max(1,w-2);
@@ -498,6 +585,7 @@ function latestRunnerForAgent(agent){return [...s.runners.values()].filter(r=>r.
 async function setContainerPower(agent,action){
  if(s.containerOps.has(agent))return;
  if(action!=="start"&&[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status)))return msg("Stop the active agent task before stopping its containers.");
+ if(action!=="start"&&pullBusy(agent))return msg("Wait for the pull request work of "+agent+" to finish. P shows it.");
  if(action!=="start"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting new issues.");
  if(action==="start"){
   const ok=await startRuntimeContainer(agent);if(ok){msg(agent+" containers started.");if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
@@ -621,8 +709,12 @@ function workAsAssigned(){
  s.menuMode="work-agent";s.menuIndexes=[0,0,0];s.menuRow=0;
  msg("Choose a local provider for this issue.");
 }
-async function launchWorkCore(agent,issueNumber,resume=false,manual=false){
- const q=issueNumber===undefined?currentIssue():s.issues.find(x=>x.number===issueNumber);if(!q)return msg("Select an issue first.");
+function launchWorkCore(agent,issueNumber=currentIssue()?.number,resume=false,manual=false){
+ if(issueNumber===undefined)return msg("Select an issue first.");
+ return claimed(issueNumber,()=>startWork(agent,issueNumber,resume,manual));
+}
+async function startWork(agent,issueNumber,resume,manual){
+ const q=s.issues.find(x=>x.number===issueNumber);if(!q)return msg("Select an issue first.");
  if(s.paused)return msg("Dispatch is paused.");
  if(activeRunner(agent))return msg(agent+" is already handling an issue.");
  const work=workState(labels(q),Object.keys(cfg.agentCommands),agent);
@@ -655,9 +747,12 @@ async function launchWorkCore(agent,issueNumber,resume=false,manual=false){
 function maybeAutoDispatch(){
  if(!s.autoDispatch||s.paused||s.launching||s.autoScheduling)return;
  s.autoScheduling=true;s.launching=true;
+ // Turning Auto off or pausing also stops a round that is still reading GitHub.
+ const on=()=>s.autoDispatch&&!s.paused;
  (async()=>{
   // Edits waiting to be pushed keep their issue out of Auto Send.
   if(!linkedPrs().loaded())await loadPrs();
+  if(!on())return;
   if(!s.recovered){
    s.recovered=true;
    for(const q of s.issues){
@@ -674,9 +769,10 @@ function maybeAutoDispatch(){
    if(!route||!reviewer)continue;
    if(activeRunner(route)){waitingReview.add(reviewer);continue;}
    if(activeRunner(reviewer)){waitingReview.add(reviewer);continue;}
-   const pr=await findOpenPullRequest(q.number);if(pr){await launchReview(reviewer,q.number,pr);}
+   const pr=await findOpenPullRequest(q.number);if(!on())return;if(pr){await launchReview(reviewer,q.number,pr);}
   }
   for(const agent of agents){
+   if(!on())return;
    if(activeRunner(agent)||waitingReview.has(agent))continue;
    const q=s.issues.find(issue=>autoReady(issue,agent));
    if(q){const resume=find(q,"status:")==="status:in-progress";s.recoveryIssues.delete(q.number);await launchWorkCore(agent,q.number,resume);}
@@ -739,10 +835,11 @@ async function finishReview(number,send,run){
  reviewRuns.delete(number);r.status="finished";
  if(sent.result.changes)await changeReviewLabels(q,["status:ready"],["status:in-review"]);
  await changeReviewLabels(q,["review:complete"],["review:pending"]);
- draw();void loadPrs();
+ draw();void loadPrs();if(pullsOpen())void pullList.app.refresh();
  msg("PR #"+pr.number+" review finished · "+(sent.result.changes?"changes requested"+(s.autoDispatch?" · goes back to its agent":" · press w to send it back"):"recommends approval")+" · V to read it");
 }
-async function launchReview(agent,issueNumber,pr){
+const launchReview=(agent,issueNumber,pr)=>claimed(issueNumber,()=>startReview(agent,issueNumber,pr));
+async function startReview(agent,issueNumber,pr){
  const q=s.issues.find(x=>x.number===issueNumber);if(!q||activeRunner(agent))return false;
  const spec=cfg.agentCommands[agent];if(!spec||!Array.isArray(spec.reviewArgs))return false;
  if(!await ensureRuntime(agent))return false;
@@ -921,7 +1018,7 @@ let quitting=0,leaving=0;
 function quit(){
  const say=text=>{if(s.drafting)return drafts.note(text);if(s.review)s.review.app.s.message=text;msg(text);},exit=()=>{cleanup();process.exit(0);};
  if(drafts?.creating())return say("Wait until the issues are created.");
- if([...reviews.values()].some(view=>view.app.s.busy.size))return say("Wait for the pull request work to finish before closing.");
+ if(pullWork.busy.size)return say("Wait for the pull request work to finish before closing.");
  // A held review exists only in this process.
  const lost=heldReviews?.ids()||[];
  if(lost.length&&Date.now()-leaving>6000){leaving=Date.now();return say("A review with private data was not posted (issue "+lost.map(n=>"#"+n).join(", ")+"). U decides. Press again to discard it and quit.");}
@@ -1024,14 +1121,33 @@ function wheel(lines){
 }
 const onInput=withWheel(key,wheel);
 let pt,mt,ct;
+const sampleAll=()=>{void sample();if(pullsOpen())void pullList.app.sample();};
+const refreshContainers=()=>{void refreshContainerStatuses();if(pullsOpen())void pullList.app.poll();};
 // Hands the terminal to another program (shell, discussion, setup) and back.
 // Resuming resets the screen writer so the next frame repaints every row.
 function suspendTerminal(){terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);process.stdin.removeListener("data",onInput);process.stdin.setRawMode(false);process.stdin.pause();}
-function resumeTerminal(){process.stdin.setRawMode(true);process.stdin.resume();process.stdin.on("data",onInput);terminal.reset();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);}
+function resumeTerminal(){process.stdin.setRawMode(true);process.stdin.resume();process.stdin.on("data",onInput);terminal.reset();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);}
 function cleanup(){animate(false);terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);for(const r of s.runners.values())if(["running","reviewing","discussing","stopping"].includes(r.status))try{if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");}catch{}if(process.stdin.isTTY){process.stdin.setRawMode(false);process.stdin.pause();}process.stdout.write("\x1b[?25h\n");}
+// What the status file and the alerts say about this console. Null until the first
+// issues and PRs are read, so that starting does not end what waits.
+let bridge;
+function progress(){
+ if(!prs?.loaded())return null;
+ const active=number=>{const r=latestRunner(number);return ACTIVE.includes(r?.status)?r.kind:prWork(number)?"work":undefined;};
+ const issues=s.issues.map(q=>({number:q.number,labels:labels(q),state:workflow(s.repo,q.number).read(),running:active(q.number),
+  heldReview:reviewHeld(q.number)?[reviewRuns.get(q.number)?.pr.number,reviewRuns.get(q.number)?.r.id]:undefined}));
+ const pulls=prs.details().filter(agentPull).map(item=>{
+  // The PR views share their work, so any of them knows it all.
+  const issue=issueOf(item.pr),q=s.issues.find(x=>x.number===issue),here=(pullList||[...reviews.values()][0])?.app.about(item.pr);
+  return {...item,issue,running:Boolean(issue&&active(issue))||here?.running,heldReview:here?.heldReview,reports:here?.reports,
+   auto:s.autoDispatch&&!s.paused&&Boolean(q)&&find(q,"status:")!=="status:in-review"};
+ });
+ const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
+ return {console:"issues",repo:s.repo,auto:s.autoDispatch,paused:s.paused,issues,pulls,signIn};
+}
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {postReview,linkedPrs,reviews,reviewAgain,s as dashboard,key,menuRows,footerLines,statusFor};
+export {progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,s as dashboard,key,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
@@ -1042,8 +1158,9 @@ process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);
 process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding("utf8");process.stdin.on("data",onInput);process.once("exit",()=>terminal.wheel(false));
 // Shows drafts saved earlier on the New issues button. Opening the view reports problems.
 try{loadDrafts();}catch{}
-s.cleanPrs=true;draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sample,2000);ct=setInterval(refreshContainerStatuses,10000);
+s.cleanPrs=true;draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
+bridge=startBridge({read:progress,changed:draw,say:msg});
 poll();sample();
 scheduleUpdates(msg);
 }

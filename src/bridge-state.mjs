@@ -1,0 +1,192 @@
+// What BranchValet tells the outside about its work: which steps are done and
+// what waits for you. Records are built from fixed words, numbers, dates, commit
+// ids and GitHub links. Titles, branch and file names, findings, error messages
+// and agent output never enter.
+import {createHash} from 'node:crypto';
+import {ci} from './pr-model.mjs';
+import {detect} from './privacy.mjs';
+import {workflowSteps} from './flow.mjs';
+import {awaitingUpdate} from './pr-flow.mjs';
+
+export const STALE=60000;
+const CONSOLES={issues:'Issues console',prs:'PR Dispatcher'};
+const count=(n,word)=>n+' '+word+(n===1?'':'s');
+// type: blocked work cannot continue, approval is a step only you take.
+// say gets the subject, such as "PR 31", and the number of findings.
+// weak kinds describe the pull request as it is, so work on its issue hides them.
+export const KINDS={
+  privacy:{type:'blocked',say:(on,n)=>'decide on '+count(n,'privacy finding')+' in '+on,resolve:'U, then resume'},
+  security:{type:'blocked',say:(on,n)=>'decide on '+count(n,'security finding')+' in '+on,resolve:'U, then resume'},
+  dependencies:{type:'blocked',say:(on,n)=>'decide on '+count(n,'package request')+' for '+on,resolve:'U, then resume'},
+  diverged:{type:'blocked',say:on=>'choose which version of '+on+' to keep',resolve:'U, then resume'},
+  'held-review':{type:'blocked',memory:true,say:on=>'decide on private data in the review of '+on,resolve:'U'},
+  stopped:{type:'blocked',say:on=>'check why the work on '+on+' stopped',resolve:{issues:'D or w',prs:'D or R'}},
+  resume:{type:'blocked',say:on=>'resume '+on+', which has your decision',resolve:{issues:'w',prs:'U'}},
+  push:{type:'approval',say:on=>'check and push the update of '+on,resolve:'u, then P'},
+  report:{type:'approval',memory:true,say:on=>'post the report on '+on,resolve:'e'},
+  conflicts:{type:'blocked',weak:true,say:on=>'fix the conflicts of '+on,resolve:'x'},
+  tests:{type:'blocked',weak:true,say:on=>'fix the failing tests of '+on,resolve:'D'},
+  changes:{type:'approval',weak:true,say:on=>'read the review of '+on+', which asks for changes',resolve:{issues:'V, or w to send it back',prs:'V, or R to send it back'}},
+  draft:{type:'approval',weak:true,where:'GitHub',say:on=>'mark '+on+' as ready',resolve:'Ready for review'},
+  merge:{type:'approval',weak:true,where:'GitHub',say:on=>'approve and merge '+on,resolve:'merge'},
+  'sign-in':{type:'blocked',say:on=>'sign in to '+on,resolve:'c or C, then 6'}
+};
+const PENDING=['privacy','security','dependencies','diverged'];
+const AGENTS=['claude','codex','copilot'];
+const STEPS=['Prepare and check','Implementation','Verification','Publication','Privacy and security','Tests','Push','Review','Address feedback','Merge'];
+const STATUS=['pending','running','passed','failed','held','skipped'];
+const LABELS=['ready','in-progress','in-review','done','blocked'];
+const known=(list,value)=>list.includes(value)?value:undefined;
+const number=value=>Number.isSafeInteger(value)&&value>0?value:undefined;
+const sha=value=>/^[0-9a-f]{40}$/.test(value||'')?value:undefined;
+const date=value=>Number.isFinite(value)?new Date(value).toISOString():undefined;
+const repoName=value=>/^[\w.-]+\/[\w.-]+$/.test(value||'')?value:undefined;
+const steps=list=>(list||[]).filter(step=>STEPS.includes(step.name)&&STATUS.includes(step.status)).map(({name,status})=>({name,status}));
+const link=(repo,on,id)=>'https://github.com/'+repo+'/'+(on==='pr'?'pull':'issues')+'/'+id;
+
+// saved is what caused the stop, so that a restart keeps the id and a new stop
+// gets another one.
+function waiting(repo,on,id,kind,saved,{agent,items,issue}={}){
+  const waitId=createHash('sha256').update(JSON.stringify([repo,on,id,kind,saved])).digest('hex').slice(0,16);
+  return {waitId,kind,type:KINDS[kind].type,on,...(on==='agent'?{agent}:{number:id,url:link(repo,on,id)}),
+    ...(number(items)?{count:items}:{}),...(number(issue)?{issue}:{})};
+}
+function decision(repo,on,id,state,extra){
+  const p=state.pending;
+  if(p&&!state.decision&&PENDING.includes(p.kind))return waiting(repo,on,id,p.kind,p.id,{...extra,items:p.items?.length});
+  if(p&&state.held)return waiting(repo,on,id,'resume',p.id,extra);
+}
+
+// issue: {number, labels, state, running, heldReview}. running is what an agent
+// does right now, heldReview names the review that was not posted.
+export function issueRecord(repo,{number:id,labels,state={},running,heldReview}){
+  const status=labels.filter(name=>name.startsWith('status:')).map(name=>name.slice(7)),agents=labels.filter(name=>name.startsWith('agent:')).map(name=>name.slice(6));
+  const stop=running?undefined:heldReview?waiting(repo,'issue',id,'held-review',heldReview):
+    decision(repo,'issue',id,state)||(state.held?waiting(repo,'issue',id,'stopped',[state.updated,state.failures]):undefined);
+  return {record:{number:id,url:link(repo,'issue',id),status:status.length===1?known(LABELS,status[0]):undefined,agent:agents.length===1?known(AGENTS,agents[0]):undefined,
+    running:known(['work','review','discussion'],running),updated:date(state.updated),steps:steps(workflowSteps(state))},waiting:stop};
+}
+
+// pull: {pr, state, steps, issue, heldReview, reports, running, auto}. auto says
+// that requested changes go back to the agent without you.
+export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,running,auto}){
+  const id=pr.number,head=pr.headRefOid,find=(kind,saved,items)=>waiting(repo,'pr',id,kind,saved,{issue,items});
+  const [,tests,,review,merge]=all,p=state.proposal;
+  function stop(){
+    if(running)return;
+    if(heldReview)return find('held-review',heldReview);
+    const own=decision(repo,'pr',id,state,{issue});
+    if(own)return own;
+    if(awaitingUpdate(pr,p)&&(!p.expected||p.expected===head))return find('push',p.sha);
+    const report=['review','test'].find(role=>reports?.[role]?.complete&&!reports[role].published);
+    if(report)return find('report',[head,report]);
+    if([tests,review,...(review.children||[])].some(step=>step.status==='running'))return;
+    if(review.children?.some(step=>['failed','held'].includes(step.status)))return find('stopped',[head,state.updated]);
+    if(pr.isDraft)return find('draft',head);
+    if(merge.status==='failed')return find('conflicts',[head,pr.baseRefOid]);
+    if(tests.status==='failed')return find('tests',head);
+    if(review.status==='failed')return auto?undefined:find('changes',head);
+    if(review.status==='passed')return find('merge',head);
+  }
+  return {record:{number:id,url:link(repo,'pr',id),head:sha(head),draft:Boolean(pr.isDraft),issues:(pr.closingIssuesReferences||[]).map(ref=>ref.number).filter(number),
+    ci:ci(pr),running:Boolean(running),steps:steps(all.flatMap(step=>[step,...(step.children||[])]))},waiting:stop()};
+}
+const branchIssue=pr=>!pr.isCrossRepository&&Number(/^agent\/issue-(\d+)$/.exec(pr.headRefName||'')?.[1])||undefined;
+export const issueOf=pr=>branchIssue(pr)||pr.closingIssuesReferences?.[0]?.number;
+// Pull requests of the agents or with saved work. Others are not BranchValet's.
+export const agentPull=({pr,state})=>Boolean(pr.owners?.some(owner=>AGENTS.includes(owner))||state.stage||state.proposal||state.pending||branchIssue(pr));
+export const signIn=(repo,agent)=>waiting(repo,'agent',agent,'sign-in','',{agent});
+
+// The part of one console. input: {console, repo, auto, paused, issues, pulls,
+// signIn: [agents]}. auto and paused exist only in the Issues console.
+export function consolePart({console:name,repo,auto,paused,issues=[],pulls=[],signIn:agents=[]}){
+  if(!CONSOLES[name]||!repoName(repo))throw Error('Unknown console or repository name.');
+  const work=issues.map(item=>issueRecord(repo,item)),prs=pulls.map(item=>pullRecord(repo,item));
+  return screened({console:name,repo,...(name==='issues'?{autoSend:Boolean(auto),paused:Boolean(paused)}:{}),
+    issues:work.map(item=>item.record),pullRequests:prs.map(item=>item.record),
+    waitingOnYou:[...work,...prs].map(item=>item.waiting).concat(agents.filter(agent=>AGENTS.includes(agent)).map(agent=>signIn(repo,agent))).filter(Boolean)});
+}
+
+// The same rules as the check before a push, without its scanner container.
+export const screen=record=>detect(JSON.stringify(record)).length?{withheld:true,...(record.waitId?{waitId:record.waitId}:{})}:record;
+function screened(part){
+  const {issues,pullRequests,waitingOnYou,...rest}=JSON.parse(JSON.stringify(part));
+  const head=screen(rest);
+  // Without its header a part belongs to no repository. Its console still counts.
+  return {...(head.withheld?{console:part.console,withheld:true}:head),issues:issues.map(screen),pullRequests:pullRequests.map(screen),waitingOnYou:waitingOnYou.map(screen)};
+}
+export const withheld=part=>[part,...part.issues,...part.pullRequests,...part.waitingOnYou].filter(item=>item.withheld).length;
+
+export const live=(part,now=Date.now())=>now-Date.parse(part.heartbeat)<STALE;
+// Everything that waits for you, once each. Both consoles can report the same
+// pull request. A closed console keeps its entries as stale, because the work
+// still waits, except what existed only in its memory.
+export function allWaiting(parts,now=Date.now()){
+  const found=new Map(),open=parts.filter(part=>live(part,now));
+  const here=(part,test)=>open.some(other=>other.repo===part.repo&&test(other));
+  for(const part of [...parts].sort((a,b)=>live(b,now)-live(a,now))){
+    const stale=!live(part,now);
+    for(const item of part.waitingOnYou){
+      if(found.has(item.waitId)||stale&&KINDS[item.kind]?.memory)continue;
+      if(item.on==='pr'){
+        if(here(part,other=>other.pullRequests.some(pr=>pr.number===item.number&&pr.running)))continue;
+        const issueBusy=other=>other.issues.some(issue=>issue.number===item.issue&&issue.running)||other.waitingOnYou.some(wait=>wait.on==='issue'&&wait.number===item.issue);
+        if(item.issue&&KINDS[item.kind].weak&&here(part,issueBusy))continue;
+        // Only the Issues console knows whether Auto Send returns the work.
+        if(item.kind==='changes'&&part.console==='prs'&&here(part,other=>other.console==='issues'&&other.issues.some(issue=>issue.number===item.issue)))continue;
+      }
+      // A console that is open knows better than one that was closed.
+      if(stale&&here(part,other=>other.console===part.console||other[item.on==='pr'?'pullRequests':'issues'].some(record=>record.number===item.number)))continue;
+      found.set(item.waitId,{...item,...(part.repo?{repo:part.repo}:{}),console:part.console,...(stale?{stale:true}:{})});
+    }
+  }
+  return [...found.values()];
+}
+
+// "approve and merge PR 31 on GitHub". It can appear on a locked screen and in
+// the Duet session.
+export function describeWaiting(item,{many=false}={}){
+  if(item.withheld)return 'look at an item in the '+CONSOLES[item.console]+' that was withheld for privacy';
+  const rule=KINDS[item.kind],subject=item.on==='agent'?item.agent.replace(/^./,c=>c.toUpperCase()):(item.on==='pr'?'PR ':'issue ')+item.number+(many?' of '+item.repo:'');
+  const place=rule.where||CONSOLES[item.console];
+  return rule.say(subject,item.count||1)+(rule.where?' on ':' in ')+(place===CONSOLES.issues?'the '+place:place);
+}
+// The Issues console reaches a pull request through its PR list, which has the keys of PR Dispatcher.
+export function howTo(item){
+  const {resolve:how,where}=KINDS[item.kind]||{};
+  if(typeof how==='object'&&(item.on!=='pr'||item.console==='prs'||item.kind==='changes'))return how[item.console];
+  const key=typeof how==='object'?how.prs:how;
+  return key&&item.on==='pr'&&item.console==='issues'&&!where?'P, then '+key:key;
+}
+export function describeAll(items){
+  const many=new Set(items.map(item=>item.repo)).size>1;
+  return items.map(item=>describeWaiting(item,{many})).join('; ');
+}
+
+const clock=now=>new Date(now).toISOString().slice(11,16)+' UTC';
+// The line the session repeats. Claude Code decides from an answer whether the
+// session is finished or needs you, so it says that the work cannot continue.
+export function statusLine(status,now=Date.now()){
+  const parts=status.consoles||[],open=parts.filter(part=>live(part,now)),items=allWaiting(parts,now);
+  const last=Math.max(...parts.map(part=>Date.parse(part.heartbeat)));
+  const closed=open.length?'':parts.length?' No BranchValet console is open. This is what the last one knew at '+new Date(last).toISOString().slice(0,10)+' '+clock(last)+'.':' No BranchValet console has been opened yet.';
+  return items.length?'Waiting on you, as of '+clock(now)+'.'+closed+' I can\'t continue until you do this: '+describeAll(items)+'.':
+    'Nothing is waiting on you, as of '+clock(now)+'.'+closed;
+}
+
+// What changed between two versions of a console's part, for the event log.
+export function changes(before,after){
+  const found=[],list=key=>[...after[key]].filter(record=>!record.withheld);
+  for(const [key,on] of [['issues','issue'],['pullRequests','pr']])for(const record of list(key)){
+    const old=before?.[key].find(item=>item.number===record.number);
+    // Work found on the first look is not news.
+    if(!old)continue;
+    const about={on,number:record.number,url:record.url};
+    if(old.status!==record.status&&record.status)found.push({event:'status',...about,status:record.status});
+    if(old.running!==record.running)found.push({event:record.running?'started':'ended',...about,...(record.running||old.running)===true?{}:{work:record.running||old.running}});
+    if(record.head&&old.head!==record.head)found.push({event:'new-commit',...about,head:record.head});
+    for(const step of record.steps)if(['passed','failed','held'].includes(step.status)&&old.steps.find(item=>item.name===step.name)?.status!==step.status)
+      found.push({event:'step',...about,step:step.name,status:step.status});
+  }
+  return found;
+}

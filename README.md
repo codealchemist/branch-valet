@@ -4,8 +4,8 @@ BranchValet coordinates Claude, Codex and GitHub Copilot across GitHub issues an
 
 | Console | Launch from the BranchValet checkout | Use it for |
 | --- | --- | --- |
-| Issues console | `npm run issues -- ../horizon-shelter` | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. |
-| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
+| Issues console | `npm run issues -- ../horizon-shelter` | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **P** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console), with everything PR Dispatcher does. |
+| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | The PR list on its own. Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
 
 The project was called Issue Dispatcher before. If you used it under that name, [migrate your saved data](docs/migration.md) before you start a console.
 
@@ -35,12 +35,13 @@ flowchart TB
   You --> GH
   GH <-->|"read work · push checked commits, post checked issues and reviews"| Host
   Host <-->|"tasks and context · commits and verdicts"| Sandboxes
-  Duet <-.->|"planned, not built · status on request"| Host
+  Host -->|"alerts when work waits for you"| You
+  Host -.->|"read-only status · off until checked"| Duet
 ```
 
-Solid lines work today. The dashed line is [planned](docs/duet-connection.md) and not built.
+Solid lines work today. The dashed line is built but [off until you check it](docs/duet-connection.md#turn-on-the-session) on your computer.
 
-Both consoles use the privacy and security gate and the scheduler. Today, GitHub is the only link between Claude Duet and BranchValet. The agents never write to GitHub: the host checks their commits, asks you about any [private data](#privacy-check) in them, then pushes them. New issues and agent reviews pass the same private data check before they are posted. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
+Both consoles use the privacy and security gate and the scheduler. Claude Duet reaches BranchValet through GitHub and, once you turn it on, through a session that can only read the [status](docs/duet-connection.md). The agents never write to GitHub: the host checks their commits, asks you about any [private data](#privacy-check) in them, then pushes them. New issues and agent reviews pass the same private data check before they are posted. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
 
 ## Quick start
 
@@ -54,9 +55,9 @@ gh auth status
 npm start -- ../horizon-shelter
 ```
 
-`npm start` asks which console to open: **i** for Issues or **p** for Pull requests, then **Enter**. `npm run issues` and `npm run prs` open one directly.
+`npm start` asks which console to open: **i** for Issues or **p** for Pull requests, then **Enter**. `npm run issues` and `npm run prs` open one directly. You can do all the work from the Issues console: **P** opens the PR list and **i** returns to the issues.
 
-In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Use **5** in the PR console or **6** in the issue console to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
+In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Use **5** in the PR list or **6** in the issue list to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
 
 After starting a provider for the first time, run `npm run security:setup` from this checkout. This pulls the pinned OSV-Scanner and [Gitleaks](#privacy-check) images and prepares the [offline npm database](#offline-dependency-scanning). If you ran it with an earlier version, run it again: without the Gitleaks image nothing is pushed, and no issue or review is posted.
 
@@ -78,12 +79,12 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 
 **With Auto Send on, labels drive the work until a PR waits for you.** An issue with `status:ready` and one agent label starts on the next poll, and that label decides which agent gets it. When the work passes the checks, the host opens the PR and the other local agent reviews it, so both need to be signed in. Requested changes go back to the author, and after two of those rounds the work waits for you. Auto Send is off by default.
 
-**When the work stops, the console says why.** The issue shows a state such as Privacy, Risk, Deps or Held, **f** shows the reason and the next step, and **U** opens the decision. You see it only in the consoles for now.
+**When the work stops, the console says why.** The issue shows a state such as Privacy, Risk, Deps or Held, **f** shows the reason and the next step, and **U** opens the decision. Both consoles show what waits for you at the top, with a sound and a [notification](docs/duet-connection.md#alerts) when something new comes up.
 
 1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the privacy and security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
-3. Choose the review path below. In PR Dispatcher, **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
-4. Add instructions on GitHub with **o**. Use **R** in PR Dispatcher to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
+3. Choose the review path below. In the PR list (**P** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
+4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
 5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, which includes privacy, Tests, Push, Review). The selected issue shows the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
 ### When versions diverge
@@ -100,32 +101,35 @@ Choices need **y**. Every choice keeps GitHub's commits in the history, so nothi
 
 ### Read a review and act on it
 
-Once a PR has a review, press **V** in either console. The view shows every review, newest first, with its commit, then the inline comments and the conversation.
+Once a PR has a review, press **V** on its issue or in the PR list. The view shows every review, newest first, with its commit, then the inline comments and the conversation.
 
 - **o** opens it in Sublime Text and **g** opens the PR on GitHub. **d** shows the diff.
 - **D** discusses it with an agent. The discussion is read-only unless you choose **e** for edit mode.
 - When you ask the agent to update the PR and exit, the security checks, the isolated tests and the push run right away, with every step on screen. Commits it leaves unpushed wait under **u** Review update.
 
-In the Issues console, a push from this view returns the issue to `status:in-review` and clears `review:complete`, so the next review covers the new commits. While an edit is open or waiting to be pushed, Auto Send leaves the issue alone. With Auto Send on, requested changes go back to the agent right away, so turn it off if you want to read reviews first.
+In the Issues console, a push from this view or from the PR list returns the issue to `status:in-review` and clears `review:complete`, so the next review covers the new commits. While an edit is open or waiting to be pushed, Auto Send leaves the issue alone. With Auto Send on, requested changes go back to the agent right away, so turn it off if you want to read reviews first.
 
 ### Choose a review path
 
 | Trigger | What happens | What happens next |
 | --- | --- | --- |
 | Issues console **v**, or Auto Send on | The other provider inspects the issue branch in a separate checkout without GitHub access and ends with a verdict. The dispatcher posts it as an advisory review of that commit, which PR Dispatcher shows like its own. | Requested changes return the issue to `status:ready`. Press **w** to send it back, or let Auto Send do it. `review:complete` records a posted review, not a GitHub approval. |
-| PR Dispatcher **v** with Claude or Codex | The provider analyzes the description and diff. The host immediately posts its `APPROVE` or `REQUEST_CHANGES` recommendation as an advisory comment under your GitHub account. | You choose whether to discuss, send back or merge. The recommendation alone does not requeue the issue. |
-| PR Dispatcher **v** with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
+| **v** in the PR list or PR Dispatcher, with Claude or Codex | The provider analyzes the description and diff. The host immediately posts its `APPROVE` or `REQUEST_CHANGES` recommendation as an advisory comment under your GitHub account. | You choose whether to discuss, send back or merge. The recommendation alone does not requeue the issue. |
+| **v** in the PR list or PR Dispatcher, with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
+
+In the PR list of the Issues console, **v** on the PR of an issue in review starts the first path, so the issue's labels move with it.
 
 For manual control over review and revision, turn off Auto Send before the issue enters review. PR Dispatcher blocks a new review while a linked issue has `review:pending`. See the [architecture and session lifecycle](issue_agent_orchestration_flow.md).
 
 ## Keyboard reference
 
-Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In PR Dispatcher, **↑/↓**, **Space** and **Home/End** also scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
+Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In the PR list, **↑/↓**, **Space** and **Home/End** also scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
 
 The mouse wheel or trackpad scrolls diffs, reviews and decision screens in both consoles, also while the arrows choose a file. To select text in these views, hold **Option** in iTerm2 and VS Code, **Fn** in Terminal or **Shift** in most others.
 
-| Key | Issues console | PR Dispatcher |
+| Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
+| **P** / **i** | **P** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
 | **w** | Start or resume implementation | Start assigned review or test |
 | **d** | Same as **w** | View diff |
 | **r** | Refresh from GitHub | Refresh from GitHub |
@@ -176,7 +180,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
 - [Creating issues](docs/new-issues.md) covers Claude Duet, GitHub and drafting from ideas, todo lists and notes in the Issues console.
-- [Connection to Claude Duet](docs/duet-connection.md) covers what works today and what is planned.
+- [Connection to Claude Duet](docs/duet-connection.md) covers alerts, the status files and the read-only session.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.

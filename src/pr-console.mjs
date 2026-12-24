@@ -15,17 +15,27 @@ import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuBu
 import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision} from './pr-model.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
+import {issueOf} from './bridge-state.mjs';
+import {issuesOf} from './issue-prs.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
 const field=(value,width)=>shorten(clean(value).replaceAll('\n',' '),width).padEnd(width);
 const pick=(key,title,action)=>({key,title,action});
-// embed runs this console inside the Issues console for one PR. Its review is the
-// home view: {heading, close(), reviewRequest(): {title, reason, action}|null, pushed(pr)}.
-export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo})}) {
+// waiting returns the line about what waits for you.
+// embed runs this console inside the Issues console: {close(), pushed(pr), busy(pr):
+// why an issue's agent keeps the PR locked, reviewRequest(pr): {title, reason, action}|null}.
+// For one PR its review is the home view, under embed.heading. With embed.list it shows
+// all open PRs, plus {status(): text, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
+// work is what consoles of one process share, so that none starts what another runs.
+export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null});
+export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>''}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
-    reports:new Map(),busy:new Map(),pending:new Set(),message:'Loading open PRs…',loading:false,updated:'—'};
+    reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
+    get live(){return work.live;},set live(value){work.live=value;}};
+  const single=Boolean(embed&&!embed.list);
+  let wanted=null;
   const activeJobs=()=>[...s.busy].map(([key,job])=>[job.provider??key,job]);
   const occupied=(provider,role,pr)=>activeJobs().some(([owner,job])=>owner===provider&&
     !(local.includes(provider)&&role==='review'&&job.role==='review'&&job.number!==pr?.number));
@@ -40,11 +50,12 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   const running=()=>Boolean(commands||s.busy.size||s.loading||s.approval?.running?.()||s.live?.starting);
   const push=(title,items)=>{if(s.overlay?.review)s.overlay=null;s.menus.push({title,items,parent:invoking?.title||title});s.column=s.row=0;paint();};
   const back=()=>{
-    if(s.overlay?.live){stopLive();return;}
-    if(embed&&s.overlay?.review)return embed.close();
+    if(s.overlay?.live&&s.live){stopLive();return;}
+    if(single&&s.overlay?.review)return embed.close();
     if(fileView()?.reading)return readDiff(false);
     if(s.overlay){s.overlay=s.overlay.from||null;s.column=s.row=s.scroll=0;}
     else if(s.menus.length){if(fileView())s.scroll=0;s.menus.pop();s.column=s.row=0;}
+    else if(embed?.list)return embed.close();
     s.message='';paint();
   };
   const modal=(title,text,task,actions=[])=>{s.overlay={title,text,task,actions};s.column=s.row=s.scroll=0;paint();};
@@ -106,11 +117,12 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   }
   // Inside the Issues console the review is what remains when nothing else is open.
   function home(){
-    if(embed&&!s.overlay&&!s.menus.length&&!s.approval&&selected())openReview(selected());
+    if(s.approval?.over?.())s.approval=null;
+    if(single&&!s.overlay&&!s.menus.length&&!s.approval&&selected())openReview(selected());
   }
   function reviewActions(overlay){
     const pr=s.prs.find(item=>item.number===overlay.review.number)||overlay.review;
-    return [...flowActions(overlay,embed?'UuDxvdL':'UuDRxvdL'),
+    return [...flowActions(overlay,single?'UuDxvdL':'UuDRxvdL'),
       pick('o','Sublime',async()=>show(await openText('pr-'+pr.number+'-review',reviewText(pr),'.md'))),
       pick('g','Open GitHub',()=>open(pr))];
   }
@@ -175,7 +187,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       if(job.head)lines.push('Commit '+job.head);
       lines.push('');
     }
-    if(pr.legacyPending)lines.push('Issue review pending. Check the Issues console for its progress.');
+    if(pr.legacyPending)lines.push('Issue review pending. '+(embed?'Its issue shows the progress.':'Check the Issues console for its progress.'));
     if(copilotRequested(pr)||s.pending.has(revision(pr)))lines.push('Copilot review requested on GitHub. Cloud resource usage is unavailable.');
     if(!lines.length)lines.push('No active tasks. Press Esc to return to the PR.');
     return lines.join('\n');
@@ -240,7 +252,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const left=!s.updated||s.prs.some(pr=>!prs.some(now=>now.number===pr.number));
       prs.forEach(reconcile);s.prs=prs;history.clear();
       if (!prs.length || !old) s.column=s.row=0;
-      s.index=Math.max(0,prs.findIndex(x=>x.number===old?.number));
+      s.index=Math.max(0,prs.findIndex(x=>x.number===(wanted??old?.number)));wanted=null;
       if(old&&(!selected()||!sameRevision(old,selected())||pending(old)!==pending(selected()))){closeMenu();s.scroll=0;}
       s.updated=new Date().toLocaleTimeString();
       if(s.message==='Loading open PRs…')s.message='';
@@ -274,12 +286,12 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   }
   async function dispatch(pr,role,provider){
     const id=revision(pr),key=roleKey(role);
-    const reason=block(pr,role,provider);
+    const reason=embed?.busy?.(pr)||block(pr,role,provider);
     if(reason)throw Error(reason);
     if(occupied(provider,role,pr))throw Error(provider+' already has a PR job.');
     if(hasJob(pr,'fix')||hasJob(pr,role))throw Error('Already running.');
     if(role==='review'&&s.pending.has(id))throw Error('Copilot already requested for this revision.');
-    const job={number:pr.number,role,started:Date.now(),head:pr.headRefOid,phase:'Checking assignment'};
+    const job={number:pr.number,issues:issuesOf(pr),role,started:Date.now(),head:pr.headRefOid,phase:'Checking assignment'};
     record(pr,provider,role,job.phase);
     const stage=(phase,worker)=>{record(pr,provider,role,phase);job.phase=phase;job.worker=worker;paint();void sample();};
     const jobKey=local.includes(provider)&&role==='review'?provider+'-review-'+pr.number:provider;
@@ -358,6 +370,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const entry=s.reports.get(revision(pr))[role];
     s.overlay=null;s.menus=[];
     s.approval=posts.view(postId(pr,role));
+    s.approval.over=()=>!posts.has(postId(pr,role));
     s.approval.saved=()=>publish(pr,role,entry,()=>posts.resume(postId(pr,role)));
     paint();
     return true;
@@ -412,8 +425,8 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   const reviewBusyMessage='Review already running or requested. Press a for activity.';
   function reviewButton(pr,title,action){
     // Reviews of an issue's PR belong to the Issues console, which also moves its labels.
-    if(embed){
-      const request=embed.reviewRequest();
+    const request=embed?.reviewRequest(pr);
+    if(single||request){
       return {...pick('v',request?.title||title,()=>request.action()),disabled:()=>Boolean(!request||request.reason),
         reason:request?.reason||'The issue is not in review.'};
     }
@@ -465,7 +478,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     return assigned.length<=1&&options.some(p=>!occupied(p,role,pr)&&!block(pr,role,p));
   }
   function runnableAssignments(pr){
-    return ['review','test'].filter(role=>canStart(pr,role))
+    return ['review','test'].filter(role=>canStart(pr,role)&&!(role==='review'&&embed?.reviewRequest(pr)))
       .map(role=>({role,provider:route(pr,roleKey(role))[0]}))
       .filter(({role,provider})=>provider&&!occupied(provider,role,pr)&&!block(pr,role,provider));
   }
@@ -476,6 +489,8 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     s.overlay=null;
     s.approval=decisionView(store,{...reviewTools({repo,number:pr.number,pr:true,store,paint}),discuss:Boolean(talk&&editable(pr))});
     s.approval.pr=pr;
+    // Another view of this process may have decided meanwhile.
+    s.approval.over=()=>{const now=store.read();return now.pending?.id!==state.pending.id||Boolean(now.decision);};
     paint();
     return true;
   }
@@ -498,9 +513,10 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       proposalMenu(pr);
       return show('Review the saved edit before starting more fixes.');
     }
+    if(embed?.busy?.(pr))throw Error(embed.busy(pr));
     if(occupied(provider)||jobs(pr).length||pending(pr))throw Error('Work is already active.');
     closeMenu();
-    const job={number:pr.number,role:'fix',started:Date.now(),head:pr.headRefOid,phase:'Checking PR'};
+    const job={number:pr.number,issues:issuesOf(pr),role:'fix',started:Date.now(),head:pr.headRefOid,phase:'Checking PR'};
     record(pr,provider,'fix',job.phase);
     s.busy.set(provider,job);paint();
     try{
@@ -535,10 +551,11 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   }
   const fixAction=(pr,provider,halt)=>talk&&editable(pr)?[pick('D','Fix in discussion',()=>{s.overlay=null;return fixInDiscussion(pr,provider,halt);})]:[];
   async function startDiscussion(pr,provider,mode='read-only',extra={}){
+    if(embed?.busy?.(pr))throw Error(embed.busy(pr));
     if(occupied(provider)||jobs(pr).length)throw Error('Work is already active.');
     closeMenu();
     const role='discussion';
-    const job={number:pr.number,role,started:Date.now(),head:pr.headRefOid,phase:''};
+    const job={number:pr.number,issues:issuesOf(pr),role,started:Date.now(),head:pr.headRefOid,phase:''};
     let update=null;
     s.busy.set(provider,job);
     const progress=phase=>{
@@ -618,7 +635,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   ];
   const SYNC={id:'sync',name:'Merge base branch',short:'Merge base',done:'Merged, conflicts resolved'};
   // The latest pipeline per PR. A new update replaces the previous run and its log.
-  const pipelines=new Map();
+  const pipelines=work.pipelines;
   const pipelineFor=(pr,p)=>{const flow=pipelines.get(pr.number);return flow?.p.sha===p.sha?flow:null;};
   const passedBefore=(p,step)=>step.id==='sync'?Boolean(p.onto):p.pushed||p[step.id];
   function pipelineSteps(pr,p){
@@ -632,6 +649,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     s.column=s.row=s.scroll=0;paint();
   }
   async function runPipeline(pr,p,actions){
+    if(embed?.busy?.(pr))return show(embed.busy(pr));
     if(jobs(pr).length||occupied(p.provider))return show('Wait for active work to finish.');
     const steps=(actions.includes('sync')?[SYNC,...STEPS]:STEPS).map(step=>{
       // A multi-step run skips checks that already passed for this commit.
@@ -640,7 +658,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     });
     const flow={pr,p,steps,actions,log:'',halt:null,done:false};
     pipelines.set(pr.number,flow);
-    const job={number:pr.number,role:'pipeline',phase:'Starting',started:Date.now(),head:pr.headRefOid};
+    const job={number:pr.number,issues:issuesOf(pr),role:'pipeline',phase:'Starting',started:Date.now(),head:pr.headRefOid};
     s.busy.set(p.provider,job);
     showPipeline(flow);
     try{
@@ -819,7 +837,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       if(['security','tests'].includes(action))return runPipeline(pr,p,[action]);
       if(action==='all')return runPipeline(pr,p,STEPS.map(step=>step.id));
       if(jobs(pr).length||occupied(p.provider))return show('Wait for active work.');
-      s.busy.set(p.provider,{number:pr.number,role:'proposal',phase:action,started:Date.now()});
+      s.busy.set(p.provider,{number:pr.number,issues:issuesOf(pr),role:'proposal',phase:action,started:Date.now()});
       show('Running '+action+' for #'+pr.number);
       try{
         const parent=s.menus.at(-1);
@@ -857,6 +875,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const proposal=state.proposal;
     if(heldRole(pr))actions.push(pick('U','Review private data',()=>openHeld(pr)));
     else if(state.pending)actions.push(pick('U',state.decision?'Resume decision':pendingLabel(state.pending),()=>state.decision?resumeDecision(pr):openRequest(pr)));
+    else if(embed?.decision?.(pr)){const {title,action}=embed.decision(pr);actions.push(pick('U',title,action));}
     if(proposal)actions.push(pick('u','Review update',()=>{
       proposalMenu(pr);
       const flow=pipelineFor(pr,proposal);
@@ -881,8 +900,8 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const startable=['review','test'].filter(role=>canStart(pr,role));
     if(runnableAssignments(pr).length)actions.push(pick('w','Assigned',()=>assigned(pr)));
     if(pr.reviews.length)actions.push(pick('V','Read review',()=>showReview(pr)));
-    if(embed){
-      if(embed.reviewRequest())actions.push(reviewButton(pr));
+    if(single||embed?.reviewRequest(pr)){
+      if(embed.reviewRequest(pr))actions.push(reviewButton(pr));
     }else if(startable.includes('review')||locked(pr,'review')){
       const [reviewer]=route(pr,'reviewer');
       const again=report?.review||['new commits','reviewed','approved','changes','advisory OK','advisory fixes'].includes(reviewState(pr));
@@ -927,7 +946,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(s.menus.length)return [s.menus.at(-1).items,[pick('Esc','Back',back)]];
     return [
       pr?prActions(pr):[],
-      [...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),pick('J','Jobs',()=>{modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
+      [...(embed?.list?[pick('i','Issues',()=>embed.close())]:[]),...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),pick('J','Jobs',()=>{modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
     ].filter(row=>row.length);
   }
   function key(k){
@@ -949,7 +968,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     }
     if(k==='U'&&selected()){
       if(openHeld(selected()))return;
-      try{if(workflow(repo,selected().number,true).read().decision)return Promise.resolve(resumeDecision(selected())).catch(fail);if(!openRequest(selected()))show('No undecided request.');}catch(e){show(e.message);}
+      try{if(workflow(repo,selected().number,true).read().decision)return Promise.resolve(resumeDecision(selected())).catch(fail);if(!openRequest(selected())){const waits=embed?.decision?.(selected());if(waits)return waits.action();show('No undecided request.');}}catch(e){show(e.message);}
       return;
     }
     if(k==='\x1b'||k==='f'&&s.overlay?.flow)return back();
@@ -988,6 +1007,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     paint();
   }
   function render(width,height){
+    home();
     if(s.approval)return s.approval.render(Math.max(1,width),height);
     const pr=selected(),d=s.details;
     width=Math.max(1,width);
@@ -1011,7 +1031,9 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
       field(s.message||(embed?'':'Manual dispatch · labels alone do not start jobs'),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
-    const out=[color(field((running()?loadingFrame()+' ':'')+(embed?embed.heading:'PR Dispatcher  '+repo+'  |  '+s.prs.length+' open')+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
+    const out=[color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open'+(embed?.status?'  |  '+embed.status():''))+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
+    const line=waiting();
+    if(line)out.push(color(shorten(line,width),'1;93'));
     if(!s.overlay){
       for(const [provider,job] of activeJobs()){
         if(!local.includes(provider))continue;
@@ -1032,6 +1054,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const state=reviewState(item),review=reports?.review;
       const saved=workflow(repo,item.number,true).read(),held=approvalStatus(saved);
       const status=held|| (heldRole(item)?'Privacy [U]':both?'review + test':running?running[1].role+' · '+running[0]:
+        embed?.issueWork?.(item)?'issue '+embed.issueWork(item).kind:
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
         review&&!review.published?'not posted [L]':
         state!=='unattended'?state:
@@ -1053,7 +1076,9 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(pr&&!s.overlay&&!fileView()){
       if(!s.menus.length)out.push(shorten('  '+flowSummary(stepsFor(pr),{frame:'▶'})+'   f Flow',width));
       for(const [provider,job] of jobs(pr))out.push(color(shorten('  '+loadingFrame()+' '+providerName(provider)+' '+job.role+' · '+(job.phase||'Starting')+' · '+elapsed(job)+'   a Activity',width),'1;33'));
-      if(pending(pr)&&!jobs(pr).length)out.push(color(shorten('  '+loadingFrame()+' '+(pr.legacyPending?'Issues console review pending':'Copilot review requested · waiting for GitHub'),width),'1;33'));
+      if(pending(pr)&&!jobs(pr).length)out.push(color(shorten('  '+loadingFrame()+' '+(pr.legacyPending?'Issue review pending':'Copilot review requested · waiting for GitHub'),width),'1;33'));
+      const elsewhere=embed?.issueWork?.(pr);
+      if(elsewhere)out.push(color(shorten('  '+loadingFrame()+' '+elsewhere.text,width),'1;33'));
       const next=!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,new Set(rows.flat().map(item=>item.key)));
       if(next)out.push(color(shorten('  '+next,width),'1;36'));
     }
@@ -1119,5 +1144,20 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     while(out.length<height-footer.length)out.push('');
     return [...out,...footer].slice(-height).map(line=>fitWidth(line,width)).join('\n');
   }
-  return {s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running};
+  // What the status file needs to know about each PR, with what only this process has.
+  const about=pr=>{
+    const role=heldRole(pr);
+    return {running:jobs(pr).length>0,heldReview:role&&postId(pr,role),reports:s.reports.get(revision(pr))};
+  };
+  const progress=()=>s.prs.map(pr=>{
+    const state=workflow(repo,pr.number,true).read();
+    return {pr,state,steps:stepsFor(pr,state),issue:issueOf(pr),...about(pr)};
+  });
+  // Selects a PR, now or once the list has it.
+  function focus(number){
+    const index=s.prs.findIndex(pr=>pr.number===number);
+    if(index<0){wanted=number;return;}
+    if(index!==s.index){s.index=index;s.row=s.column=s.scroll=0;details().catch(fail);}
+  }
+  return {s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

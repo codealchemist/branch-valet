@@ -108,5 +108,6 @@ test('shortcut commands are routed one at a time and always return the terminal'
   console.error=original;
   assert.deepEqual(seen,['images','publish']);
   assert.deepEqual(errors,['stopped']);
-  assert.equal(String(acks.read()),'111');
+  // Node 26 reads one chunk at a time.
+  assert.equal(Buffer.concat(await acks.end().toArray()).toString(),'111');
 });

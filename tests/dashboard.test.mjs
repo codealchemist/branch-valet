@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {dashboard as s,key,linkedPrs,menuRows,footerLines,reviewAgain,reviews,statusFor} from '../src/dispatcher.mjs';
+import {dashboard as s,key,linkedPrs,menuRows,footerLines,progress,pullWork,reviewAgain,statusFor} from '../src/dispatcher.mjs';
 import {containerLabel,workState,fitButtons} from '../src/dashboard.mjs';
 const esc='\x1b',claude='agent:claude',codex='agent:codex';
 const issue=(...labels)=>({number:42,labels});
@@ -156,19 +156,20 @@ test('unchecking a label removes it, and only changes are sent',async t=>{
 });
 
 test('a reviewed PR can be read, and work on it blocks its issue',t=>{
- t.after(()=>{reviews.clear();linkedPrs().set([]);s.issues=[];});
+ t.after(()=>{pullWork.busy.clear();linkedPrs().set([]);s.issues=[];});
  s.runners.clear();s.menuMode='main';s.sel=0;s.paused=false;s.launching=false;s.issues=[issue(codex,'status:ready')];
  const read=()=>menuRows()[0].find(item=>item.shortcut==='V');
  const pr={number:36,headRefName:'agent/issue-42',headRefOid:'a',reviews:[]};
  linkedPrs().set([pr]);assert.equal(read(),undefined);
  linkedPrs().set([{...pr,reviews:[{state:'COMMENTED',body:'x'}]}]);assert.equal(read().label,'Read review');
  assert.ok(!statusFor(s.issues[0]).reason);
- const busy=new Map([['claude',{role:'discussion'}]]);
- reviews.set(36,{issue:42,app:{s:{busy}}});
+ pullWork.busy.set('codex',{number:9,issues:[7],role:'discussion'});
+ assert.ok(!statusFor(s.issues[0]).reason,'work on another PR does not block it');
+ pullWork.busy.set('claude',{number:36,issues:[42],role:'discussion'});
  assert.match(statusFor(s.issues[0]).reason,/pull request is being worked on/);
  s.issues=[issue(codex,'status:in-review')];
  assert.match(menuRows()[0].find(item=>item.shortcut==='v').reason,/being worked on/);
- busy.clear();
+ pullWork.busy.clear();
  assert.equal(menuRows()[0].find(item=>item.shortcut==='v').disabled,false);
 });
 
@@ -181,4 +182,61 @@ test('fixes pushed from the review return the issue to review',async t=>{
  await reviewAgain(42);
  assert.deepEqual(s.issues[0].labels,[codex,'status:in-review']);
  assert.match(fs.readFileSync(log,'utf8'),/--add-label status:in-review --remove-label status:ready,review:complete/);
+});
+
+test('the status file gets the state of this console, and nothing while it loads',t=>{
+ const dir=fs.mkdtempSync(join(tmpdir(),'progress-')),before=process.env.DISPATCH_STATE_DIR;
+ process.env.DISPATCH_STATE_DIR=dir;
+ t.after(()=>{if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;linkedPrs().set([]);s.issues=[];s.runners.clear();s.containerStates={};s.claudeAuthReady=null;fs.rmSync(dir,{recursive:true,force:true});});
+ s.repo='o/r';s.runners.clear();s.autoDispatch=true;s.paused=false;s.issues=[issue(codex,'status:ready')];
+ linkedPrs().set([{number:36,headRefName:'agent/issue-42',headRefOid:'a',reviews:[],reviewRequests:[],statusCheckRollup:[],owners:['codex']},{number:37,headRefName:'topic',headRefOid:'b',reviews:[],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[{number:42}],owners:['human']}]);
+ s.containerStates={'agent:claude':{agent:'running'}};s.claudeAuthReady=false;
+ let state=progress();
+ assert.deepEqual(state.pulls.map(item=>[item.pr.number,item.issue,item.auto]),[[36,42,true]],'only pull requests of the agents');
+ assert.deepEqual(state.signIn,['claude']);assert.equal(state.issues[0].running,undefined);
+ s.runners.set('x',{issue:42,agent:codex,kind:'work',status:'running'});
+ state=progress();
+ assert.equal(state.issues[0].running,'work');assert.equal(state.pulls[0].running,true);
+ s.autoDispatch=false;
+});
+
+test('P lists all PRs over the issues while issue work goes on',async t=>{
+ const dir=fs.mkdtempSync(join(tmpdir(),'pull-list-')),log=join(dir,'log'),path=process.env.PATH,state=process.env.DISPATCH_STATE_DIR;
+ const pr=(number,headRefName,extra={})=>({number,title:'PR '+number,url:'u'+number,state:'OPEN',isDraft:false,isCrossRepository:false,headRefName,headRefOid:'head'+number,
+  baseRefOid:'base',baseRefName:'main',author:{login:'x'},labels:[{name:codex}],closingIssuesReferences:[],mergeable:'MERGEABLE',changedFiles:1,additions:1,deletions:0,reviews:[],reviewRequests:[],statusCheckRollup:[],files:[],...extra});
+ const prs=[pr(37,'someone/idea'),pr(36,'agent/issue-42')];
+ t.after(()=>{key(esc);process.env.PATH=path;if(state===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=state;
+  pullWork.busy.clear();s.runners.clear();linkedPrs().set([]);s.issues=[];s.review=null;fs.rmSync(dir,{recursive:true,force:true});});
+ fs.writeFileSync(join(dir,'list.json'),JSON.stringify(prs));
+ for(const item of prs)fs.writeFileSync(join(dir,item.number+'.json'),JSON.stringify(item));
+ fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\necho "$@" >> "'+log+'"\ncase "$1 $2" in "pr list") cat "'+dir+'/list.json";; "pr view") cat "'+dir+'/$3.json";; *) echo "[]";; esac\n',{mode:0o755});
+ fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});
+ process.env.PATH=dir+':'+path;process.env.DISPATCH_STATE_DIR=dir;
+ s.repo='o/r';s.menuMode='main';s.menuRow=0;s.menuIndexes=[0,0,0];s.sel=0;s.paused=s.launching=s.flow=false;s.issues=[{...issue(codex,'status:in-review'),title:'T',url:'u'}];
+ linkedPrs().set([prs[1]]);
+ const plain=text=>text.replace(/\x1b\[[0-9;]*m/g,''),app=()=>s.review.app,frame=()=>plain(app().render(150,40));
+ await key('P');
+ assert.match(frame(),/Pull requests {2}o\/r {2}\| {2}2 open {2}\| {2}auto OFF · issue agents 0[\s\S]*37[\s\S]*PR 37[\s\S]*> 36[\s\S]*PR 36/,'starts on the PR of the selected issue');
+ assert.match(frame(),/\[v\] Review · claude/,'the review of the issue');
+ const [one]=menuRows()[0].filter(item=>item.shortcut==='v');assert.equal(one.disabled,false);
+
+ s.runners.set(1,{issue:42,agent:codex,kind:'work',status:'running',started:Date.now()});
+ assert.match(frame(),/issue agents 1[\s\S]*issue work[\s\S]*Issue #42 · codex · work/);
+ key('D');await key('1');
+ assert.match(app().s.message,/Issue #42 has an active agent/);assert.equal(pullWork.busy.size,0);
+ assert.equal(progress().issues[0].running,'work');
+ s.runners.clear();key(esc);
+
+ // The other way round: work on the PR keeps its issue from starting.
+ pullWork.busy.set('claude',{number:36,issues:[42],role:'fix',started:Date.now()});
+ s.issues[0].labels=[codex,'status:ready'];
+ assert.match(statusFor(s.issues[0]).reason,/P shows it/);
+ assert.deepEqual(progress().pulls.map(item=>[item.pr.number,item.issue,Boolean(item.running)]),[[37,undefined,false],[36,42,true]],'the status file has PRs without an issue too');
+ s.menuMode='container-mode';s.pendingAgent=claude;s.containerStates={[claude]:{agent:'running',proxy:'running'}};
+ assert.equal(menuRows()[0].find(item=>item.label==='Stop containers').disabled,true);
+ s.menuMode='main';pullWork.busy.clear();
+
+ key('i');assert.equal(s.review,null);
+ assert.equal(linkedPrs().of(42)[0].number,36);
+ await key('P');key(esc);assert.equal(s.review,null);
 });

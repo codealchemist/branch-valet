@@ -13,6 +13,8 @@ import {analyze,runTests,discuss} from './pr-workers.mjs';
 import {loadingAnimation,screen} from './dashboard.mjs';
 import {withWheel} from './wheel.mjs';
 import {clean} from './pr-model.mjs';
+import {agentPull} from './bridge-state.mjs';
+import {startBridge,waitingLine} from './bridge.mjs';
 
 async function main(){
   const [folder,command,provider]=process.argv.slice(2);
@@ -75,7 +77,8 @@ async function main(){
     }
   }
   const talk=(...args)=>inTerminal(()=>discuss(...args));
-  const app=createConsole({repo,talk,cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:github(repo,gh),rework,analyze,runTests,paint,quit,open});
+  let bridge;
+  const app=createConsole({repo,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:github(repo,gh),rework,analyze,runTests,paint,quit,open});
   const onInput=withWheel(app.key,app.wheel);
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);
@@ -89,6 +92,9 @@ async function main(){
   process.stdin.on('data',onInput);process.stdin.resume();
   process.stdout.write('\x1b[?1049h\x1b[?25l');
   scheduleUpdates(message=>{app.s.message=message;paint();});
+  // Only after the first list, so that an empty screen does not end what waits.
+  bridge=startBridge({changed:paint,say:message=>{app.s.message=message;paint();},
+    read:()=>app.s.updated==='—'?null:{console:'prs',repo,pulls:app.progress().filter(agentPull)}});
   await app.refresh();
 }
 main().catch(err=>{console.error(clean(err.message));process.exitCode=1;});

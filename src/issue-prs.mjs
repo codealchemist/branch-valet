@@ -9,23 +9,21 @@ import {textLines} from './markdown.mjs';
 import {workflow} from './workflow.mjs';
 
 // A PR belongs to the issues it closes, or to the issue its agent branch names.
+export const branchIssue=pr=>!pr.isCrossRepository&&Number(/^agent\/issue-(\d+)$/.exec(pr.headRefName||'')?.[1])||undefined;
+export const issuesOf=pr=>[...new Set([...(pr.closingIssuesReferences||[]).map(ref=>ref.number),branchIssue(pr)])].filter(Boolean);
 export function linkPrs(prs){
   const map=new Map();
-  for(const pr of [...prs].sort((a,b)=>b.number-a.number)){
-    const numbers=new Set((pr.closingIssuesReferences||[]).map(ref=>ref.number));
-    const own=!pr.isCrossRepository&&/^agent\/issue-(\d+)$/.exec(pr.headRefName||'');
-    if(own)numbers.add(Number(own[1]));
-    for(const number of numbers)map.set(number,[...(map.get(number)||[]),pr]);
-  }
+  for(const pr of [...prs].sort((a,b)=>b.number-a.number))
+    for(const number of issuesOf(pr))map.set(number,[...(map.get(number)||[]),pr]);
   return map;
 }
 
-// Step details name keys of the PR console, which mean something else here.
+// Step details name keys of the PR list, which mean something else here.
 const withoutKey=text=>text?.replace(/ · [a-zA-Z](?: [A-Z][\w ]*)?$/,'');
 
 // The review view of an issue has these keys too, once there is a review.
 export function nextForIssue(pr,state,steps,status){
-  const inPrs=(key,text)=>text+' · '+(pr.reviews?.length&&key!=='v'?'V, then '+key:key+' in the PR console');
+  const inPrs=(key,text)=>text+' · '+(pr.reviews?.length&&key!=='v'?'V':'P')+', then '+key;
   const [,tests,,review,merge]=steps;
   if(state.pending&&!state.decision)return inPrs('U','Decide how the PR work continues');
   if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
@@ -42,7 +40,7 @@ export function nextForIssue(pr,state,steps,status){
 
 // store(number,pr) returns the saved workflow state.
 export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,number,pr).read(),now=Date.now}={}){
-  let map=null,cache=new Map();
+  let map=null,all=[],cache=new Map();
   const safe=(read,fallback)=>{try{return read();}catch{return fallback;}};
   // Saved records are read again after two seconds, not on every frame.
   function info(pr){
@@ -59,8 +57,10 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
   }
   const of=number=>map?.get(number)||[];
   return {
-    set(prs){map=linkPrs(prs);cache=new Map();},
+    set(prs){all=[...prs];map=linkPrs(prs);cache=new Map();},
     of,
+    // The saved state and steps of every open PR, for the status file.
+    details:()=>all.map(pr=>{const {state,steps}=info(pr);return {pr,state,steps};}),
     loaded:()=>Boolean(map),
     // Table cell: "#31 ✓ ✓ ✓ ○", with "+1" when more PRs are open.
     cell(number,icons=true){

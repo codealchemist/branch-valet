@@ -1,10 +1,10 @@
 # BranchValet architecture
 
-[BranchValet](README.md) runs two independent Node.js terminal processes against a GitHub repository. `npm start` is a launcher that opens one of them. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
+[BranchValet](README.md) runs two independent Node.js terminal processes against a GitHub repository. `npm start` is a launcher that opens one of them. The Issues console also contains the PR list of the other one, so it can do all the work alone. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
 
 ```mermaid
 flowchart TD
-  Issues["Issues console · npm run issues"]
+  Issues["Issues console · npm run issues<br/>issue list and PR list"]
   PRs["PR Dispatcher · npm run prs"]
   GH["GitHub issues, labels, PRs and comments"]
   Local["Shared Claude and Codex containers"]
@@ -32,23 +32,28 @@ flowchart TD
   Tests -->|"exit code and log tail"| PRs
   Issues -->|"serialize queued scripts"| Blender
   Human -->|"approve and merge"| GH
-  Duet <-.->|"planned, not built · status on request"| Issues
-  Duet <-.->|"planned, not built · status on request"| PRs
+  Issues -->|"state, events"| Status["Status files"]
+  PRs -->|"state, events"| Status
+  Issues -->|"alerts"| Human
+  PRs -->|"alerts"| Human
+  Status -.->|"read-only session · off until checked"| Duet
 ```
 
-Dashed lines are [planned](docs/duet-connection.md) and not built.
+The dashed line is built but [off until you check it](docs/duet-connection.md#turn-on-the-session) on your computer.
 
 ## Scheduling and coordination
 
-The [Issues console](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) leaves Auto Send off. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work. After each poll it also reads the open PRs and links each to the issues it closes or to the issue its `agent/issue-N` branch names. Their [progress](src/issue-prs.mjs) comes from the same saved records and steps as the PR console. A review or test running inside the PR console shows up once it is recorded or posted.
+The [Issues console](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) leaves Auto Send off. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work. After each poll it also reads the open PRs and links each to the issues it closes or to the issue its `agent/issue-N` branch names. Their [progress](src/issue-prs.mjs) comes from the same saved records and steps as the PR console. A review or test running inside a separate PR Dispatcher shows up once it is recorded or posted.
 
 [PR Dispatcher](src/pr-dispatcher.mjs) polls up to 100 open PRs and 200 open issues every minute. It refreshes linked issues when a PR is selected. Assigning a PR label alone never starts a job. The [console](src/pr-console.mjs) tracks active tasks, pending Copilot requests, menus and reports in memory. The [GitHub adapter](src/pr-github.mjs) handles reads, label changes, requests and publication.
 
-Each console tracks its own active jobs. A provider handles one at a time, except that it can review two different PRs at once. A PR review and test can run together on different providers when both are eligible. The consoles share containers, credentials and a [resource scheduler](README.md#shared-resource-scheduler). It makes jobs from both wait for a busy provider or checkout and for free memory. It **does not coordinate which console picks up a task**. The PR console checks linked issue `review:pending` labels and outstanding Copilot requests before starting another review. These signals do not cover every possible race. Keep one console responsible for a given task.
+The Issues console runs the same PR console inside its own process: once for all open PRs (**P**) and once for each review opened from an issue (**V**). These views share their active jobs, reports and held posts, so none starts what another one runs. A PR belongs to the issues it closes and to the issue its branch names. PR work is refused while an agent has one of those issues, and an issue is refused while one of its PRs is being worked on. The claim is made before the containers and labels are checked, so Auto Send and a key press cannot both win.
+
+Each console process tracks its own active jobs. A provider handles one at a time, except that it can review two different PRs at once. A PR review and test can run together on different providers when both are eligible. The consoles share containers, credentials and a [resource scheduler](README.md#shared-resource-scheduler). It makes jobs from both wait for a busy provider or checkout and for free memory. It **does not coordinate which console picks up a task**. The PR console checks linked issue `review:pending` labels and outstanding Copilot requests before starting another review. These signals do not cover every possible race. Keep one console responsible for a given task.
 
 ## Issue lifecycle
 
-Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet, and GitHub is the only link between them today. A [direct connection](docs/duet-connection.md) is planned. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console). It checks each one for private data before it creates it. Issues from Duet or GitHub have no such step: whoever creates them checks the text.
+Issues start in the Claude Duet app, where Claude creates them on GitHub from your conversation, or manually on GitHub. Duet runs outside BranchValet. GitHub links them, and so does an optional [read-only session](docs/duet-connection.md), off until you check it. The Issues console can also [draft issues](docs/new-issues.md#draft-in-the-issues-console). It checks each one for private data before it creates it. Issues from Duet or GitHub have no such step: whoever creates them checks the text.
 
 1. **Claim.** Auto Send selects `status:ready` issues with exactly one configured local agent label. Manual **w** can also prompt for a provider on an unassigned ready issue. The launcher rechecks GitHub, claims `status:in-progress` and clears previous review markers.
 2. **Implement.** The agent commits on `agent/issue-N`. After privacy and security checks and isolated tests, the host pushes the branch, opens or updates the PR and moves the issue to `status:in-review`. Work and interactive issue discussion share a persistent workspace and conversation. Discussion can make requested changes. Before resuming, the checkout catches up with the pushed branch. If both have new commits, the runner pauses with a `diverged` request, and [your choice](README.md#when-versions-diverge) is applied on resume.

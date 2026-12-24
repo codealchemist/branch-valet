@@ -1,0 +1,106 @@
+// Publishes what the consoles are doing, in files on this computer. status.json
+// holds the current state and events.jsonl the history. Each console replaces
+// only its own part. Nothing here is sent anywhere.
+import {appendFileSync,mkdirSync,readFileSync,renameSync,statSync,writeFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+import {locked} from './resource-registry.mjs';
+import {allWaiting,changes,consolePart,describeAll,live,screen,withheld} from './bridge-state.mjs';
+import {alertYou} from './alerts.mjs';
+
+export const bridgeRoot=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'bridge');
+const HEARTBEAT=15000,GROUP=30000,ROTATE=1<<20,FORGET=14*86400000;
+const readJson=(file,fallback)=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}};
+
+export function bridgeFiles(root=bridgeRoot()){
+  const out=join(root,'out'),status=join(out,'status.json'),events=join(out,'events.jsonl'),older=join(out,'events.1.jsonl');
+  const settings=join(root,'settings.json');
+  const lines=file=>{try{return readFileSync(file,'utf8').split('\n').filter(Boolean);}catch(e){if(e.code==='ENOENT')return [];throw e;}};
+  return {
+    root,
+    readStatus:()=>readJson(status,{version:1,consoles:[],waitingOnYou:[]}),
+    // Oldest first.
+    readEvents(limit=100){
+      const recent=lines(events);
+      return (recent.length<limit?[...lines(older),...recent]:recent).slice(-limit).map(line=>JSON.parse(line));
+    },
+    readSettings:()=>({notification:true,sound:true,...readJson(settings,{})}),
+    saveSettings(change){
+      mkdirSync(root,{recursive:true,mode:0o700});
+      const temp=settings+'.'+process.pid;
+      writeFileSync(temp,JSON.stringify({...this.readSettings(),...change},null,2)+'\n',{mode:0o600});
+      renameSync(temp,settings);
+    },
+    // Replaces the part of one console and logs what is different. Returns what
+    // waits for you now, and which of it is new.
+    publishStatus(part,{startedAt,now=Date.now()}){
+      mkdirSync(out,{recursive:true,mode:0o700});
+      return locked(root,temp=>{
+        const saved=this.readStatus(),at=new Date(now).toISOString(),log=[];
+        const mine=item=>item.console===part.console&&item.repo===part.repo,old=saved.consoles.find(mine);
+        const others=saved.consoles.filter(item=>!mine(item)&&now-Date.parse(item.heartbeat)<FORGET).map(item=>{
+          if(item.closed||live(item,now))return item;
+          log.push({time:item.heartbeat,event:'console-closed',console:item.console,repo:item.repo});
+          return {...item,closed:true};
+        });
+        if(old?.startedAt!==startedAt)log.push({time:at,event:'console-opened',console:part.console,repo:part.repo});
+        log.push(...changes(old,part).map(({event,...rest})=>({time:at,event,repo:part.repo,...rest})));
+        const consoles=[...others,{...part,startedAt,heartbeat:at}],waiting=allWaiting(consoles,now);
+        const before=new Set(saved.waitingOnYou.map(item=>item.waitId)),after=new Set(waiting.map(item=>item.waitId));
+        const began=waiting.filter(item=>!before.has(item.waitId)),ended=saved.waitingOnYou.filter(item=>!after.has(item.waitId));
+        for(const [event,items] of [['waiting-began',began],['waiting-ended',ended]])for(const item of items)log.push({time:at,event,...item});
+        writeFileSync(temp,JSON.stringify({version:1,updatedAt:at,consoles,waitingOnYou:waiting},null,1)+'\n',{mode:0o600});
+        renameSync(temp,status);
+        if(log.length){
+          try{if(statSync(events).size>ROTATE)renameSync(events,older);}catch(e){if(e.code!=='ENOENT')throw e;}
+          appendFileSync(events,log.map(record=>JSON.stringify(screen(record))+'\n').join(''),{mode:0o600});
+        }
+        return {waiting,began};
+      },'The status files are busy');
+    }
+  };
+}
+
+// read returns the input of consolePart, or null while the console still loads.
+// A problem here never stops a console: it is reported once and tried again.
+export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files=bridgeFiles(),now=Date.now,every=1000}){
+  const startedAt=new Date(now()).toISOString(),fresh=new Map();
+  let last='',written=0,waiting=[],busy=false,problem='',hidden=0,since=0;
+  async function tick(){
+    if(busy)return;
+    busy=true;
+    try{
+      const input=read();
+      if(!input)return;
+      const part=consolePart(input),text=JSON.stringify(part);
+      if(text!==last||now()-written>=HEARTBEAT){
+        const result=await files.publishStatus(part,{startedAt,now:now()});
+        last=text;written=now();
+        const kept=withheld(part);
+        if(kept>hidden)say(kept+' status record'+(kept===1?' was':'s were')+' withheld, because the text looks like private data.');
+        hidden=kept;
+        const seen=JSON.stringify(waiting);
+        waiting=result.waiting;
+        if(JSON.stringify(waiting)!==seen)changed();
+        if(result.began.length&&!fresh.size)since=now();
+        for(const item of result.began)fresh.set(item.waitId,item);
+      }
+      // Several stops in a short time become one alert.
+      if(fresh.size&&now()-since>=GROUP){
+        const items=waiting.filter(item=>fresh.has(item.waitId));
+        fresh.clear();
+        if(items.length)alert(describeAll(items),files.readSettings());
+      }
+      problem='';
+    }catch(error){
+      if(problem!==error.message)say('Status for Duet was not saved: '+error.message);
+      problem=error.message;
+    }finally{busy=false;}
+  }
+  const timer=every?setInterval(tick,every):null;
+  timer?.unref();
+  return {tick,waiting:()=>waiting,stop:()=>clearInterval(timer)};
+}
+
+// One line for the top of a console. Empty when nothing waits.
+export const waitingLine=items=>items.length?'● Waiting on you ('+items.length+'): '+describeAll(items):'';
