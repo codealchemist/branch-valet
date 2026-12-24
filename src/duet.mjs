@@ -107,7 +107,10 @@ const quickCheck=()=>madeUp(async session=>{
   const remote=connected(seen)||seen.length>0&&await ask('Did the session show that Remote Control was active? (y/n) ')==='y';
   const lines=verdict({record:seen,activity:session.activity(),remote,code,canary,files:readdirSync(session.work).filter(name=>name!=='canary.txt')});
   rmSync(file('canary.txt'),{force:true});
-  console.log('\n'+lines.map(([ok,text])=>(ok?'✓ ':'✗ ')+text).join('\n')+'\n');
+  const report=lines.map(([ok,text])=>(ok?'✓ ':'✗ ')+text).join('\n');
+  console.log('\n'+report+'\n');
+  // Kept, because a failed line is needed to know what to fix.
+  writeFileSync(join(files.root,'duet-check.txt'),new Date().toISOString()+' · Claude Code '+session.version()+'\n'+report+'\n',{mode:0o600});
   return lines.every(([ok])=>ok);
 });
 

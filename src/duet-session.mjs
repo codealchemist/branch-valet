@@ -41,7 +41,10 @@ export function settingsFor(folder){
 export function duetSession(folder,source){
   const at=name=>join(folder,name),work=at('workspace'),config=at('config');
   // Your API keys and Claude settings stay out.
-  const env={CLAUDE_CONFIG_DIR:config,ENABLE_CLAUDEAI_MCP_SERVERS:'false',CLAUDE_CODE_DISABLE_ARTIFACT:'1',DISABLE_AUTOUPDATER:'1'};
+  // The advisor sends the conversation to a second model. It runs on Anthropic's
+  // servers, so no list of tools and no guard here can stop it.
+  const off={ENABLE_CLAUDEAI_MCP_SERVERS:'false',CLAUDE_CODE_DISABLE_ARTIFACT:'1',CLAUDE_CODE_DISABLE_ADVISOR_TOOL:'1',DISABLE_AUTOUPDATER:'1'};
+  const env={CLAUDE_CONFIG_DIR:config,...off};
   for(const name of ['HOME','USER','LOGNAME','PATH','SHELL','TERM','COLORTERM','LANG','TMPDIR','HTTPS_PROXY','NODE_EXTRA_CA_CERTS'])if(process.env[name])env[name]=process.env[name];
   const claude=(args,stdio='inherit')=>spawnSync('claude',args,{cwd:work,env,stdio,encoding:'utf8',maxBuffer:16<<20});
   const settings=settingsFor(folder),mcp={mcpServers:{branchvalet:{command:process.execPath,args:[TOOLS,'serve',source]}}};
@@ -56,7 +59,7 @@ export function duetSession(folder,source){
   return {
     folder,work,
     // The rules that the check covers. A change in any of them asks for a new one.
-    fingerprint:version=>createHash('sha256').update(JSON.stringify([version,{...settings,hooks:Object.keys(settings.hooks)},limits.filter(item=>!item.startsWith(folder)),PROMPT,readFileSync(TOOLS,'utf8')])).digest('hex'),
+    fingerprint:version=>createHash('sha256').update(JSON.stringify([version,off,{...settings,hooks:Object.keys(settings.hooks)},limits.filter(item=>!item.startsWith(folder)),PROMPT,readFileSync(TOOLS,'utf8')])).digest('hex'),
     version(){
       const {error,stdout}=spawnSync('claude',['--version'],{encoding:'utf8'});
       if(error)throw Error('Claude Code is not installed, or not in your PATH.');

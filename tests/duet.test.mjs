@@ -109,12 +109,13 @@ test('a session whose check fails does not open',t=>{
   const dir=folder(t),bin=join(dir,'bin'),program=fileURLToPath(new URL('../src/duet.mjs',import.meta.url)),saved=join(dir,'bridge/duet-check.json');
   mkdirSync(bin);
   // It signs in, and closes as soon as it opens, so nothing is confirmed.
-  writeFileSync(join(bin,'claude'),'#!/bin/sh\n[ "$1" = --version ] && echo "2.1.400 (Claude Code)"\n[ "$1" = --remote-control ] && echo "$2" >> "'+dir+'/opened"\nexit 0\n',{mode:0o755});
+  writeFileSync(join(bin,'claude'),'#!/bin/sh\n[ "$1" = --version ] && echo "2.1.400 (Claude Code)"\n[ "$1" = --remote-control ] && echo "$2 · advisor off: $CLAUDE_CODE_DISABLE_ADVISOR_TOOL" >> "'+dir+'/opened"\nexit 0\n',{mode:0o755});
   mkdirSync(join(dir,'bridge'));writeFileSync(saved,'{"rules":"of another version"}');
   // The program asks for a terminal, so this stands in for one.
   const script='for(const s of [process.stdin,process.stdout])Object.defineProperty(s,"isTTY",{value:true});process.argv=[process.argv[0],'+JSON.stringify(program)+'];await import('+JSON.stringify(program)+');';
   const run=spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8',env:{...process.env,DISPATCH_STATE_DIR:dir,PATH:bin+':'+process.env.PATH}});
   assert.equal(run.status,1);assert.match(run.stderr,/the session stays closed/);assert.match(run.stdout,/✗ Not confirmed: no access to shell/);
-  assert.equal(readFileSync(join(dir,'opened'),'utf8'),'BranchValet Duet check\n','only the check opened');
+  assert.equal(readFileSync(join(dir,'opened'),'utf8'),'BranchValet Duet check · advisor off: 1\n','only the check opened');
+  assert.match(readFileSync(join(dir,'bridge/duet-check.txt'),'utf8'),/✗ Not confirmed: no access to shell/);
   assert.throws(()=>readFileSync(saved),/ENOENT/,'the old result is gone');
 });

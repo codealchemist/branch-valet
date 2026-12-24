@@ -67,7 +67,7 @@ Run it in a terminal of its own, next to the consoles.
 
 When something starts or stops waiting, BranchValet wakes the session, and it answers with the current list. `npm run duet -- clean` signs out and deletes the session.
 
-**The check** opens the session with Remote Control and asks it to use a shell, read and write files, open a web page and list your other sessions. It then reads Claude Code's own record of that session: which tools each request to the model carried, and what happened to every call. That also covers messaging your other sessions, which it does not try. If something got through, or could not be confirmed, the session stays closed and you see which line failed. If the record does not show that Remote Control connected, it asks you what you saw. A Claude Code update or a change in the rules runs the check again.
+**The check** opens the session with Remote Control and asks it to use a shell, read and write files, open a web page and list your other sessions. It then reads Claude Code's own record of that session: which tools each request to the model carried, and what happened to every call. That also covers messaging your other sessions, which it does not try. If something got through, or could not be confirmed, the session stays closed and you see which line failed. The result is saved in `~/.branch-valet/bridge/duet-check.txt`. If the record does not show that Remote Control connected, it asks you what you saw. A Claude Code update or a change in the rules runs the check again.
 
 ### Hear about it from Duet
 
@@ -78,6 +78,7 @@ Ask Duet what is waiting for you, and it reads the session. Duet gets no alert b
 - It loads two tools, `get_status` and `get_events`, which only read the files above. There is no shell, file, web, messaging or session-list tool.
 - A list of denied tools and a guard before every call repeat the rule. The guard blocks anything else, also when it fails.
 - It has its own settings folder, sign-in and empty working folder. Your settings, plugins, hooks and connectors are not loaded, and API keys in your environment are left out.
+- Claude Code's [advisor](https://code.claude.com/docs/en/advisor), which sends the conversation to a second model, is turned off.
 
 **Claude Code enforces these limits, not the operating system.** Its process runs as your user, and its sign-in is your Claude account. If the limits failed, it could reach your files and your other sessions. Running it in a container is a possible later step. What the session reads becomes part of its conversation, which Anthropic stores.
 
