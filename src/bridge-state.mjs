@@ -43,6 +43,11 @@ const OUTCOMES=['failed','interrupted','needs-you'];
 // Auto Send resumes work after a usage limit. If it could not, the work waits for you.
 const LATE=5*60000;
 const LABELS=['ready','in-progress','in-review','done','blocked'];
+// One word for the whole situation, which a request from Duet repeats. FITS in
+// duet-actions.mjs lists what each one allows.
+const WORDS={dependencies:'packages',stopped:'failed',resume:'decided',push:'update-ready',report:'report-ready',tests:'tests-failed',changes:'changes-requested',merge:'ready-to-merge'};
+const word=stop=>stop&&(WORDS[stop.kind]||stop.kind);
+const RUNNING={work:'working',review:'reviewing',discussion:'discussing'};
 const known=(list,value)=>list.includes(value)?value:undefined;
 const number=value=>Number.isSafeInteger(value)&&value>0?value:undefined;
 const sha=value=>/^[0-9a-f]{40}$/.test(value||'')?value:undefined;
@@ -70,7 +75,9 @@ export function issueRecord(repo,{number:id,labels,state={},running,heldReview,a
   const status=labels.filter(name=>name.startsWith('status:')).map(name=>name.slice(7)),agents=labels.filter(name=>name.startsWith('agent:')).map(name=>name.slice(6));
   const stop=running?undefined:heldReview?waiting(repo,'issue',id,'held-review',heldReview):
     decision(repo,'issue',id,state)||(state.held&&state.interrupted?.by!=='you'&&!(resumesItself(state,auto)&&resumeAt(state.limit)+LATE>Date.now())?waiting(repo,'issue',id,'stopped',[state.updated,state.failures]):undefined);
-  return {record:{number:id,url:link(repo,'issue',id),status:status.length===1?known(LABELS,status[0]):undefined,agent:agents.length===1?known(AGENTS,agents[0]):undefined,
+  const label=status.length===1?known(LABELS,status[0]):undefined,ended=stop||status.includes('in-progress')?known(OUTCOMES,outcome(state)):undefined;
+  const now=running?RUNNING[running]||'working':stop&&stop.kind!=='stopped'?word(stop):ended||word(stop)||label||(status.length?'blocked':'new');
+  return {record:{number:id,url:link(repo,'issue',id),state:now,status:label,agent:agents.length===1?known(AGENTS,agents[0]):undefined,
     running:known(['work','review','discussion'],running),labels:manualLabels(labels),updated:date(state.updated),
     outcome:running||!status.includes('in-progress')?undefined:known(OUTCOMES,outcome(state)),steps:steps(workflowSteps(state,{live:Boolean(running)}))},waiting:stop};
 }
@@ -96,8 +103,9 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
     if(review.status==='failed')return auto?undefined:find('changes',head);
     if(review.status==='passed')return find('merge',head);
   }
-  return {record:{number:id,url:link(repo,'pr',id),head:sha(head),draft:Boolean(pr.isDraft),issues:[...new Set([...(pr.closingIssuesReferences||[]).map(ref=>ref.number),branchIssue(pr)])].filter(number),
-    ci:ci(pr),running:Boolean(running),steps:steps(all.flatMap(step=>[step,...(step.children||[])]))},waiting:stop()};
+  const waits=stop();
+  return {record:{number:id,url:link(repo,'pr',id),state:running?'working':word(waits)||'open',head:sha(head),draft:Boolean(pr.isDraft),issues:[...new Set([...(pr.closingIssuesReferences||[]).map(ref=>ref.number),branchIssue(pr)])].filter(number),
+    ci:ci(pr),running:Boolean(running),steps:steps(all.flatMap(step=>[step,...(step.children||[])]))},waiting:waits};
 }
 const branchIssue=pr=>!pr.isCrossRepository&&Number(/^agent\/issue-(\d+)$/.exec(pr.headRefName||'')?.[1])||undefined;
 export const issueOf=pr=>branchIssue(pr)||pr.closingIssuesReferences?.[0]?.number;

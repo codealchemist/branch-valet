@@ -1,5 +1,5 @@
 // The programs that Claude Code runs for the BranchValet Duet session: the only
-// six tools it has, and the hooks that guard it.
+// seven tools it has, and the hooks that guard it.
 //   node duet-tools.mjs serve <bridge folder> <session folder>
 //   node duet-tools.mjs hook <event> <session folder> <bridge folder>
 import {appendFileSync,readFileSync,writeFileSync} from 'node:fs';
@@ -8,10 +8,10 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {bridgeFiles} from './bridge.mjs';
 import {allWaiting,howTo,live,statusLine} from './bridge-state.mjs';
-import {actionFiles,labelActions,published} from './duet-actions.mjs';
+import {actionFiles,contract,labelActions,parseRequest,published,requestLine} from './duet-actions.mjs';
 
 const text=value=>({type:'text',text:value});
-const MANY=150,WAIT=20000;
+const MANY=150,EACH=20,WAIT=20000;
 // Every action that an open console offers, once. The Issues console comes first,
 // because it also knows the issue of a pull request.
 export function offered(status,now=Date.now()){
@@ -21,20 +21,43 @@ export function offered(status,now=Date.now()){
       if(!found.has(item.line||JSON.stringify(item)))found.set(item.line||JSON.stringify(item),{...item,console:part.console,repo:part.repo,...(item.console?{decideInConsole:item.console}:{})});
   return [...found.values()];
 }
-const LINE={line:{type:'string',description:'The exact line, starting with "Do " and its code.'}};
+// The offered action that a line or a request means, or why there is none.
+function resolve(status,line,now=Date.now()){
+  const all=offered(status,now),exact=all.find(item=>item.line&&item.line===line);
+  if(exact)return {item:exact};
+  const asked=parseRequest(line);
+  if(!asked)return {why:'BranchValet does not offer this line now. Something may have changed: call get_actions for the current lines.'};
+  const {name,agent,on,number,repo,seen}=asked,open=status.consoles.filter(part=>part.repo===repo&&live(part,now));
+  if(!open.length)return {why:'No open console works on '+repo+'.'};
+  const here=all.filter(item=>item.repo===repo&&item.on===on&&item.number===number);
+  const fits=here.filter(item=>item.name===name&&(!agent||item.agent===agent));
+  // Both consoles can know the same pull request. The one that offers it counts.
+  const record=part=>part[on==='pr'?'pullRequests':'issues'].find(item=>item.number===number&&item.state);
+  const state=on&&[...open].sort((a,b)=>(b.console===fits[0]?.console)-(a.console===fits[0]?.console)).map(record).find(Boolean)?.state;
+  if(on&&!state)return {why:'BranchValet has no state for '+line.match(/(issue|PR) \d+/)[0]+' of '+repo+'.'+(here.length?' Call get_actions with its number and use the exact line.':'')};
+  const same=item=>here.filter(other=>other.name===item.name&&other.agent===item.agent).length>1;
+  const others=[...new Set(here.filter(item=>!item.label).map(item=>item.line?same(item)?item.line:requestLine(item,state):item.effect+': '+item.decideInConsole))].slice(0,EACH);
+  const fitting=others.length?' What fits now:\n'+others.join('\n'):on?' Nothing but label changes fits now.':'';
+  if(on&&seen!==state)return {why:(seen?'It is now "'+state+'", not "'+seen+'".':'The request must say the state, which is "'+state+'".')+fitting};
+  if(!fits.length)return {why:'BranchValet does not offer that now.'+fitting};
+  if(fits.length>1||!fits[0].line)return {why:'It needs an exact choice.\n'+fits.slice(0,EACH).map(item=>item.line||item.effect+': '+item.decideInConsole).join('\n')};
+  return {item:fits[0]};
+}
+const LINE={line:{type:'string',description:'The exact line of the message, starting with "Do ".'}};
 async function send(files,folder,line,button){
-  const item=offered(files.readStatus()).find(item=>item.line&&item.line===line);
-  if(!item)return 'Not done. BranchValet does not offer this line now. Something may have changed: call get_actions for the current lines.';
+  const {item,why}=resolve(files.readStatus(),line);
+  if(!item)return 'Not done. '+why;
   if(item.button&&!button)return 'Not done yet. This action needs the confirmation button: call confirm_action with the same line.';
   if(!item.button&&button)return 'Not done yet. This action needs no button: call run_action with the same line.';
   // Only a button that was on screen for this very text counts.
-  if(button&&!shown(folder,line,item.details))return 'Not done. The confirmation button was not shown, so nothing was accepted.';
-  const queue=actionFiles(files.root),id=queue.ask({console:item.console,repo:item.repo,line,confirmed:button}),end=Date.now()+WAIT;
+  if(button&&!shown(folder,item.line,item.details))return 'Not done. The confirmation button was not shown, so nothing was accepted.';
+  const queue=actionFiles(files.root),id=queue.ask({console:item.console,repo:item.repo,line:item.line,confirmed:button}),end=Date.now()+WAIT;
   let answer=null;
   while(Date.now()<end&&(!answer||answer.state==='running')){await new Promise(done=>setTimeout(done,200));answer=queue.answer(id);}
   if(!answer&&queue.withdraw(id))return 'Not done. No console took it, so it was withdrawn.';
-  const said=answer?.said?' The console says: "'+answer.said+'"':'';
-  return {done:'BranchValet did it.'+said,failed:'It failed.'+said,refused:'Not done. It is no longer possible, because something changed. Call get_actions for the current lines.'}[answer?.state]||'BranchValet started it and it is still running. get_status and get_events show how it goes.';
+  // A request does not say all that happens, so the answer does.
+  const said=(line===item.line?'':' '+item.line.replace(/^Do \w+: /,''))+(answer?.said?' The console says: "'+answer.said+'"':'');
+  return {done:'BranchValet did it.'+said,failed:'It failed.'+said,refused:'Not done. It is no longer possible, because something changed. Call get_actions for the current lines.'}[answer?.state]||'BranchValet started it and it is still running.'+said+' get_status and get_events show how it goes.';
 }
 const TOOLS={
   get_status:{description:'The current state of BranchValet: first the line to repeat, then the details as JSON.',properties:{},
@@ -57,9 +80,11 @@ const TOOLS={
     properties:{number:{type:'integer',minimum:1,description:'Only this issue or pull request, with its label changes.'}},
     run(files,{number}){
       const all=offered(files.readStatus()),list=all.filter(item=>Number.isInteger(number)?item.number===number:!item.label);
-      return [text([...list.slice(0,MANY).map(({code,label,console:from,...item})=>JSON.stringify(item)),...(list.length>MANY?[list.length-MANY+' more. Ask with a number.']:[]),
+      return [text([...list.slice(0,MANY).map(({code,label,name,console:from,...item})=>JSON.stringify(item)),...(list.length>MANY?[list.length-MANY+' more. Ask with a number.']:[]),
         ...(Number.isInteger(number)?[]:['Label changes are listed when you ask with the number of an issue.'])].join('\n')||'No open console offers an action.')];
     }},
+  get_contract:{description:'The fixed requests that a message can use without asking for the list of actions first, and which ones fit each state.',properties:{},
+    run:()=>[text(contract())]},
   run_action:{description:'Runs one action that needs no button. Only for a line that the latest message contains.',properties:LINE,required:['line'],acts:true,
     run:async(files,{line},folder)=>[text(await send(files,folder,line,false))]},
   confirm_action:{description:'Asks the owner to confirm a sensitive action with a button, and runs it if they accept.',
@@ -103,11 +128,11 @@ function fromOutside(transcript,id,patience=5000){
     if(Date.now()>=end)return false;
   }
 }
-// An action runs only if the latest message has its line, and once for each
-// message. So neither a note, nor a finding, nor Claude itself can start one.
+// An action runs only if the latest message has its line or request, and once for
+// each message. So neither a note, nor a finding, nor Claude itself can start one.
 function guardAction(folder,tool,{tool_input:input,permission_mode:mode,transcript_path:transcript,prompt_id:id}){
   const [message,...since]=latest(folder),{line}=input||{};
-  if(message?.event!=='prompt'||!id||message.id!==id||typeof line!=='string'||!/^Do [0-9A-F]{6}: /.test(line))return 'Blocked: an action needs its exact line.';
+  if(message?.event!=='prompt'||!id||message.id!==id||typeof line!=='string'||!/^Do [0-9A-F]{6}: /.test(line)&&!parseRequest(line))return 'Blocked: an action needs its exact line, or a request as get_contract describes it.';
   if(!message.text.split('\n').some(text=>wrapped(text)===line))return 'Blocked: the latest message does not contain this exact line.';
   if(!fromOutside(transcript,id))return 'Blocked: a message from another program of this computer cannot run actions.';
   if(since.some(item=>item.event==='tool'&&item.ok&&item.tool===tool&&item.line===line))return 'Blocked: this message already ran this line. It needs a new message.';
@@ -129,10 +154,12 @@ export function hook(event,folder,input,source=join(folder,'..'),env=process.env
     if(event==='button'){if(tool===CONFIRM)record({line,details});return {};}
     const acts=allowed.includes(tool)&&TOOLS[tool.slice(PREFIX.length)].acts;
     let refused=event!=='tool'||!allowed.includes(tool)?'Blocked: this session has only the BranchValet tools.':acts?guardAction(folder,tool,input):'';
-    const item=!refused&&tool===CONFIRM&&offered(bridgeFiles(source).readStatus()).find(item=>item.line===line&&item.button);
-    if(!refused&&tool===CONFIRM&&!item)refused='Not done. BranchValet does not offer this line now, or it needs no button. Call get_actions.';
+    const {item,why}=!refused&&tool===CONFIRM?resolve(bridgeFiles(source).readStatus(),line):{};
+    if(why)refused='Not done. '+why;
+    else if(item&&!item.button)refused='Not done. This action needs no button: call run_action with the same line.';
     record({tool,ok:!refused,...(acts?{line}:{})});
-    return {refused,button:item?.details};
+    // From here on the button stands for the exact line, not for the request.
+    return {refused,...(refused?{}:{button:item?.details,line:item?.line})};
   }
   return {};
 }
@@ -150,10 +177,10 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   }else if(mode==='hook'){
     // Exit code 2 blocks a tool call.
     const [event,folder,source]=args;
-    let refused='Blocked: the guard of this session failed.',button;
-    try{const input=JSON.parse(readFileSync(0,'utf8'));({refused,button}=hook(event,folder,input,source));
+    let refused='Blocked: the guard of this session failed.',button,line;
+    try{const input=JSON.parse(readFileSync(0,'utf8'));({refused,button,line}=hook(event,folder,input,source));
       // The text of the button comes from here, so Claude cannot word it.
-      if(button)process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'ask',permissionDecisionReason:'BranchValet needs your confirmation.',updatedInput:{line:input.tool_input.line,details:button}}}));
+      if(button)process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'ask',permissionDecisionReason:'BranchValet needs your confirmation.',updatedInput:{line,details:button}}}));
     }catch{if(event!=='tool')refused='';}
     if(refused){process.stderr.write(refused);process.exitCode=2;}
   }else process.exitCode=1;

@@ -102,19 +102,19 @@ Ask Duet, for example "why did issue 40 fail?". The session reads the answer wit
 
 **This text leaves your computer.** It becomes part of the session's conversation, which Anthropic stores, and Duet reads it. It can contain test names, file names, short pieces of code and error messages of your project. Keys, credentials and personal data that the built-in privacy rules recognize are replaced, as on the confirmation button. **Those rules cannot recognize everything:** a password in an unusual format, inside an error message, could pass. The full log, the agent's output and the diff stay on your computer.
 
-The names and errors come from the project, so someone else may have written them. The session is told to treat them as data, and they cannot start an action, because an action needs its exact line in your message.
+The names and errors come from the project, so someone else may have written them. The session is told to treat them as data, and they cannot start an action, because an action needs its line in the message that you approve. Text in it that looks like a request is broken up.
 
 The steps of the status show where it stopped: **Prepare** covers the checkout, the checks before the agent starts and the installation. **Privacy and security** covers the checks of what the agent submits, and **Verification** the project's tests.
 
 ## Act from Duet
 
-Tell Duet what you want, for example "resume issue 12". Duet asks the session, which answers with lines like this one:
+Tell Duet what you want, for example "resume issue 12". Duet sends the session one message, and Claude shows it to you before it goes out:
 
 ```
-Do 1F9A7C: Resume Codex on issue 12 of owner/name. If the checks pass, it pushes and opens or updates the pull request.
+Do resume on issue 12 of owner/name, seen failed.
 ```
 
-Duet sends the line back in a message, and Claude shows you that message before it goes out. The code covers the action and the state it depends on, such as a commit or a finding. If anything changes, the line stops working.
+`failed` is the state that Duet last saw. BranchValet runs the request only if the issue is still in that state. If not, nothing runs, and the answer has the current state and the requests that fit it. The answer to a request that ran says everything it does. [All requests](#requests-for-each-state) are listed below, and the session sends the same list when Duet asks for the contract.
 
 | From Duet | Needs the button |
 | --- | --- |
@@ -135,6 +135,54 @@ Findings are accepted or rejected one by one or together. A key or a credential 
 
 Some things stay in the consoles: discussions, a shell and signing in, because they need the terminal; live tests, because they open a browser there; drafting issues, which Duet does on GitHub; force-stopping containers; the author, reviewer and tester labels of a PR; and reading diffs, logs and agent output. Work that an edit discussion paused also continues there. So does rejecting a finding in an unpushed update or a conflict fix, because the fix needs a discussion. BranchValet never merges.
 
+### Requests for each state
+
+The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` after it when more than one agent could do it. The state of each issue and PR is `state` in `status.json`.
+
+| Issue is | Requests |
+| --- | --- |
+| `new` | `add status:ready` |
+| `ready` | `start`, `remove status:ready` |
+| `failed`, `interrupted`, `needs-you`, `in-progress`, `decided` | `resume` |
+| `working`, `reviewing`, `discussing` | `stop` |
+| `privacy`, `security`, `packages`, `held-review` | `accept`, `reject` |
+| `diverged` | `merge`, `theirs` (the GitHub version), `ours` (the checkout version) |
+| `in-review` | `review` |
+| `blocked`, `done` | Only labels |
+| Any | `add agent:codex`, `add priority:high`, `remove priority:high` and the other agents and priorities |
+
+| PR is | Requests |
+| --- | --- |
+| `open`, `ready-to-merge` | `review`, `test`, `send-back` |
+| `draft` | `review`, `test` |
+| `changes-requested`, `tests-failed`, `failed` | `send-back`, `review`, `test` |
+| `conflicts` | `conflicts-push`, `conflicts-hold` (keeps the result for you before the push), `send-back`, `review`, `test` |
+| `update-ready` | `push` |
+| `report-ready` | `post-test-report`, `send-back`, `review`, `test` |
+| `decided` | `continue` |
+| `privacy`, `security`, `packages`, `held-review`, `diverged` | As for an issue |
+| `working` | Nothing |
+
+For the repository there is no state, as in `Do pause on owner/name.`: `refresh`, `pause`, `unpause`, `auto-on`, `auto-off`, `test-button`, `containers-start`, `containers-stop` and `containers-restart`.
+
+The tables show what usually fits. The console decides, because a busy agent, a pause or a missing review also counts.
+
+### Exact lines
+
+The session can also list what is possible now, for example when you ask Duet "what can I do with issue 12?". Each of those lines has a code:
+
+```
+Do 1F9A7C: Resume Codex on issue 12 of owner/name. If the checks pass, it pushes and opens or updates the pull request.
+```
+
+The code covers the action and the exact state it depends on, such as a commit or a finding. If several findings wait, `accept` and `reject` answer with one exact line for each choice.
+
+**A request protects a little less than an exact line:**
+
+- **The message you approve is shorter.** It does not say that `start`, `resume`, `send-back`, `push` and `conflicts-push` push to GitHub when the checks pass. The contract asks Duet to tell you that first.
+- **The state is one word.** If work failed again for another reason, `seen failed` still fits. A sensitive action is not affected: its button shows the exact findings and commit, and stands only for those.
+- **Anyone can write a request,** because it has no code that only BranchValet knows. Text on GitHub could try to make Duet send one. The message that Claude shows you is what stops it, so read it.
+
 ### The confirmation button
 
 Claude Code shows it, in the **BranchValet Duet** session and in its terminal, each time and without an option to stop asking. BranchValet writes the text, not Claude. It names each finding with its kind, file and line, and the commit. The value of a key or a credential is never shown. In other findings, personal data and long mixed values are replaced.
@@ -147,12 +195,12 @@ The other actions rest on the message that Claude shows you. That works only whi
 
 ### How a request runs
 
-The session writes the line in `~/.branch-valet/bridge/requests`. The open console of that repository takes it, checks that it still offers exactly that action, and runs it with the same code as its keys. The answer returns through `answers`, with the message or error that the console shows, cut to 300 characters and with keys and personal data replaced. `events.jsonl` keeps what ran and whether it used the button. Without an open console, the request is withdrawn after 20 seconds.
+The session turns a request into the exact line that fits, and writes that line in `~/.branch-valet/bridge/requests`. The open console of that repository takes it, checks that it still offers exactly that action, and runs it with the same code as its keys. The answer returns through `answers`, with the message or error that the console shows, cut to 300 characters and with keys and personal data replaced. `events.jsonl` keeps what ran and whether it used the button. Without an open console, the request is withdrawn after 20 seconds.
 
 ## What limits the session
 
-- It loads six tools. `get_status`, `get_events`, `get_failure` and `get_actions` read the files above. `run_action` and `confirm_action` send one of the lines that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
-- An action runs only if the latest message contains its exact line, once for each message. A finding, a status note or Claude's own idea cannot start one, and neither can a message from another program on this computer.
+- It loads seven tools. `get_status`, `get_events`, `get_failure` and `get_actions` read the files above, and `get_contract` returns the fixed list of requests. `run_action` and `confirm_action` send one of the actions that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
+- An action runs only if the latest message contains its exact line or request on a line of its own, once for each message. A finding, a status note or Claude's own idea cannot start one, and neither can a message from another program on this computer.
 - A list of denied tools and a guard before every call repeat the rule. The guard blocks anything else, also when it fails.
 - It has its own settings folder, sign-in and empty working folder. Your settings, plugins, hooks and connectors are not loaded, and API keys in your environment are left out.
 - Claude Code's [advisor](https://code.claude.com/docs/en/advisor), which sends the conversation to a second model, is turned off.

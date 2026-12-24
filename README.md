@@ -53,9 +53,9 @@ This needs the session, which is [off until you turn it on](docs/duet-connection
 <summary>The same steps as text</summary>
 
 1. You ask Duet for something, like resuming issue 39.
-2. Duet asks the session, which answers with the exact lines that can run now. Duet sends one back as a message, and Claude shows you that message before it goes out.
+2. Duet sends the session one message with the action, the issue and the state it last saw. Claude shows you that message before it goes out.
 3. The session calls `run_action`, which writes `requests/<id>.json`. A [sensitive action](docs/duet-connection.md#act-from-duet) goes through `confirm_action` instead, and you press a confirmation button first.
-4. The open console of that repository takes the request, checks that it still offers that action, and runs it with the same code as its keys.
+4. The open console of that repository takes the request, checks that nothing changed and that it still offers that action, and runs it with the same code as its keys.
 5. The console writes the result to `answers/<id>.json`. It also updates `out/status.json` when something changes, and every 15 seconds when nothing does.
 6. The tool call returns the result, and the session replies. If the action is still running, `get_status` shows how it goes.
 7. Duet reads the reply and tells you.

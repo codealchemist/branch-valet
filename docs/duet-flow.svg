@@ -110,9 +110,9 @@
   </text>
   <text class="caption step s2" y="416">
     <tspan x="30" font-weight="600">2.</tspan>
-    <tspan x="56" y="416">Duet asks the session, which answers with the exact lines that</tspan>
-    <tspan x="56" y="443">can run now. Duet sends one back as a message, and Claude</tspan>
-    <tspan x="56" y="470">shows you that message before it goes out.</tspan>
+    <tspan x="56" y="416">Duet sends the session one message with the action, the issue</tspan>
+    <tspan x="56" y="443">and the state it last saw. Claude shows you that message</tspan>
+    <tspan x="56" y="470">before it goes out.</tspan>
   </text>
   <text class="caption step s3" y="416">
     <tspan x="30" font-weight="600">3.</tspan>

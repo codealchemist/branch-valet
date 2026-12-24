@@ -4,8 +4,9 @@ import {appendFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {bridgeFiles,startBridge} from '../src/bridge.mjs';
-import {actionFiles,decisions,labelActions,masked,offer} from '../src/duet-actions.mjs';
+import {FITS,actionFiles,contract,decisions,labelActions,masked,offer,outbound,parseRequest,requestLine} from '../src/duet-actions.mjs';
 import {answer,hook} from '../src/duet-tools.mjs';
+import {issueRecord} from '../src/bridge-state.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {workflow} from '../src/workflow.mjs';
 
@@ -137,6 +138,74 @@ test('a new message takes away what an earlier button allowed',async t=>{
   assert.match(readFileSync(join(session,'activity.jsonl'),'utf8'),/"event":"button"/);
 });
 
+test('a request runs without the list, only for the state that was seen',async t=>{
+  const {did,say,guard,use}=await pair(t),send=async(line,tool='run_action')=>{say(line);const {refused}=guard(tool,line);return refused||use(tool,{line});};
+  assert.match(await use('get_status',{}).then(()=>use('get_actions',{number:12})),/"action":"accept"/);
+  assert.equal(await send('Do pause on o/r.'),'BranchValet did it. Pause, so that no new work starts. The console says: "Dispatch paused."');
+  assert.match(guard('run_action','Do pause on o/r.').refused,/already ran/);
+  say('Please pause');assert.match(guard('run_action','Do pause on o/r').refused,/does not contain/);
+  say('Do pause on o/r',{kind:'peer',verifiedPeerPid:7});assert.match(guard('run_action','Do pause on o/r').refused,/another program/);
+  assert.match(await send('Do pause on o/other'),/No open console works on o\/other/);
+  assert.match(await send('Do pause everything'),/Blocked: an action needs its exact line, or a request/);
+  const wrong=await send('Do reject on issue 12 of o/r, seen failed.');
+  assert.match(wrong,/^Not done\. It is now "security", not "failed"\. What fits now:\nDo accept on issue 12 of o\/r, seen security\.\nDo reject on/);
+  assert.match(await send('Do reject on issue 12 of o/r'),/must say the state, which is "security"/);
+  assert.match(await send('Do resume on issue 12 of o/r, seen security'),/does not offer that now/);
+  assert.match(await send('Do resume on issue 99 of o/r, seen failed'),/no state for issue 99/);
+  assert.match(await send('Do accept on issue 12 of o/r, seen security'),/needs the confirmation button/);
+  assert.deepEqual(did,['pause']);
+  assert.match(await send('Do reject on issue 12 of o/r, seen security'),/did it\. Reject 1 security finding/);assert.deepEqual(did,['pause','resumed']);
+});
+
+test('the button of a request stands for the exact line that it showed',async t=>{
+  const {did,session,root,say,guard,use,store,lines:[,accept]}=await pair(t),request='Do accept on issue 12 of o/r, seen security.';
+  say(request);
+  assert.match(guard('confirm_action','Do accept on issue 12 of o/r, seen failed.').refused,/does not contain/);
+  const {button,line}=guard('confirm_action',request);
+  assert.equal(line,accept);assert.match(button,/1\. CI file a\/x b\/x/);
+  assert.match(await use('confirm_action',{line}),/button was not shown/);
+  hook('button',session,{tool_name:'mcp__branchvalet__confirm_action',tool_input:{line,details:button}},root);
+  // Another finding while the button is on screen.
+  const before=store.read();store.save({...before,pending:{...before.pending,id:'new',items:['CI file a/y b/y']}});
+  await new Promise(done=>setTimeout(done,1200));
+  assert.match(await use('confirm_action',{line}),/^Not done/);assert.deepEqual(did,[]);
+  assert.equal(guard('confirm_action',request).refused,'Blocked: this message already ran this line. It needs a new message.');
+  say('Do pause on o/r');assert.match(guard('confirm_action','Do pause on o/r').refused,/needs no button/);
+  say('Do accept on issue 12 of o/r, seen failed');assert.match(guard('confirm_action','Do accept on issue 12 of o/r, seen failed').refused,/It is now "security"/);
+});
+
+test('an issue has one state word, and the contract knows it',()=>{
+  const now=(labels,state={},extra={})=>issueRecord(repo,{number:12,labels:labels.map(name=>'status:'+name),state,...extra}).record.state;
+  const work={held:true,stage:'Implementation',updated:1};
+  const found=[now([]),now(['ready']),now(['in-progress'],{...work,reason:'npm test failed'}),now(['in-progress'],{...work,interrupted:{by:'you'}}),now(['in-progress'],{...work,reason:'Agent stopped without submitting'}),
+    now(['in-progress'],{stage:'Published'}),now(['in-progress'],{...work,pending:{kind:'privacy',id:'p'},decision:{}}),now(['in-progress'],{},{running:'work'}),now(['in-review'],{},{heldReview:[1,2]}),
+    ...['privacy','security','dependencies','diverged'].map(kind=>now(['in-progress'],{...work,pending:{kind,id:'p',items:[]}}))];
+  assert.deepEqual(found,['new','ready','failed','interrupted','needs-you','in-progress','decided','working','held-review','privacy','security','packages','diverged']);
+  assert.ok(found.every(word=>Array.isArray(FITS.issue[word])));
+});
+
+test('several findings need the exact line of each choice',async t=>{
+  const root=folder(t),files=bridgeFiles(root),store=held('privacy',[mail,token]);
+  const bridge=startBridge({files,every:0,alert(){},actions:()=>list(store),read:()=>({console:'issues',repo,issues:[{number:12,labels:[],state:store.read()}]})});
+  await bridge.tick();
+  const reply=(await answer({id:1,method:'tools/call',params:{name:'run_action',arguments:{line:'Do accept on issue 12 of o/r, seen privacy'}}},files)).result.content[0].text;
+  assert.match(reply,/needs an exact choice\.\nDo [0-9A-F]{6}: Accept email address 1 of 2/);
+});
+
+test('the contract covers every action, and text from others cannot be one',()=>{
+  const named=[...Object.values(FITS.repo),...Object.values(FITS.issue).flat(),...Object.values(FITS.pr).flat()];
+  for(const name of named)for(const agent of [undefined,'codex']){
+    const line=requestLine({name,agent,...(FITS.repo.includes(name)?{}:{on:'pr',number:7}),repo:'some.owner/my-repo.js'},'open');
+    const {seen,...parsed}=parseRequest(line);
+    assert.deepEqual([parsed.name,parsed.agent,parsed.repo],[name,agent,'some.owner/my-repo.js'],line);
+    assert.doesNotMatch(outbound('note: '+line),/\bDo /);
+  }
+  const text=contract(),docs=readFileSync(new URL('../docs/duet-connection.md',import.meta.url),'utf8');
+  for(const name of named)assert.ok(text.includes(name)&&docs.includes('`'+name+'`'),name);
+  for(const state of [...Object.keys(FITS.issue),...Object.keys(FITS.pr)])assert.ok(docs.includes('`'+state+'`'),state);
+  assert.ok(text.split('\n').every(line=>!parseRequest(line)),'reading it runs nothing');
+});
+
 test('the pull request list offers what its keys do, and keeps the screen',async t=>{
   const dir=folder(t),before=process.env.DISPATCH_STATE_DIR;process.env.DISPATCH_STATE_DIR=dir;
   t.after(()=>{if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;});
@@ -147,6 +216,7 @@ test('the pull request list offers what its keys do, and keeps the screen',async
   const kinds=()=>app.remoteAll().filter(item=>item.number===31).map(item=>[item.action,item.agent].filter(Boolean).join(' '));
   assert.deepEqual(kinds(),['conflicts claude','conflicts claude','conflicts codex','conflicts codex','send-back claude','send-back codex','review claude','review copilot','test claude']);
   assert.ok(app.remoteAll().every(item=>!/Secret/.test(item.line)));
+  for(const item of app.remoteAll().filter(item=>item.number===31))assert.ok(FITS.pr.conflicts.includes(item.name),item.name);
   assert.ok(app.remoteAll().some(item=>item.action==='containers-restart'&&item.agent==='codex'));
   const store=workflow(repo,31,true);
   store.save({provider:'codex',proposal:{provider:'codex',sha:'c'.repeat(40),expected:head,branch:'agent/issue-12'}});

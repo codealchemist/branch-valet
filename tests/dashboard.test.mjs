@@ -6,6 +6,8 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {dashboard as s,duetActions,key,linkedPrs,menuRows,footerLines,progress,pullWork,reviewAgain,statusFor} from '../src/dispatcher.mjs';
 import {workflow} from '../src/workflow.mjs';
+import {FITS} from '../src/duet-actions.mjs';
+import {issueRecord} from '../src/bridge-state.mjs';
 import {containerLabel,workState,fitButtons} from '../src/dashboard.mjs';
 const esc='\x1b',claude='agent:claude',codex='agent:codex';
 const issue=(...labels)=>({number:42,labels});
@@ -254,6 +256,13 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  assert.ok(kinds().includes('unpause')&&!kinds().some(kind=>kind.startsWith('start')));
  s.paused=false;s.issues=[issue(codex,'status:in-progress')];
  assert.ok(kinds().includes('resume codex 42'));
+ for(const [labels,state] of [[['status:ready',codex],'ready'],[['status:in-progress',codex],'in-progress'],[['status:in-review',codex],'in-review'],[['status:done'],'done'],[[],'new']]){
+  s.issues=[issue(...labels)];
+  const fits=[...FITS.issue[state],'stop'];
+  assert.equal(issueRecord('o/r',{number:42,labels}).record.state,state);
+  for(const item of duetActions().filter(item=>item.number===42&&!/^(add|remove) (agent|priority):/.test(item.name)))assert.ok(fits.includes(item.name),state+' '+item.name);
+ }
+ s.issues=[issue(codex,'status:in-progress')];
  s.runners.set(1,{id:'x',issue:42,agent:codex,kind:'work',status:'running'});
  assert.deepEqual(kinds().slice(4),['stop 42'],'no container power while it works');s.runners.clear();
  workflow('o/r',42).save({stage:'Security review',held:true,provider:'codex',failures:0,history:[],pending:{kind:'security',id:'p',sha:'a'.repeat(40),items:['CI file a/x b/x']}});

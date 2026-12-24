@@ -1,6 +1,7 @@
 // What Claude Duet can ask BranchValet to do. A console offers the actions that
-// are possible right now, each as one exact line. The line comes back through the
-// BranchValet Duet session as a file, and the console runs it only if it still
+// are possible right now, each as one exact line. Duet sends that line, or a
+// request in the fixed words of contract(), which the session turns into the line
+// that fits. The console gets the line as a file and runs it only if it still
 // offers the same one.
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,readdirSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
@@ -42,6 +43,48 @@ const ACTIONS={
   theirs:{sensitive:true,say:item=>'Use the GitHub version of '+on(item)+' and leave out the unpushed commits of the checkout'},
   ours:{sensitive:true,say:item=>'Keep the checkout version of '+on(item)+' and undo what the new commits on GitHub changed'}
 };
+// A request names the action, where, and the state that Duet last saw:
+//   Do resume on issue 12 of owner/name, seen failed.
+const REQUEST=/^Do ((?:add |remove )?[a-z][a-z:-]*)(?: with (claude|codex|copilot))? on (?:(issue|PR) (\d+) of )?([\w.-]+\/[\w.-]*[\w-])(?:, seen ([a-z-]+))?\.?$/;
+export function parseRequest(line){
+  const [,name,agent,kind,number,repo,seen]=REQUEST.exec(line)||[];
+  return name&&{name,agent,on:kind?.toLowerCase(),number:number&&Number(number),repo,seen};
+}
+export const requestLine=({name,agent,on:kind,number,repo},state)=>'Do '+name+(agent?' with '+agent:'')+' on '+(number?on({on:kind,number,repo})+', seen '+state:repo)+'.';
+const nameOf=({action,add=[],remove=[],push,role})=>action==='label'?(add.length?'add '+add[0]:'remove '+remove[0]):action==='conflicts'?'conflicts-'+(push?'push':'hold'):action==='post-report'?'post-'+role+'-report':action;
+// Where each request usually fits: the state, then the names. The consoles have
+// the last word, because a busy agent or a pause also counts.
+const FINDINGS=['accept','reject'];
+export const FITS={
+  repo:['refresh','pause','unpause','auto-on','auto-off','test-button','containers-start','containers-stop','containers-restart'],
+  issue:{new:['add status:ready'],ready:['start','remove status:ready'],failed:['resume'],interrupted:['resume'],'needs-you':['resume'],'in-progress':['resume'],decided:['resume'],'in-review':['review'],
+    working:['stop'],reviewing:['stop'],discussing:['stop'],privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],blocked:[],done:[]},
+  pr:{open:['review','test','send-back'],draft:['review','test'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'tests-failed':['send-back','review','test'],
+    conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
+    privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]}
+};
+const LABELS='Any state: add or remove priority:NAME, add agent:NAME.';
+// The agreement in words, for Duet. It holds nothing about your work.
+export function contract(){
+  const rows=states=>Object.entries(states).map(([state,names])=>'- '+state+': '+(names.join(', ')||'nothing')).join('\n');
+  return `A message to this session runs an action when it has one of these on its own line:
+Do ACTION on issue NUMBER of OWNER/REPO, seen STATE.
+Do ACTION on PR NUMBER of OWNER/REPO, seen STATE.
+Do ACTION on OWNER/REPO.
+Add "with claude", "with codex" or "with copilot" after ACTION when more than one agent could do it. Example: Do resume with codex on issue 12 of owner/name, seen failed.
+STATE is the "state" that get_status shows. If it is another one now, nothing runs, and the answer has the current state and the requests that fit.
+
+For the repository: ${FITS.repo.join(', ')}.
+For an issue, by state:
+${rows(FITS.issue)}
+${LABELS}
+For a PR, by state:
+${rows(FITS.pr)}
+
+start, resume, send-back, push and conflicts-push push to GitHub if the checks pass. review and post-test-report write on GitHub. Tell the owner that before you send one.
+${Object.keys(ACTIONS).filter(name=>ACTIONS[name].sensitive).join(', ')} also need a button that the owner presses in the BranchValet Duet session.
+If several findings wait, the answer to accept or reject lists one exact line for each choice.`;
+}
 const on=({on:kind,number,repo})=>(kind==='pr'?'PR ':'issue ')+number+' of '+repo;
 
 // item: {action, on, number, agent, state, details, run}. state is what the action
@@ -51,7 +94,7 @@ export function offer(repo,item){
   const text=effect.replace(/\.\.$/,'.'),{run,said,state,derived,...rest}=item;
   const code=createHash('sha256').update(JSON.stringify([repo,rest,state,text])).digest('hex').slice(0,6).toUpperCase();
   const {action,on,number,agent,details=''}=item;
-  return {code,line:'Do '+code+': '+text,action,...(number?{on,number}:{}),...(agent?{agent}:{}),
+  return {code,line:'Do '+code+': '+text,action,name:nameOf(item),...(number?{on,number}:{}),...(agent?{agent}:{}),
     ...(rule.sensitive?{button:true,details:details||text}:{}),run,said,derived};
 }
 export const published=({run,said,derived,...item})=>item;
@@ -69,7 +112,7 @@ export function masked(text){
 }
 // For text that others wrote, such as test output: also breaks what looks like an
 // action, so that nobody can send it by mistake.
-export const outbound=text=>masked(text).replace(/\bDo ([0-9A-F]{6}):/gi,'Do-$1');
+export const outbound=text=>masked(text).replace(/\bDo (?=[0-9A-F]{6}:|(?:add |remove )?[a-z][a-z:-]*(?: with \w+)? on )/gi,'Do-');
 const cut=text=>text.length>FINDING?text.slice(0,FINDING)+'… (cut)':text;
 // A key or a credential shows its kind and place. Personal data also a masked start.
 const privacyText=item=>{
