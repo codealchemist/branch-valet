@@ -57,7 +57,7 @@ npm start -- ../horizon-shelter
 
 `npm start` asks which console to open: **i** for Issues or **p** for Pull requests, then **Enter**. `npm run issues` and `npm run prs` open one directly. You can do all the work from the Issues console: **P** opens the PR list and **i** returns to the issues.
 
-In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Use **5** in the PR list or **6** in the issue list to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
+In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Press **r** there to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **5** in the PR list or **6** in the issue list to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
 
 After starting a provider for the first time, run `npm run security:setup` from this checkout. This pulls the pinned OSV-Scanner and [Gitleaks](#privacy-check) images and prepares the [offline npm database](#offline-dependency-scanning). If you ran it with an earlier version, run it again: without the Gitleaks image nothing is pushed, and no issue or review is posted.
 
@@ -69,7 +69,7 @@ After starting a provider for the first time, run `npm run security:setup` from 
 npm run issues -- ../horizon-shelter
 ```
 
-Both consoles can run in separate terminals. They poll GitHub every minute by default and share provider containers, but each schedules its own jobs. Avoid dispatching the same work from both. Stopping a provider affects both consoles.
+Both consoles can run in separate terminals. They poll GitHub every minute by default and share provider containers, but each schedules its own jobs. Avoid dispatching the same work from both. Stopping or restarting a provider affects both consoles.
 
 ## Create issues
 
@@ -190,7 +190,7 @@ Run the local Node test suite from this checkout with `node --test tests/*.test.
 
 ## Verification before publication
 
-Restart any outdated provider containers from the console after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews its diff once, fixes the findings, simplifies the change once and reruns the checks. Both guides ask for one self-review pass and one simplification pass, and limit minor fixes to three. These are instructions to the model. The host enforces the verification budget.
+Restart any outdated provider containers from the console (**c** or **C**, then **r**) after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews its diff once, fixes the findings, simplifies the change once and reruns the checks. Both guides ask for one self-review pass and one simplification pass, and limit minor fixes to three. These are instructions to the model. The host enforces the verification budget.
 
 The host checks the submitted commit in a clean offline Docker container. Standalone npm projects need a v2 or v3 lockfile with integrity-pinned public registry packages. The runner uses `npm run check` when available. Otherwise it runs optional typechecking, required `npm test` and an optional build. Unsupported projects and unrecognized lockfile edits require manual review. No unverified branch is published by these launchers.
 

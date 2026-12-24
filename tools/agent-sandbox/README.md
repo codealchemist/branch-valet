@@ -26,7 +26,7 @@ The following direct launcher examples use the host's GitHub CLI token. They sta
 
     tools/agent-sandbox/bin/agent-runtime.sh work codex OWNER/REPO 123 "Implement issue 123"
 
-The agent containers are named `branch-valet-agent-claude` and `branch-valet-agent-codex`; issue workspaces and home/session state use matching named Docker volumes. The CONTAINERS row shows each provider's agent and proxy status. Select a provider to start or stop its containers, view details and agent output, or open an interactive shell inside the agent container. Containers stay running after the dispatcher exits; the dispatcher does not start either provider just to open the UI. The Issues console can start a stopped provider on demand. PR Dispatcher requires a running, signed-in provider for local jobs. Image source fingerprints avoid rebuilding unchanged images. The dispatcher deletes an issue's workspace and CLI session data after its PR is merged when the provider container is available; cleanup waits until a stopped provider is next started.
+The agent containers are named `branch-valet-agent-claude` and `branch-valet-agent-codex`; issue workspaces and home/session state use matching named Docker volumes. The CONTAINERS row shows each provider's agent and proxy status. Select a provider to start, stop or restart its containers, view details and agent output, or open an interactive shell inside the agent container. Containers stay running after the dispatcher exits; the dispatcher does not start either provider just to open the UI. The Issues console can start a stopped provider on demand. PR Dispatcher requires a running, signed-in provider for local jobs. Image source fingerprints avoid rebuilding unchanged images. The dispatcher deletes an issue's workspace and CLI session data after its PR is merged when the provider container is available; cleanup waits until a stopped provider is next started.
 
 The runtime has a read-only root filesystem and persistent named writable volumes for `/workspace` and `/home/agent`, plus a temporary `/tmp`. No host directory is mounted. The runtime has no extra Linux capabilities, `no-new-privileges`, and process, memory, and CPU limits. Codex ChatGPT credentials use the configured auth volume mounted under the Codex home.
 
@@ -84,7 +84,7 @@ The sandbox entrypoint sets the policy explicitly for unattended Codex issue wor
 - With approval policy `never`, the CLI cannot pause to request permission. Denied operations fail. No sandbox bypass flag is used. Provider credentials still require appropriate repository scope, protected branches and independent review. The dispatcher does not enforce GitHub branch protection itself.
 - Both providers receive npm dependencies from pinned base manifests through an isolated builder. See [verification before publication](../../README.md#verification-before-publication) for supported projects and recovery.
 
-The entrypoint is part of the shared agent image. After updating, finish active work before using the dispatcher to stop and start an outdated provider. Starting rebuilds the image and keeps workspace and authentication volumes. See [network boundaries](../../docs/security-architecture.md).
+The entrypoint is part of the shared agent image. After updating, finish active work before using **Restart containers** (**r**) in the console on an outdated provider. Restarting rebuilds the image and keeps workspace and authentication volumes. See [network boundaries](../../docs/security-architecture.md).
 
 ### Live browser during agent work
 

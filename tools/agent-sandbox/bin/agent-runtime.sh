@@ -3,7 +3,7 @@ set -eu
 
 tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 image=${AGENT_SANDBOX_IMAGE:-branch-valet-agent-sandbox:local}
-action=${1:?Usage: agent-runtime.sh status|start|stop|force-stop|work|pr-work|discuss|review|cleanup|list AGENT ...}
+action=${1:?Usage: agent-runtime.sh status|start|stop|force-stop|restart|force-restart|work|pr-work|discuss|review|cleanup|list AGENT ...}
 agent=${2:?Agent must be claude or codex}
 case "$agent" in claude|codex) ;; *) echo "Agent must be claude or codex" >&2; exit 2 ;; esac
 
@@ -58,7 +58,7 @@ ensure_networks() {
 
 # Both consoles can launch docker exec sessions. Never interrupt another
 # console's active work when stopping or replacing the shared runtime.
-# Exits 3 when only leftover processes remain. force-stop ignores those.
+# Exits 3 when only leftover processes remain. force-stop and force-restart ignore those.
 require_idle() {
   node "$tool_dir/../../src/runtime-idle.mjs" "$agent" "$@"
 }
@@ -150,6 +150,18 @@ if [ "$action" = has-work ]; then
   base="/home/agent/.branch-valet/$repo_key/issue-$issue-work"
   docker exec "$container" sh -c 'test -s "$1.session" || test -f "$1.active"' sh "$base"
   exit 0
+fi
+if [ "$action" = restart ] || [ "$action" = force-restart ]; then
+  force=; if [ "$action" = force-restart ]; then force=force; fi
+  require_migrated
+  require_idle $force
+  # A failed build leaves the running containers alone. Work may start during a build.
+  build_images
+  require_idle $force
+  for name in "$container" "$proxy"; do
+    if docker container inspect "$name" >/dev/null 2>&1; then docker stop --time 2 "$name" >/dev/null; fi
+  done
+  action=start
 fi
 if [ "$action" = start ]; then
   ensure_instance

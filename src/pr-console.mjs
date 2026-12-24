@@ -213,18 +213,18 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       show(provider+' · '+action+' finished');
     }catch(error){
       // Only leftover processes are in the way, not a task.
-      if(action!=='stop'||error.code!==3)throw error;
-      push(clean(error.stderr).trim()+'. Stop anyway?',[pick('y','Force stop',()=>{back();return operate(provider,'force-stop');})]);
+      if(!['stop','restart'].includes(action)||error.code!==3)throw error;
+      push(clean(error.stderr).trim()+'. '+providerName(action)+' anyway?',[pick('y','Force '+action,()=>{back();return operate(provider,'force-'+action);})]);
     }finally{
       await check(provider);
       s.busy.delete(provider);paint();
     }
   }
   function controls(provider){
-    const actions=['start','stop','details','shell','setup','activity'];
-    push('Shared '+provider+' containers',actions.map((action,i)=>pick(String(i+1),providerName(action),()=>{
-      if(action==='stop')return push('Stop shared '+provider+' agent and proxy?',[
-        pick('y','Confirm stop',()=>{back();return operate(provider,action);})]);
+    const actions=[['1','start'],['2','stop'],['r','restart'],['3','details'],['4','shell'],['5','setup'],['6','activity']];
+    push('Shared '+provider+' containers',actions.map(([key,action])=>pick(key,providerName(action),()=>{
+      if(['stop','restart'].includes(action))return push(providerName(action)+' shared '+provider+' agent and proxy?',[
+        pick('y','Confirm '+action,()=>{back();return operate(provider,action);})]);
       return operate(provider,action);
     })).filter(item=>!occupied(provider)||['3','6'].includes(item.key)));
     return check(provider);

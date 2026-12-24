@@ -17,7 +17,7 @@ Press **P** in the Issues console to switch from the issues to all open PRs, inc
 - **One task per PR.** While an agent works on an issue, its PRs show **issue work**, **issue review** or **issue discussion**, and no review, test, discussion, fix or push starts on them. While a PR is being worked on, no agent starts on its issues. This covers the PR list, the review view (**V** on an issue) and Auto Send. It does not cover PR Dispatcher in another terminal, so use one of the two for a PR.
 - **Reviews keep the issue's labels in step.** On the branch of an issue in review, **v** starts the review of the Issues console by the other provider, and a push returns the issue to review. Other PRs are reviewed as described here.
 - **Decisions of the issue** show up as **U** on its PR. They open over the issue list.
-- **Containers** used by an issue agent or a draft cannot be stopped from here.
+- **Containers** used by an issue agent or a draft cannot be stopped or restarted from here.
 
 ## Find unattended work
 
@@ -124,7 +124,7 @@ npm run prs -- ../horizon-shelter login claude
 npm run prs -- ../horizon-shelter login codex
 ```
 
-Each local review or test analysis starts a fresh ephemeral CLI session in a temporary directory inside the shared provider container. It shares the agent's home, settings, workspace access, resource limits and proxy. No issue conversation is resumed and no GitHub token is passed to the review command. A fresh session does not provide container isolation from issue work. Stop affects both consoles. The runtime checks for active processes before stopping or replacing an agent. If only leftover processes remain, such as a forgotten shell, the console names them and offers **Force stop** (**y**). A task of an open console is never stopped this way. Codex's own background service does not count as active. Avoid changing shared containers during work in either console.
+Each local review or test analysis starts a fresh ephemeral CLI session in a temporary directory inside the shared provider container. It shares the agent's home, settings, workspace access, resource limits and proxy. No issue conversation is resumed and no GitHub token is passed to the review command. A fresh session does not provide container isolation from issue work. Stop and Restart affect both consoles. The runtime checks for active processes before stopping or replacing an agent. If only leftover processes remain, such as a forgotten shell, the console names them and offers **Force stop** or **Force restart** (**y**). A task of an open console is never stopped this way. Codex's own background service does not count as active. Avoid changing shared containers during work in either console.
 
 ## Review and test limits
 

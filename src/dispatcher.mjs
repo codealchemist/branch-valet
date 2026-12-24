@@ -212,12 +212,12 @@ async function managePr(provider,action){
  if(["details","activity"].includes(action))return control(provider,action);
  if(action==="shell")return inTerminal(()=>control(provider,action));
  if(s.containerOps.has(agent))throw Error(agent+" is "+(s.containerStates[agent]?.operation||"busy")+".");
- if(["stop","force-stop"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
+ if(["stop","force-stop","restart","force-restart"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
  s.containerOps.add(agent);
  try{return await (action==="setup"?inTerminal(()=>control(provider,action)):control(provider,action));}
  finally{
   s.containerOps.delete(agent);await refreshContainerStatus(agent);
-  if(["start","setup"].includes(action)&&s.containerStates[agent]?.agent==="running"){
+  if(["start","setup","restart","force-restart"].includes(action)&&s.containerStates[agent]?.agent==="running"){
    await (provider==="claude"?checkClaudeAuth():checkCodexAuth());await loadRuntimeSessions();maybeAutoDispatch();
   }
  }
@@ -264,7 +264,7 @@ function statusFor(q, requested) {
  else if(s.launching)work.reason="Preparing another launch.";
  else if(agent&&activeRunner(agent))work.reason=agent+" is busy.";
  else if(state?.operation)work.reason=agent+" is "+state.operation+".";
- else if(state?.outdated&&state.agent==="running")work.reason="Outdated image. Stop and start "+agent+" from Containers.";
+ else if(state?.outdated&&state.agent==="running")work.reason="Outdated image. Restart "+agent+" from Containers.";
  else if(state?.agent==="unknown")work.reason="Cannot read Docker state.";
  return work;
 }
@@ -326,9 +326,10 @@ function menuRows(){
   const agent=s.pendingAgent,state=s.containerStates[agent]||{},up=state.agent==="running",proxyUp=state.proxy==="running",busy=s.containerOps.has(agent);
   const runner=[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status));
   const activity=latestRunnerForAgent(agent);
-  if(s.forceStop)return [[backButton,{label:"Force stop",shortcut:"y",disabled:busy,action:()=>{s.forceStop=null;s.menuIndexes=[0,0,0];setContainerPower(agent,"force-stop");}}]];
+  const power=s.forcePower||"stop",unstoppable=busy||(!up&&!proxyUp)||runner||pullBusy(agent)||draftingWith(agent);
+  if(s.forceStop)return [[backButton,{label:"Force "+power,shortcut:"y",disabled:busy,action:()=>{s.forceStop=null;s.menuIndexes=[0,0,0];setContainerPower(agent,"force-"+power);}}]];
   return [
-   [{label:"Start containers",shortcut:"1",disabled:busy||(up&&proxyUp),action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:busy||(!up&&!proxyUp)||runner||pullBusy(agent)||draftingWith(agent),action:()=>setContainerPower(agent,"stop")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
+   [{label:"Start containers",shortcut:"1",disabled:busy||(up&&proxyUp),action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:unstoppable,action:()=>setContainerPower(agent,"stop")},{label:"Restart containers",shortcut:"r",disabled:unstoppable,action:()=>setContainerPower(agent,"restart")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
    [{label:"Open shell",shortcut:"4",disabled:!up,action:()=>openContainerShell(agent)},{label:"Agent activity",shortcut:"5",disabled:!activity?.logfile,action:()=>viewAgentActivity(agent)},loginButton(agent),backButton],
    containerItems()
   ];
@@ -508,7 +509,7 @@ function draw(){
  const hint=s.containerDetails||s.errorLoading||s.errorViewer?"Esc returns to the previous menu.":
   s.labelPicker?"Esc cancels label changes.":
   s.menuMode==="auto"?autoQuestion():
-  s.forceStop?s.forceStop+". Stop anyway?":
+  s.forceStop?s.forceStop+(s.forcePower==="restart"?". Restart anyway?":". Stop anyway?"):
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
   focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":"Press w to choose a local agent.");
  a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
@@ -584,28 +585,31 @@ function openContainerMenu(agent){
 function latestRunnerForAgent(agent){return [...s.runners.values()].filter(r=>r.agent===agent).at(-1);}
 async function setContainerPower(agent,action){
  if(s.containerOps.has(agent))return;
- if(action!=="start"&&[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status)))return msg("Stop the active agent task before stopping its containers.");
+ if(action!=="start"&&[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status)))return msg("Stop the active agent task first.");
  if(action!=="start"&&pullBusy(agent))return msg("Wait for the pull request work of "+agent+" to finish. P shows it.");
  if(action!=="start"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting new issues.");
- if(action==="start"){
-  const ok=await startRuntimeContainer(agent);if(ok){msg(agent+" containers started.");if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
+ if(action!=="stop"&&action!=="force-stop"){
+  const ok=await startRuntimeContainer(agent,action);if(ok){msg(agent+" containers "+(action==="start"?"started.":"restarted."));if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
  }
  s.containerOps.add(agent);s.containerStates[agent]={...(s.containerStates[agent]||{}),operation:"stopping"};draw();
  try{await exec(runtimeCommand(agent),[action,runtimeProvider(agent)],{cwd:project,timeout:300000});msg(agent+" containers stopped.");}
  catch(e){
-  // Only leftover processes are in the way, not a task.
-  if(e.code===3&&action==="stop"&&s.menuMode==="container-mode"&&s.pendingAgent===agent){s.forceStop=clip(e.stderr.trim(),140);s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;}
-  else msg("Could not stop "+agent+" containers: "+clip(e.stderr||e.message,140));
+  if(!offerForce(agent,action,e))msg("Could not stop "+agent+" containers: "+clip(e.stderr||e.message,140));
  }
  finally{s.containerOps.delete(agent);await refreshContainerStatus(agent);draw();}
 }
-async function startRuntimeContainer(agent){
+// Only leftover processes are in the way, not a task.
+function offerForce(agent,action,e){
+ if(e.code!==3||!["stop","restart"].includes(action)||s.menuMode!=="container-mode"||s.pendingAgent!==agent)return false;
+ s.forceStop=clip(e.stderr.trim(),140);s.forcePower=action;s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;return true;
+}
+async function startRuntimeContainer(agent,action="start"){
  const active=s.containerTasks.get(agent);if(active)return active;
  if(s.containerOps.has(agent))return false;
  const task=(async()=>{
-  s.containerOps.add(agent);s.containerStates[agent]={...(s.containerStates[agent]||{}),operation:"starting"};draw();
-  try{await exec(runtimeCommand(agent),["start",runtimeProvider(agent)],{cwd:project,timeout:300000});const state=await refreshContainerStatus(agent);if(state.agent!=="running"||state.proxy!=="running")throw new Error("agent or proxy did not reach running state");await loadRuntimeSessions();await cleanMergedSessions();return true;}
-  catch(e){msg("Could not start reusable "+agent+" container: "+clip(e.stderr||e.message,90));return false;}
+  s.containerOps.add(agent);s.containerStates[agent]={...(s.containerStates[agent]||{}),operation:action==="start"?"starting":"restarting"};draw();
+  try{await exec(runtimeCommand(agent),[action,runtimeProvider(agent)],{cwd:project,timeout:300000});const state=await refreshContainerStatus(agent);if(state.agent!=="running"||state.proxy!=="running")throw new Error("agent or proxy did not reach running state");await loadRuntimeSessions();await cleanMergedSessions();return true;}
+  catch(e){if(!offerForce(agent,action,e))msg("Could not "+(action==="start"?"start":"restart")+" reusable "+agent+" container: "+clip(e.stderr||e.message,90));return false;}
   finally{s.containerOps.delete(agent);await refreshContainerStatus(agent);}
  })();s.containerTasks.set(agent,task);
  try{return await task;}finally{s.containerTasks.delete(agent);}
@@ -651,7 +655,7 @@ async function ensureRuntime(agent){
  const pending=s.containerTasks.get(agent);if(pending)return pending;
  if(s.containerOps.has(agent))return false;
  const status=await refreshContainerStatus(agent);
- if(status.outdated&&status.agent==="running"){msg("Stop and start the outdated "+agent+" container.");return false;}
+ if(status.outdated&&status.agent==="running"){msg("Restart the outdated "+agent+" container from Containers.");return false;}
  if(status.agent==="running"&&status.proxy==="running")return true;
  return startRuntimeContainer(agent);
 }

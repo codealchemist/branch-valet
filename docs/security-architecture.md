@@ -87,7 +87,7 @@ The provider row combines the agent and proxy states. Authentication is checked 
 | Stopped or missing | Running | PARTIAL. The proxy cannot perform issue work on its own. |
 | Neither running | Neither running | STOPPED, or MISSING if both containers are absent. |
 
-Use **c** for Claude or **C** for Codex, then **3** for Details to identify which component is down. UNKNOWN means Docker state could not be read. OUTDATED flags an agent image or source mismatch. Finish active work before stopping and starting that provider. Quitting the dispatcher leaves the provider containers running.
+Use **c** for Claude or **C** for Codex, then **3** for Details to identify which component is down. UNKNOWN means Docker state could not be read. OUTDATED flags an agent image or source mismatch. Finish active work, then press **r** to restart that provider. Quitting the dispatcher leaves the provider containers running.
 
 ## Headless Blender
 
