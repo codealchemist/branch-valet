@@ -108,7 +108,7 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 
 ## From issue to merge
 
-**With Auto Send on, labels drive the work until a PR waits for you.** An issue with `status:ready` and one agent label starts on the next poll, and that label decides which agent gets it. When the work passes the checks, the host opens the PR and the other local agent reviews it, so both need to be signed in. Requested changes go back to the author, and after two of those rounds the work waits for you. Auto Send is off by default.
+**With Auto Send on, labels drive the work until a PR waits for you.** An issue with `status:ready` and one agent label starts on the next poll, and that label decides which agent gets it. When the work passes the checks, the host opens the PR and the other local agent reviews it, so both need to be signed in. Requested changes go back to the author, and after two of those rounds the work waits for you. If your own test finds problems, write them in a comment on the PR and add the label [`test:changes-needed`](docs/labels.md#test-result-labels): the PR goes back to its author. Auto Send is off by default.
 
 **When the work stops, the console says why.** The issue shows a state such as Privacy, Risk, Deps or Held, **f** shows the reason and the next step, and **U** opens the decision. Both consoles show what waits for you at the top, with a sound and a [notification](docs/duet-connection.md#alerts) when something new comes up.
 
@@ -188,7 +188,7 @@ The mouse wheel or trackpad scrolls diffs, reviews and decision screens in both 
 | **v** | Independent review of an issue in review, by the other provider | Start review or re-review |
 | **u** | — | Review an unpushed edit and run the push pipeline (**P**) |
 | **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
-| **l** | Edit issue labels | Set author, reviewer or tester |
+| **l** | Edit issue labels | Set author, reviewer, tester or the result of your test |
 | **e** | Last task output | Local reports for this revision |
 | **L** | — | Persistent PR logs |
 | **c** / **C** | Claude / Codex controls | Claude / Codex controls |

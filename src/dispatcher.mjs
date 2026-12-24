@@ -29,6 +29,9 @@ import {diagnostic,prLog} from "./pr-log.mjs";
 import {issueContext} from "./issue-context.mjs";
 import {branchIssue,issuePrs,issuesOf} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
+import {local,testResult} from "./pr-model.mjs";
+import {hasReport,settleTests,testRecord} from "./test-labels.mjs";
+import {awaitingUpdate} from "./pr-flow.mjs";
 import {newIssues} from "./new-issues.mjs";
 import {outbox} from "./outbox.mjs";
 import {agentPull,issueOf} from "./bridge-state.mjs";
@@ -56,12 +59,12 @@ const stats=resourceStats(["Machine"],interactive?usage:null,draw);
 const sample=()=>stats.sample();
 // Open PRs linked to the listed issues. Read after each poll, without delaying it.
 let prs=null,loadingPrs=null;
-const linkedPrs=()=>prs||=issuePrs(s.repo);
+const linkedPrs=()=>prs||=issuePrs(s.repo,{returns:(pr,state)=>autoOn()&&Boolean(testAgent(pr,state))});
 const loadPrs=()=>loadingPrs||=readPrs();
 // The issue poll and the PR list both read the PRs. The read that started last counts.
 let prRead=0,prsReadAt=0;
 async function savePrs(read){
- const turn=++prRead,at=Date.now(),list=await read;
+ const turn=++prRead,at=Date.now(),list=await settleTests(s.repo,await read,github(s.repo),at);
  if(turn===prRead){linkedPrs().set(list);prsReadAt=at;}
  return list;
 }
@@ -288,11 +291,49 @@ function limitReady(q,agent,now=Date.now()){
 }
 const autoReady=(q,agent)=>!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
  (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
+// The agent that takes the problems of your test by itself, with Auto Send on. After an
+// attempt without new commits it waits for you, except when a usage limit stopped it.
+function testAgent(pr,state){
+ const [owner]=pr.owners||[];
+ if(testResult(pr)!=="changes-needed"||pr.owners.length!==1||!local.includes(owner)||!Object.hasOwn(cfg.agentCommands||{},"agent:"+owner))return null;
+ if(pr.isDraft||pr.isCrossRepository||pr.legacyPending||state.pending||awaitingUpdate(pr,state.proposal))return null;
+ // The run of a requeued or unfinished issue reads the same comments.
+ if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
+ const {fix}=testRecord(s.repo,pr.number).read();
+ return !fix||fix.state==="failed"&&resumesItself(state,true)?owner:null;
+}
+const silentReports=new Set();
+async function sendTestedBack(on){
+ const git=github(s.repo);
+ for(const {pr:listed,state} of linkedPrs().details()){
+  const provider=testAgent(listed,state),agent="agent:"+provider;
+  if(!provider||pullBusy(agent)||issueBusy(listed)||limitedUntil(agent)||s.containerOps.has(agent))continue;
+  // The list can be a minute old, and another console may have taken it.
+  let pr,report;
+  try{pr=await git.view(listed.number);report=testAgent(pr,state)&&pr.headRefOid===listed.headRefOid&&await hasReport(pr,git);}
+  catch(e){s.error="PR #"+listed.number+": "+clip(e.message,70);continue;}
+  if(!testAgent(pr,state)||pr.headRefOid!==listed.headRefOid)continue;
+  if(!report){
+   const id=pr.number+" "+pr.headRefOid;
+   if(!silentReports.has(id))msg("PR #"+pr.number+" has test:changes-needed, but no comment says what to fix.",15000);
+   silentReports.add(id);continue;
+  }
+  if(!await ensureRuntime(agent)||!await (provider==="claude"?checkClaudeAuth():checkCodexAuth()))continue;
+  if(!on())return;
+  if(pullBusy(agent)||issueBusy(pr))continue;
+  const store=workflow(s.repo,pr.number,true),held=store.read();
+  if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
+  // It takes minutes, and other work goes on meanwhile.
+  pullsView().app.sendTested(pr,provider).catch(e=>msg("PR #"+pr.number+": "+e.message));
+  msg("PR #"+pr.number+" goes back to "+provider+", because your test found problems.");
+ }
+}
 function autoQuestion(){
  const agents=Object.keys(cfg.agentCommands||{}),list=items=>items.slice(0,4).join(", ")+(items.length>4?" and "+(items.length-4)+" more":"");
  const work=s.issues.flatMap(q=>agents.filter(agent=>!limitedUntil(agent)&&(limitReady(q,agent)||autoReady(q,agent))).map(agent=>"#"+q.number+" "+runtimeProvider(agent)));
  const reviews=s.issues.filter(q=>find(q,"status:")==="status:in-review"&&!labels(q).includes("review:complete")&&agents.some(agent=>labels(q).includes(agent))).map(q=>"#"+q.number);
- const now=[...(work.length?["work on "+list(work)]:[]),...(reviews.length?["review "+list(reviews)]:[])].join(" · ");
+ const marked=linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?["PR #"+pr.number+" "+agent]:[];});
+ const now=[...(work.length?["work on "+list(work)]:[]),...(reviews.length?["review "+list(reviews)]:[]),...(marked.length?["fix "+list(marked)]:[])].join(" · ");
  return "Turn Auto on? Agents start work and reviews without asking. "+(s.paused?"Paused, so nothing starts until you resume. ":"")+(now?"Waiting: "+now:"Nothing is waiting now.");
 }
 function setAutoDispatch(next){
@@ -888,10 +929,13 @@ function maybeAutoDispatch(){
     if(find(q,"status:")==="status:in-review"&&labels(q).includes("review:pending"))await changeReviewLabels(q,[],["review:pending"]);
    }
   }
+  await sendTestedBack(on);if(!on())return;
   const agents=Object.keys(cfg.agentCommands||{});
   const waitingReview=new Set();
   for(const q of s.issues){
    if(find(q,"status:")!=="status:in-review"||labels(q).includes("review:complete")||labels(q).includes("review:pending")||prWork(q.number)||linkedPrs().unpushed(q.number))continue;
+   // A review of a version that needs fixes would be out of date.
+   if(linkedPrs().of(q.number).some(pr=>testResult(pr)==="changes-needed"))continue;
    const route=labels(q).find(x=>x.startsWith("agent:")&&Object.hasOwn(cfg.agentCommands||{},x));
    const reviewer=agents.find(x=>x!==route);
    if(!route||!reviewer)continue;
@@ -1288,7 +1332,7 @@ function progress(){
   // The PR views share their work, so any of them knows it all.
   const issue=issueOf(item.pr),q=s.issues.find(x=>x.number===issue),here=(pullList||[...reviews.values()][0])?.app.about(item.pr);
   return {...item,issue,running:Boolean(issue&&active(issue))||here?.running,heldReview:here?.heldReview,reports:here?.reports,tested:here?.tested,
-   auto:s.autoDispatch&&!s.paused&&Boolean(q)&&find(q,"status:")!=="status:in-review"};
+   auto:s.autoDispatch&&!s.paused&&Boolean(q)&&find(q,"status:")!=="status:in-review",returns:autoOn()&&testResult(item.pr)==="changes-needed"&&(Boolean(testAgent(item.pr,item.state))||Boolean(q)&&labels(q).includes("status:ready"))};
  });
  const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
  const agents=Object.keys(cfg.agentCommands||{}).map(agent=>({agent:runtimeProvider(agent),issues:issuesOfAgent(agent),pulls:pullJobs(agent),until:limitedUntil(agent)}));

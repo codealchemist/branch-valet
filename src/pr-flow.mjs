@@ -3,7 +3,7 @@
 // GitHub, so it survives console restarts.
 import {pendingText} from './approvals.mjs';
 import {color,fitWidth} from './dashboard.mjs';
-import {ci,clean,providerName,reviewState} from './pr-model.mjs';
+import {ci,clean,providerName,reviewState,testResult} from './pr-model.mjs';
 
 const MISSING='No record for this commit';
 const short=sha=>String(sha||'').slice(0,8);
@@ -57,9 +57,12 @@ const QUIET=2*60*60*1000;
 // PR, or a new run of its issue. Returns null when there is nothing to address.
 // jobs lists the live jobs of this console; without it only the records tell.
 function feedbackStep({pr,state,issues,log,jobs,now}){
+  const tested=testResult(pr)==='changes-needed';
   const times=(pr.reviews||[]).filter(review=>review.state!=='PENDING').map(review=>Date.parse(review.submittedAt)).filter(Number.isFinite);
-  if(!times.length)return null;
-  const first=Math.min(...times),latest=Math.max(...times);
+  // A report from your test can be the only feedback. Work on the issue then says nothing about it.
+  const reviewed=times.length>0;
+  if(!reviewed&&!tested&&!jobs?.some(([,job])=>job.role==='fix')&&!log.some(line=>parseLog(line).role==='fix'))return null;
+  const first=reviewed?Math.min(...times):0,latest=reviewed?Math.max(...times):0;
   // Tool output often precedes the line that states the failure.
   const line=text=>{
     const lines=String(text||'').split('\n').map(item=>item.trim()).filter(item=>item&&!/^(npm notice|added \d+)/.test(item));
@@ -113,9 +116,13 @@ function feedbackStep({pr,state,issues,log,jobs,now}){
     return {...(quiet(who,started,run.updated||started)||{status:'running',detail:who+' · '+run.stage,started}),time:started};
   }
   // A finished attempt only answers the reviews that came before it.
-  const attempt=[fromPr(),...issues.map(fromIssue)].filter(item=>item&&item.time>=(item.ended?latest:first))
+  const attempt=[fromPr(),...(reviewed?issues.map(fromIssue):[])].filter(item=>item&&item.time>=(item.ended?latest:first))
     .sort((a,b)=>(a.ended?1:0)-(b.ended?1:0)||b.time-a.time)[0];
-  if(attempt)return {name:'Address feedback',...pickStep(attempt),ended:undefined};
+  // Without the label nothing asks for more, whatever became of an earlier attempt.
+  if(!reviewed&&!tested&&attempt?.ended)return null;
+  // The label comes back when an attempt changed nothing, and with a new report.
+  if(attempt&&!(tested&&attempt.status==='passed'))return {name:'Address feedback',...pickStep(attempt),ended:undefined};
+  if(tested)return {name:'Address feedback',status:'pending',detail:'Your test found problems · R Send back'};
   return ['changes','advisory fixes'].includes(reviewState(pr))?{name:'Address feedback',status:'pending',detail:'Not started · R Send back'}:null;
 }
 

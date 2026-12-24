@@ -1,5 +1,6 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {labelDefinitions} from './labels.mjs';
 import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,block} from './pr-model.mjs';
 
 const execute=promisify(execFile);
@@ -21,6 +22,12 @@ export async function publishPr(gh,{repo,existing,issue,title,branch,base,body})
   if(!existing)return gh(['pr','create','-R',repo,'--head',branch,'--base',base,'--title',title,'--body',body+'\n\nFixes #'+issue]);
   if(title)await gh(['pr','edit',String(existing),'-R',repo,'--title',title]);
   await gh(['pr','comment',String(existing),'-R',repo,'--body',body]);
+}
+
+// Returns false when the label was not there, so that only one of two takes it.
+export async function takeLabel(gh,repo,number,name){
+  try{await gh(['api','-X','DELETE','repos/'+repo+'/issues/'+number+'/labels/'+encodeURIComponent(name)]);return true;}
+  catch(error){if(/HTTP 404/.test(error.message))return false;throw error;}
 }
 
 export function github(repo, run=gh) {
@@ -65,7 +72,8 @@ export function github(repo, run=gh) {
     if (existing.length===1 && existing[0]===value) return;
     const label=key+':'+value;
     const known=await json(['label','list','-R',repo,'--limit','1000','--json','name']);
-    if (!known.some(x=>x.name===label)) await run(['label','create',label,'-R',repo,'--color','4665A7']);
+    const {color='4665A7',description}=labelDefinitions.find(x=>x.name===label)||{};
+    if (!known.some(x=>x.name===label)) await run(['label','create',label,'-R',repo,'--color',color,...(description?['--description',description]:[])]);
     const args=['pr','edit',String(pr.number),'-R',repo,'--add-label',label];
     for (const old of existing) {
       if(!assignments[key].includes(old))throw Error('Unexpected routing label. Resolve it on GitHub first.');
@@ -89,7 +97,15 @@ export function github(repo, run=gh) {
   // Linked issues for a discussion, whose agent cannot read GitHub itself.
   const linkedIssues=pr=>Promise.all((pr.closingIssuesReferences||[]).slice(0,5).map(ref=>
     json(['issue','view',String(ref.number),'-R',repo,'--json','number,title,body,state,comments'])));
-  return {linkedIssues,list,view,assign,verify,requestCopilot,discussion,
+  // When each label was last put on the PR.
+  async function labelTimes(number){
+    const events=JSON.parse(await api('issues/'+number+'/events?per_page=100','--paginate','--slurp')).flat();
+    return Object.fromEntries(events.filter(x=>x.event==='labeled').map(x=>[x.label.name,Date.parse(x.created_at)]));
+  }
+  return {linkedIssues,list,view,assign,verify,requestCopilot,discussion,labelTimes,
+    takeLabel:(number,name)=>takeLabel(run,repo,number,name),
+    putLabel:(number,name)=>api('issues/'+number+'/labels','-X','POST','-f','labels[]='+name),
+    commitTime:async sha=>Date.parse(JSON.parse(await api('commits/'+sha)).commit.committer.date),
     diff:pr=>run(['pr','diff',String(pr.number),'-R',repo,'--color','never']),
     review:async(pr,body,role,provider,event)=>{
       if(role==='test')event='COMMENT';

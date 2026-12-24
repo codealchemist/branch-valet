@@ -88,6 +88,7 @@ case "$*" in
   "pr view "*) echo '${JSON.stringify({state:'OPEN',headRefName:'topic',headRefOid:expected,baseRefOid:base,baseRefName:'master',isCrossRepository:false,isDraft:false,closingIssuesReferences:[]})}';;
   "api repos/o/r/commits/master") echo '{"sha":"${onto}"}';;
   "pr comment "*) ;;
+  "api -X DELETE "*) echo "$4" >> '${root}/labels';;
   "api --paginate "*) echo '[]';;
   *) echo "unexpected gh $*" >&2; exit 1;;
 esac
@@ -183,6 +184,12 @@ test('private data pauses an update until each value is decided, and never reach
   await assert.rejects(run('push',sha),/Private data without your approval/);
   store.save(cleared);
   await run('push',sha);
+  // Merging the base branch does not answer the report of a test. Other pushed work does.
+  const removed=()=>readFileSync(join(root,'labels'),'utf8').trim().split('\n').map(path=>decodeURIComponent(path.split('/').at(-1)));
+  assert.deepEqual(removed(),['test:passed']);
+  store.save({...store.read(),proposal:{...store.read().proposal,onlyMerge:false}});
+  await run('push',sha);
+  assert.deepEqual(removed().slice(1),['test:passed','test:changes-needed']);
   assert.equal((await exec('git',['-C',remote,'rev-parse','topic'])).stdout.trim(),sha);
   assert.ok(!saved().includes(token));
 });

@@ -51,12 +51,37 @@ Resolve multiple `status:` labels before starting work. The picker leaves unrela
 
 ## PR Dispatcher labels
 
-On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:human` identifies the author. **Review** uses one of `reviewer:claude`, `reviewer:codex` or `reviewer:copilot`. Test assignments use `tester:claude` or `tester:codex`. Each assignment replaces only labels in its own family. PR Dispatcher leaves linked issue workflow labels to the Issues console.
+On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:human` identifies the author. **Review** uses one of `reviewer:claude`, `reviewer:codex` or `reviewer:copilot`. Test assignments use `tester:claude` or `tester:codex`. `test:` holds the [result of your own test](#test-result-labels). Each assignment replaces only labels in its own family. PR Dispatcher leaves linked issue workflow labels to the Issues console.
 
 
-The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. An assignment label alone never launches a PR job.
+The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. An assignment label alone never launches a PR job. The only PR label that can is `test:changes-needed`, with Auto Send on.
 
 **D** starts a discussion with the assigned local reviewer highlighted when available. **R** defaults to the identified local author for follow-up work. Neither action changes labels. A manual provider override lasts for that run. After an override, verify the next reviewer is independent of the person or agent who made the fixes.
+
+## Test result labels
+
+After you test a pull request, mark the result on it. You can set the label on GitHub, with **l → Test result** in a PR list, or through Claude Duet if its GitHub access allows it.
+
+| Label | Meaning | What BranchValet does |
+| --- | --- | --- |
+| `test:changes-needed` | You found problems. A comment on the PR says what to fix. | Sends the PR back to its author, Claude or Codex, which reads the comments and fixes the same PR |
+| `test:passed` | You tested this version and it works. | Only shows it. It does not approve or merge |
+
+**Write the comment first, then add the label.** Without a comment or a review, nothing starts.
+
+**With Auto Send on**, the open Issues console sends the PR back on its next poll. **With Auto Send off**, or with only PR Dispatcher open, it appears in what waits for you. Press **R** on the PR to send it back, or ask Duet for `send-back`. The label is enough: the PR does not need a review.
+
+BranchValet keeps the labels true to the version on GitHub:
+
+- **`test:changes-needed` comes off when the work starts**, so the same report starts one agent, also with several consoles open. While the agent works, neither label is there.
+- **It comes back if the work ends without new commits**: an error, a decision that waits for you, or an agent that found nothing to change. It does not start by itself again, except after a [usage limit](../README.md#after-a-usage-limit). Press **R**, or take the label off, wait for the next poll and add it again.
+- **`test:passed` comes off when new commits arrive.** BranchValet removes it when it pushes. For commits from elsewhere, the open console does it on its next poll. If no console was open, it compares the date of the newest commit with the label, so a commit made before the label and pushed after it can go unnoticed.
+- **Merging the base branch** also removes `test:passed`, but keeps `test:changes-needed`, because it does not fix what you reported. A push from an edit discussion or from work on the issue removes both.
+- **With both labels**, the newest one counts and the other one comes off.
+
+Auto Send leaves the PR to you if it is a draft, comes from a fork, has no single Claude or Codex author, has an unpushed update or waits for a decision. If its issue has `status:ready` or `status:in-progress`, the work on the issue reads the same comments instead.
+
+**Who can start work this way.** GitHub lets only people with at least the triage role, and apps or workflows with write access, set labels. On a public repository anyone can comment, and the agent reads all the comments as untrusted data. It is told to take the report from people with access to the repository, but that is an instruction, not a guarantee. The usual checks run before every push, and you merge.
 
 ## State labels for Claude Duet
 

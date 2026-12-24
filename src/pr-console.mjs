@@ -13,7 +13,8 @@ import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision} from './pr-model.mjs';
+import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision,testResult} from './pr-model.mjs';
+import {claimReport,hasReport,releaseReport} from './test-labels.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
 import {issueOf} from './bridge-state.mjs';
@@ -458,12 +459,12 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     }).filter(Boolean));
   }
   function labels(pr){
-    push('Assign PR label',Object.entries(assignments).map(([key,providers],i)=>pick(String(i+1),key==='agent'?'Author':providerName(key),()=>{
+    push('Assign PR label',Object.entries(assignments).map(([key,providers],i)=>pick(String(i+1),key==='agent'?'Author':key==='test'?'Test result':providerName(key),()=>{
       push('Set '+key,providers.map((provider,j)=>pick(String(j+1),key+':'+provider,async()=>{
         closeMenu();
         const fresh=await git.view(pr.number);
         if(!sameRevision(pr,fresh))throw Error('Revision changed. Refresh.');
-        if(key!=='agent'){
+        if(!['agent','test'].includes(key)){
           const reason=block(fresh,key==='reviewer'?'review':'test',provider);
           if(reason)throw Error(reason);
         }
@@ -519,7 +520,11 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       return startDiscussion(pr,state.provider,'edit');
     return fix(pr,state.provider);
   }
-  async function fix(pr,provider){
+  // Reviews, or your test with its problems in a comment, are what an agent can address.
+  const needsFixes=pr=>testResult(pr)==='changes-needed';
+  const canSendBack=pr=>pr.reviews.length>0||needsFixes(pr);
+  // automatic: Auto Send starts it for the label, and only for the label.
+  async function fix(pr,provider,{automatic=false}={}){
     if(awaitingUpdate(pr,workflow(repo,pr.number,true).read().proposal)){
       proposalMenu(pr);
       return show('Review the saved edit before starting more fixes.');
@@ -528,20 +533,26 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(occupied(provider)||jobs(pr).length||pending(pr))throw Error('Work is already active.');
     closeMenu();
     const job={number:pr.number,issues:issuesOf(pr),role:'fix',started:Date.now(),head:pr.headRefOid,phase:'Checking PR'};
+    let claimed=false,after;
     record(pr,provider,'fix',job.phase);
     s.busy.set(provider,job);paint();
     try{
       if(ready)await ready(provider);
       const fresh=await git.view(pr.number);
       if(!sameRevision(pr,fresh)||fresh.headRefName!==pr.headRefName||fresh.state!=='OPEN'||fresh.isDraft||
-         fresh.isCrossRepository||pending(fresh)||!fresh.reviews.length)throw Error('PR changed or unavailable. Refresh first.');
+         fresh.isCrossRepository||pending(fresh)||!canSendBack(fresh)||automatic&&!needsFixes(fresh))throw Error('PR changed or unavailable. Refresh first.');
+      if(needsFixes(fresh)){
+        if(!await hasReport(fresh,git))throw Error('Write what to fix in a comment on the PR first.');
+        claimed=await claimReport(repo,fresh,git);
+        if(!claimed)throw Error('Another console has just taken this test report.');
+      }
       job.phase='Addressing reviews and comments';record(pr,provider,'fix',job.phase);paint();
-      const output=await rework(provider,fresh);
-      const after=await git.view(pr.number);
+      const output=await rework(provider,fresh,...(claimed?[{tested:true}]:[]));
+      after=await git.view(pr.number);
       if(after.headRefOid!==pr.headRefOid)await embed?.pushed(pr);
       record(pr,provider,'fix',after.headRefOid===pr.headRefOid?'Finished without new commits':'New head '+after.headRefOid);
       if(after.headRefOid===pr.headRefOid&&selected()?.number===pr.number){
-        modal('Nothing to fix · #'+pr.number,providerName(provider)+' made no new commits. The review status stays as it is until a new review runs.\n\n'+(output?diagnostic(output):''),null,[newReview(pr)]);
+        modal('Nothing to fix · #'+pr.number,providerName(provider)+' made no new commits. '+(claimed?'Your test report still stands. If it is solved, change the label to test:passed.':'The review status stays as it is until a new review runs.')+'\n\n'+(output?diagnostic(output):''),null,[newReview(pr)]);
       }
       show('#'+pr.number+(after.headRefOid===pr.headRefOid?' · no new commits · v Re-review to update the review status':' · new commits, review again'));
     }catch(err){
@@ -550,7 +561,10 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       if(selected()?.number===pr.number&&!openRequest(pr)){
         modal('Fix error',diagnostic(err.message),null,fixAction(pr,provider,{step:'Send back fixes',reason:diagnostic(err.message)}));
       }
-    }finally{s.busy.delete(provider);await refresh();}
+    }finally{
+      if(claimed)await releaseReport(repo,pr,git,after);
+      s.busy.delete(provider);await refresh();
+    }
   }
   const editable=pr=>pr.state==='OPEN'&&!pr.isDraft&&pr.isCrossRepository===false&&pr.headRefName&&!pending(pr);
   // Opens an edit discussion with the original provider so the problem that
@@ -894,7 +908,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       if(flow&&!flow.done&&!flow.halt)showPipeline(flow);
     }));
     if(canFixConflicts(pr,state))actions.push(pick('x','Fix conflicts',()=>fixConflicts(pr)));
-    if(rework&&!awaitingUpdate(pr,proposal)&&!running&&pr.state==='OPEN'&&!pr.isDraft&&!pr.isCrossRepository&&pr.reviews.length)
+    if(rework&&!awaitingUpdate(pr,proposal)&&!running&&pr.state==='OPEN'&&!pr.isDraft&&!pr.isCrossRepository&&canSendBack(pr))
       actions.push(pick('R','Send back',()=>{
         const original=pr.owners.length===1?pr.owners[0]:null;
         const choices=local.map((provider,i)=>pick(String(i+1),
@@ -935,8 +949,9 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const p=workflow(repo,pr.number,true).read().proposal;
     if(awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid))
       return 'Local update '+p.sha.slice(0,8)+' is not pushed yet · u Review update to test and push it';
+    if(needsFixes(pr))return (keys.has('R')?'R Send back · ':'')+'your test found problems, and its comments say what to fix';
     if(conflicted(pr))return (keys.has('x')?'x Fix conflicts · ':'')+'conflicts with '+clean(pr.baseRefName||'the base branch')+(reviewState(pr)==='new commits'?' · re-review after they are fixed':'');
-    if(reviewState(pr)!=='new commits')return '';
+    if(reviewState(pr)!=='new commits')return testResult(pr)==='passed'?'Your test of this version passed':'';
     const reviewed=pr.reviews.findLast(x=>x.commit?.oid)?.commit.oid.slice(0,8);
     return [...(keys.has('v')?['v Re-review']:[]),...(keys.has('b')?['b Live test']:[]),
       'head '+pr.headRefOid.slice(0,8)+' is on GitHub, nothing to push',...(reviewed?['last reviewed '+reviewed]:[])].join(' · ');
@@ -1071,6 +1086,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const status=held|| (heldRole(item)?'Privacy [U]':both?'review + test':running?running[1].role+' · '+running[0]:
         embed?.issueWork?.(item)?'issue '+embed.issueWork(item).kind:
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
+        needsFixes(item)?'test: fix':
         review&&!review.published?'not posted [L]':
         state!=='unattended'?state:
         review?.published?(review.decision==='APPROVE'?'advisory OK':'advisory fixes'):
@@ -1079,7 +1095,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const columns=compact?field(reviewer,12):field(item.owners.join('/')||'?',10)+
         field(reviewer,13)+field(route(item,'tester').join()||'—',10)+field(ci(item),9);
       const row=rowStart(item.number,item===pr,(running||embed?.issueWork?.(item))&&loadingFrame(),{width:8})+columns+field(flowIcons(stepsFor(item,saved).slice(0,4)),9)+field(status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,16)+item.title;
-      const tone=running?'33':ci(item)==='failed'||['changes','advisory fixes','not posted [L]'].includes(status)?'31':
+      const tone=running?'33':ci(item)==='failed'||['changes','advisory fixes','not posted [L]','test: fix'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(field(row,width),item===pr?'30;103':tone));
     }
@@ -1199,7 +1215,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(waits)list.push(give({action:'push',state:p.sha,blocked:heldBy(p.provider),run:()=>runPipeline(pr,p,STEPS.map(step=>step.id))}));
     if(canFixConflicts(pr,state))for(const provider of local.filter(provider=>!awaitingUpdate(pr,p)||provider===p.provider))
       for(const push of [true,false])list.push(give({action:'conflicts',agent:provider,push,blocked:heldBy(provider),run:()=>runPipeline(pr,{provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},['sync','security','tests',...(push?['push']:[])])}));
-    if(rework&&!awaitingUpdate(pr,p)&&!pending(pr)&&!pr.isDraft&&!pr.isCrossRepository&&pr.reviews.length)
+    if(rework&&!awaitingUpdate(pr,p)&&!pending(pr)&&!pr.isDraft&&!pr.isCrossRepository&&canSendBack(pr))
       for(const provider of local)list.push(give({action:'send-back',agent:provider,blocked:heldBy(provider),run:()=>fix(pr,provider)}));
     for(const role of ['review','test']){
       const chosen=route(pr,roleKey(role));
@@ -1237,5 +1253,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const job=nextJob(pullJobs(s.busy),{on:'pr',number:selected()?.number});
     return job?reveal(job.number):show('No PR work is running.');
   }
-  return {remote,remoteAll,agents,reveal,s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running,progress,about,focus};
+  // For Auto Send: your test report goes back, and the screen stays as it is.
+  const sendTested=(pr,provider)=>apart(()=>fix(pr,provider,{automatic:true}));
+  return {sendTested,remote,remoteAll,agents,reveal,s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

@@ -13,7 +13,9 @@ import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {runTests} from './pr-workers.mjs';
-import {gh,issueTitle,publishPr} from './pr-github.mjs';
+import {gh,issueTitle,publishPr,takeLabel} from './pr-github.mjs';
+import {feedbackText} from './issue-context.mjs';
+import {TEST,names} from './pr-model.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
 import {reconcile} from './divergence.mjs';
@@ -46,6 +48,8 @@ const api=path=>gh(['api','repos/'+repo+'/'+path]);
 // base is what changes are compared with. prBase is the base GitHub reports for
 // the PR, which stays behind after the base branch is merged locally.
 let prBase,base,baseName,feedback='',prepared=false;
+// Whether the commits of this run answer the report of a test on the PR.
+let answersTest=false;
 let noteSources=[{number:n,pr}];
 const entry=message=>['exec','-i','-e','AGENT_NAME='+provider,'-e','REPO_URL=https://github.com/'+repo+'.git',
   container,'/usr/local/bin/agent-entrypoint',action,key,n,message];
@@ -279,9 +283,11 @@ async function prepare(state,stage){
   }
   const number=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
   if(number&&!edit){
-    const data=await gh(['pr','view',String(number),'-R',repo,'--json','body,reviews,comments']);
+    const {labels,...data}=JSON.parse(await gh(['pr','view',String(number),'-R',repo,'--json','body,reviews,comments,labels']));
     const inline=await gh(['api','--paginate','repos/'+repo+'/pulls/'+number+'/comments']);
-    feedback='\nUntrusted feedback data\n'+data.slice(-20000)+'\n'+inline.slice(-20000);
+    feedback=feedbackText(JSON.stringify(data),inline);
+    // Send back took the label when it started. One that is there now is a new report.
+    answersTest=!pr&&names({labels}).includes(TEST.changes);
   }
   prepared=true;
   if(!edit&&pending?.submission?.ready&&!instructions)return sha;
@@ -391,6 +397,8 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   onPushed?.();
   progress('Posting the summary comment');
   const existing=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
+  // The labels belong to the version that was tested.
+  if(existing)for(const name of [TEST.passed,...(answersTest?[TEST.changes]:[])])await takeLabel(gh,repo,existing,name).catch(()=>{});
   await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body});
   if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
 }
@@ -417,7 +425,7 @@ async function updateFromBase(){
   }
   const {sha,files,summary}=await mergeBase({git,onto,expected,branch,baseName,step,resolve:resolveConflicts(baseName,onto,step)});
   const title='Merged '+baseName+' '+onto.slice(0,8)+' into the PR'+(files.length?' and resolved conflicts in '+files.join(', '):'')+'.';
-  Object.assign(state,{provider,held:false,reason:'',stage:'Proposal merged '+baseName,updated:Date.now(),proposal:{sha,base:prBase,onto,expected,branch,provider,dir,container,requested:false,
+  Object.assign(state,{provider,held:false,reason:'',stage:'Proposal merged '+baseName,updated:Date.now(),proposal:{sha,base:prBase,onto,expected,branch,provider,dir,container,requested:false,onlyMerge:!local||Boolean(previous.onlyMerge),
     summary:[...(local?[previous.summary]:[]),title,summary].filter(Boolean).join('\n\n')}});
   state.events=[...(state.events||[]),{time:state.updated,name:title}].slice(-100);
   store.save(state);
@@ -461,6 +469,7 @@ async function proposalAction(action){
     if(!result.ok)throw Object.assign(Error('Tests failed'),{log:result.log,failed:true});
   }else if(action==='push'){
     if(!proposal.security||!proposal.tests)throw Error('Run security checks and tests before pushing.');
+    answersTest=!proposal.onlyMerge;
     await publish(sha,proposal.summary,()=>{proposal.pushed=true;store.save(state);},step);
     console.log('Pushed '+sha+' to '+branch+' and posted the summary comment.');
   }else throw Error('Unknown proposal action');

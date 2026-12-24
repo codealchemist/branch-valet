@@ -15,6 +15,7 @@ import {analyze,runTests,discuss} from './pr-workers.mjs';
 import {loadingAnimation,screen} from './dashboard.mjs';
 import {withWheel} from './wheel.mjs';
 import {clean} from './pr-model.mjs';
+import {settleTests} from './test-labels.mjs';
 import {agentPull} from './bridge-state.mjs';
 import {startBridge,waitingLine} from './bridge.mjs';
 
@@ -80,8 +81,9 @@ async function main(){
   }
   const talk=(...args)=>inTerminal(()=>discuss(...args));
   let bridge;
-  const work=consoleWork();
-  const app=createConsole({repo,work,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:github(repo,gh),rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
+  const work=consoleWork(),git=github(repo,gh);
+  const list=async()=>{const asked=Date.now();return settleTests(repo,await git.list(),git,asked);};
+  const app=createConsole({repo,work,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:{...git,list},rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
   const onInput=withWheel(app.key,app.wheel);
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);

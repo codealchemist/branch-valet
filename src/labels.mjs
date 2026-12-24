@@ -1,4 +1,4 @@
-// Standard issue labels, shared by issue work and new issues.
+// Standard labels, shared by issue work, new issues and tests of pull requests.
 export const labelDefinitions=[
   {name:'agent:claude',color:'6F42C1',description:'Route work to the local Claude agent.',manual:true},
   {name:'agent:codex',color:'1F6FEB',description:'Route work to the local Codex agent.',manual:true},
@@ -9,6 +9,8 @@ export const labelDefinitions=[
   {name:'status:done',color:'6E7781',description:'Work is complete and accepted.'},
   {name:'review:pending',color:'FBCA04',description:'A second agent is reviewing the pull request.'},
   {name:'review:complete',color:'0E8A16',description:'The second-agent code review is complete.'},
+  {name:'test:changes-needed',color:'D93F0B',description:'Tested by a person. It needs the fixes in the comments.'},
+  {name:'test:passed',color:'0E8A16',description:'Tested by a person. This version works.'},
   {name:'priority:critical',color:'B60205',description:'Highest priority issue.',manual:true},
   {name:'priority:high',color:'D93F0B',description:'High priority issue.',manual:true},
   {name:'priority:medium',color:'FBCA04',description:'Normal priority issue.',manual:true},

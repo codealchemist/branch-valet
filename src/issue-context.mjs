@@ -5,6 +5,13 @@ import {gh} from './pr-github.mjs';
 const text=(value,limit)=>{const s=String(value||'');return s.length>limit?s.slice(0,limit)+' [truncated]':s;};
 const entry=x=>({author:x.author?.login||x.user?.login,at:x.createdAt||x.submittedAt||x.created_at,state:x.state,
   commit:x.commit?.oid||x.commit_id,path:x.path,line:x.line??undefined,body:text(x.body,2500)});
+// The feedback of a PR for the agent that fixes it. data is the JSON of gh pr view with
+// body, reviews and comments. The comments keep their own room, because long reviews
+// would push out the report of a test.
+export function feedbackText(data,inline){
+  const {comments,...rest}=JSON.parse(data);
+  return '\nUntrusted feedback data\n'+JSON.stringify(rest).slice(-15000)+'\n'+inline.slice(-10000)+'\n'+JSON.stringify({comments}).slice(-15000);
+}
 // The newest entries that fit, in chronological order.
 function latest(items,limit){
   const kept=[];

@@ -4,7 +4,7 @@ import {color} from './dashboard.mjs';
 import {flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {prLog} from './pr-log.mjs';
 import {awaitingUpdate,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
-import {clean,reviewState} from './pr-model.mjs';
+import {clean,reviewState,testResult} from './pr-model.mjs';
 import {textLines} from './markdown.mjs';
 import {workflow} from './workflow.mjs';
 
@@ -22,13 +22,15 @@ export function linkPrs(prs){
 const withoutKey=text=>text?.replace(/ · [a-zA-Z](?: [A-Z][\w ]*)?$/,'');
 
 // The review view of an issue has these keys too, once there is a review.
-export function nextForIssue(pr,state,steps,status){
+// returns: Auto Send takes the problems of your test to the agent.
+export function nextForIssue(pr,state,steps,status,returns=false){
   const inPrs=(key,text)=>text+' · '+(pr.reviews?.length&&key!=='v'?'V':'P')+', then '+key;
   const [,tests,,review,merge]=steps;
   if(state.pending&&!state.decision)return inPrs('U','Decide how the PR work continues');
   if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
   if(review.children?.some(step=>step.status==='running'))return '';
   if(pr.isDraft)return 'Mark the draft ready on GitHub';
+  if(testResult(pr)==='changes-needed')return returns?'Your test found problems. Auto Send sends it back to its agent':'Your test found problems. Send it back to its agent · P, then R';
   if(merge.status==='failed')return inPrs('x','Fix the conflicts');
   if(tests.status==='failed')return inPrs('D','Fix the failing tests');
   if(review.status==='failed')return 'Read the review · V'+(status==='status:ready'?', or send it back to its agent · w':', then D to fix it');
@@ -39,7 +41,7 @@ export function nextForIssue(pr,state,steps,status){
 }
 
 // store(number,pr) returns the saved workflow state.
-export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,number,pr).read(),now=Date.now}={}){
+export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,number,pr).read(),now=Date.now,returns=()=>false}={}){
   let map=null,all=[],cache=new Map();
   const safe=(read,fallback)=>{try{return read();}catch{return fallback;}};
   // Saved records are read again after two seconds, not on every frame.
@@ -74,11 +76,11 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
       const pr=of(number)[0];
       if(!pr)return null;
       const {steps,state}=info(pr);
-      return {flow:'PR #'+pr.number+'  '+flowSummary(steps,{frame:'▶'}),next:nextForIssue(pr,state,steps,status)};
+      return {flow:'PR #'+pr.number+'  '+flowSummary(steps,{frame:'▶'}),next:nextForIssue(pr,state,steps,status,returns(pr,state))};
     },
     lines(number,status,columns){
       return of(number).flatMap((pr,i)=>{
-        const {steps,state,events}=info(pr),next=nextForIssue(pr,state,steps,status);
+        const {steps,state,events}=info(pr),next=nextForIssue(pr,state,steps,status,returns(pr,state));
         return [...(i?['']:[]),color('PR #'+pr.number+' · '+clean(pr.title).replace(/\s+/g,' ').slice(0,columns-20),'1;36'),
           clean(pr.headRefName+' → '+pr.baseRefName+' · '+pr.changedFiles+' file'+(pr.changedFiles===1?'':'s')+' +'+pr.additions+' -'+pr.deletions),pr.url,'',
           ...flowLines(steps,{width:columns}),'',

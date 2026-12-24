@@ -3,7 +3,7 @@
 // ids and GitHub links. Titles, branch and file names, findings, error messages
 // and agent output never enter.
 import {createHash} from 'node:crypto';
-import {ci} from './pr-model.mjs';
+import {ci,testResult} from './pr-model.mjs';
 import {detect} from './privacy.mjs';
 import {workflowSteps} from './flow.mjs';
 import {resumeAt,resumesItself} from './agent-end.mjs';
@@ -27,6 +27,7 @@ export const KINDS={
   resume:{type:'blocked',say:on=>'resume '+on+', which has your decision',resolve:{issues:'w',prs:'U'}},
   push:{type:'approval',say:on=>'check and push the update of '+on,resolve:'u, then P'},
   report:{type:'approval',memory:true,say:on=>'post the report on '+on,resolve:'e'},
+  'test-changes':{type:'approval',weak:true,say:on=>'send '+on+', which needs changes after your test, back to its agent',resolve:'R'},
   conflicts:{type:'blocked',weak:true,say:on=>'fix the conflicts of '+on,resolve:'x'},
   tests:{type:'blocked',weak:true,say:on=>'fix the failing tests of '+on,resolve:'D'},
   changes:{type:'approval',weak:true,say:on=>'read the review of '+on+', which asks for changes',resolve:{issues:'V, or w to send it back',prs:'V, or R to send it back'}},
@@ -45,7 +46,7 @@ const LATE=5*60000;
 const LABELS=['ready','in-progress','in-review','done','blocked'];
 // One word for the whole situation, which a request from Duet repeats. FITS in
 // duet-actions.mjs lists what each one allows.
-const WORDS={dependencies:'packages',stopped:'failed',resume:'decided',push:'update-ready',report:'report-ready',tests:'tests-failed',changes:'changes-requested',merge:'ready-to-merge'};
+const WORDS={dependencies:'packages',stopped:'failed',resume:'decided',push:'update-ready',report:'report-ready',tests:'tests-failed','test-changes':'test-changes-needed',changes:'changes-requested',merge:'ready-to-merge'};
 const word=stop=>stop&&(WORDS[stop.kind]||stop.kind);
 const RUNNING={work:'working',review:'reviewing',discussion:'discussing'};
 const known=(list,value)=>list.includes(value)?value:undefined;
@@ -82,9 +83,10 @@ export function issueRecord(repo,{number:id,labels,state={},running,heldReview,a
     outcome:running||!status.includes('in-progress')?undefined:known(OUTCOMES,outcome(state)),steps:steps(workflowSteps(state,{live:Boolean(running)}))},waiting:stop};
 }
 
-// pull: {pr, state, steps, issue, heldReview, reports, running, auto}. auto says
-// that requested changes go back to the agent without you.
-export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,running,auto}){
+// pull: {pr, state, steps, issue, heldReview, reports, running, auto, returns}. auto
+// says that requested changes go back to the agent without you, returns that the
+// problems of your test do.
+export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,running,auto,returns}){
   const id=pr.number,head=pr.headRefOid,find=(kind,saved,items)=>waiting(repo,'pr',id,kind,saved,{issue,items});
   const [,tests,,review,merge]=all,p=state.proposal;
   function stop(){
@@ -96,8 +98,10 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
     const report=['review','test'].find(role=>reports?.[role]?.complete&&!reports[role].published);
     if(report)return find('report',[head,report]);
     if([tests,review,...(review.children||[])].some(step=>step.status==='running'))return;
+    if(returns)return;
     if(review.children?.some(step=>['failed','held'].includes(step.status)))return find('stopped',[head,state.updated]);
     if(pr.isDraft)return find('draft',head);
+    if(testResult(pr)==='changes-needed')return find('test-changes',head);
     if(merge.status==='failed')return find('conflicts',[head,pr.baseRefOid]);
     if(tests.status==='failed')return find('tests',head);
     if(review.status==='failed')return auto?undefined:find('changes',head);
@@ -105,7 +109,7 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
   }
   const waits=stop();
   return {record:{number:id,url:link(repo,'pr',id),state:running?'working':word(waits)||'open',head:sha(head),draft:Boolean(pr.isDraft),issues:[...new Set([...(pr.closingIssuesReferences||[]).map(ref=>ref.number),branchIssue(pr)])].filter(number),
-    ci:ci(pr),running:Boolean(running),steps:steps(all.flatMap(step=>[step,...(step.children||[])]))},waiting:waits};
+    ci:ci(pr),test:testResult(pr),running:Boolean(running),steps:steps(all.flatMap(step=>[step,...(step.children||[])]))},waiting:waits};
 }
 const branchIssue=pr=>!pr.isCrossRepository&&Number(/^agent\/issue-(\d+)$/.exec(pr.headRefName||'')?.[1])||undefined;
 export const issueOf=pr=>branchIssue(pr)||pr.closingIssuesReferences?.[0]?.number;
@@ -200,6 +204,7 @@ export function changes(before,after){
     const about={on,number:record.number,url:record.url};
     if(old.status!==record.status&&record.status)found.push({event:'status',...about,status:record.status});
     if(old.running!==record.running)found.push({event:record.running?'started':'ended',...about,...(record.running||old.running)===true?{}:{work:record.running||old.running}});
+    if(record.test&&old.test!==record.test)found.push({event:'test',...about,test:record.test});
     if(record.head&&old.head!==record.head)found.push({event:'new-commit',...about,head:record.head});
     for(const step of record.steps)if((['passed','failed','held'].includes(step.status)||step.status==='running'&&['Tests','Verification'].includes(step.name))&&old.steps.find(item=>item.name===step.name)?.status!==step.status)
       found.push({event:'step',...about,step:step.name,status:step.status});

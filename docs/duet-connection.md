@@ -40,15 +40,15 @@ macOS shows the notification under **Script Editor**, and shows nothing, without
 
 ## What waits for you
 
-Privacy, security and package decisions, diverged versions, a review held for private data, stopped work, work with a decision that has not resumed, an update to push, a report to post, requested changes, conflicts, failing tests, a draft PR, a PR ready to merge, and an agent that needs a sign-in.
+Privacy, security and package decisions, diverged versions, a review held for private data, stopped work, work with a decision that has not resumed, an update to push, a report to post, requested changes, a PR that needs changes after your test, conflicts, failing tests, a draft PR, a PR ready to merge, and an agent that needs a sign-in.
 
-Requested changes do not count while Auto Send returns them to the agent, and neither does work that it [resumes after a usage limit](../README.md#after-a-usage-limit). PRs that no agent works on do not count either, nor do issues you have not started.
+Requested changes and the problems of your test do not count while Auto Send returns them to the agent, and neither does work that it [resumes after a usage limit](../README.md#after-a-usage-limit). PRs that no agent works on do not count either, nor do issues you have not started.
 
 ## Status and event files
 
 Both consoles write to `~/.branch-valet/bridge/out`, at most once a second, and every 15 seconds without changes:
 
-- `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. An issue in progress that no agent works on also has an `outcome`: `failed`, `interrupted` or `needs-you`. The cause is in `failures`, see below. After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
+- `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. An issue in progress that no agent works on also has an `outcome`: `failed`, `interrupted` or `needs-you`. The cause is in `failures`, see below. A pull request that you tested has `test`: `changes-needed` or `passed`, from its [label](labels.md#test-result-labels). After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
 - `events.jsonl` has one line per change. At 1 MiB it becomes `events.1.jsonl` and replaces the previous one.
 
 **The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. There are three exceptions: the text of a [confirmation button](#the-confirmation-button), which names the findings, and in `status.json` `failures`, which holds [why work stopped](#why-something-stopped), and `logs`, which holds the [checked summaries](#job-logs). The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
@@ -166,6 +166,7 @@ The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` a
 | `open`, `ready-to-merge` | `review`, `test`, `send-back` |
 | `draft` | `conflicts-push`, `conflicts-hold`, if it has conflicts |
 | `changes-requested`, `tests-failed`, `failed` | `send-back`, `review`, `test` |
+| `test-changes-needed` | `send-back`, `review`, `test`, and `conflicts-push`, `conflicts-hold` if it has conflicts |
 | `conflicts` | `conflicts-push`, `conflicts-hold` (keeps the result for you before the push), `send-back`, `review`, `test` |
 | `update-ready` | `push` |
 | `report-ready` | `post-test-report`, `send-back`, `review`, `test` |

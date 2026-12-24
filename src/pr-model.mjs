@@ -1,7 +1,10 @@
 export const local = ['claude','codex'];
 export const providerName = name => name.charAt(0).toUpperCase()+name.slice(1);
 export const reviewers = [...local,'copilot'];
-export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human']};
+export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human'],test:['changes-needed','passed']};
+// Your own test of a PR: see test-labels.mjs.
+export const TEST = {changes:'test:changes-needed',passed:'test:passed'};
+export const testResult = pr => assignments.test.find(value=>names(pr).includes('test:'+value));
 export const roleKey = role => role==='review'?'reviewer':'tester';
 export const bot = 'copilot-pull-request-reviewer[bot]';
 export const names = item => (item.labels || []).map(label=>label.name);
