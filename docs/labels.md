@@ -57,3 +57,27 @@ On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:huma
 The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. An assignment label alone never launches a PR job.
 
 **D** starts a discussion with the assigned local reviewer highlighted when available. **R** defaults to the identified local author for follow-up work. Neither action changes labels. A manual provider override lasts for that run. After an override, verify the next reviewer is independent of the person or agent who made the fixes.
+
+## State labels for Claude Duet
+
+Off by default. With them on, BranchValet shows the state of the work as one `valet:` label, so that a change can wake [Claude Duet](duet-connection.md#wake-duet-through-github). The label is on the pull request, or on the issue while there is none.
+
+```sh
+npm run duet:labels -- on owner/name
+npm run duet:labels -- off owner/name
+```
+
+| Label | Meaning |
+| --- | --- |
+| `valet:working` | An agent is writing code, or Auto Send is about to return requested changes. |
+| `valet:checking` | Checks, tests, CI or a push are running. |
+| `valet:reviewing` | A review is running. |
+| `valet:idle` | Work has started, and nothing is running or blocked. |
+| `valet:needs-you` | It can't continue without you. The label never says why. |
+| `valet:ready-to-merge` | The review passed, and only your merge is missing. |
+
+**These labels only show the state.** BranchValet never reads them, so changing one by hand starts, approves and stops nothing. The other labels on this page keep working as before.
+
+A label changes after its state holds for 30 seconds. If a new stop has the same label as the last one, BranchValet removes the label and adds it again, because GitHub sends no event for a label that is already there. With both consoles open, one of them writes. While no console is open, the last label stays and can be out of date. **PR Dispatcher** alone updates pull requests, not issues.
+
+**Anyone who can read the repository can see these labels and their history**: when BranchValet works, when it waits for you and for how long. Workflows of yours that run on `labeled` will run on these changes too.

@@ -1,6 +1,6 @@
 # Connection to Claude Duet
 
-**Status: first version, read-only.** BranchValet saves its state on your computer and alerts you when it needs you. Claude Duet can read that state through one limited Claude Code session, which opens only **after a check of its limits passes on your computer**. Nothing can be started, approved or changed from Duet yet.
+**Status: first version, read-only.** BranchValet saves its state on your computer and alerts you when it needs you. If you turn them on, it also shows the state as labels on GitHub. Claude Duet can read that state through one limited Claude Code session, which opens only **after a check of its limits passes on your computer**. Nothing can be started, approved or changed from Duet yet.
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ When something new waits for you, the console that notices it waits 30 seconds, 
 | Sound, through `afplay` | Yes, if you can hear the Mac | Volume. macOS only |
 | Terminal bell | Yes, if your terminal bounces or marks its Dock icon | The terminal's bell settings |
 | macOS notification | Yes | Permission and Focus, see below |
-| Claude Duet, with a scheduled task | Yes, also away from the computer | The session below. Not tested yet |
+| Claude Duet, with a scheduled task or GitHub labels | Yes, also away from the computer | The session below. Not tested yet |
 
 Except for Duet, all of them need an open console and a computer that is awake.
 
@@ -72,6 +72,18 @@ When something starts or stops waiting, BranchValet wakes the session, and it an
 ### Hear about it from Duet
 
 Ask Duet what is waiting for you, and it reads the session. Duet gets no alert by itself: in the [alert test](../tools/duet-test/README.md#alert-test) none arrived. A scheduled task in Duet that reads the session may solve that, and is not tested yet. To try it, run `npm run duet:scheduled`: it gives you a text for Duet, and opens a session with made-up data for 15 minutes.
+
+### Wake Duet through GitHub
+
+**Not tested yet:** nobody has confirmed that a label wakes Duet. Duet can subscribe to a pull request and receive its events, so BranchValet can show each change of state as a [`valet:` label](labels.md#state-labels-for-claude-duet) there. The label only says that something changed. Duet reads the detail from the session above.
+
+Turn the labels on for a repository with `npm run duet:labels -- on owner/name`. Then ask Duet to subscribe to the open pull requests whose branch starts with `agent/issue-`, and tell it to:
+
+- **Only watch.** It must not push fixes or answer comments, because BranchValet's agents do that work.
+- **Write to you** only for `valet:needs-you` and `valet:ready-to-merge`, after it reads the session.
+- **Never take a label as your approval.**
+
+A subscription covers one pull request that already exists. Nothing tells Duet about a new pull request, or about a stop before there is one. The alerts above cover those.
 
 ## What limits the session
 

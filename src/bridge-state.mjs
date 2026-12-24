@@ -88,7 +88,7 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
     if(review.status==='failed')return auto?undefined:find('changes',head);
     if(review.status==='passed')return find('merge',head);
   }
-  return {record:{number:id,url:link(repo,'pr',id),head:sha(head),draft:Boolean(pr.isDraft),issues:(pr.closingIssuesReferences||[]).map(ref=>ref.number).filter(number),
+  return {record:{number:id,url:link(repo,'pr',id),head:sha(head),draft:Boolean(pr.isDraft),issues:[...new Set([...(pr.closingIssuesReferences||[]).map(ref=>ref.number),branchIssue(pr)])].filter(number),
     ci:ci(pr),running:Boolean(running),steps:steps(all.flatMap(step=>[step,...(step.children||[])]))},waiting:stop()};
 }
 const branchIssue=pr=>!pr.isCrossRepository&&Number(/^agent\/issue-(\d+)$/.exec(pr.headRefName||'')?.[1])||undefined;

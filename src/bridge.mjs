@@ -1,12 +1,14 @@
 // Publishes what the consoles are doing, in files on this computer. status.json
 // holds the current state and events.jsonl the history. Each console replaces
-// only its own part. Nothing here is sent anywhere.
+// only its own part. Only the labels of github-labels.mjs leave this computer, for
+// the repositories where you turned them on.
 import {appendFileSync,mkdirSync,readFileSync,renameSync,statSync,writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {locked} from './resource-registry.mjs';
 import {allWaiting,changes,consolePart,describeAll,live,screen,withheld} from './bridge-state.mjs';
 import {alertYou} from './alerts.mjs';
+import {labelSync} from './github-labels.mjs';
 
 export const bridgeRoot=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'bridge');
 const HEARTBEAT=15000,GROUP=30000,ROTATE=1<<20,FORGET=14*86400000;
@@ -24,7 +26,7 @@ export function bridgeFiles(root=bridgeRoot()){
       const recent=lines(events);
       return (recent.length<limit?[...lines(older),...recent]:recent).slice(-limit).map(line=>JSON.parse(line));
     },
-    readSettings:()=>({notification:true,sound:true,...readJson(settings,{})}),
+    readSettings:()=>({notification:true,sound:true,githubLabels:[],...readJson(settings,{})}),
     saveSettings(change){
       mkdirSync(root,{recursive:true,mode:0o700});
       const temp=settings+'.'+process.pid;
@@ -55,7 +57,7 @@ export function bridgeFiles(root=bridgeRoot()){
           try{if(statSync(events).size>ROTATE)renameSync(events,older);}catch(e){if(e.code!=='ENOENT')throw e;}
           appendFileSync(events,log.map(record=>JSON.stringify(screen(record))+'\n').join(''),{mode:0o600});
         }
-        return {waiting,began};
+        return {waiting,began,consoles};
       },'The status files are busy');
     }
   };
@@ -63,9 +65,9 @@ export function bridgeFiles(root=bridgeRoot()){
 
 // read returns the input of consolePart, or null while the console still loads.
 // A problem here never stops a console: it is reported once and tried again.
-export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files=bridgeFiles(),now=Date.now,every=1000}){
+export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files=bridgeFiles(),now=Date.now,every=1000,labels=labelSync}){
   const startedAt=new Date(now()).toISOString(),fresh=new Map();
-  let last='',written=0,waiting=[],busy=false,problem='',hidden=0,since=0;
+  let last='',written=0,waiting=[],busy=false,problem='',hidden=0,since=0,consoles=[],sync=null;
   async function tick(){
     if(busy)return;
     busy=true;
@@ -80,7 +82,7 @@ export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files
         if(kept>hidden)say(kept+' status record'+(kept===1?' was':'s were')+' withheld, because the text looks like private data.');
         hidden=kept;
         const seen=JSON.stringify(waiting);
-        waiting=result.waiting;
+        waiting=result.waiting;consoles=result.consoles;
         if(JSON.stringify(waiting)!==seen)changed();
         if(result.began.length&&!fresh.size)since=now();
         for(const item of result.began)fresh.set(item.waitId,item);
@@ -91,6 +93,8 @@ export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files
         fresh.clear();
         if(items.length)alert(describeAll(items),files.readSettings());
       }
+      sync||=labels({repo:input.repo,root:files.root,say,now,enabled:()=>files.readSettings().githubLabels.includes(input.repo)});
+      void sync(consoles);
       problem='';
     }catch(error){
       if(problem!==error.message)say('Status for Duet was not saved: '+error.message);

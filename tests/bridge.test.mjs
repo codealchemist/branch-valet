@@ -142,7 +142,7 @@ test('several stops become one alert after 30 seconds, and none if they end befo
   now+=10000;input={...base,issues:[issue(1,held('privacy')),issue(2,held('dependencies'))]};await bridge.tick();
   assert.equal(alerts.length,0);
   now+=20000;await bridge.tick();now+=60000;await bridge.tick();
-  assert.deepEqual(alerts,[['decide on 1 privacy finding in issue 1 in the Issues console; decide on 1 package request for issue 2 in the Issues console',{notification:true,sound:true}]]);
+  assert.deepEqual(alerts,[['decide on 1 privacy finding in issue 1 in the Issues console; decide on 1 package request for issue 2 in the Issues console',{notification:true,sound:true,githubLabels:[]}]]);
   input={...base,issues:[issue(3,held('security'))]};await bridge.tick();
   now+=5000;input=base;await bridge.tick();now+=40000;await bridge.tick();
   assert.equal(alerts.length,1);assert.deepEqual(said,[]);assert.equal(waitingLine(bridge.waiting()),'');
@@ -175,5 +175,5 @@ test('every kind has a key or a place to resolve it',()=>{
   const how=(kind,on,name)=>howTo({kind,on,console:name});
   assert.deepEqual([how('push','pr','issues'),how('push','pr','prs'),how('conflicts','pr','issues'),how('security','pr','issues'),how('security','issue','issues'),how('stopped','pr','issues'),how('merge','pr','issues')],
     ['P, then u, then P','u, then P','P, then x','P, then U, then resume','U, then resume','P, then D or R','merge']);
-  const settings=bridgeFiles(join(tmpdir(),'none-'+process.pid));assert.deepEqual(settings.readSettings(),{notification:true,sound:true});
+  const settings=bridgeFiles(join(tmpdir(),'none-'+process.pid));assert.deepEqual(settings.readSettings(),{notification:true,sound:true,githubLabels:[]});
 });
