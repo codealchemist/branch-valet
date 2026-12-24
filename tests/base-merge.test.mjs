@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {chmodSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {chmodSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -9,7 +9,8 @@ import {promisify} from 'node:util';
 import {mergeBase} from '../src/base-merge.mjs';
 import {proposalAction} from '../src/pr-runtime.mjs';
 import {approved,decide} from '../src/approvals.mjs';
-import {workflow} from '../src/workflow.mjs';
+import {graph,workflow} from '../src/workflow.mjs';
+import {failureRecord} from '../src/failure.mjs';
 
 const exec=promisify(execFile);
 const manifest={'package.json':'{"name":"x","version":"1.0.0"}','package-lock.json':'{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"x","version":"1.0.0"}}}'};
@@ -184,4 +185,44 @@ test('private data pauses an update until each value is decided, and never reach
   await run('push',sha);
   assert.equal((await exec('git',['-C',remote,'rev-parse','topic'])).stdout.trim(),sha);
   assert.ok(!saved().includes(token));
+});
+
+// PR 58: the tests ran inside a conflict fix, and the record said "security passed".
+test('the tests of an update leave their result, their log and the point where they were cut off',async t=>{
+  const {root,run,store}=await hostRunner(t);
+  const docker=join(root,'bin','docker'),old=readFileSync(docker,'utf8');
+  // Only the test container and its volume are new. It reads the archive first.
+  const container=body=>{writeFileSync(docker,old.replace('case "$1" in','case "$1 $*" in "volume "*) exit;; "run "*"--network none --name pr-tests-"*) cat >/dev/null; '+body+';; "run "*pr-tests-*) cat >/dev/null; exit;; esac\ncase "$1" in'));};
+  container('exit 0');
+  await run('sync');
+  const {proposal}=store.read(),why=()=>failureRecord({on:'pr',number:5,state:store.read(),head:proposal.expected});
+  assert.equal(why(),null,'a finished step is not a stop');
+  await run('security',proposal.sha);
+  assert.equal(why(),null);
+  container("printf '> x@1.0.0 test\\n> node --test\\n\\n✖ the door opens (3ms)\\nAssertionError: closed\\n'; exit 42");
+  await assert.rejects(run('tests',proposal.sha),/Tests failed/);
+  let record=why();
+  assert.deepEqual([record.outcome,record.step,record.cause,record.checks.script,record.checks.tests],['failed','Tests','tests','test',['the door opens']]);
+  assert.match(graph(store.read()),/Stopped at {2}Tests\nCause {2}1 test failed in npm run test\n {2}✗ the door opens/);
+  const logs=join(root,'state','job-logs'),mine=()=>readdirSync(logs).filter(name=>name.includes('-tests-')&&name.endsWith('.log')).sort().map(name=>readFileSync(join(logs,name),'utf8'));
+  assert.equal(mine()[0].match(/the door opens/g).length,1);assert.match(mine()[0],/::stage Running tests[\s\S]+exit 1/);
+
+  container('echo slow; exit 124');
+  await assert.rejects(run('tests',proposal.sha),/5 minutes/);
+  record=why();
+  assert.deepEqual([record.step,record.cause,record.checks.output],['Tests','environment',['slow']]);
+  assert.match(record.message,/started, but did not finish\. The checks took more than 5 minutes/);
+
+  container('echo halfway; sleep 30');
+  const cut=run('tests',proposal.sha);cut.catch(()=>{});
+  for(let i=0;i<200&&!mine().at(-1).includes('halfway');i++)await new Promise(done=>setTimeout(done,50));
+  cut.child.kill('SIGKILL');await assert.rejects(cut);
+  record=why();
+  assert.deepEqual([record.outcome,record.step,record.cause],['interrupted','Tests','interrupted']);
+  assert.match(record.message,/started, but were cut off/);
+  assert.match(mine().at(-1),/halfway/);
+
+  container('exit 0');
+  await run('tests',proposal.sha);
+  assert.equal(why(),null);
 });

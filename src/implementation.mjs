@@ -18,6 +18,8 @@ import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
 import {reconcile} from './divergence.mjs';
 import {awaitingUpdate} from './pr-flow.mjs';
+import {tracked} from './pr-checks.mjs';
+import {teeOutput} from './job-logs.mjs';
 import {readable} from './task-output.mjs';
 import {gitTransport,ciDiff,ciChanges} from './git-transport.mjs';
 
@@ -27,7 +29,10 @@ if(!/^\d+$/.test(n)||!/^[-\w.]+\/[-\w.]+$/.test(repo))throw Error('Invalid task'
 let expected=initialHead;
 const pr=action==='pr-work',branch=pr?head:'agent/issue-'+n;
 const edit=pr&&process.env.DISPATCH_PR_EDIT;
-const store=workflow(repo,n,pr);
+const proposalStep=process.env.DISPATCH_PROPOSAL_ACTION;
+const store=proposalStep?tracked(workflow(repo,n,pr)):workflow(repo,n,pr);
+// The consoles keep the output of issue work themselves.
+const toLog=pr&&(proposalStep||!process.env.DISPATCH_PR_EDIT)?teeOutput(repo,'pr'+n,proposalStep||'fix',provider):()=>{};
 const label=repo+(pr?' PR #':' issue #')+n;
 const onWait=reason=>console.error('Waiting for resources: '+reason);
 const dir='/workspace/'+key+'/issue-'+n+'-work';
@@ -111,7 +116,7 @@ async function inspect(sha,state,stage,submission){
 }
 // The texts that publish() posts with the commits. The issue title is on GitHub already.
 const publication=async(state,ready)=>{
-  const text=process.env.DISPATCH_PROPOSAL_ACTION?state.proposal?.summary:ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
+  const text=proposalStep?state.proposal?.summary:ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
   return text?[{place:'PR summary',scope:'github:pulls',text}]:[];
 };
 async function checkPrivacy(sha,state,stage,context){
@@ -389,11 +394,12 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body});
   if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
 }
+// The console shows lines with this prefix as the current pipeline step.
+const step=line=>{console.log('::stage '+line);store.phase(line);};
 // Merges the latest base branch into the PR and saves the result as a local
 // update. The usual checks and push follow as separate pipeline steps.
 async function updateFromBase(){
   const state=store.read(),previous=state.proposal;
-  const step=line=>console.log('::stage '+line);
   if(!edit)throw Error('Missing PR base.');
   if(state.pending&&!(state.pending.kind==='diverged'&&state.decision))throw Error('Resolve the pending review with U first.');
   const local=awaitingUpdate({headRefOid:expected},previous);
@@ -423,8 +429,6 @@ async function proposalAction(action){
   if(!proposal||proposal.sha!==process.env.DISPATCH_PROPOSAL_SHA||proposal.provider!==provider)throw Error('Proposal changed');
   const {sha}=proposal;
   prBase=proposal.base;base=proposal.onto||prBase;
-  // The console shows lines with this prefix as the current pipeline step.
-  const step=line=>console.log('::stage '+line);
   step('Checking PR revision and working tree');
   await guard();
   if(await git('rev-parse','HEAD')!==sha||await git('status','--porcelain'))throw Error('Checkout changed. Reopen edit mode.');
@@ -452,16 +456,22 @@ async function proposalAction(action){
     validateChange(await trustedPair(state,await readPair(base)),pair);
     const result=await verify(sha,pair,step);
     proposal.tests=result.ok;store.save(state);
-    console.log(result.log);
-    if(!result.ok)throw Error('Tests failed');
+    // The log already has it, from while the tests ran.
+    toLog.silent=true;console.log(result.log);toLog.silent=false;
+    if(!result.ok)throw Object.assign(Error('Tests failed'),{log:result.log,failed:true});
   }else if(action==='push'){
     if(!proposal.security||!proposal.tests)throw Error('Run security checks and tests before pushing.');
     await publish(sha,proposal.summary,()=>{proposal.pushed=true;store.save(state);},step);
     console.log('Pushed '+sha+' to '+branch+' and posted the summary comment.');
   }else throw Error('Unknown proposal action');
 }
-const verify=(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],pair);
-resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>process.env.DISPATCH_PROPOSAL_ACTION?proposalAction(process.env.DISPATCH_PROPOSAL_ACTION):verifyLoop(store,{provider,resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
+async function runProposal(action){
+  store.start(action,{sha:process.env.DISPATCH_PROPOSAL_SHA||undefined,expected});
+  try{await proposalAction(action);store.passed();}
+  catch(error){store.failed(error);throw error;}
+}
+const verify=(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],pair,toLog);
+resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>proposalStep?runProposal(proposalStep):verifyLoop(store,{provider,resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
     try{return await implement(...args);}catch(error){if(edit&&error.pending)error.pending.origin='edit';throw error;}
   },publish,
   verify:sha=>runTests(repo,{baseRefOid:base,label},()=>{},['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],manifests)

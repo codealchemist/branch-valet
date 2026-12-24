@@ -96,7 +96,7 @@ The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and
 | Offline advisory database | `~/.branch-valet/osv`, or the folder in `DISPATCH_OSV_DIR` |
 | PR reports | Process memory keyed by PR number, head and base commits |
 | PR events | `~/.branch-valet/pr-logs/<repository-hash>/<PR>.json`, latest 100 events |
-| Issue output | Owner-only temporary files, latest 64 KiB shown by the viewer |
+| Job output | `~/.branch-valet/job-logs`, owner-only, up to 1 MB per job, 10 jobs per item and 14 days. The viewer shows the latest 64 KiB |
 | Stats selections, busy flags and Blender queue | Memory of the responsible console |
 
 [Resource stats](src/resource-stats.mjs) sample host and Docker usage. Both consoles show the same shared agent totals when enabled. [Blender](docs/blender.md) requires the Issues console’s relay. The PR console can display worker usage independently.

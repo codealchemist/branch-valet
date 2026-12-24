@@ -69,8 +69,9 @@ export function bridgeFiles(root=bridgeRoot()){
 
 // read returns the input of consolePart, or null while the console still loads.
 // actions returns what Duet can ask for now: see offer() in duet-actions.mjs.
+// logs gives the checked summaries of the latest jobs: see jobSummaries().
 // A problem here never stops a console: it is reported once and tried again.
-export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files=bridgeFiles(),now=Date.now,every=1000,labels=labelSync,actions=()=>[]}){
+export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files=bridgeFiles(),now=Date.now,every=1000,labels=labelSync,actions=()=>[],logs=()=>[]}){
   const startedAt=new Date(now()).toISOString(),fresh=new Map();
   let last='',written=0,waiting=[],busy=false,problem='',hidden=0,since=0,consoles=[],sync=null;
   const runner=actionRunner({files:actionFiles(files.root),say,now,log:record=>files.logEvent(record).catch(()=>{})});
@@ -80,7 +81,8 @@ export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files
     try{
       const input=read();
       if(!input)return;
-      const offered=actions(),part={...consolePart(input),...(input.capacity?{capacity:screen(input.capacity)}:{}),actions:offered.filter(item=>!item.derived).map(item=>screen(published(item))),failures:failures(input).map(item=>screen(JSON.parse(JSON.stringify(item))))},text=JSON.stringify(part);
+      const offered=actions(),part={...consolePart(input),...(input.capacity?{capacity:screen(input.capacity)}:{}),actions:offered.filter(item=>!item.derived).map(item=>screen(published(item))),failures:failures(input).map(item=>screen(JSON.parse(JSON.stringify(item)))),
+        logs:logs([...(input.issues||[]).map(item=>({on:'issue',number:item.number,running:item.running})),...(input.pulls||[]).map(item=>({on:'pr',number:item.pr.number,running:item.running}))]).map(item=>screen(item))},text=JSON.stringify(part);
       if(text!==last||now()-written>=HEARTBEAT){
         const result=await files.publishStatus(part,{startedAt,now:now()});
         last=text;written=now();

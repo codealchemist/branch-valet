@@ -51,7 +51,7 @@ Both consoles write to `~/.branch-valet/bridge/out`, at most once a second, and 
 - `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. An issue in progress that no agent works on also has an `outcome`: `failed`, `interrupted` or `needs-you`. The cause is in `failures`, see below. After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
 - `events.jsonl` has one line per change. At 1 MiB it becomes `events.1.jsonl` and replaces the previous one.
 
-**The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. There are two exceptions: the text of a [confirmation button](#the-confirmation-button), which names the findings, and `failures` in `status.json`, which holds [why work stopped](#why-something-stopped). The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
+**The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. There are three exceptions: the text of a [confirmation button](#the-confirmation-button), which names the findings, and in `status.json` `failures`, which holds [why work stopped](#why-something-stopped), and `logs`, which holds the [checked summaries](#job-logs). The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
 
 ## Turn on the session
 
@@ -99,12 +99,22 @@ Ask Duet, for example "why did issue 40 fail?". The session reads the answer wit
 | Something else failed, such as Docker, the sign-in, an installation or the agent | The exact step and the last error message, up to 600 characters |
 | The account of Claude or Codex reached a usage limit | Which agent, which limit, when it resets if the agent said it, and whether Auto Send resumes it |
 | You stopped it, its container restarted or its console closed | The step it was in |
+| The tests of a pull request failed, in an update, a conflict fix or a test you started | The same as for failed checks. A run stopped after 5 minutes says so |
+| The tests of a pull request have no result | Whether they never started or were cut off, and their last activity |
 
-**This text leaves your computer.** It becomes part of the session's conversation, which Anthropic stores, and Duet reads it. It can contain test names, file names, short pieces of code and error messages of your project. Keys, credentials and personal data that the built-in privacy rules recognize are replaced, as on the confirmation button. **Those rules cannot recognize everything:** a password in an unusual format, inside an error message, could pass. The full log, the agent's output and the diff stay on your computer.
+**This text leaves your computer.** It becomes part of the session's conversation, which Anthropic stores, and Duet reads it. It can contain test names, file names, short pieces of code and error messages of your project. Keys, credentials and personal data that the built-in privacy rules recognize are replaced, as on the confirmation button. **Those rules cannot recognize everything:** a password in an unusual format, inside an error message, could pass. The full log and the diff stay on your computer. Of the agent's output, Duet can get only a [summary](#job-logs).
 
 The names and errors come from the project, so someone else may have written them. The session is told to treat them as data, and they cannot start an action, because an action needs its line in the message that you approve. Text in it that looks like a request is broken up.
 
 The steps of the status show where it stopped: **Prepare** covers the checkout, the checks before the agent starts and the installation. **Privacy and security** covers the checks of what the agent submits, and **Verification** the project's tests.
+
+### Job logs
+
+BranchValet keeps the output of each job in `~/.branch-valet/job-logs`: work, reviews and discussions on issues, and the merge, checks, tests, push, review and fixes of pull requests. It keeps the last 1 MB of each job and the last 10 jobs of each issue or pull request, for 14 days. Keys and passwords that the built-in rules recognize are masked when the job ends. Claude prints only its final message, so its log does not list every command. Codex prints its commands too.
+
+Ask Duet, for example "what does the log of PR 58 say?". It gets a summary of the last three jobs with `get_job_log`: how each one ended, its steps, up to 10 lines with problems and its last lines, 30 lines in total. BranchValet picks the lines without a model.
+
+**The summary goes through the same privacy check as a review before it is posted:** the built-in rules, the secret scanner and your repository's policy. What it finds is replaced with `[removed]`. If the check cannot run, for example without Docker, the text stays on your computer. **What can still get through:** a password without a recognizable format, names of people that are not collaborators, and anything confidential that is not a key or personal data, such as code or business data.
 
 ## Act from Duet
 
@@ -214,7 +224,7 @@ The session turns a request into the exact line that fits, and writes that line 
 
 ## What limits the session
 
-- It loads seven tools. `get_status`, `get_events`, `get_failure` and `get_actions` read the files above, and `get_contract` returns the fixed list of requests. `run_action` and `confirm_action` send one of the actions that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
+- It loads eight tools. `get_status`, `get_events`, `get_failure`, `get_job_log` and `get_actions` read the files above, and `get_contract` returns the fixed list of requests. `run_action` and `confirm_action` send one of the actions that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
 - An action runs only if the latest message contains its exact line or request on a line of its own, once for each message. A finding, a status note or Claude's own idea cannot start one, and neither can a message from another program on this computer.
 - A list of denied tools and a guard before every call repeat the rule. The guard blocks anything else, also when it fails.
 - It has its own settings folder, sign-in and empty working folder. Your settings, plugins, hooks and connectors are not loaded, and API keys in your environment are left out.

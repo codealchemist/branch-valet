@@ -4,6 +4,7 @@
 import {findingText,outbound} from './duet-actions.mjs';
 import {limitText,resetText,resumesItself} from './agent-end.mjs';
 import {lastStep,outcome} from './issue-status.mjs';
+import {lastCheck,STEPS} from './pr-checks.mjs';
 import {pendingText} from './approvals.mjs';
 import {diagnostic} from './pr-log.mjs';
 
@@ -79,16 +80,30 @@ function checked(run){
 export const runSummary=run=>{const {tests}=run.result==='Failed'?checked(run):{tests:[]};return tests.length?tests.map(name=>diagnostic(name)).join(' · ').slice(0,300):diagnostic(run.log).slice(-500);};
 // Returns null while nothing stopped. cause is one of: usage-limit, tests, environment, agent,
 // no-submission, interrupted, limit, error, or the kind of the pending decision.
-export function explain(state={}){
+export function explain(state={},head){
+  const check=lastCheck(state,head),waits=Boolean(state.pending);
+  if(check&&!waits)return check.result==='passed'?null:explainCheck(check);
   const end=outcome(state);
   if(!['failed','needs-you','interrupted','decision','resume'].includes(end))return null;
-  const run=(state.history||[]).at(-1),reason=state.reason||'',pending=state.pending,step=lastStep(state);
+  const run=(state.history||[]).at(-1),reason=state.reason||'',pending=state.pending,step=check?.step||lastStep(state);
   const cause=pending&&FINDINGS.includes(pending.kind)?pending.kind:end==='interrupted'?'interrupted':state.limit?'usage-limit':
     /^Verification failed three times/.test(reason)?'tests':/^Agent stopped without submitting/.test(reason)?'no-submission':/^Agent exited/.test(reason)?'agent':
     /^Two automatic review rework/.test(reason)?'limit':run?.result==='Infrastructure'&&/^Verification/.test(step)?'environment':'error';
   // An agent that stopped during a repair still has the failed tests to fix.
   const failed=run?.result==='Failed'&&state.repair?{...checked(run),attempts:state.failures,commit:run.sha}:null;
   return {outcome:end,step,cause,reason:/^Decision saved/.test(reason)?'':reason,updated:state.updated,checks:failed,pending,limit:cause==='usage-limit'?state.limit:undefined};
+}
+const RUNS='Running tests';
+// A step of the update of a pull request.
+function explainCheck({step,sha,updated,result,phase,log,limit,reason=''}){
+  const tests=step===STEPS.tests,ran=phase===RUNS,at=phase?' Its last activity was "'+phase+'".':'';
+  const checks=tests&&log!==undefined?{...testFailures(log),commit:sha}:null;
+  const say=result==='failed'?checks?'':'The tests failed, but this run did not save which ones. Run the checks again to see them.':
+    result==='unknown'?'There is no record of how this step ended. It did not start, or it was cut off.':
+    result==='running'?(tests?ran?'The tests started, but were cut off before they ended.':'The tests never started.'+at:'This step was cut off.'+at)+' The console closed or its process stopped.':
+    (tests?ran?'The tests started, but did not finish. ':'The tests never started. ':'')+(checks?lines(reason)[0]||'':reason);
+  return {outcome:limit?'needs-you':['running','unknown'].includes(result)?'interrupted':'failed',step,
+    cause:limit?'usage-limit':result==='failed'?'tests':result==='error'?tests?'environment':'error':'interrupted',reason:say,updated,checks,limit};
 }
 const testLine=({failed,script,attempts})=>(failed?count(failed,script&&/type|lint|tsc/.test(script)?'problem':'test')+' failed':'The checks failed')+(script?' in npm run '+script:'')+(attempts>1?', after '+attempts+' attempts':'');
 
@@ -100,23 +115,28 @@ export function causeLine(state){
 }
 // The section of the flow. It stays on your screen, so only keys and passwords are
 // replaced. Names and addresses stay readable.
-export function failureLines(state){
-  const why=explain(state);
+export function failureLines(state,head){
+  const why=explain(state,head);
   if(!why)return [];
   const {checks,pending}=why,open=pending&&!state.decision,all=lines(why.reason);
   return ['Stopped at  '+(why.step||'the start'),
     ...(open?[pendingText(pending)+' · press U.']:[]),
     ...(why.limit?['Cause  '+limitText(why.limit)+' · '+resetText(why.limit),'  The account is shared with your other '+(why.limit.provider==='codex'?'Codex':'Claude')+' sessions. The work is kept.']:why.cause==='tests'&&checks?[]:all.slice(0,8).map(line=>'Cause  '+line).map((line,i)=>i?line.replace('Cause','     '):line)),
-    ...(checks?[(why.cause==='tests'?'Cause  ':'Still to fix  ')+testLine(checks),...checks.tests.map(name=>'  ✗ '+name),...(checks.failed>checks.tests.length?['  … and '+(checks.failed-checks.tests.length)+' more']:[]),...checks.output.map(line=>'    '+line)]:[])].map(line=>diagnostic(line));
+    ...(checks?[(why.cause==='tests'?'Cause  ':why.cause==='environment'?'Output  ':'Still to fix  ')+(why.cause==='environment'&&!checks.failed?'':testLine(checks)),...checks.tests.map(name=>'  ✗ '+name),...(checks.failed>checks.tests.length?['  … and '+(checks.failed-checks.tests.length)+' more']:[]),...checks.output.map(line=>'    '+line)]:[])].map(line=>diagnostic(line));
+}
+
+// The tests you or Duet started on the commit that is on GitHub. See testRun().
+function manualTests(run){
+  return run?explainCheck({step:STEPS.tests,sha:run.sha,updated:run.time,phase:run.phase,reason:run.reason,log:run.log,result:run.result==='failed'&&run.code===124?'error':run.result}):null;
 }
 
 // What Claude Duet gets when it asks. Every text goes through outbound().
-export function failureRecord({on,number,state,auto=false}){
-  const why=explain(state);
+export function failureRecord({on,number,state,auto=false,head,tested}){
+  const why=explain(state,head)||manualTests(tested);
   if(!why)return null;
   const {checks,pending}=why,findings=pending&&pending.kind!=='diverged'?pending.items:[];
   return {on,number,outcome:why.outcome,step:outbound(why.step)||undefined,cause:why.cause,at:Number.isFinite(why.updated)?new Date(why.updated).toISOString():undefined,
-    message:why.cause==='tests'?undefined:cut(outbound(lines(why.reason).slice(0,8).join(' / ')),600)||undefined,
+    message:why.cause==='tests'&&checks?undefined:cut(outbound(lines(why.reason).slice(0,8).join(' / ')),600)||undefined,
     ...(why.limit?{limit:{agent:why.limit.provider,window:why.limit.window&&outbound(why.limit.window),resetsAt:why.limit.resetsAt?new Date(why.limit.resetsAt).toISOString():undefined,resumesByItself:resumesItself(state,auto)}}:{}),
     ...(checks?{checks:{commit:/^[0-9a-f]{40}$/.test(checks.commit)?checks.commit.slice(0,10):undefined,attempts:checks.attempts,script:checks.script&&outbound(checks.script),failed:checks.failed||undefined,tests:checks.tests.map(outbound),output:checks.output.map(outbound)}}:{}),
     ...(findings.length?{findings:findings.slice(0,LIMIT.findings).map(item=>{try{return outbound(findingText(pending.kind,item));}catch{return 'See the console.';}}),
@@ -124,4 +144,4 @@ export function failureRecord({on,number,state,auto=false}){
 }
 // input is what a console gives to consolePart.
 export const failures=({issues=[],pulls=[],auto,paused})=>[...issues.map(({number,state,running})=>!running&&failureRecord({on:'issue',number,state,auto:auto&&!paused})),
-  ...pulls.map(({pr,state,running})=>!running&&failureRecord({on:'pr',number:pr.number,state}))].filter(Boolean);
+  ...pulls.map(({pr,state,running,tested})=>!running&&failureRecord({on:'pr',number:pr.number,state,tested,head:pr.headRefOid}))].filter(Boolean);

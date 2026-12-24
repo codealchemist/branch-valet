@@ -1,6 +1,7 @@
 import {diagnostic} from './pr-log.mjs';
 import {failureLines,runSummary} from './failure.mjs';
 import {flowLines,workflowSteps} from './flow.mjs';
+import {lastCheck} from './pr-checks.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -29,13 +30,13 @@ export function errorText(error){
   const all=diagnostic(text),end=all.slice(-600);
   return all.length>600&&end.includes('\n')?end.slice(end.indexOf('\n')+1):end;
 }
-export function graph(state,{timeline=true,diagram=true}={}){
-  const {history,stage,failures}=state;
+export function graph(state,{timeline=true,diagram=true,head}={}){
+  const {history=[],stage,failures=0}=state,check=lastCheck(state,head);
   if(!stage)return 'No implementation recorded yet.';
   const elapsed=Math.floor((Date.now()-state.updated)/1000);
   const lines=[state.provider+' · '+(state.held?'Awaiting user review':stage)+(state.held||stage==='Published'?'':' · '+elapsed+'s'),
     '',...(diagram?[...flowLines(workflowSteps(state),{styled:false,frame:'▶'}),'']:[]),
-    'Verification failures  '+failures+'/3',...(state.held||state.interrupted?['',...failureLines(state),'']:[state.reason||''])];
+    'Verification failures  '+failures+'/3',...(state.held||state.interrupted||['failed','error'].includes(check?.result)?['',...failureLines(state,head),'']:[state.reason||''])];
   if(state.privacy)lines.push(state.privacy.summary);
   if(state.security){
     lines.push(state.security.summary);

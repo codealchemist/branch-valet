@@ -214,7 +214,7 @@ Machine shows host CPU and used/total RAM. Agents shows shared Claude and Codex 
 
 Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quotes, tables and code blocks. Set `NO_COLOR=1` for plain styling. PR diffs, diagnostic logs and raw test output keep literal formatting. Rendering leaves published Markdown unchanged.
 
-- **Issue output** — Press **e** for the latest work, review or discussion output. Press **r** to reload. The viewer reads the last 64 KiB of an owner-only temporary log. Logs survive restarts until the OS removes them. Check the final message even after a successful exit.
+- **Issue output** — Press **e** for the latest work, review or discussion output. Press **r** to reload. The viewer reads the last 64 KiB of its log, which only your user can read. BranchValet [keeps the logs](docs/duet-connection.md#job-logs) in `~/.branch-valet/job-logs` for 14 days. Check the final message even after a successful exit.
 - **Images in discussions** — In issue and edit discussions, press **Ctrl+\\** to view screenshots and renders the agent shares. See [viewing images](docs/pr-dispatcher.md#interactive-discussion).
 - **PR output** — Press **L** for [persistent event logs](docs/pr-dispatcher.md#diagnose-failed-work) or **e** for the current session’s report. Retry failed publication before closing the console. Logs can contain sensitive data, including echoed issue discussion input.
 

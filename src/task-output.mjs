@@ -8,6 +8,11 @@ export const repoKey=repo=>createHash('sha256').update(repo).digest('hex').slice
 const key=repoKey;
 const limit=64*1024;
 
+export const jobLogs=()=>path.join(process.env.DISPATCH_STATE_DIR||path.join(os.homedir(),'.branch-valet'),'job-logs');
+export const logPrefix=(repo,item)=>'branch-valet-'+key(repo)+'-'+item+'-';
+// The last line of a finished log.
+export const ended=(code,signal)=>'\n[Process ended · '+(signal?'signal '+signal:'exit '+code)+' · '+new Date().toISOString()+']\n';
+
 export function taskPath(repo,issue,kind,agent,dir=os.tmpdir()){
  const provider=agent.replace(/^agent:/,'');
  if(!/^[a-z0-9_-]+$/i.test(provider))throw Error('Invalid provider');
@@ -15,16 +20,16 @@ export function taskPath(repo,issue,kind,agent,dir=os.tmpdir()){
 }
 
 // Both pipes must drain before the file closes, even when one stream ends early.
-export function capture(r,onError){
+export function capture(r,onError,close=()=>{}){
  const {child,logfile}=r;
  const log=fs.createWriteStream(logfile,{flags:'wx',mode:0o600});
  log.on('error',err=>{r.logError=err.message;onError(err);});
- log.on('finish',()=>{r.logFlushed=true;});
+ log.on('finish',()=>{try{close(logfile);}catch(err){onError(err);}r.logFlushed=true;});
  r.flushed=new Promise(resolve=>{log.once('finish',resolve);log.once('error',resolve);});
  for(const stream of [child.stdout,child.stderr])stream.pipe(log,{end:false});
  child.once('error',err=>log.write('\nLaunch error: '+err.message+'\n'));
  child.once('close',(code,signal)=>{
-  log.end('\n[Process ended · '+(signal?'signal '+signal:'exit '+code)+' · '+new Date().toISOString()+']\n');
+  log.end(ended(code,signal));
  });
 }
 
@@ -39,6 +44,7 @@ async function tail(file){
  }finally{await fd.close();}
 }
 
+export const maskTokens=text=>text.replace(/(?:gh[pousr]_|github_pat_|sk-)[\w-]{10,}|Bearer\s+[^\s"]+/gi,'[redacted]');
 export function readable(raw){
  const output=[];
  for(const line of raw.split('\n')){
@@ -55,9 +61,8 @@ export function readable(raw){
   }else if(event?.type==='error'||event?.type==='turn.failed')output.push(event.message||event.error?.message||line);
   else if(!['thread.started','turn.started','turn.completed','item.started','item.completed'].includes(event?.type)||item?.status==='failed')output.push(line);
  }
- return output.join('\n').replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g,'')
-  .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ')
-  .replace(/(?:gh[pousr]_|github_pat_|sk-)[\w-]{10,}|Bearer\s+[^\s"]+/gi,'[redacted]');
+ return maskTokens(output.join('\n').replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g,'')
+  .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' '));
 }
 
 // Review sessions have read-only GitHub access. They end their final message
@@ -73,12 +78,16 @@ export function reviewVerdict(raw){
  return body?{decision:match[1],body:body.slice(0,60000)}:null;
 }
 
-export async function lastOutput(repo,issue,runner,dir=os.tmpdir()){
- const prefix='branch-valet-'+key(repo)+'-'+issue+'-';
+// Output of earlier versions is in the temporary folder.
+export async function lastOutput(repo,issue,runner,dir=jobLogs()){
+ const prefix=logPrefix(repo,issue);
  let file=runner?.logfile,agent=runner?.agent,kind=runner?.kind;
  if(!file){
-  const files=await fs.promises.readdir(dir);
-  const name=files.filter(x=>x.startsWith(prefix)&&x.endsWith('.log')).sort().at(-1);
+  let files=[],name;
+  for(const place of dir===jobLogs()?[dir,os.tmpdir()]:[dir]){
+   files=await fs.promises.readdir(place).catch(error=>{if(error.code==='ENOENT')return [];throw error;});dir=place;
+   if(name=files.filter(x=>x.startsWith(prefix)&&x.endsWith('.log')).sort().at(-1))break;
+  }
   if(name){
    file=path.join(dir,name);
    const parts=name.slice(prefix.length).split('-');

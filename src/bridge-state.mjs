@@ -201,7 +201,7 @@ export function changes(before,after){
     if(old.status!==record.status&&record.status)found.push({event:'status',...about,status:record.status});
     if(old.running!==record.running)found.push({event:record.running?'started':'ended',...about,...(record.running||old.running)===true?{}:{work:record.running||old.running}});
     if(record.head&&old.head!==record.head)found.push({event:'new-commit',...about,head:record.head});
-    for(const step of record.steps)if(['passed','failed','held'].includes(step.status)&&old.steps.find(item=>item.name===step.name)?.status!==step.status)
+    for(const step of record.steps)if((['passed','failed','held'].includes(step.status)||step.status==='running'&&['Tests','Verification'].includes(step.name))&&old.steps.find(item=>item.name===step.name)?.status!==step.status)
       found.push({event:'step',...about,step:step.name,status:step.status});
   }
   return found;

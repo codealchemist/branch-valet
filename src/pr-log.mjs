@@ -3,15 +3,16 @@ import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {redact} from './privacy.mjs';
-import {readable} from './task-output.mjs';
+import {maskTokens,readable} from './task-output.mjs';
 
-export function diagnostic(value){
-  return redact(readable(String(value)))
+// Keys, passwords and tokens that the built-in rules know.
+export function withoutKeys(text){
+  return redact(maskTokens(text))
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,'[redacted]')
     .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,'[redacted]')
-    .replace(/((?:token|password|secret|authorization)["']?\s*[:=]\s*["']?)[^"\s,]+/gi,'$1[redacted]')
-    .slice(-3000);
+    .replace(/((?:token|password|secret|authorization)["']?\s*[:=]\s*["']?)[^"\s,]+/gi,'$1[redacted]');
 }
+export const diagnostic=value=>withoutKeys(readable(String(value))).slice(-3000);
 
 // Keep the last 100 events per PR, including incomplete runs across restarts.
 export function prLog(repo,root=join(homedir(),'.branch-valet','pr-logs')){

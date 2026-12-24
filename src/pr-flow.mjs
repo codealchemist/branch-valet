@@ -16,6 +16,22 @@ function parseLog(line){
   return {time:Date.parse(time),provider,role,head,message:message.join(' · ')};
 }
 
+// The last run of the tests of the current commit, unless it passed. reports has
+// the whole output while the console is open, and the log its end.
+export function testRun({pr,log=[],reports}){
+  const events=log.map(parseLog).filter(event=>event.role==='test'&&event.head&&pr.headRefOid.startsWith(event.head));
+  const at=events.findIndex(event=>/^Tests exited -?\d+/.test(event.message)||/^Checking assignment/.test(event.message)),event=events[at];
+  if(!event)return undefined;
+  const base={sha:pr.headRefOid,time:event.time},code=/^Tests exited (-?\d+)/.exec(event.message)?.[1];
+  if(code!==undefined){
+    if(code==='0')return undefined;
+    const run=reports?.test?.tests;
+    return {...base,result:'failed',code:Number(code),phase:'Running tests',reason:code==='124'?'The checks took more than 5 minutes and were stopped.':'',log:run&&!run.ok?run.log:event.message.split('\n').slice(1).join('\n')};
+  }
+  const last=events[0],stop=/^Failed during ([\s\S]+?) · ([\s\S]*)$/.exec(last.message);
+  return stop?{...base,time:last.time,result:'error',phase:stop[1],reason:stop[2]}:{...base,time:last.time,result:'running',phase:last.message};
+}
+
 function reviewStep(pr,local,reports){
   if(local)return {status:'pending',detail:'After the update is pushed'};
   if(reports?.review?.complete&&!reports.review.published)return {status:'held',detail:'Local report is not posted · e Reports'};

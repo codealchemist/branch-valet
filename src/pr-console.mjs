@@ -5,12 +5,13 @@ import {outbox} from './outbox.mjs';
 import {openInSublime,reviewTools as defaultReviewTools} from './review-tools.mjs';
 import {reviewMarkdown} from './pr-review.mjs';
 import {startLiveTest} from './live-test.mjs';
+import {noteFailure} from './pr-checks.mjs';
 import {workflow,graph} from './workflow.mjs';
 import {markdown,literalLines} from './markdown.mjs';
 import {stripVTControlCharacters} from 'node:util';
 import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
-import {awaitingUpdate,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
+import {awaitingUpdate,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
 import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision} from './pr-model.mjs';
 import {diagnostic} from './pr-log.mjs';
@@ -32,7 +33,7 @@ const pick=(key,title,action)=>({key,title,action});
 // all open PRs, plus {status(): text, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
 // work is what consoles of one process share, so that none starts what another runs.
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null});
-export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>''}) {
+export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{}}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
@@ -143,7 +144,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     lines.push(color('History · newest first','1;36'));
     const events=prTimeline({pr,state,...historyOf(pr)});
     lines.push(...timelineLines(events,columns));
-    if(state.stage)lines.push('',color('Latest agent run','1;36'),...literalLines(graph(state,{timeline:false}),columns));
+    if(state.stage)lines.push('',color('Latest agent run','1;36'),...literalLines(graph(state,{timeline:false,head:pr.headRefOid}),columns));
     return lines;
   }
   function logs(pr){
@@ -295,6 +296,8 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(role==='review'&&s.pending.has(id))throw Error('Copilot already requested for this revision.');
     const job={number:pr.number,issues:issuesOf(pr),role,started:Date.now(),head:pr.headRefOid,phase:'Checking assignment'};
     record(pr,provider,role,job.phase);
+    let output='',exit=1;
+    const keep=text=>{output+=(output?'\n\n':'')+text;};
     const stage=(phase,worker)=>{record(pr,provider,role,phase);job.phase=phase;job.worker=worker;paint();void sample();};
     const jobKey=local.includes(provider)&&role==='review'?provider+'-review-'+pr.number:provider;
     job.provider=provider;
@@ -322,6 +325,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
           show('Running isolated npm tests for #'+pr.number);
           stage('Preparing test environment');
           tests=await runTests(repo,fresh,stage);
+          keep(tests.log);
           record(pr,provider,role,'Tests exited '+tests.code+(tests.ok?'':'\n'+tests.log.slice(-1500)));
           save(pr,role,{provider,tests,text:'Test output only. Provider report pending.'});
         }
@@ -338,6 +342,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
         show('Waiting for '+provider+' on #'+pr.number);
         const text=await analyze(provider,fresh,role,diff,tests?'Exit status '+tests.code+'\n'+tests.log:'',discussion,stage);
         const entry={provider,tests,text,complete:true};
+        keep(text);exit=tests?.code||0;
         save(pr,role,entry);
         if(role==='review'){
           const match=/^(APPROVE|REQUEST_CHANGES)\r?\n([\s\S]+)$/.exec(text.trim());
@@ -357,9 +362,11 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       }
     }catch(err){
       record(pr,provider,role,'Failed during '+job.phase+' · '+err.message);
+      keep('Failed during '+job.phase+'\n'+err.message);exit=exit||1;
       show('#'+pr.number+' · '+diagnostic(err.message));
       if(selected()?.number===pr.number)modal('Dispatch error',diagnostic(err.message));
     }finally{
+      if(output)try{saveOutput(repo,'pr'+pr.number,role,provider,output,exit);}catch{}
       s.busy.delete(jobKey);paint();await refresh();
     }
   }
@@ -685,6 +692,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
           record(pr,p.provider,'pipeline',step.name+' passed');
         }catch(error){
           step.ended=Date.now();
+          try{noteFailure(workflow(repo,pr.number,true),step.id,{sha:p.sha,expected:pr.headRefOid,started:step.started},error);}catch{}
           const state=workflow(repo,pr.number,true).read();
           if(state.pending&&!state.decision){
             const versions=state.pending.kind==='diverged',privacy=state.pending.kind==='privacy';
@@ -1149,7 +1157,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   // What the status file needs to know about each PR, with what only this process has.
   const about=pr=>{
     const role=heldRole(pr);
-    return {running:jobs(pr).length>0,heldReview:role&&postId(pr,role),reports:s.reports.get(revision(pr))};
+    return {running:jobs(pr).length>0,heldReview:role&&postId(pr,role),reports:s.reports.get(revision(pr)),tested:testRun({pr,log:historyOf(pr).log,reports:s.reports.get(revision(pr))})};
   };
   const progress=()=>s.prs.map(pr=>{
     const state=workflow(repo,pr.number,true).read();

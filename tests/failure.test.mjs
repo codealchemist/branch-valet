@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {testRun} from '../src/pr-flow.mjs';
+import {noteFailure} from '../src/pr-checks.mjs';
 import {spawn} from 'node:child_process';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -115,4 +117,42 @@ test('Duet gets the cause only when it asks, from the real session program',asyn
   const answer=JSON.parse(await ask('get_failure',{number:40}));
   assert.deepEqual([answer.repo,answer.step,answer.cause,answer.checks.tests],['o/r','Verification 3/3','tests',['the door opens with the red key']]);
   for(const number of [41,99,'x'])assert.match(await ask('get_failure',{number}),/no saved stop/);
+});
+
+test('a stop in the update of a pull request names its own step, also in records of earlier versions',()=>{
+  const sha='b'.repeat(40),record=(state,more={})=>failures({pulls:[{pr:{number:58,headRefOid:'c'.repeat(40)},state,...more}]})[0];
+  const old={stage:'Proposal security passed',updated:1,proposal:{sha,expected:'c'.repeat(40),security:true}};
+  assert.deepEqual([record({...old,proposal:{...old.proposal,tests:false}}).step,record({...old,proposal:{...old.proposal,tests:false}}).cause],['Tests','tests']);
+  assert.match(record({...old,proposal:{...old.proposal,tests:false}}).message,/did not save which ones/);
+  assert.match(record(old).message,/no record of how this step ended/);
+  for(const change of [{tests:true},{pushed:true},{expected:'d'.repeat(40),tests:false}])assert.equal(record({...old,proposal:{...old.proposal,...change}}),undefined);
+  const check={step:'Tests',sha,updated:5,result:'running',phase:'Installing dependencies'};
+  assert.match(record({...old,check}).message,/never started\. Its last activity was "Installing dependencies"/);
+  assert.equal(record({...old,check:{...check,expected:'d'.repeat(40)}}),undefined,'the pull request has newer commits');
+  assert.equal(record({...old,check:{...check,updated:0},held:true,stage:'Awaiting user review',reason:'Agent exited 1'}).cause,'agent','newer work replaces it');
+  const decided={...old,held:true,check:{...check,step:'Privacy and security',result:'error',reason:'Privacy review required'},pending:{kind:'privacy',id:'p',items:[]},decision:{id:'p'}};
+  assert.deepEqual([record(decided).outcome,record(decided).step],['resume','Privacy and security']);
+  assert.equal(record({...old,check:{...check,step:'Merge base branch',result:'error',reason:'x',limit:{provider:'claude'}}}).cause,'usage-limit');
+});
+
+test('tests started on a pull request say what failed, also after the console was closed',()=>{
+  const pr={number:7,headRefOid:'a'.repeat(40)},line=(message,head='aaaaaaaaaa')=>['2026-12-24T21:11:00.000Z','claude','test',head,message].join(' · ');
+  const why=(log,reports)=>{const [record]=failures({pulls:[{pr,state:{},tested:testRun({pr,log,reports})}]});return record;};
+  const failed=[line('Local report ready'),line('Tests exited 42\n'+NODE),line('Running tests'),line('Checking assignment')];
+  assert.deepEqual([why(failed).step,why(failed).checks.tests],['Tests',['the door opens with the red key']]);
+  assert.equal(why([line('Tests exited 0'),line('Checking assignment')]),undefined);
+  assert.equal(why(failed.map(text=>text.replace('aaaaaaaaaa','bbbbbbbbbb'))),undefined,'another commit');
+  assert.match(why([line('Failed during Installing dependencies · npm error E404'),line('Checking assignment')]).message,/never started\. npm error E404/);
+  assert.match(why([line('Running tests'),line('Checking assignment')]).message,/cut off/);
+  assert.equal(why([line('Tests exited 124\nslow'),line('Checking assignment')]).cause,'environment');
+});
+
+test('a step that fails before its process starts is saved by the console',()=>{
+  let saved={history:[],check:{started:5,result:'error',reason:'kept'}};
+  const store={read:()=>saved,save:state=>{saved=state;}};
+  noteFailure(store,'tests',{sha:'a',started:5},Error('late'));
+  assert.equal(saved.check.reason,'kept','what the process saved is better');
+  noteFailure(store,'tests',{sha:'a',started:9},Error('Docker is not running'));
+  assert.deepEqual([saved.check.step,saved.check.result,saved.check.reason],['Tests','error','Docker is not running']);
+  assert.match(failureLines(saved).join('\n'),/Stopped at {2}Tests\nCause {2}The tests never started\. Docker is not running/);
 });

@@ -140,7 +140,7 @@ export function testArgs(id){
     '--entrypoint','/usr/bin/timeout',image,'-k','5','300','sh','-c',testScript];
 }
 
-export async function runTests(repo,pr,onStage=()=>{},localArchive,approvedManifests) {
+export async function runTests(repo,pr,onStage=()=>{},localArchive,approvedManifests,onOutput=()=>{}) {
   const id='pr-tests-'+randomUUID();
   const manifests=approvedManifests??await Promise.all(['package.json','package-lock.json'].map(async file=>{
     const response=await exec('gh',['api','repos/'+repo+'/contents/'+file+'?ref='+pr.baseRefOid,'-H','Accept: application/vnd.github.raw+json'],{timeout:30000,maxBuffer:8<<20});
@@ -170,14 +170,15 @@ export async function runTests(repo,pr,onStage=()=>{},localArchive,approvedManif
       });
       const done=Promise.all([closed(archive),closed(worker)]);
       let log='';
-      const append=data=>{log=(log+data).slice(-48000);};
+      const append=data=>{log=(log+data).slice(-48000);onOutput(data);};
       worker.stdout.on('data',append);worker.stderr.on('data',append);
       worker.stdin.on('error',()=>archive.kill());
       archive.stdout.pipe(worker.stdin);
       const [source,code]=await done;
       if(source!==0)throw Error('Could not stream PR archive. '+clean(log).slice(-500));
       if(localArchive&&code!==0&&code!==42){
-        const e=Error('Verification environment failed ('+code+'). '+clean(log).slice(-700));
+        const e=Error((code===124?'The checks took more than 5 minutes and were stopped. ':'Verification environment failed ('+code+'). ')+clean(log).slice(-700));
+        e.log=clean(log);
         e.permanent=code===124||/PR changes npm manifests|Missing check or test script/.test(log);
         throw e;
       }

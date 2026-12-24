@@ -13,7 +13,8 @@ import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
 import {markdown} from "./markdown.mjs";
-import {capture,failureText,lastOutput,taskPath,reviewBlock,reviewVerdict} from "./task-output.mjs";
+import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
+import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
 import {loadingAnimation, loadingFrame, containerLabel, workState, fitButtons, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
 import {withWheel} from "./wheel.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
@@ -155,7 +156,7 @@ function prConsole(view,prefix,options){
   if(text&&text!==view.said&&s.review!==view&&!s.discussion){view.said=text;return msg(prefix+text);}
   view.said=text;draw();
  };
- return view.app=createConsole({repo:s.repo,work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready,
+ return view.app=createConsole({repo:s.repo,work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),saveOutput:saveLog,paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready,
   open:item=>openUrl(item.url),talk:(...args)=>inTerminal(()=>discussPr(...args)),...options});
 }
 function reviewView(issue,pr){
@@ -683,7 +684,7 @@ async function viewOutput(issue,runner=latestRunner(issue)){
  finally{if(s.errorLoading===request)s.errorLoading=false;draw();}
 }
 function trackOutput(r){
- capture(r,err=>msg("Cannot save task output: "+err.message));
+ capture(r,err=>msg("Cannot save task output: "+err.message),closeLog);
  s.runners.set(r.id,r);s.sessionIssues.add(r.issue);
 }
 async function ensureRuntime(agent){
@@ -781,7 +782,7 @@ async function startWork(agent,issueNumber,resume,manual){
  // Before the agent process, which saves the same record.
  const store=workflow(s.repo,q.number),held=store.read();
  if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
- const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=taskPath(s.repo,q.number,"work",agent); const child=spawn(runtimeCommand(agent),runtimeArgs,{cwd:project,stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32",env:{...process.env,DISPATCH_MANUAL:manual?"1":"0"}});
+ const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"work",agent); const child=spawn(runtimeCommand(agent),runtimeArgs,{cwd:project,stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32",env:{...process.env,DISPATCH_MANUAL:manual?"1":"0"}});
  const r={id:id,issue:q.number,agent:agent,kind:"work",started:Date.now(),pid:child.pid,child:child,status:"running",logfile:logfile,logFlushed:false};trackOutput(r);
  // A process that cannot start closes too, and workEnded saves why.
  child.on("error",()=>{if(resume)return;exec("gh",["issue","edit",String(q.number),"--repo",s.repo,"--add-label","status:ready","--remove-label","status:in-progress"],{cwd:project}).catch(()=>{});q.labels=[...labels(q).filter(x=>x!=="status:in-progress"),"status:ready"];});
@@ -942,7 +943,7 @@ async function startReview(agent,issueNumber,pr){
  if(!await changeReviewLabels(q,["review:pending"],["review:complete"]))return false;
  const prompt=makePrompt(q,d,agent,"review")+"\nReview pull request #"+pr.number+" ("+pr.url+"). Its head is checked out. Inspect git diff origin/"+context.base+"...HEAD."+context.text;
  const v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,pr:String(pr.number)};
- const args=spec.reviewArgs.map(x=>fill(x,v)),id="review-"+q.number+"-"+Date.now(),logfile=taskPath(s.repo,q.number,"review",agent);
+ const args=spec.reviewArgs.map(x=>fill(x,v)),id="review-"+q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"review",agent);
  const child=spawn(runtimeCommand(agent),args,{cwd:project,stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32",env:{...process.env,DISPATCH_REVIEW_HEAD:context.head}});
  const r={id:id,issue:q.number,agent:agent,kind:"review",started:Date.now(),pr:pr.number,pid:child.pid,child:child,status:"reviewing",logfile:logfile,logFlushed:false};trackOutput(r);
  child.on("error",e=>{r.status="failed";draw();changeReviewLabels(q,[],["review:pending"]);msg("Review agent failed to start: "+e.message);});
@@ -994,7 +995,7 @@ async function discuss(agent){
  if(prWork(q.number))return msg(prWork(q.number));
  mainMenu();s.discussion=true;suspendTerminal("--- Discuss issue #"+q.number+" with "+agent+" (exit the agent CLI to return) ---\nPreparing the checkout…\n");
  const child=spawn(runtimeCommand(agent),spec.discussionArgs.map(x=>fill(x,v)),{cwd:project,stdio:["inherit","pipe","pipe"]});
- const r={id:q.number+"-discussion-"+Date.now(),issue:q.number,agent:agent,kind:"discussion",started:Date.now(),pid:child.pid,child:child,status:"discussing",logfile:taskPath(s.repo,q.number,"discussion",agent)};
+ const r={id:q.number+"-discussion-"+Date.now(),issue:q.number,agent:agent,kind:"discussion",started:Date.now(),pid:child.pid,child:child,status:"discussing",logfile:newLog(s.repo,q.number,"discussion",agent)};
  trackOutput(r);
  child.stdout.pipe(process.stdout,{end:false});child.stderr.pipe(process.stderr,{end:false});
  let finished=false;const finish=async(status,text,waitForAck=false)=>{
@@ -1238,7 +1239,7 @@ function progress(){
  const pulls=prs.details().filter(agentPull).map(item=>{
   // The PR views share their work, so any of them knows it all.
   const issue=issueOf(item.pr),q=s.issues.find(x=>x.number===issue),here=(pullList||[...reviews.values()][0])?.app.about(item.pr);
-  return {...item,issue,running:Boolean(issue&&active(issue))||here?.running,heldReview:here?.heldReview,reports:here?.reports,
+  return {...item,issue,running:Boolean(issue&&active(issue))||here?.running,heldReview:here?.heldReview,reports:here?.reports,tested:here?.tested,
    auto:s.autoDispatch&&!s.paused&&Boolean(q)&&find(q,"status:")!=="status:in-review"};
  });
  const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
@@ -1302,7 +1303,7 @@ process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding(
 try{loadDrafts();}catch{}
 s.cleanPrs=true;draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
-bridge=startBridge({read:progress,actions:duetActions,changed:draw,say:msg});
+bridge=startBridge({logs:jobSummaries({repo:s.repo}),read:progress,actions:duetActions,changed:draw,say:msg});
 poll();sample();
 scheduleUpdates(msg);
 }
