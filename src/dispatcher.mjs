@@ -80,7 +80,7 @@ function wrapText(value,width){
 let drafts=null;
 async function inTerminal(run){
  if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)throw Error("Terminal already in use.");
- s.discussion=true;suspendTerminal();animate(false);process.stdout.write("\x1b[?25h\x1b[2J\x1b[H");
+ s.discussion=true;suspendTerminal();
  try{return await run();}finally{s.discussion=false;resumeTerminal();draw();}
 }
 const loadDrafts=()=>drafts||=newIssues({repo:s.repo,project,paint:draw,inTerminal,created:()=>void poll(),
@@ -622,7 +622,7 @@ async function showContainerDetails(agent){
 function openContainerShell(agent){
  if(s.containerShellRunning)return;
  const name="branch-valet-agent-"+runtimeProvider(agent);
- s.containerShellRunning=true;suspendTerminal();process.stdout.write("\x1b[?25h\n--- Shell in "+name+" (exit to return) ---\n");
+ s.containerShellRunning=true;suspendTerminal("--- Shell in "+name+" (exit to return) ---\n");
  const child=spawn("docker",["exec","--interactive","--tty",name,"/bin/bash"],{cwd:project,stdio:"inherit"});let finished=false;
  const finish=(problem)=>{if(finished)return;finished=true;process.stdin.setRawMode(false);process.stdin.pause();s.containerShellRunning=false;resumeTerminal();refreshContainerStatus(agent);msg(problem?"Container shell failed: "+problem:"Returned from "+agent+" container shell.");};
  child.on("error",e=>finish(e.message));child.on("exit",()=>finish(null));
@@ -896,8 +896,7 @@ async function discuss(agent){
  const prompt=makePrompt(q,d,agent,"discuss")+haltContext(q.number)+context.text,v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,model:labels(q).find(x=>x.startsWith("model:"))?.slice(6)||""};
  if(s.discussion)return;
  if(prWork(q.number))return msg(prWork(q.number));
- mainMenu();s.discussion=true;suspendTerminal();
- process.stdout.write("\x1b[?25h\n--- Discuss issue #"+q.number+" with "+agent+" (exit the agent CLI to return) ---\nPreparing the checkout…\n");
+ mainMenu();s.discussion=true;suspendTerminal("--- Discuss issue #"+q.number+" with "+agent+" (exit the agent CLI to return) ---\nPreparing the checkout…\n");
  const child=spawn(runtimeCommand(agent),spec.discussionArgs.map(x=>fill(x,v)),{cwd:project,stdio:["inherit","pipe","pipe"]});
  const r={id:q.number+"-discussion-"+Date.now(),issue:q.number,agent:agent,kind:"discussion",started:Date.now(),pid:child.pid,child:child,status:"discussing",logfile:taskPath(s.repo,q.number,"discussion",agent)};
  trackOutput(r);
@@ -966,7 +965,7 @@ async function checkClaudeAuth(){
 }
 function runClaudeSetup(){
  if(s.claudeSetupRunning)return;
- s.claudeSetupRunning=true;suspendTerminal();process.stdout.write("\x1b[?25h\n");
+ s.claudeSetupRunning=true;suspendTerminal();
  const script=path.join(dispatcherRoot,"tools/agent-sandbox/bin/setup-claude-auth.sh");
  const child=spawn(script,[],{cwd:dispatcherRoot,stdio:"inherit",env:process.env});
  let finished=false;
@@ -995,7 +994,7 @@ async function checkCodexAuth(){
 }
 function runCodexSetup(){
  if(s.codexSetupRunning)return;
- s.codexSetupRunning=true;suspendTerminal();process.stdout.write("\x1b[?25h\n");
+ s.codexSetupRunning=true;suspendTerminal();
  const script=path.join(dispatcherRoot,"tools/agent-sandbox/bin/setup-codex-auth.sh");
  const child=spawn(script,[],{cwd:dispatcherRoot,stdio:"inherit",env:process.env});
  let finished=false;
@@ -1124,8 +1123,9 @@ let pt,mt,ct;
 const sampleAll=()=>{void sample();if(pullsOpen())void pullList.app.sample();};
 const refreshContainers=()=>{void refreshContainerStatuses();if(pullsOpen())void pullList.app.poll();};
 // Hands the terminal to another program (shell, discussion, setup) and back.
-// Resuming resets the screen writer so the next frame repaints every row.
-function suspendTerminal(){terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);process.stdin.removeListener("data",onInput);process.stdin.setRawMode(false);process.stdin.pause();}
+// The other program starts on a clear screen, so its output never mixes with the
+// console. Resuming resets the screen writer so the next frame repaints every row.
+function suspendTerminal(title=""){animate(false);terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);process.stdin.removeListener("data",onInput);process.stdin.setRawMode(false);process.stdin.pause();process.stdout.write("\x1b[0m\x1b[?25h\x1b[2J\x1b[H"+title);}
 function resumeTerminal(){process.stdin.setRawMode(true);process.stdin.resume();process.stdin.on("data",onInput);terminal.reset();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);}
 function cleanup(){animate(false);terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);for(const r of s.runners.values())if(["running","reviewing","discussing","stopping"].includes(r.status))try{if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");}catch{}if(process.stdin.isTTY){process.stdin.setRawMode(false);process.stdin.pause();}process.stdout.write("\x1b[?25h\n");}
 // What the status file and the alerts say about this console. Null until the first
