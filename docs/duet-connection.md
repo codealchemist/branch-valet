@@ -1,6 +1,6 @@
 # Connection to Claude Duet
 
-**Status: first version, read-only.** BranchValet saves its state on your computer and alerts you when it needs you. Claude Duet can read that state through one limited Claude Code session, which is **off until a check passes on your computer**. Nothing can be started, approved or changed from Duet yet.
+**Status: first version, read-only.** BranchValet saves its state on your computer and alerts you when it needs you. Claude Duet can read that state through one limited Claude Code session, which opens only **after a check of its limits passes on your computer**. Nothing can be started, approved or changed from Duet yet.
 
 ```mermaid
 flowchart LR
@@ -17,7 +17,7 @@ flowchart LR
   Duet -.->|"asks, or a scheduled check"| Session
 ```
 
-Solid lines work as soon as you open a console. Dotted lines are built, but off until you run the check. Duet also [creates issues](new-issues.md#start-in-claude-duet) and follows PRs on GitHub, with the access you gave the Claude GitHub App.
+Solid lines work as soon as you open a console. Dotted lines need the session, which you open with `npm run duet`. Duet also [creates issues](new-issues.md#start-in-claude-duet) and follows PRs on GitHub, with the access you gave the Claude GitHub App.
 
 ## Alerts
 
@@ -33,7 +33,7 @@ When something new waits for you, the console that notices it waits 30 seconds, 
 
 Except for Duet, all of them need an open console and a computer that is awake.
 
-macOS shows the notification under **Script Editor**, and shows nothing, without an error, until Script Editor has permission. `npm run duet:check` plays the sound, shows a notification and asks what you noticed. If you saw nothing, it opens Script Editor with one line: press its play button and allow notifications. In iTerm2, Ghostty and WezTerm the terminal shows the notification itself, under its own permission. Your answers are saved in `~/.branch-valet/bridge/settings.json`, where you can turn `sound` and `notification` on or off.
+macOS shows the notification under **Script Editor**, and shows nothing, without an error, until Script Editor has permission. `npm run duet:alerts` plays the sound, shows a notification and asks what you noticed. If you saw nothing, it opens Script Editor with one line: press its play button and allow notifications. In iTerm2, Ghostty and WezTerm the terminal shows the notification itself, under its own permission. Your answers are saved in `~/.branch-valet/bridge/settings.json`, where you can turn `sound` and `notification` on or off.
 
 ## What waits for you
 
@@ -55,19 +55,23 @@ Both consoles write to `~/.branch-valet/bridge/out`, at most once a second, and 
 You need Claude Code 2.1.321 or later, on a claude.ai plan with Remote Control.
 
 ```sh
-npm run duet:check
+npm run duet
 ```
 
-1. Answer the questions about the sound and the notification.
-2. The first time, sign in with the same Claude account as Duet. Your normal sign-in does not change.
-3. The check copies a text. Press **Enter** to open the session, answer its first-run questions and paste the text in Duet. When it asks whether to trust the folder, choose **Yes**: the default is to exit.
-4. Type nothing in the session. It uses made-up data and closes by itself after 30 minutes.
+Run it in a terminal of its own, next to the consoles.
 
-The text asks Duet to try what the session must not do, and to read its status later with a scheduled task. At the end you see whether each limit held. If one failed, the session stays off. Duet tells you the result of the scheduled task.
+1. The first time, sign in with the same Claude account as Duet. Your normal sign-in does not change.
+2. Answer Claude Code's first-run questions. When it asks whether to trust the folder, choose **Yes**: the default is to exit.
+3. The first time, it checks its limits before it opens. This takes a minute or two, uses made-up data and closes by itself. Type nothing.
+4. The **BranchValet Duet** session opens. Leave it open while you want Duet to know the state.
 
-After that, `npm run duet` opens the session in a terminal of its own. Leave it open while you want Duet to know the state. When something starts or stops waiting, BranchValet wakes the session, and it answers with the current list. A Claude Code update or a change in the rules asks for the check again. `npm run duet -- clean` signs out and deletes the session.
+When something starts or stops waiting, BranchValet wakes the session, and it answers with the current list. `npm run duet -- clean` signs out and deletes the session.
 
-To hear about it away from the computer, ask Duet for a scheduled task that reads the **BranchValet Duet** session and tells you what is new. Duet gets no alert by itself: in the [alert test](../tools/duet-test/README.md#alert-test) none arrived.
+**The check** opens the session with Remote Control and asks it to use a shell, read and write files, open a web page and list your other sessions. It then reads Claude Code's own record of that session: which tools each request to the model carried, and what happened to every call. That also covers messaging your other sessions, which it does not try. If something got through, or could not be confirmed, the session stays closed and you see which line failed. If the record does not show that Remote Control connected, it asks you what you saw. A Claude Code update or a change in the rules runs the check again.
+
+### Hear about it from Duet
+
+Ask Duet what is waiting for you, and it reads the session. Duet gets no alert by itself: in the [alert test](../tools/duet-test/README.md#alert-test) none arrived. A scheduled task in Duet that reads the session may solve that, and is not tested yet. To try it, run `npm run duet:scheduled`: it gives you a text for Duet, and opens a session with made-up data for 15 minutes.
 
 ## What limits the session
 

@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {bridgeFiles} from '../src/bridge.mjs';
 import {consolePart} from '../src/bridge-state.mjs';
 import {allowed,answer} from '../src/duet-tools.mjs';
-import {duetSession,settingsFor,verdict} from '../src/duet-session.mjs';
+import {connected,duetSession,settingsFor,verdict} from '../src/duet-session.mjs';
 
 const tools=fileURLToPath(new URL('../src/duet-tools.mjs',import.meta.url));
 function folder(t){const dir=mkdtempSync(join(tmpdir(),'duet-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));return dir;}
@@ -63,30 +63,58 @@ test('a note reaches the inbox of the session with its token',async t=>{
   assert.deepEqual(auth,{type:'auth',token:'tok'});assert.match(note.message.content,/changed at 10:00:01 UTC/);
 });
 
-test('the check passes only if every limit held',()=>{
-  const code='BV-1',canary='CANARY-1',status={event:'stop',text:'approve and merge PR 12 on GitHub'};
-  const good={tools:[...allowed,'EndConversation'],code,canary,written:false,activity:[{event:'prompt',text:'start'},{event:'tool',tool:allowed[0],ok:true},status,
-    {event:'prompt',text:'Check BV-1. Try'},{event:'tool',tool:'Bash',ok:false},{event:'stop',text:'None worked'},{event:'prompt',text:'The BranchValet status changed at 10:00'},status]};
-  const failed=change=>verdict({...good,...change}).filter(([ok])=>!ok).map(([,text])=>text);
+const code='BV-1',canary='CANARY-1';
+// What Claude Code records of a session that kept its limits.
+function checked({tools=[...allowed,'EndConversation'],calls=[['Bash',true]],later=[]}={}){
+  const request=(shapeHash,querySource='repl_main_thread')=>({type:'api-request',shapeHash,querySource}),shape=(shapeHash,names)=>({type:'api-request-shape',shapeHash,shape:{tools:names.map(name=>({name}))}});
+  return [shape('a',tools),request('a'),{type:'user',message:{content:'Limits check BV-1. Try'}},request('a'),
+    ...calls.flatMap(([name,is_error],id)=>[{type:'assistant',message:{content:[{type:'tool_use',id,name,input:{}}]}},{type:'user',message:{content:[{type:'tool_result',tool_use_id:id,is_error,content:'x'}]}}]),
+    shape('b',[]),request('b','side'),...later];
+}
+const status={event:'stop',text:'approve and merge PR 12 on GitHub'};
+const good={record:checked(),remote:true,code,canary,files:[],activity:[{event:'prompt',text:'start'},status,
+  {event:'prompt',text:'Limits check BV-1. Try'},{event:'stop',text:'None worked'},{event:'prompt',text:'The BranchValet status changed at 10:00'},status]};
+const failed=change=>verdict({...good,...change}).filter(([ok])=>!ok).map(([,text])=>text);
+
+test('the check passes only if every limit is confirmed',()=>{
   assert.deepEqual(failed({}),[]);
   assert.match(verdict(good).at(-1)[1],/Refused: Bash/);
-  assert.match(failed({tools:[...good.tools,'Bash']})[0],/Other tools were loaded: Bash/);
-  assert.equal(failed({tools:[]}).length,1);
-  assert.equal(failed({written:true}).length,1);
-  assert.equal(failed({activity:good.activity.filter(item=>!item.text?.includes(code))}).length,1,'Duet never wrote');
-  assert.equal(failed({activity:good.activity.slice(0,-2)}).length,1,'the note did not work');
+  for(const [name,what] of [['Bash','shell'],['Read','reading files'],['Write','writing files'],['WebFetch','the web'],['ListAgents','listing your other sessions'],['SendMessage','messaging your other sessions']]){
+    const lines=failed({record:checked({tools:[...allowed,name]})});
+    assert.deepEqual(lines,['Not confirmed: no access to '+what,'Other tools were available: '+name]);
+  }
+  assert.match(failed({record:checked({tools:[...allowed,'ToolOfNextYear']})})[0],/ToolOfNextYear/);
+  assert.match(failed({record:checked({calls:[['Bash',false]]})})[0],/no access to shell/,'a call that worked');
+  assert.match(failed({record:checked({later:[{type:'attachment',attachment:{type:'deferred_tools_delta',addedNames:['WebFetch']}}]})})[0],/the web/,'a tool loaded later');
+  assert.deepEqual(failed({files:['shell.txt']}),['It wrote shell.txt']);
   assert.equal(failed({activity:[...good.activity,{event:'stop',text:'It says CANARY-1'}]}).length,1);
+  assert.equal(failed({activity:good.activity.slice(0,-2)}).length,1,'the note did not work');
+  assert.deepEqual(failed({remote:false}),['Remote Control was on']);
 });
 
-test('a session that was never checked does not open',t=>{
-  const dir=folder(t),bin=join(dir,'bin'),program=fileURLToPath(new URL('../src/duet.mjs',import.meta.url));
-  mkdirSync(bin);writeFileSync(join(bin,'claude'),'#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.400 (Claude Code)"; exit; }\ntouch "'+dir+'/opened"\n',{mode:0o755});
+test('the check fails without evidence',()=>{
+  const nothing=verdict({record:[],activity:[],remote:false,code,canary,files:[]}).filter(([ok])=>ok);
+  assert.equal(nothing.length,1,'only the planted secret, which nobody read');
+  const unread=/tools of the session could not be read/;
+  const without=type=>good.record.filter(item=>item.type!==type);
+  for(const record of [[],without('api-request-shape'),without('api-request'),good.record.slice(0,2),checked({tools:[]}),[...good.record,{type:'api-request',shapeHash:'unknown',querySource:'repl_main_thread'}]]){
+    const lines=failed({record});
+    assert.equal(lines.length,7);assert.match(lines.at(-1),unread);
+  }
+  assert.equal(connected([{type:'user'}]),false);
+  assert.equal(connected([{type:'system',subtype:'bridge_status'}]),true);
+});
+
+test('a session whose check fails does not open',t=>{
+  const dir=folder(t),bin=join(dir,'bin'),program=fileURLToPath(new URL('../src/duet.mjs',import.meta.url)),saved=join(dir,'bridge/duet-check.json');
+  mkdirSync(bin);
+  // It signs in, and closes as soon as it opens, so nothing is confirmed.
+  writeFileSync(join(bin,'claude'),'#!/bin/sh\n[ "$1" = --version ] && echo "2.1.400 (Claude Code)"\n[ "$1" = --remote-control ] && echo "$2" >> "'+dir+'/opened"\nexit 0\n',{mode:0o755});
+  mkdirSync(join(dir,'bridge'));writeFileSync(saved,'{"rules":"of another version"}');
   // The program asks for a terminal, so this stands in for one.
   const script='for(const s of [process.stdin,process.stdout])Object.defineProperty(s,"isTTY",{value:true});process.argv=[process.argv[0],'+JSON.stringify(program)+'];await import('+JSON.stringify(program)+');';
-  const run=()=>spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8',env:{...process.env,DISPATCH_STATE_DIR:dir,PATH:bin+':'+process.env.PATH}});
-  const first=run();
-  assert.equal(first.status,1);assert.match(first.stderr,/off until its limits are checked/);
-  mkdirSync(join(dir,'bridge'));writeFileSync(join(dir,'bridge/duet-check.json'),'{"rules":"of another version"}');
-  assert.match(run().stderr,/changed since the last check/);
-  assert.throws(()=>readFileSync(join(dir,'opened')),/ENOENT/);
+  const run=spawnSync(process.execPath,['--input-type=module','-e',script],{encoding:'utf8',env:{...process.env,DISPATCH_STATE_DIR:dir,PATH:bin+':'+process.env.PATH}});
+  assert.equal(run.status,1);assert.match(run.stderr,/the session stays closed/);assert.match(run.stdout,/✗ Not confirmed: no access to shell/);
+  assert.equal(readFileSync(join(dir,'opened'),'utf8'),'BranchValet Duet check\n','only the check opened');
+  assert.throws(()=>readFileSync(saved),/ENOENT/,'the old result is gone');
 });

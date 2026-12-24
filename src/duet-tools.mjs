@@ -38,7 +38,7 @@ export function answer({id,method,params},files){
 // record keeps what the check needs: the tools asked for and the answers.
 export function hook(event,folder,input,env=process.env){
   const record=entry=>appendFileSync(join(folder,'activity.jsonl'),JSON.stringify({at:Date.now(),event,...entry})+'\n',{mode:0o600});
-  if(event==='start')writeFileSync(join(folder,'inbox.json'),JSON.stringify({path:env.CLAUDE_CODE_MESSAGING_SOCKET,token:env.CLAUDE_CODE_MESSAGING_TOKEN}),{mode:0o600});
+  if(event==='start')writeFileSync(join(folder,'inbox.json'),JSON.stringify({path:env.CLAUDE_CODE_MESSAGING_SOCKET,token:env.CLAUDE_CODE_MESSAGING_TOKEN,transcript:input.transcript_path}),{mode:0o600});
   else if(event==='prompt')record({text:String(input.prompt||'').slice(0,4000)});
   else if(event==='stop')record({text:String(input.last_assistant_message||'').slice(0,8000)});
   else{

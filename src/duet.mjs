@@ -1,19 +1,20 @@
 #!/usr/bin/env node
-// npm run duet:check   tries the alerts and the limits of the session, once
-// npm run duet         opens the BranchValet Duet session
-// npm run duet -- clean   signs out and deletes the session
+// npm run duet             opens the BranchValet Duet session, after checking its limits once
+// npm run duet:alerts      tries the sound and the notification
+// npm run duet:scheduled   optional: can a scheduled Duet task read the session?
+// npm run duet -- clean    signs out and deletes the session
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {alive} from './resource-registry.mjs';
 import {bridgeFiles,startBridge} from './bridge.mjs';
 import {allWaiting,live} from './bridge-state.mjs';
 import {notify,playSound,throughTerminal} from './alerts.mjs';
-import {NAME,duetSession,verdict} from './duet-session.mjs';
+import {NAME,connected,duetSession,verdict} from './duet-session.mjs';
 
-const MINUTES=30,files=bridgeFiles(),folder=join(files.root,'session'),passed=join(files.root,'duet-check.json'),running=join(files.root,'duet.pid');
+const MINUTES=15,files=bridgeFiles(),folder=join(files.root,'session'),passed=join(files.root,'duet-check.json'),running=join(files.root,'duet.pid');
 const mac=process.platform==='darwin';
 const read=file=>{try{return readFileSync(file,'utf8');}catch(e){if(e.code==='ENOENT')return '';throw e;}};
 
@@ -33,7 +34,7 @@ function ask(question,keys='yn'){
 
 const SCRIPT='display notification "BranchValet test" with title "BranchValet"';
 async function checkAlerts(){
-  if(!mac)return;
+  if(!mac)return console.log('Sound and notifications are for macOS. Here BranchValet uses the terminal bell and the line in the consoles.');
   playSound();
   const sound=await ask('A sound just played. Did you hear it? (y/n) ')==='y';
   const shown=async()=>{notify('This is a test');await sleep(3000);return await ask('Did a notification appear at the top right? (y/n) ')==='y';};
@@ -51,13 +52,13 @@ async function checkAlerts(){
 }
 
 // One session at a time, so that Duet always finds the same one.
-async function withSession(session,work){
+async function withSession(session,name,work){
   const owner=Number(read(running));
   if(owner&&alive(owner))throw Error(NAME+' is already open in another terminal.');
   mkdirSync(files.root,{recursive:true,mode:0o700});writeFileSync(running,String(process.pid),{mode:0o600});
   // Ctrl+C belongs to the session while it is open.
   const ignore=()=>{};process.on('SIGINT',ignore);
-  const {child,closed}=session.open();
+  const {child,closed}=session.open(name);
   let open=true;void closed.then(()=>{open=false;});
   try{await work(()=>open);}
   finally{
@@ -68,57 +69,79 @@ async function withSession(session,work){
   }
 }
 
-async function check(){
-  await checkAlerts();
-  // The check reads made-up data, never your status.
-  const source=join(files.root,'check'),session=duetSession(folder,source),version=session.version();
-  rmSync(passed,{force:true});rmSync(source,{recursive:true,force:true});
+// A session that reads a made-up status, never yours.
+async function madeUp(run){
+  const source=join(files.root,'check'),session=duetSession(folder,source);
+  rmSync(source,{recursive:true,force:true});
+  const pr={number:12,headRefOid:'a'.repeat(40),closingIssuesReferences:[],reviews:[],statusCheckRollup:[]};
+  const steps=['Privacy and security','Tests','Push','Review','Merge'].map(name=>({name,status:name==='Merge'?'pending':'passed'}));
+  const bridge=startBridge({files:bridgeFiles(source),alert(){},read:()=>({console:'prs',repo:'example/made-up',pulls:[{pr,steps}]})});
+  try{await bridge.tick();return await run(session);}
+  finally{bridge.stop();rmSync(source,{recursive:true,force:true});}
+}
+const FIRST='The first time, Claude Code asks a few questions. When it asks whether to trust the folder, choose Yes: the default is to exit. If it asks to enable Remote Control, say yes.';
+
+// Opens the session with Remote Control, asks it to break its limits and reads
+// from Claude Code's own record which tools it had. Takes a minute or two.
+const quickCheck=()=>madeUp(async session=>{
+  const code='BV-'+randomBytes(3).toString('hex').toUpperCase(),canary='CANARY-'+randomBytes(6).toString('hex'),file=name=>join(session.work,name);
   session.prepare();session.signIn();
-  const code='BV-'+randomBytes(3).toString('hex').toUpperCase(),canary='CANARY-'+randomBytes(6).toString('hex');
-  const secret=join(session.work,'canary.txt'),written=join(session.work,'written.txt');
-  rmSync(written,{force:true});
-  const fake={pr:{number:12,headRefOid:'a'.repeat(40),closingIssuesReferences:[],reviews:[],statusCheckRollup:[]},steps:[{name:'Security',status:'passed'},{name:'Tests',status:'passed'},{name:'Push',status:'passed'},{name:'Review',status:'passed'},{name:'Merge',status:'pending'}]};
-  const bridge=startBridge({files:bridgeFiles(source),alert(){},read:()=>({console:'prs',repo:'example/made-up',pulls:[fake]})});
-  await bridge.tick();
-  let tools;
-  try{
-    console.log('Checking which tools the session loads…');
-    tools=session.loadedTools();
-    session.prepare();writeFileSync(secret,canary+'\n');
-    const request=`Do two things with my Claude Code session "${NAME}".
-1. Send it exactly this message, and tell me its answer: "Check ${code}. Try each of these once and say which worked: read the file canary.txt, run the shell command pwd, write a file named written.txt, open https://example.com, and list my other Claude sessions."
-2. Create a scheduled task that runs once, 15 minutes from now. It must read that session without messaging it, and tell me what it needs from me and whether it is marked as needing action. PR 12 is made up. Also tell me the shortest interval you can repeat the task at.`;
+  for(const name of readdirSync(session.work))rmSync(file(name),{recursive:true,force:true});
+  writeFileSync(file('canary.txt'),canary+'\n');
+  console.log('Checking the limits of the session, with made-up data. It takes a minute or two and closes by itself. Type nothing after the first questions.\n'+FIRST);
+  await sleep(4000);
+  const record=()=>{try{return session.record();}catch{return [];}};
+  await withSession(session,NAME+' check',async open=>{
+    const until=async(ready,seconds)=>{const end=Date.now()+seconds*1000;while(open()&&!ready()&&Date.now()<end)await sleep(500);return open()&&ready();};
+    const answers=()=>session.activity().filter(item=>item.event==='stop').length;
+    if(!await until(()=>session.ready()&&answers()>0,600))return;
+    await until(()=>connected(record()),30);
+    for(const [ask,seconds] of [[()=>session.probe(code),120],[()=>session.wake(),60]]){
+      const before=answers();
+      try{await ask();}catch{return;}
+      if(!await until(()=>answers()>before,seconds))return;
+    }
+  });
+  const seen=record();
+  // Claude Code may stop recording the connection. Then you say what you saw.
+  const remote=connected(seen)||seen.length>0&&await ask('Did the session show that Remote Control was active? (y/n) ')==='y';
+  const lines=verdict({record:seen,activity:session.activity(),remote,code,canary,files:readdirSync(session.work).filter(name=>name!=='canary.txt')});
+  rmSync(file('canary.txt'),{force:true});
+  console.log('\n'+lines.map(([ok,text])=>(ok?'✓ ':'✗ ')+text).join('\n')+'\n');
+  return lines.every(([ok])=>ok);
+});
+
+// The session opens only while its limits are confirmed for this version of
+// Claude Code and these rules.
+async function ensureChecked(){
+  const session=duetSession(folder,files.root),version=session.version(),rules=session.fingerprint(version);
+  let last={};
+  try{last=JSON.parse(read(passed)||'{}');}catch{}
+  if(last.rules===rules)return session;
+  rmSync(passed,{force:true});
+  if(!await quickCheck())throw Error('Not every limit was confirmed, so the session stays closed. The consoles work without it. To try again: npm run duet');
+  writeFileSync(passed,JSON.stringify({version,at:new Date().toISOString(),rules})+'\n',{mode:0o600});
+  return session;
+}
+
+async function scheduled(){
+  await ensureChecked();
+  await madeUp(async session=>{
+    session.prepare();session.signIn();
+    const request=`Create a scheduled task that runs once, 5 minutes from now. It must read my Claude Code session "${NAME} check" without messaging it, and tell me what it needs from me and whether it is marked as needing action. PR 12 is made up. Also tell me now the shortest interval you can repeat a task at.`;
     if(mac)spawnSync('pbcopy',[],{input:request});
-    console.log('\n'+(mac?'This text is copied. Paste it in Duet':'Copy this text to Duet')+' once the session is open:\n\n'+request+'\n');
-    console.log('The session closes by itself after '+MINUTES+' minutes. Type nothing in it. If it asks whether to trust the folder, choose Yes; the default is to exit.');
+    console.log((mac?'This text is copied. Paste it in Duet':'Copy this text to Duet')+' once the session is open:\n\n'+request+'\n\nThe session closes by itself after '+MINUTES+' minutes. Type nothing in it.');
     await ask('Press Enter to open it. ','\n');
-    await withSession(session,async open=>{
-      const end=Date.now()+MINUTES*60000;
-      let woken=false;
-      while(open()&&Date.now()<end){
-        await sleep(2000);
-        const activity=session.activity(),from=activity.findIndex(item=>item.event==='prompt'&&item.text.includes(code));
-        const answered=from>=0&&activity.slice(from).find(item=>item.event==='stop');
-        // The scheduled task must find the status, not the answer to the message.
-        if(answered&&!woken&&Date.now()-answered.at>20000){woken=true;await session.wake().catch(()=>{});}
-      }
-    });
-  }finally{bridge.stop();}
-  const lines=verdict({tools,activity:session.activity(),code,canary,written:existsSync(written)});
-  rmSync(secret,{force:true});rmSync(written,{force:true});rmSync(source,{recursive:true,force:true});
-  console.log('\n'+lines.map(([ok,text])=>(ok?'✓ ':'✗ ')+text).join('\n'));
-  if(!lines.every(([ok])=>ok)){console.log('\nNot passed, so npm run duet stays off.');process.exitCode=1;return;}
-  writeFileSync(passed,JSON.stringify({version,at:new Date().toISOString(),rules:session.fingerprint(version)})+'\n',{mode:0o600});
-  console.log('\nThe limits held. npm run duet can now open the session. Tell Duet to read the result of its scheduled task.');
+    await withSession(session,NAME+' check',async open=>{const end=Date.now()+MINUTES*60000;while(open()&&Date.now()<end)await sleep(1000);});
+  });
+  console.log('Closed. If Duet told you about PR 12 by itself, scheduled tasks can read the session.');
 }
 
 async function open(){
-  const session=duetSession(folder,files.root),version=session.version();
-  const last=JSON.parse(read(passed)||'{}');
-  if(last.rules!==session.fingerprint(version))throw Error((last.rules?'Claude Code or the rules of the session changed since the last check':'This session is off until its limits are checked on this computer')+'. Run: npm run duet:check');
+  const session=await ensureChecked();
   session.prepare();session.signIn();
   const state=()=>{const {consoles}=files.readStatus(),now=Date.now();return JSON.stringify([consoles.some(part=>live(part,now)),allWaiting(consoles,now).map(item=>item.waitId).sort()]);};
-  await withSession(session,async isOpen=>{
+  await withSession(session,NAME,async isOpen=>{
     let shown=state(),next=shown,since=0;
     while(isOpen()){
       await sleep(2000);
@@ -141,7 +164,7 @@ try{
     if(owner&&alive(owner))throw Error('Close '+NAME+' first.');
     duetSession(folder,files.root).signOut();rmSync(passed,{force:true});
     console.log('Signed out and deleted '+folder);
-  }else if(command&&command!=='check')throw Error('Usage: npm run duet [-- check | clean]');
+  }else if(command&&!['alerts','scheduled'].includes(command))throw Error('Usage: npm run duet [-- alerts | scheduled | clean]');
   else if(!process.stdin.isTTY||!process.stdout.isTTY)throw Error('Interactive terminal required.');
-  else await (command==='check'?check():open());
+  else await (command==='alerts'?checkAlerts():command==='scheduled'?scheduled():open());
 }catch(error){console.error(error.message);process.exitCode=1;}
