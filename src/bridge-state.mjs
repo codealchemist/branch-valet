@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {ci} from './pr-model.mjs';
 import {detect} from './privacy.mjs';
 import {workflowSteps} from './flow.mjs';
+import {outcome} from './issue-status.mjs';
 import {manualLabels} from './duet-actions.mjs';
 import {awaitingUpdate} from './pr-flow.mjs';
 
@@ -36,6 +37,8 @@ const PENDING=['privacy','security','dependencies','diverged'];
 const AGENTS=['claude','codex','copilot'];
 const STEPS=['Prepare and check','Implementation','Verification','Publication','Privacy and security','Tests','Push','Review','Address feedback','Merge'];
 const STATUS=['pending','running','passed','failed','held','skipped'];
+// How the last work on an issue in progress ended. The cause stays on this computer.
+const OUTCOMES=['failed','interrupted','needs-you'];
 const LABELS=['ready','in-progress','in-review','done','blocked'];
 const known=(list,value)=>list.includes(value)?value:undefined;
 const number=value=>Number.isSafeInteger(value)&&value>0?value:undefined;
@@ -63,9 +66,10 @@ function decision(repo,on,id,state,extra){
 export function issueRecord(repo,{number:id,labels,state={},running,heldReview}){
   const status=labels.filter(name=>name.startsWith('status:')).map(name=>name.slice(7)),agents=labels.filter(name=>name.startsWith('agent:')).map(name=>name.slice(6));
   const stop=running?undefined:heldReview?waiting(repo,'issue',id,'held-review',heldReview):
-    decision(repo,'issue',id,state)||(state.held?waiting(repo,'issue',id,'stopped',[state.updated,state.failures]):undefined);
+    decision(repo,'issue',id,state)||(state.held&&state.interrupted?.by!=='you'?waiting(repo,'issue',id,'stopped',[state.updated,state.failures]):undefined);
   return {record:{number:id,url:link(repo,'issue',id),status:status.length===1?known(LABELS,status[0]):undefined,agent:agents.length===1?known(AGENTS,agents[0]):undefined,
-    running:known(['work','review','discussion'],running),labels:manualLabels(labels),updated:date(state.updated),steps:steps(workflowSteps(state))},waiting:stop};
+    running:known(['work','review','discussion'],running),labels:manualLabels(labels),updated:date(state.updated),
+    outcome:running||!status.includes('in-progress')?undefined:known(OUTCOMES,outcome(state)),steps:steps(workflowSteps(state,{live:Boolean(running)}))},waiting:stop};
 }
 
 // pull: {pr, state, steps, issue, heldReview, reports, running, auto}. auto says

@@ -24,14 +24,14 @@ export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss
 }
 
 export function issueFlowLines(input,columns){
-  const {number,title,labels,work,state,running,prs,prsLoaded,prLines}=input,hasPr=prs.length>0;
+  const {number,title,labels,work,state,running,prs,prsLoaded,prLines,status}=input,hasPr=prs.length>0;
   const next=nextStep({...input,hasPr}),started=Boolean(state.stage),agents=labels.filter(x=>x.startsWith('agent:'));
   const inWork=['status:in-progress','status:in-review'].some(x=>labels.includes(x));
   const blocked=agents.length>1||work.state==='conflict',ready=labels.includes('status:ready')||inWork;
   const steps=[
     {name:'Ready',status:blocked?'failed':ready||started?'passed':'pending',
       detail:blocked?(agents.length>1?'more than one agent assigned':work.reason):!ready&&!started?'not marked ready yet':agents.length?name(agents[0]):'no agent chosen yet'},
-    ...(started?workflowSteps(state):WORK.map(step=>inWork?{name:step,status:'skipped',detail:'no record on this computer'}:{name:step,status:'pending'})),
+    ...(started?workflowSteps(state,{live:Boolean(running)}):WORK.map(step=>inWork?{name:step,status:'skipped',detail:'no record on this computer'}:{name:step,status:'pending'})),
     hasPr?{name:'Pull request',status:'passed',detail:prs.map(pr=>'#'+pr.number).join(', ')+' open'}:
       {name:'Pull request',status:'pending',detail:prsLoaded?'opens when the work passes the checks':'loading'},
     // An open pull request shows these with their details below.
@@ -41,7 +41,7 @@ export function issueFlowLines(input,columns){
   const details=started?['',heading('Agent work'),...textLines(graph(state,{diagram:false}),columns)]:[];
   const pull=hasPr?['',...prLines]:[];
   return [heading(('#'+number+' · '+title).slice(0,columns)),
-    ...(running?[color(running,'1;33')]:[]),
+    ...(running?[color(running,'1;33')]:status?.text?textLines(status.text,columns).map(line=>color(line,status.tone)):[]),
     ...(next?textLines('Next: '+next,columns).map(line=>heading(line)):[]),'',
     ...flowLines(steps,{width:columns,frame:'▶'}),
     // Whatever needs attention comes first.

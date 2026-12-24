@@ -72,7 +72,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     if(state.events?.at(-1)?.name!==name)state.events=[...(state.events||[]),{time:state.updated,name}].slice(-100);
     store.save(state);
   };
-  stage('Dependencies',{held:false,reason:''});
+  stage('Dependencies',{held:false,reason:'',interrupted:undefined});
   try{
     while(state.failures<3){
       const sha=await implement(state.repair,stage,state);

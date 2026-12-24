@@ -100,3 +100,11 @@ export async function lastOutput(repo,issue,runner,dir=os.tmpdir()){
  const body=readable(data.raw)||'(No output captured yet.)';
  return {issue,agent,text:[kind,runner?.status,data.modified.toLocaleString(),data.truncated?'last 64 KiB':''].filter(Boolean).join(' · ')+'\n\n'+body};
 }
+
+// Why an agent process ended, from the end of its output. For a failure that the
+// process could not save itself. Pass it through diagnostic() before saving it.
+export async function failureText(file,code,signal){
+ const lines=await tail(file).then(({raw})=>readable(raw).split('\n').filter(line=>line.trim()&&!/^\[Process ended · /.test(line)),()=>[]);
+ const at=lines.findLastIndex(line=>line.startsWith('Workflow stopped:'));
+ return lines.slice(at<0?-3:at).join('\n').trim()||'The agent process ended without a message ('+(signal?'signal '+signal:'exit '+code)+').';
+}

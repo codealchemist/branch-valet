@@ -92,6 +92,7 @@ function feedbackStep({pr,state,issues,log,jobs,now}){
     const who=providerName(run.provider||'agent')+' on issue #'+run.number;
     if(run.stage==='Published'||/pushed by agent/i.test(run.stage))return {status:'passed',detail:who+' pushed fixes',time:started,ended:true};
     if(/ended without/.test(run.stage))return null;
+    if(run.interrupted&&!run.pending)return {status:'failed',detail:who+' · interrupted',time:started,ended:true};
     if(run.held)return {...stopped(who,run,run.stage,''),time:started,ended:true};
     return {...(quiet(who,started,run.updated||started)||{status:'running',detail:who+' · '+run.stage,started}),time:started};
   }

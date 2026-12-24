@@ -1,5 +1,6 @@
 // Step-by-step flow diagrams shared by the push pipeline and workflow views.
 import {color,loadingFrame} from './dashboard.mjs';
+import {lastStep} from './issue-status.mjs';
 
 const ICONS={passed:'✓',failed:'✗',held:'!',pending:'○',skipped:'–'};
 const TONES={passed:'32',failed:'31',held:'35',running:'33',pending:'90',skipped:'90'};
@@ -50,19 +51,21 @@ const PHASES=[
   {name:'Publication',match:/Publication|Published|Push/i}
 ];
 
-// Maps the recorded workflow stage onto the implementation pipeline.
-export function workflowSteps(state){
+// Maps the recorded workflow stage onto the implementation pipeline. live:false
+// says that no agent works on it, so an unfinished step was interrupted.
+export function workflowSteps(state,{live=true}={}){
   if(!state?.stage)return [];
   const phaseOf=name=>/^Proposal/.test(name)?2:PHASES.findIndex(phase=>phase.match.test(name));
   // A generic hold such as "Awaiting user review" belongs to the last recorded step.
   let index=phaseOf(state.stage);
   for(const event of [...(state.events||[])].reverse()){if(index>=0)break;index=phaseOf(event.name);}
   index=Math.max(0,index);
+  const cut=!state.held&&(!live||state.interrupted);
   const done=state.stage==='Published'||/pushed by agent/i.test(state.stage);
   return PHASES.map((phase,i)=>({
     name:phase.name,
     status:done||i<index?'passed':i>index?'pending':
-      state.held?(state.pending&&!state.decision?'held':'failed'):/^Nothing to fix|ended without/.test(state.stage)?'skipped':'running',
-    detail:i===index&&!done?state.stage:undefined
+      state.held?(state.pending&&!state.decision?'held':'failed'):/^Nothing to fix|ended without/.test(state.stage)?'skipped':cut?'held':'running',
+    detail:i===index&&!done?(state.interrupted||cut?'Interrupted during '+(lastStep(state)||state.stage):state.stage):undefined
   }));
 }

@@ -48,7 +48,7 @@ Requested changes do not count while Auto Send returns them to the agent. PRs th
 
 Both consoles write to `~/.branch-valet/bridge/out`, at most once a second, and every 15 seconds without changes:
 
-- `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
+- `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. An issue in progress that no agent works on also has an `outcome`: `failed`, `interrupted` or `needs-you`. The cause stays in the console. After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
 - `events.jsonl` has one line per change. At 1 MiB it becomes `events.1.jsonl` and replaces the previous one.
 
 **The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. The one exception is the text of a [confirmation button](#the-confirmation-button), which names the findings. The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
