@@ -17,7 +17,7 @@ import {markdown} from "./markdown.mjs";
 import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
 import {loadingAnimation, loadingFrame, containerLabel, workState, fitButtons, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
-import {withWheel} from "./wheel.mjs";
+import {withWheel,wheelRows} from "./wheel.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
 import {busyText,capacity} from "./agent-capacity.mjs";
@@ -534,7 +534,7 @@ function footerLines(width=process.stdout.columns||120){
   return lines;
  };
  const divider=menuDivider(width,menuPath());
- if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":""),...statusLines(statuses)];
+ if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · ↑↓ PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":""),...statusLines(statuses)];
  return [divider,...rows.flatMap((items,row)=>{
   const active=s.labelPicker?(s.labelPicker.focus==="actions"&&row===0):row===s.menuRow,index=s.menuIndexes[row]||0;
   const buttons=items.map((item,i)=>menuButton(item,i===index&&active,row===2));
@@ -544,7 +544,7 @@ function footerLines(width=process.stdout.columns||120){
   if(row===2&&measure(buttons.join(" "))>width)
    return statusLines(buttons.map(x=>terminalSafe(x).trim().replaceAll(" · ", " ")));
   return fitButtons(buttons,index,width,measure);
- })].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):"Tab/Shift+Tab rows · ←/→ move · Enter select · Esc back · PgUp/PgDn details"]);
+ })].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · Esc choose issue":"↑↓ "+(s.jobsView?"scroll":"issue")+" · Tab/Shift+Tab rows · ←/→ move · Enter select · Esc back · "+(s.jobsView?"":"Space read · ")+"PgUp/PgDn details"]);
 }
 const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
@@ -554,7 +554,7 @@ function draw(){
  if(!interactive||!process.stdout.isTTY)return;
  const w=process.stdout.columns||120,h=process.stdout.rows||30;
  if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning){animate(false);return;}
- terminal.wheel(!s.drafting&&(s.review?s.review.app.scrolls():s.approval));
+ terminal.wheel(true);
  // Another program used the terminal, so the next frame starts from a clear screen.
  if(s.drafting){animate(drafts.running());terminal.paint(drafts.render(w,h),w,h);return;}
  if(s.review){animate(s.review.app.running());terminal.paint(s.review.app.render(w,h),w,h);return;}
@@ -604,7 +604,7 @@ function draw(){
   }
  }
  const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · f to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
- a.push(color(rule.slice(0,ruleStart)+caption+rule.slice(ruleStart+caption.length),"90"));
+ const captionAt=a.length;a.push(color(rule.slice(0,ruleStart)+caption+rule.slice(ruleStart+caption.length),"90"));
  // Keep active work for the selected issue visible above its details.
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
   if(r.issue!==selected.number||!["running","stopping","reviewing"].includes(r.status))continue;
@@ -620,6 +620,12 @@ function draw(){
  }
  const detailAvailable=Math.max(1,h-a.length-bottomLines),maxScroll=Math.max(0,detailLines.length-detailAvailable);
  s.detailScroll=Math.max(0,Math.min(s.detailScroll,maxScroll));
+ s.paneTop=captionAt;s.panePage=Math.max(1,detailAvailable-1);
+ // Say how much there is to read, and mark the pane while the arrows scroll it.
+ if(maxScroll||s.reading&&!paneOnly()&&!s.labelPicker){
+  const text=caption.trimEnd()+(maxScroll?" · "+(s.detailScroll+1)+"–"+Math.min(detailLines.length,s.detailScroll+detailAvailable)+" of "+detailLines.length:"")+" ",left=Math.max(0,Math.floor((rule.length-text.length)/2));
+  a[captionAt]=color(clip(rule.slice(0,left)+text+rule.slice(left+text.length),w),s.reading&&!paneOnly()&&!s.labelPicker?"30;103":"90");
+ }
  a.push(...detailLines.slice(s.detailScroll,s.detailScroll+detailAvailable).map(line=>"  "+line));
  while(a.length<h-bottomLines)a.push("");
  const work=statusFor(selected,s.menuMode==="agent-mode"?s.pendingAgent:undefined);
@@ -661,9 +667,29 @@ async function loadSelectedDetails(){
  const d=await readIssue(q);if(request!==s.detailRequest)return;
  s.detailsLoading=false;s.issueDetails=d;s.detailsFor=q.number;s.detailsVersion=q.updatedAt;draw();
 }
-function selectIssue(index){
+let settled;
+// settle: the wheel passes over many issues, so only the one it stops on is read.
+function selectIssue(index,settle=false){
  const next=Math.max(0,Math.min(s.issues.length-1,index));if(next===s.sel)return;
- s.sel=next;s.errorViewer=null;s.errorLoading=false;loadSelectedDetails();
+ s.sel=next;s.errorViewer=null;s.errorLoading=false;s.reading=false;s.detailScroll=0;
+ clearTimeout(settled);
+ if(!settle||s.detailCache.get(currentIssue().number)?.updatedAt===currentIssue().updatedAt)return void loadSelectedDetails();
+ s.detailRequest++;s.issueDetails=null;s.detailsFor=null;s.detailsLoading=true;
+ settled=setTimeout(loadSelectedDetails,150);draw();
+}
+// Views that take the arrows whole, because they are not about the selected issue.
+const paneOnly=()=>Boolean(s.jobsView||s.containerDetails||s.errorViewer||s.errorLoading);
+// Scrolls the pane below the list. Returns true when it used the key. Space moves
+// the arrows into the pane, for keyboards without PgUp and PgDn.
+function paneKey(k){
+ if(s.labelPicker)return false;
+ const page=s.panePage||10,open=paneOnly()||s.reading;
+ let step={"\u001b[5~":-page,"\u001b[6~":page}[k];
+ if(!open){if(k===" "&&currentIssue()){s.reading=true;draw();return true;}}
+ else if(k==="\u001b"&&!paneOnly()){s.reading=false;draw();return true;}
+ else step??={"\u001b[A":-1,k:-1,"\u001b[B":1,j:1," ":page,"\u001b[H":-Infinity,"\u001b[F":Infinity}[k];
+ if(step===undefined)return false;
+ s.detailScroll=step===-Infinity?0:Math.max(0,s.detailScroll+step);draw();return true;
 }
 function syncIssueDetails(q){const d=s.detailCache.get(q.number);if(!d)return;d.labels=(q.labels||[]).map(name=>({name:name}));s.issueDetails=d;if(s.detailsFor===q.number)draw();}
 async function setAgentLabel(issueNumber,details,agent){
@@ -1233,6 +1259,8 @@ function menuMove(delta){
  draw();
 }
 function key(k){
+ // Fast key repeat can deliver several arrows at once.
+ if(/^(?:\u001b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\u001b\[[AB]/g))key(arrow);return;}
  frameStates.clear();
  if(s.discussion||s.containerShellRunning)return;
  if(k==="\u0003"){quit();return;}
@@ -1255,12 +1283,13 @@ function key(k){
   try{if(!openHeldReview(currentIssue().number)&&!openIssueApproval(currentIssue().number))msg("No undecided request for issue #"+currentIssue().number+".");}catch(e){msg(e.message);}
   return;
  }
+ if(paneKey(k))return;
  if((k==="J"||s.jobsView&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
-  s.jobsView=!s.jobsView;s.flow=false;s.detailScroll=0;draw();void sample();return;
+  s.jobsView=!s.jobsView;s.flow=s.reading=false;s.detailScroll=0;draw();void sample();return;
  }
  if((k==="f"||s.flow&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
   if(!currentIssue())return msg("Select an issue first.");
-  s.flow=!s.flow;s.jobsView=false;s.detailScroll=0;draw();return;
+  s.flow=!s.flow;s.jobsView=s.reading=false;s.detailScroll=0;draw();return;
  }
  if(s.labelPicker){
   if(k==="\u001b"||k==="q"){cancelLabels();return;}
@@ -1281,7 +1310,7 @@ function key(k){
  if(s.containerDetails||s.errorViewer||s.errorLoading){
   if(k==="r"&&s.errorViewer)return viewOutput(s.errorViewer.issue,s.errorViewer.runner);
   if(k==="\u001b"||k==="q"){s.containerDetails=null;s.errorViewer=null;s.errorLoading=false;s.detailScroll=0;draw();return;}
-  if(k!=="\u001b[5~"&&k!=="\u001b[6~"&&k!=="\u0003")return;
+  return;
  }
  if(k==="\u001b"){if(s.menuMode!=="main")back();return;}
  if(k==="\t"||k==="\u001b[Z"){
@@ -1294,8 +1323,6 @@ function key(k){
  if(shortcut)return runMenuItem(shortcut);
  if(k==="q"){quit();return;}
  if(k==="\u001b[D"){menuMove(-1);return;}if(k==="\u001b[C"){menuMove(1);return;}
- if(k==="\u001b[5~"){s.detailScroll=Math.max(0,s.detailScroll-Math.max(1,Math.floor((process.stdout.rows||30)/3)));draw();return;}
- if(k==="\u001b[6~"){s.detailScroll+=Math.max(1,Math.floor((process.stdout.rows||30)/3));draw();return;}
  if(k==="\u001b[A"||k==="k"){selectIssue(s.sel-1);return;}
  if(k==="\u001b[B"||k==="j"){selectIssue(s.sel+1);return;}
  if(k==="\r"){menuSelect();return;}
@@ -1304,11 +1331,18 @@ function key(k){
  if(k==="d"&&s.menuMode==="main"){workAsAssigned();return;}
  draw();
 }
-// Diffs, reviews and decisions scroll with the wheel. The issue list leaves it to the terminal.
-function wheel(lines){
- if(s.discussion||s.containerShellRunning||s.drafting)return;
- if(s.review)return s.review.app.wheel(lines);
- if(s.approval){s.approval.wheel(lines);draw();}
+// The wheel acts on what is under the pointer: it moves along the list, and
+// scrolls the pane below it without taking the arrows from the list.
+function wheel(lines,row){
+ frameStates.clear();
+ if(s.discussion||s.containerShellRunning)return;
+ if(s.review)return s.review.app.wheel(lines,row);
+ if(s.drafting)drafts.wheel(lines,row);
+ else if(s.approval)s.approval.wheel(lines);
+ else if(paneOnly()||!(row<=s.paneTop))s.detailScroll=Math.max(0,s.detailScroll+lines);
+ else if(s.labelPicker)s.labelPicker.index=Math.max(0,Math.min(s.labelPicker.names.length-1,s.labelPicker.index+wheelRows(lines)));
+ else return selectIssue(s.sel+wheelRows(lines),true);
+ draw();
 }
 const onInput=withWheel(key,wheel);
 let pt,mt,ct;
@@ -1382,7 +1416,7 @@ function duetActions(){
 }
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,s as dashboard,key,menuRows,footerLines,statusFor};
+export {workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}

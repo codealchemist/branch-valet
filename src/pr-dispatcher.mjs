@@ -44,7 +44,7 @@ async function main(){
     const width=process.stdout.columns||100,height=process.stdout.rows||28;
     if(ended||suspended)return;
     terminal.paint(app.render(width,height),width,height);
-    terminal.wheel(app.scrolls());
+    terminal.wheel(true);
   }
   function quit(){
     if(suspended)return;

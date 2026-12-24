@@ -23,6 +23,7 @@ import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {busyText} from './agent-capacity.mjs';
 import {nextJob,pullJobs,quitNotice,rowStart} from './running-work.mjs';
+import {wheelRows} from './wheel.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
@@ -268,7 +269,9 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     }catch(err){fail(err);}
     finally{s.loading=false;paint();}
   }
-  function move(delta){
+  let settled;
+  // settle: the wheel passes over many PRs, so only the one it stops on is read.
+  function move(delta,settle=false){
     const view=fileView();
     if(s.overlay||view?.reading){s.scroll=Math.max(0,s.scroll+delta);paint();return;}
     if(view){
@@ -277,8 +280,13 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       return;
     }
     if(s.menus.length)return;
+    const before=s.index;
     s.index=Math.max(0,Math.min(s.prs.length-1,s.index+delta));
-    s.row=s.column=s.scroll=0;s.message='';details().catch(fail);paint();
+    if(settle&&s.index===before)return;
+    s.row=s.column=s.scroll=0;s.message='';clearTimeout(settled);
+    if(settle){seq++;s.details=null;settled=setTimeout(()=>details().catch(fail),150);}
+    else details().catch(fail);
+    paint();
   }
   async function checkedDiff(pr,format=clean){
     const diff=await git.diff(pr);
@@ -1027,11 +1035,11 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     }catch(err){fail(err);}
     finally{invoking=null;}
   }
-  // The wheel scrolls the open view, also while the arrows choose a file.
-  const scrolls=()=>Boolean(s.approval||s.overlay||fileView());
-  function wheel(lines){
-    if(!scrolls())return;
+  // The wheel moves along the PR list when the pointer is on it. Elsewhere it
+  // scrolls the open view, also while the arrows choose a file.
+  function wheel(lines,row){
     if(s.approval)s.approval.wheel(lines);
+    else if(!s.overlay&&!s.menus.length&&row<=s.paneTop)return move(wheelRows(lines),true);
     else s.scroll=Math.max(0,s.scroll+lines);
     paint();
   }
@@ -1173,6 +1181,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     }
     out.push(...details.slice(s.scroll,s.scroll+remaining).map(line=>'  '+line));
     while(out.length<height-footer.length)out.push('');
+    s.paneTop=captionAt-Math.max(0,out.length+footer.length-height);
     return [...out,...footer].slice(-height).map(line=>fitWidth(line,width)).join('\n');
   }
   // What the status file needs to know about each PR, with what only this process has.
@@ -1255,5 +1264,5 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   }
   // For Auto Send: your test report goes back, and the screen stays as it is.
   const sendTested=(pr,provider)=>apart(()=>fix(pr,provider,{automatic:true}));
-  return {sendTested,remote,remoteAll,agents,reveal,s,key,wheel,scrolls,render,refresh,dispatch,poll,sample,running,progress,about,focus};
+  return {sendTested,remote,remoteAll,agents,reveal,s,key,wheel,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

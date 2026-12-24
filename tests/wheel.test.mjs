@@ -1,11 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {screen} from '../src/dashboard.mjs';
+import {dashboard as s,key,wheel} from '../src/dispatcher.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {approvalView} from '../src/review-screen.mjs';
 import {withWheel} from '../src/wheel.mjs';
 
 const up='\x1b[<64;10;20M',down='\x1b[<65;10;20M';
+
+test('the wheel says which row the pointer is on, and a cut event is never an Esc',async()=>{
+  const keys=[],turns=[],input=withWheel(k=>keys.push(k),(...turn)=>turns.push(turn));
+  input('\x1b[<65;10;7M');assert.deepEqual(turns.splice(0),[[3,7]]);
+  for(const cut of ['\x1b','\x1b[','\x1b[<65;1']){input(down+cut);input('\x1b[<65;1;9M'.slice(cut.length));}
+  assert.deepEqual([keys,turns.splice(0)],[[],[[3,20],[3,9],[3,20],[3,9],[3,20],[3,9]]]);
+  input(down+'\x1b');assert.deepEqual(keys,[]);
+  await pause(80);assert.deepEqual(keys,['\x1b'],'a real Esc arrives a moment later');
+});
 
 test('wheel events scroll, keys pass through and clicks are ignored',()=>{
   const keys=[],lines=[],input=withWheel(k=>keys.push(k),n=>lines.push(n));
@@ -37,15 +47,61 @@ test('the wheel scrolls the diff of a security decision, not its file list',asyn
   assert.match(frame(),/> ○ decide +src\/a\.ts/);assert.match(frame(),/· 7–\d+ of/);
 });
 
-test('the wheel scrolls a diff but leaves the PR list alone',async()=>{
-  const pr={number:1,title:'x',state:'OPEN',repo:'o/r',labels:[],owners:['codex'],headRefOid:'h',baseRefOid:'b',
-    reviews:[],reviewRequests:[],closingIssuesReferences:[],statusCheckRollup:[],files:[]};
+const pull=number=>({number,title:'x',state:'OPEN',repo:'o/r',labels:[],owners:['codex'],headRefOid:'h',baseRefOid:'b',body:Array.from({length:80},(_,i)=>'- point '+i).join('\n'),
+  reviews:[],reviewRequests:[],closingIssuesReferences:[],statusCheckRollup:[],files:[]});
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+
+test('the wheel moves along the PR list or scrolls the details, by where the pointer is',async()=>{
+  const prs=[1,2,3,4,5,6].map(pull),read=[];
+  const app=createConsole({repo:'o/r',paint(){},git:{list:async()=>prs,view:async number=>{read.push(number);return prs[number-1];}}});
+  await app.refresh();app.render(100,30);read.length=0;
+  const at=()=>[app.s.index,app.s.scroll];
+  app.wheel(6,app.s.paneTop+3);assert.deepEqual(at(),[0,6]);
+  app.wheel(3,app.s.paneTop);app.wheel(3,app.s.paneTop);assert.deepEqual(at(),[2,0]);
+  assert.deepEqual(read,[],'PRs that pass by are not read');
+  await pause(200);assert.deepEqual([read,app.s.details?.number],[[3],3]);
+  app.wheel(300,app.s.paneTop);assert.equal(app.s.index,5);
+  app.wheel(3,app.s.paneTop);assert.equal(app.s.index,5,'stops at the end');
+  app.key('m');app.wheel(-3,1);assert.equal(app.s.index,5,'an open menu keeps its PR');
+  await pause(200);
+});
+
+test('the wheel moves along the issues or scrolls the pane below',async t=>{
+  t.after(()=>{s.issues=[];s.sel=0;s.detailScroll=0;s.jobsView=s.flow=s.reading=false;s.detailCache.clear();});
+  s.issues=[1,2,3,4,5].map(number=>({number,title:'Issue '+number,labels:[],updatedAt:'u'}));
+  for(const q of s.issues)s.detailCache.set(q.number,{...q,body:''});
+  s.sel=0;s.detailScroll=0;s.paneTop=10;s.panePage=8;
+  const at=()=>[s.sel,s.detailScroll];
+  wheel(6,11);assert.deepEqual(at(),[0,6]);
+  wheel(6,10);assert.deepEqual(at(),[2,0],'another issue starts at the top');
+  key('f');wheel(9,20);assert.deepEqual(at(),[2,9],'the flow scrolls too');
+  key('J');wheel(3,2);assert.deepEqual(at(),[2,3],'the shared jobs are not about an issue');
+  key('\x1b[B');assert.deepEqual(at(),[2,4]);
+});
+
+test('Space moves the arrows into the pane below the issues and Esc takes them back',t=>{
+  t.after(()=>{s.issues=[];s.sel=0;s.detailScroll=0;s.flow=s.reading=false;s.detailCache.clear();});
+  s.issues=[1,2,3].map(number=>({number,title:'Issue '+number,labels:[],updatedAt:'u'}));
+  for(const q of s.issues)s.detailCache.set(q.number,{...q,body:''});
+  s.sel=0;s.detailScroll=0;s.panePage=8;
+  const at=()=>[s.sel,s.detailScroll];
+  key('f');key('\x1b[B');assert.deepEqual(at(),[1,0]);
+  key(' ');key('\x1b[B\x1b[B');assert.deepEqual(at(),[1,2],'repeated arrows arrive together');
+  key(' ');assert.deepEqual(at(),[1,10]);
+  key('\x1b[A');key('\x1b[5~');assert.deepEqual(at(),[1,1]);
+  key('\x1b[F');assert.equal(s.detailScroll,Infinity);key('\x1b[H');assert.equal(s.detailScroll,0);
+  key('\x1b');assert.deepEqual([s.reading,s.flow],[false,true],'the flow stays open');
+  key('\x1b[B');assert.deepEqual(at(),[2,0]);
+  key('\x1b[6~');assert.deepEqual(at(),[2,8],'PgDn works without Space');
+  key('\x1b');assert.equal(s.flow,false);
+});
+
+test('the wheel scrolls a diff',async()=>{
+  const pr=pull(1);
   const diff='diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1,80 @@\n'+Array.from({length:80},(_,i)=>'+line '+i).join('\n');
   const app=createConsole({repo:'o/r',paint(){},git:{list:async()=>[pr],view:async()=>pr,diff:async()=>diff}});
   await app.refresh();
-  app.wheel(3);assert.deepEqual([app.scrolls(),app.s.scroll],[false,0]);
   await app.key('d');
-  assert.equal(app.scrolls(),true);
   app.wheel(3);app.render(100,24);assert.equal(app.s.scroll,3);
   app.wheel(-9);assert.equal(app.s.scroll,0);
   app.wheel(9999);app.render(100,24);assert.ok(app.s.scroll<90,'stops at the end');

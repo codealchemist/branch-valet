@@ -426,3 +426,11 @@ test('the issue list learns what happened while the view was closed',async t=>{
   assert.equal(app.summary(),'1 failed · 1 to create · 1 to draft');
   app.opened();assert.match(screen(),/Found 1 possible issue/);
 });
+
+test('the wheel moves along the items or scrolls the preview, by where the pointer is',t=>{
+  const {app,screen}=fixture(t,{text:Array.from({length:12},(_,i)=>'- Item '+i+' '+'word '.repeat(300)).join('\n')});
+  screen(60,24);
+  app.wheel(6,app.s.paneTop+2);screen(60,24);assert.deepEqual([app.s.index,app.s.scroll],[0,6]);
+  app.wheel(6,app.s.paneTop);assert.deepEqual([app.s.index,app.s.scroll],[2,0]);
+  app.wheel(-30,1);assert.equal(app.s.index,0);
+});

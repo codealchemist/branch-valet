@@ -10,6 +10,7 @@ import {decided,pendingDecision} from './outbox.mjs';
 import {describe} from './privacy.mjs';
 import {privacyView} from './privacy-view.mjs';
 import {editable,issueBody,parseEdited} from './issue-drafts.mjs';
+import {wheelRows} from './wheel.mjs';
 
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
 const pad=(text,cells)=>{const line=fit(text,cells);return line+' '.repeat(Math.max(0,cells-stringWidth(line)));};
@@ -501,11 +502,19 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
       const details=detailLines(cells-2),room=Math.max(0,height-out.length-1-bottom.length);
       page=Math.max(1,room-1);
       s.scroll=Math.max(0,Math.min(s.scroll,details.length-room));
+      s.paneTop=out.length;
       const position=details.length>room?' '+(s.scroll+1)+'–'+Math.min(details.length,s.scroll+room)+' of '+details.length+' ':'';
       out.push(color(fit(('─'+position).padEnd(cells,'─'),cells),s.reading?'30;103':'90'));
       out.push(...details.slice(s.scroll,s.scroll+room).map(line=>fit('  '+line,cells)));
       while(out.length<height-bottom.length)out.push('');
       return [...out,...bottom].slice(0,height).join('\n');
+    },
+    // Moves along the list or the found files when the pointer is on them, else scrolls the text.
+    wheel(lines,row){
+      if(s.privacy)return s.privacy.view.wheel(lines);
+      if(s.mode==='file')s.pick=Math.max(0,Math.min(s.found.length-1,s.pick+wheelRows(lines)));
+      else if(s.mode==='list'&&row<=s.paneTop){s.index=Math.max(0,Math.min(rows().length-1,s.index+wheelRows(lines)));s.scroll=0;s.notice='';}
+      else s.scroll=Math.max(0,s.scroll+lines);
     },
     key(k){
       if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))api.key(arrow);return;}

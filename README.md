@@ -165,9 +165,9 @@ For manual control over review and revision, turn off Auto Send before the issue
 
 ## Keyboard reference
 
-Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In the PR list, **↑/↓**, **Space** and **Home/End** also scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
+Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In the issue list, **Space** moves the arrows into the pane below, such as the issue details or its flow. There **↑/↓**, **Space** and **Home/End** scroll, and **Esc** takes the arrows back to the list. In the PR list, **↑/↓**, **Space** and **Home/End** also scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
 
-The mouse wheel or trackpad scrolls diffs, reviews and decision screens in both consoles, also while the arrows choose a file. To select text in these views, hold **Option** in iTerm2 and VS Code, **Fn** in Terminal or **Shift** in most others.
+The mouse wheel or trackpad works in every view of both consoles, on whatever is under the pointer. Over the list of issues, PRs or new issues it moves the selection. Over the pane below, it scrolls the details, flow, output or jobs. In diffs, reviews and decision screens it always scrolls the text, also while the arrows choose a file. To select text in the consoles, hold **Option** in iTerm2 and VS Code, **Fn** in Terminal or **Shift** in most others.
 
 | Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
@@ -311,7 +311,7 @@ Personal data already in the files of the base branch does not ask again, and ne
 
 ## Shared resource scheduler
 
-Press **J** in either dashboard to inspect running jobs, elapsed time, reservations and queue reasons across both tools. Use **PgUp/PgDn** to scroll and **Esc** to return. Start both consoles with the same OS user, Docker engine and state directory. Restart both consoles after changing [the resource settings](tools/agent-sandbox/dispatcher.config.json).
+Press **J** in either dashboard to inspect running jobs, elapsed time, reservations and queue reasons across both tools. Use the wheel, **↑/↓** or **PgUp/PgDn** to scroll and **Esc** to return. Start both consoles with the same OS user, Docker engine and state directory. Restart both consoles after changing [the resource settings](tools/agent-sandbox/dispatcher.config.json).
 
 The default admission budget is the smaller of 6144 MiB and Docker's reported RAM minus 1536 MiB. The scheduler counts every running Docker container, including unrelated services. It adds only the outstanding portion of each reservation. For example, a 1024 MiB job already using 700 MiB adds another 324 MiB to the measured baseline. The budget controls new admissions. Actual use can grow beyond estimates after a job starts. Docker's individual limits still apply.
 

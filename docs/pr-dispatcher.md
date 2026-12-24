@@ -46,6 +46,7 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 | o / r / q | Open on GitHub, refresh or quit. While PR work runs, **q** names it and the console stays open |
 | Tab / Shift+Tab, ←/→, Enter | Navigate action rows, select and activate |
 | PgUp / PgDn, Esc | Scroll details and return one level |
+| Mouse wheel or trackpad | Over the PR list, move the selection. Anywhere else, scroll the text |
 | ↑/↓, Space, Home / End | Scroll an open view such as a diff, log or flow |
 | Tab, n / p | In a changed files list, switch between choosing a file and reading its diff, or open the next or previous file |
 | f | Flow of the PR: steps completed, history and next actions |
@@ -94,7 +95,7 @@ Use **o** to discuss findings on GitHub, add instructions or merge an approved P
 
 ## Diagnose failed work
 
-Select a PR and press **L** (uppercase). Use PgUp/PgDn to scroll, **r** to reload and Esc to return. The newest event appears first. Look for the last stage, provider, commit prefix, decision, test exit or GitHub error. A stage without a completion event can indicate work still running or an interruption.
+Select a PR and press **L** (uppercase). Use the wheel or PgUp/PgDn to scroll, **r** to reload and Esc to return. The newest event appears first. Look for the last stage, provider, commit prefix, decision, test exit or GitHub error. A stage without a completion event can indicate work still running or an interruption.
 
 Logs are local to this user under `~/.branch-valet/pr-logs`. Each repository and PR retains up to 100 events across restarts. Error excerpts may contain sensitive project output. Common credentials are masked. Reports themselves stay in memory, so retry a failed publication before closing the console.
 
