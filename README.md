@@ -43,6 +43,27 @@ Solid lines work today. The dashed line is built but [off until you check it](do
 
 Both consoles use the privacy and security gate and the scheduler. Claude Duet reaches BranchValet through GitHub and, once you turn it on, through a limited session that reads the status and [sends the actions you confirm](docs/duet-connection.md#act-from-duet). The agents never write to GitHub: the host checks their commits, asks you about any [private data](#privacy-check) in them, then pushes them. New issues and agent reviews pass the same private data check before they are posted. The [architecture guide](issue_agent_orchestration_flow.md) has the details.
 
+### From Duet to BranchValet and back
+
+<img src="docs/duet-flow.svg" width="680" alt="Animated diagram: a request goes down from Claude Duet through the BranchValet Duet session and a shared folder to the BranchValet consoles, and the answer comes back up.">
+
+This needs the session, which is [off until you turn it on](docs/duet-connection.md#turn-on-the-session), and an open console. The shared folder is `~/.branch-valet/bridge`.
+
+<details>
+<summary>The same steps as text</summary>
+
+1. You ask Duet for something, like resuming issue 39.
+2. Duet asks the session, which answers with the exact lines that can run now. Duet sends one back as a message, and Claude shows you that message before it goes out.
+3. The session calls `run_action`, which writes `requests/<id>.json`. A [sensitive action](docs/duet-connection.md#act-from-duet) goes through `confirm_action` instead, and you press a confirmation button first.
+4. The open console of that repository takes the request, checks that it still offers that action, and runs it with the same code as its keys.
+5. The console writes the result to `answers/<id>.json`. It also updates `out/status.json` when something changes, and every 15 seconds when nothing does.
+6. The tool call returns the result, and the session replies. If the action is still running, `get_status` shows how it goes.
+7. Duet reads the reply and tells you.
+
+When you only ask for the status, the session reads it from `out/` and no request is written.
+
+</details>
+
 ## Quick start
 
 Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
