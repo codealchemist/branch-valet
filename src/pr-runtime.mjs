@@ -1,3 +1,4 @@
+import {levelEnv} from './agent-models.mjs';
 import {createInterface} from 'node:readline';
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -119,7 +120,7 @@ export function reworkCommand(provider,pr,{tested}={}){
 export async function rework(provider,pr,options){
   const {command,args}=reworkCommand(provider,pr,options);
   return new Promise((resolve,reject)=>{
-    const child=spawn(command,args,{stdio:['ignore','pipe','pipe']});
+    const child=spawn(command,args,{stdio:['ignore','pipe','pipe'],env:levelEnv(pr.level)});
     let errors='',output='';
     child.stdout.on('data',chunk=>{output=(output+chunk).slice(-1500);});
     child.stderr.on('data',chunk=>{errors=(errors+chunk).slice(-1500);});

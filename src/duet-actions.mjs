@@ -29,6 +29,7 @@ const ACTIONS={
   'containers-restart':{say:({agent})=>'Restart the containers of '+providerName(agent)},
   start:{say:item=>'Start '+providerName(item.agent)+' on '+on(item)+'.'+PUSHES},
   resume:{say:item=>'Resume '+providerName(item.agent)+' on '+on(item)+'.'+PUSHES},
+  'choose-agent':{say:item=>'Have Claude Opus read '+on(item)+' and set its agent and model level. With Auto Send on, that agent then starts'},
   review:{say:item=>'Have '+providerName(item.agent)+' review '+on(item)+' and post the review on GitHub'},
   stop:{say:item=>'Stop the agent that works on '+on(item)+'. Its work is kept and can be resumed'},
   label:{say:item=>(item.add.length?'Put '+item.add.join(' and '):'Take '+item.remove.join(' and '))+(item.add.length?' on ':' off ')+on(item)+(item.add.length&&item.remove.length?', instead of '+item.remove.join(' and '):'')+(item.add.includes('status:ready')?'. With Auto Send on, its agent starts':'')},
@@ -58,14 +59,14 @@ const nameOf=({action,add=[],remove=[],push,role})=>action==='label'?(add.length
 const FINDINGS=['accept','reject'];
 export const FITS={
   repo:['refresh','pause','unpause','auto-on','auto-off','test-button','containers-start','containers-stop','containers-restart'],
-  issue:{new:['add status:ready'],ready:['start','remove status:ready'],failed:['resume'],interrupted:['resume'],'needs-you':['resume'],'in-progress':['resume'],decided:['resume'],'in-review':['review'],
+  issue:{new:['add status:ready'],ready:['start','choose-agent','remove status:ready'],failed:['resume'],interrupted:['resume'],'needs-you':['resume'],'in-progress':['resume'],decided:['resume'],'in-review':['review'],
     working:['stop'],reviewing:['stop'],discussing:['stop'],privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],blocked:[],done:[]},
   pr:{open:['review','test','send-back'],draft:['conflicts-push','conflicts-hold'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'tests-failed':['send-back','review','test'],
     'test-changes-needed':['send-back','conflicts-push','conflicts-hold','review','test'],
     conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
     privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]}
 };
-const LABELS='Any state: add or remove priority:NAME, add agent:NAME.';
+const LABELS='Any state: add or remove priority:NAME and model:light, model:standard or model:deep, add agent:NAME.';
 // The agreement in words, for Duet. It holds nothing about your work.
 export function contract(){
   const rows=states=>Object.entries(states).map(([state,names])=>'- '+state+': '+(names.join(', ')||'nothing')).join('\n');
@@ -182,7 +183,7 @@ const manual=labelDefinitions.filter(label=>label.manual).map(label=>label.name)
 export const manualLabels=labels=>labels.filter(name=>manual.includes(name));
 export function labelActions(repo,{number,status,labels=[]},apply){
   const put=(add,remove)=>offer(repo,{action:'label',on:'issue',number,add,remove,derived:true,run:apply&&(()=>apply(number,add,remove))});
-  const found=manual.filter(name=>/^(agent|priority):/.test(name)).map(name=>{
+  const found=manual.filter(name=>/^(agent|priority|model):/.test(name)).map(name=>{
     const family=name.split(':')[0]+':',old=labels.filter(other=>other.startsWith(family)&&other!==name);
     return labels.includes(name)?(old.length||family==='agent:'?null:put([],[name])):put([name],old);
   });

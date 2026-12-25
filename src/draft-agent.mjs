@@ -6,15 +6,16 @@ import {container,control,interactive,status} from './pr-runtime.mjs';
 import {consult,docker} from './pr-workers.mjs';
 import {agentExec,resources} from './resource-scheduler.mjs';
 import {repoKey} from './task-output.mjs';
+import {modelArgs,turnModel,withModel} from './agent-models.mjs';
 import {analysisPrompt,discussionPrompt,extractionPrompt,parseDraft,parseItems} from './issue-drafts.mjs';
 
 // One turn of a read-only session. session.resume continues an earlier turn.
 export function analysisArgs(provider,dir,{id,resume=false}){
   const start=['exec','-i','-w',dir,container(provider),'timeout','-k','5','900'];
-  if(provider==='claude')return [...start,'claude','-p','--tools','Read,Grep,Glob',resume?'--resume':'--session-id',id];
+  if(provider==='claude')return [...start,...withModel(['claude','-p','--tools','Read,Grep,Glob',resume?'--resume':'--session-id',id],provider)];
   // Prints events. Only the session id, messages and errors leave the container.
   return [...start,'bash','-c','set -o pipefail; codex exec "$@" | grep -E \'"type":"(thread.started|agent_message|error|turn.failed)"\'','codex',
-    '--sandbox','read-only','-c','approval_policy="never"',...(resume?['resume','--json',id]:['--json']),'-'];
+    ...modelArgs(provider,turnModel(provider)),'--sandbox','read-only','-c','approval_policy="never"',...(resume?['resume','--json',id]:['--json']),'-'];
 }
 export function codexTurn(text){
   let id,message='';
@@ -108,7 +109,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
         const cli=provider==='claude'?['claude','--dangerously-skip-permissions','--',prompt]:
           ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c','sandbox_workspace_write.writable_roots='+JSON.stringify([dir]),prompt];
         await schedule('draft',{container:name,label:repo+' draft discussion',onWait:reason=>say('Waiting for resources: '+reason)},
-          job=>launch('docker',agentExec(['exec','-it','-w',code,name,...cli],job.id))).catch(error=>{failure=error;});
+          job=>launch('docker',agentExec(['exec','-it','-w',code,name,...withModel(cli,provider)],job.id))).catch(error=>{failure=error;});
         // Ctrl+C can end the agent with an error. Agreed changes still count.
         const after=await run(['exec',name,'node','-e',reader,file],'',10000);
         if(failure&&after===before)throw failure;

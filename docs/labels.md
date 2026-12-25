@@ -10,6 +10,9 @@ The [Issues console](../README.md) creates missing standard issue labels at star
 | `agent:codex` | Route to local Codex. | With Auto Send on, selects Codex when paired with `status:ready`. |
 | `agent:copilot` | Route to GitHub Copilot Coding Agent. | External route. The repository needs its own automation or manual assignment. |
 | `status:ready` | Human marks the issue ready for an agent. | Makes a new issue eligible for manual or automatic implementation. |
+| `model:light` | Small or mechanical work. | Agents use the lighter model. See [model levels](#model-levels). |
+| `model:standard` | Normal work. | Agents use their usual model. The same as no model label once work starts. |
+| `model:deep` | Hard or risky work. | Agents use their strongest settings. |
 | `priority:critical` | Highest priority. | Metadata only; the dispatcher does not sort by priority. |
 | `priority:high` | Higher than normal priority. | Metadata only; the dispatcher does not sort by priority. |
 | `priority:medium` | Normal priority. | Metadata only; the dispatcher does not sort by priority. |
@@ -17,7 +20,35 @@ The [Issues console](../README.md) creates missing standard issue labels at star
 
 Exactly one `agent:` label may be used on a locally dispatched issue. Auto Send skips issues with no configured route or multiple `agent:` labels. The legacy labels `claude`, `codex`, and `copilot` are not routing labels.
 
-`model:<value>` is not currently in the manual picker. The dispatcher can read an existing model label and include it in the agent prompt, but the launcher does not select a model from it yet. Add model selection and a finite supported model list before making these labels manually assignable.
+### Model levels
+
+Every agent turn names its model and effort, so an update of Claude Code or Codex does not change them. The values are under `models` in the [launcher configuration](../tools/agent-sandbox/dispatcher.config.json):
+
+| Level | Claude | Codex |
+| --- | --- | --- |
+| Light | Sonnet 5.6, medium effort | GPT-6.2 Sol, medium effort |
+| Standard | Opus 5.6, medium effort | GPT-6.3 Astra, low effort |
+| Deep | Opus 5.6, high effort | GPT-6.3 Astra, high effort |
+
+The level of an issue applies to its implementation, discussions, reviews and send-backs. If an issue has several model labels, the highest one counts. Conflict fixes, edits of a PR in a discussion, drafts, test analysis and second opinions always use the standard level. Your account must offer the models that you set there.
+
+### Who chooses the agent and the level
+
+With Auto Send on, a ready issue that lacks an agent label or a model label is first read by Claude Opus. It can only read: the issue and a copy of the default branch. It answers with an agent, a level and one sentence of why. Your own labels always stay, and it only fills in what is missing. To skip it, set both labels.
+
+The console then decides the rest without a model, in this order:
+
+1. An issue that depends on another one, or that changes the same files, goes to the same agent.
+2. If the agent has reached its usage limit, the other one takes the issue.
+3. If both agents fit, the one with more free development slots takes it, then the one with fewer waiting issues.
+
+The choice becomes labels. The details and the flow of the issue show the reason. With Auto Send off, press **i** on a ready issue. **w** starts an issue at once, without an analysis.
+
+Issues are read one at a time, for at most 5 minutes and 0.50 USD of use each, at API prices. If that fails twice, or Claude has reached its usage limit, an issue with an agent label starts at the standard level. One without an agent label waits: for you after two failures, or for the limit to reset.
+
+**A level that Opus chose goes up by one** when you resume work that failed its checks three times, or when a second review asks for changes. A level that you set never changes.
+
+To see whether the choices are good, run `npm run routing -- <project-folder>`. It lists each issue with its choice, how the work and the reviews ended, and what the analyses used. The records stay on your computer, in `~/.branch-valet/routing`. To turn the analysis off, set `analyzer.enabled` to `false` in the launcher configuration.
 
 ## Workflow labels managed outside the picker
 

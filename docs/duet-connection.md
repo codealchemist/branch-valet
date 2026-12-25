@@ -130,7 +130,8 @@ Do resume on issue 12 of owner/name, seen failed.
 | --- | --- |
 | Refresh, pause, resume dispatch, turn Auto Send off, stop an agent | No |
 | Start or resume work, review, test, send back, fix conflicts, check and push an update, post a test report | No |
-| Set the agent of an issue, and set or remove its priority and `status:ready` labels | No |
+| Set the agent of an issue, and set or remove its priority, [model level](labels.md#model-levels) and `status:ready` labels | No |
+| Let Claude Opus choose the agent and the model level of a ready issue | No |
 | Start, stop and restart the containers | No |
 | Reject findings or packages, merge both versions of a diverged branch, continue after a decision | No |
 | Accept anything the privacy check found: keys, credentials, personal data, policy changes, unreadable files | **Yes** |
@@ -152,14 +153,14 @@ The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` a
 | Issue is | Requests |
 | --- | --- |
 | `new` | `add status:ready` |
-| `ready` | `start`, `remove status:ready` |
+| `ready` | `start`, `choose-agent` if it lacks an agent or a model level, `remove status:ready` |
 | `failed`, `interrupted`, `needs-you`, `in-progress`, `decided` | `resume` |
 | `working`, `reviewing`, `discussing` | `stop` |
 | `privacy`, `security`, `packages`, `held-review` | `accept`, `reject` |
 | `diverged` | `merge`, `theirs` (the GitHub version), `ours` (the checkout version) |
 | `in-review` | `review` |
 | `blocked`, `done` | Only labels |
-| Any | `add agent:codex`, `add priority:high`, `remove priority:high` and the other agents and priorities |
+| Any | `add agent:codex`, `add priority:high`, `remove priority:high`, `add model:deep`, `remove model:deep` and the other agents, priorities and model levels |
 
 | PR is | Requests |
 | --- | --- |

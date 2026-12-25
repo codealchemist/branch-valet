@@ -9,8 +9,8 @@ const WORK=['Prepare','Implementation','Privacy and security','Verification','Pu
 const name=agent=>agent.replace(/^agent:/,'').replace(/^./,c=>c.toUpperCase());
 
 // What to do now, with the key that does it. Empty while an agent works.
-export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss,paused}){
-  if(running)return '';
+export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss,paused,choice}){
+  if(running||choice==='now')return '';
   if(state.pending&&!state.decision)return 'Decide how the work continues · U';
   if(paused)return 'Resume it · Space';
   if(state.held&&state.limit)return resumesItself(state,auto)?'Wait: Auto Send continues it after the limit resets, or continue it now · w':'Continue the work when the limit has reset · w';
@@ -22,12 +22,13 @@ export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss
   if(hasPr&&!has('ready')&&!has('in-progress'))return (prNext||'').replace('f, then o','o');
   if(work.reason)return work.reason;
   if(work.resume)return 'Resume the work · w';
+  if(auto&&choice==='next')return 'Opus chooses its agent and model level first, or start it now · w';
   if(auto&&work.agent)return 'Auto starts it on the next poll, or start it now · w';
-  return (state.stage?'Send it back to its agent':work.agent?'Start '+name(work.agent):'Choose an agent and start')+' · w';
+  return (state.stage?'Send it back to its agent':work.agent?'Start '+name(work.agent):'Choose an agent and start')+' · w'+(choice?', or let Opus choose · i':'');
 }
 
 export function issueFlowLines(input,columns){
-  const {number,title,labels,work,state,running,prs,prsLoaded,prLines,status}=input,hasPr=prs.length>0;
+  const {number,title,labels,work,state,running,prs,prsLoaded,prLines,status,chosen}=input,hasPr=prs.length>0;
   const next=nextStep({...input,hasPr}),started=Boolean(state.stage),agents=labels.filter(x=>x.startsWith('agent:'));
   const inWork=['status:in-progress','status:in-review'].some(x=>labels.includes(x));
   const blocked=agents.length>1||work.state==='conflict',ready=labels.includes('status:ready')||inWork;
@@ -45,6 +46,7 @@ export function issueFlowLines(input,columns){
   const pull=hasPr?['',...prLines]:[];
   return [heading(('#'+number+' · '+title).slice(0,columns)),
     ...(running?[color(running,'1;33')]:status?.text?textLines(status.text,columns).map(line=>color(line,status.tone)):[]),
+    ...(chosen?textLines(chosen,columns).map(line=>color(line,'90')):[]),
     ...(next?textLines('Next: '+next,columns).map(line=>heading(line)):[]),'',
     ...flowLines(steps,{width:columns,frame:'▶'}),
     // Whatever needs attention comes first.

@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {agentsWorking,dashboard as s,linkedPrs,pullWork,queuedWork} from '../src/dispatcher.mjs';
+import {agentsWorking,choosing,dashboard as s,linkedPrs,pullWork,queuedWork} from '../src/dispatcher.mjs';
 import {headerLines} from '../src/running-work.mjs';
 import {GRACE,LONGEST,queueHold,stayAwake} from '../src/stay-awake.mjs';
 import {workflow} from '../src/workflow.mjs';
@@ -57,13 +57,13 @@ test('the queue is what Auto Send would start, and discussions do not count as w
     Object.assign(s,{issues:[],autoDispatch:false,paused:false});s.runners.clear();pullWork.busy.clear();linkedPrs().set([]);fs.rmSync(dir,{recursive:true,force:true});});
   const issue=(number,...labels)=>({number,title:'T',labels:labels.map(name=>({name}))}),ids=()=>queuedWork().map(item=>item.id);
   Object.assign(s,{repo:'o/r',autoDispatch:true,paused:false,recovered:true,issues:[
-    issue(45,'agent:claude','status:ready'),issue(46,'agent:codex','status:in-review'),issue(47,'agent:codex','status:in-review','review:complete'),
+    issue(45,'agent:claude','status:ready','model:standard'),issue(46,'agent:codex','status:in-review'),issue(47,'agent:codex','status:in-review','review:complete'),
     issue(48,'status:ready'),issue(49,'agent:claude','status:in-progress')]});
   s.runners.clear();linkedPrs().set([]);
-  assert.deepEqual(ids(),['work 45 agent:claude','review 46 agent:claude']);
+  assert.deepEqual(ids(),['choose 48 agent:claude','work 45 agent:claude','review 46 agent:claude']);
   const resetsAt=Date.now()+3600000;
   workflow('o/r',49).save({stage:'Awaiting user review',held:true,provider:'claude',reason:'x',updated:Date.now(),history:[],failures:0,events:[],limit:{provider:'claude',resetsAt}});
-  assert.deepEqual(ids(),['work 45 agent:claude','work 49 agent:claude','review 46 agent:claude']);
+  assert.deepEqual(ids(),['choose 48 agent:claude','work 45 agent:claude','work 49 agent:claude','review 46 agent:claude']);
   assert.ok(queuedWork().every(item=>item.until>=resetsAt));
   s.paused=true;assert.deepEqual(ids(),[]);s.paused=false;s.autoDispatch=false;assert.deepEqual(ids(),[]);
 
@@ -72,6 +72,7 @@ test('the queue is what Auto Send would start, and discussions do not count as w
   pullWork.busy.set('codex',{number:7,role:'discussion'});assert.equal(agentsWorking(),false);
   s.runners.set('b',{id:'b',issue:46,agent:'agent:codex',kind:'work',status:'running'});assert.equal(agentsWorking(),true);
   s.runners.clear();pullWork.busy.set('claude',{number:8,role:'review'});assert.equal(agentsWorking(),true);
+  pullWork.busy.clear();choosing.add(48);assert.equal(agentsWorking(),true,'Opus reads an issue');choosing.clear();
 });
 
 test('the header says it',()=>{

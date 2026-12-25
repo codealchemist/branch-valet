@@ -255,7 +255,7 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  const kinds=()=>duetActions().filter(item=>!item.derived).map(item=>[item.action,item.agent,item.number].filter(Boolean).join(' '));
  s.repo='o/r';s.paused=false;s.autoDispatch=false;s.launching=false;s.runners.clear();s.containerStates={[codex]:{agent:'running',proxy:'running'}};
  s.issues=[issue('status:ready')];
- assert.deepEqual(kinds(),['refresh','pause','auto-on','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42']);
+ assert.deepEqual(kinds(),['refresh','pause','auto-on','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42','choose-agent 42']);
  assert.ok(duetActions().find(item=>item.action==='auto-on').button);
  duetActions().find(item=>item.action==='pause').run();assert.equal(s.paused,true);
  assert.ok(kinds().includes('unpause'));
@@ -273,7 +273,7 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
   s.issues=[issue(...labels)];
   const fits=[...FITS.issue[state],'stop'];
   assert.equal(issueRecord('o/r',{number:42,labels}).record.state,state);
-  for(const item of duetActions().filter(item=>item.number===42&&!/^(add|remove) (agent|priority):/.test(item.name)))assert.ok(fits.includes(item.name),state+' '+item.name);
+  for(const item of duetActions().filter(item=>item.number===42&&!/^(add|remove) (agent|priority|model):/.test(item.name)))assert.ok(fits.includes(item.name),state+' '+item.name);
  }
  s.issues=[issue(codex,'status:in-progress')];
  s.runners.set(1,{id:'x',issue:42,agent:codex,kind:'work',status:'running'});

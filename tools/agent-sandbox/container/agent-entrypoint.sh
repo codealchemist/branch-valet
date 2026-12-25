@@ -117,42 +117,53 @@ run_agent() {
   return "$status"
 }
 
+# The dispatcher chooses the model and the effort of each turn. A resumed session
+# would otherwise keep the ones it was saved with.
+model=${AGENT_MODEL:-}
+effort=${AGENT_EFFORT:-}
 if [ "$agent_name" = claude ]; then
+  set -- claude --dangerously-skip-permissions
+  if [ -n "$model" ]; then set -- "$@" --model "$model"; fi
+  if [ -n "$effort" ]; then set -- "$@" --effort "$effort"; fi
   if [ -z "$session_id" ]; then
     session_id=$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')
     printf '%s' "$session_id" > "$session_file"
   fi
   if [ "$action" = discuss ]; then
     if [ -n "$(find /home/agent/.claude/projects -type f -name "$session_id.jsonl" -print -quit 2>/dev/null)" ]; then
-      run_agent claude --dangerously-skip-permissions --resume "$session_id" "$prompt"; exit $?
+      run_agent "$@" --resume "$session_id" "$prompt"; exit $?
     fi
-    run_agent claude --dangerously-skip-permissions --session-id "$session_id" "$prompt"; exit $?
+    run_agent "$@" --session-id "$session_id" "$prompt"; exit $?
   fi
   if [ -n "$(find /home/agent/.claude/projects -type f -name "$session_id.jsonl" -print -quit 2>/dev/null)" ]; then
-    run_agent claude --dangerously-skip-permissions --resume "$session_id" -p "$prompt"; exit $?
+    run_agent "$@" --resume "$session_id" -p "$prompt"; exit $?
   fi
-  run_agent claude --dangerously-skip-permissions --session-id "$session_id" -p "$prompt"; exit $?
+  run_agent "$@" --session-id "$session_id" -p "$prompt"; exit $?
 fi
+
+set -- codex
+if [ -n "$model" ]; then set -- "$@" -c "model=\"$model\""; fi
+if [ -n "$effort" ]; then set -- "$@" -c "model_reasoning_effort=\"$effort\""; fi
 
 # Keep interactive sign-in and discussion separate from unattended turns.
 if [ "$action" = discuss ] && [ -n "$session_id" ]; then
-  run_agent codex resume "$session_id" "$prompt"
+  run_agent "$@" resume "$session_id" "$prompt"
   exit $?
 fi
 
 # Put global options before exec so both kinds of resume get the same policy.
 # Docker's internal network and Squid enforce egress for sandboxed commands.
 if [ "$action" = review ]; then
-  set -- codex -c 'approval_policy="never"' \
+  set -- "$@" -c 'approval_policy="never"' \
     -c 'permissions.dispatcher_review.extends=":read-only"' \
     -c 'permissions.dispatcher_review.network.enabled=true' \
     -c 'default_permissions="dispatcher_review"' exec
 elif [ "$action" = work ]; then
-  set -- codex -c 'approval_policy="never"' exec --sandbox workspace-write \
+  set -- "$@" -c 'approval_policy="never"' exec --sandbox workspace-write \
     -c 'sandbox_workspace_write.network_access=true' \
     -c "sandbox_workspace_write.writable_roots=[\"$workdir/.git\"]"
 else
-  set -- codex exec
+  set -- "$@" exec
 fi
 
 if [ -n "$session_id" ]; then

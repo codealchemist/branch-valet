@@ -43,7 +43,7 @@ test('Space pauses the selected issue after y, and nothing starts on it until it
 });
 
 test('Auto Send does not count a paused issue as waiting work',t=>{
-  setup(t,[issue(42,codex,'status:ready'),issue(43,codex,'status:ready')]);
+  setup(t,[issue(42,codex,'status:ready'),issue(43,codex,'status:ready','model:light')]);
   itemPause('o/r',42).save();
   const question=plain(duetActions().find(item=>item.action==='auto-on').details);
   assert.match(question,/#43 codex/);assert.doesNotMatch(question,/#42/);

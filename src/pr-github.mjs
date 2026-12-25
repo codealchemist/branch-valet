@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {labelDefinitions} from './labels.mjs';
+import {highestLevel} from './agent-models.mjs';
 import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,block} from './pr-model.mjs';
 
 const execute=promisify(execFile);
@@ -38,6 +39,8 @@ export function github(repo, run=gh) {
     pr.closingIssuesReferences=(pr.closingIssuesReferences||[]).filter(ref=>linkedHere(ref,repo));
     for(const key of ['reviews','reviewRequests','statusCheckRollup','files'])pr[key]??=[];
     pr.owners=authors(pr,issues);
+    // Work on a PR uses the model of its issue.
+    pr.level=highestLevel(pr.closingIssuesReferences.flatMap(ref=>names(issues.get(ref.number)||{})));
     pr.legacyPending=pr.closingIssuesReferences.some(ref=>names(issues.get(ref.number)||{}).includes('review:pending'));
     return pr;
   };

@@ -106,11 +106,11 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 
 ## From issue to merge
 
-**With Auto Send on, labels drive the work until a PR waits for you.** An issue with `status:ready` and one agent label starts on the next poll, and that label decides which agent gets it. When the work passes the checks, the host opens the PR and the other local agent reviews it, so both need to be signed in. Requested changes go back to the author, and after two of those rounds the work waits for you. If your own test finds problems, write them in a comment on the PR and add the label [`test:changes-needed`](docs/labels.md#test-result-labels): the PR goes back to its author. Auto Send is off by default.
+**With Auto Send on, labels drive the work until a PR waits for you.** An issue with `status:ready` is first [read by Claude Opus](docs/labels.md#who-chooses-the-agent-and-the-level), which chooses its agent and model level, and then starts. If you set those labels, it starts on the next poll with your choice. When the work passes the checks, the host opens the PR and the other local agent reviews it, so both need to be signed in. Requested changes go back to the author, and after two of those rounds the work waits for you. If your own test finds problems, write them in a comment on the PR and add the label [`test:changes-needed`](docs/labels.md#test-result-labels): the PR goes back to its author. Auto Send is off by default.
 
 **When the work stops, the console says why.** The issue shows a state such as Privacy, Risk, Deps or Held, **f** shows the reason and the next step, and **U** opens the decision. Both consoles show what waits for you at the top, with a sound and a [notification](docs/duet-connection.md#alerts) when something new comes up.
 
-1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
+1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready`. You can also set the route, `agent:claude` or `agent:codex`, and the model level. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the privacy and security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
 3. Choose the review path below. In the PR list (**p** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
@@ -209,6 +209,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | --- | --- | --- |
 | **p** / **i** | **p** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
 | **w** | Start or resume implementation | Start assigned review or test |
+| **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level) | Return to the issues |
 | **d** | Same as **w** | View diff |
 | **r** | Refresh from GitHub | Refresh from GitHub |
 | **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
@@ -241,7 +242,9 @@ In the issue label picker, toggle with **Space** or **Enter**, press **a** to ap
 
 ## Agent configuration
 
-The [launcher configuration](tools/agent-sandbox/dispatcher.config.json) controls issue polling, list size and commands keyed by exact agent labels. Issue tasks use `args`, `discussionArgs` or `reviewArgs`. BranchValet passes arguments directly to the launcher. Supported substitutions depend on the action and include `{tooling}`, `{project}`, `{repo}`, `{issue}`, `{title}`, `{url}`, `{prompt}`, `{model}` and `{pr}`.
+The [launcher configuration](tools/agent-sandbox/dispatcher.config.json) controls issue polling, list size and commands keyed by exact agent labels. Issue tasks use `args`, `discussionArgs` or `reviewArgs`. BranchValet passes arguments directly to the launcher. Supported substitutions depend on the action and include `{tooling}`, `{project}`, `{repo}`, `{issue}`, `{title}`, `{url}`, `{prompt}`, `{model}` (the level) and `{pr}`.
+
+**Models.** Every turn runs with a fixed model and effort, in three levels: light, standard and deep. With Auto Send on, Claude Opus reads each new ready issue and chooses its agent and level, unless you set those labels. See [model levels](docs/labels.md#model-levels). `npm run routing -- <project-folder>` shows what it chose and how the work went.
 
 **GitHub access.** You approve and merge every PR yourself. The consoles use your GitHub CLI token (`GH_TOKEN`, `GITHUB_TOKEN` or the saved `gh` token) on the host for every read and write: fetches, pushes, PRs, labels and comments. Pushes and comments appear under your account. **Agents get no GitHub token.** The host prepares their checkout and supplies the issue, PR, comments and diff. Prefer a fine-grained token limited to the target repositories with **Contents**, **Issues** and **Pull requests → Read and write**, without **Workflows**. The consoles need no change when you replace the token. A broader token also accepts CI file changes, so the dispatcher stops for a separate confirmation before pushing any. Protect the default branch with a ruleset that requires a reviewed PR and allows no bypass. See [security architecture](docs/security-architecture.md).
 

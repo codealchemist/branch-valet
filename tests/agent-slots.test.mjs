@@ -47,8 +47,8 @@ function setup(t,issues,prs=[]){
 }
 
 test('a review by an agent never holds up its issues, and Auto Send fills both kinds of slots',async t=>{
-  const ready='status:ready',review='status:in-review';
-  const {round}=setup(t,[[54,codex,ready],[68,codex,ready],[70,codex,ready],[45,claude,review],[46,claude,review],[47,claude,review],[80,claude,ready]],[[58,45],[59,46],[60,47]]);
+  const ready='status:ready',review='status:in-review',level='model:standard';
+  const {round}=setup(t,[[54,codex,ready,level],[68,codex,ready,level],[70,codex,ready,level],[45,claude,review],[46,claude,review],[47,claude,review],[80,claude,ready,level]],[[58,45],[59,46],[60,47]]);
   const all=['45 codex review','46 codex review','54 codex work','68 codex work','80 claude work'];
   assert.deepEqual(await round(),all);
   assert.deepEqual(await round(),all,'the third of each kind waits');

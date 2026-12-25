@@ -77,7 +77,7 @@ The screenshot runner is a host-side capability. Its origin allowlist limits whi
 
 ## Unattended Codex permissions
 
-The sandbox entrypoint sets the policy explicitly for unattended Codex issue work, issue reviews and PR fixes, including saved-session resumes. Interactive discussion uses the normal interactive CLI. Codex may remember settings in a resumed thread.
+The sandbox entrypoint sets the policy explicitly for unattended Codex issue work, issue reviews and PR fixes, including saved-session resumes. Interactive discussion uses the normal interactive CLI. Codex may remember settings in a resumed thread. The host passes the model and effort of each turn as `AGENT_MODEL` and `AGENT_EFFORT`, also when a session is resumed.
 
 - Implementation uses workspace-write plus the current checkout's .git directory for staging, commits and branch operations. Normal sandbox protections outside the workspace remain in effect.
 - Issue reviews use a read-only filesystem profile. Both profiles enable networking inside the existing provider network. Squid still restricts external destinations.

@@ -5,17 +5,21 @@ import {gitTransport} from './git-transport.mjs';
 import {spawn} from 'node:child_process';
 import {resources,agentExec} from './resource-scheduler.mjs';
 import {watched} from './turn-watch.mjs';
+import {modelEnv,turnModel} from './agent-models.mjs';
 import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-viewer.mjs';
 
 const [provider,repo,issue,...args]=process.argv.slice(2);
 const container='branch-valet-agent-'+provider;
+// The issue's level, from the console that started this.
+const ai=turnModel(provider,process.env.DISPATCH_LEVEL);
+args.splice(args.indexOf('/usr/local/bin/agent-entrypoint')-1,0,...modelEnv(ai));
 const index=args.indexOf('/usr/local/bin/agent-entrypoint');
 const label=repo+' #'+issue+' '+args[index+1];
 const onWait=reason=>console.error('Waiting for resources: '+reason);
 const turn=args[index+1]==='review'?{bucket:'review',reviewTarget:repo+'#'+args[index+5]}:{bucket:'development'};
 const review=args[index+1]==='review',dir='/workspace/'+args[index+2]+'/issue-'+issue+(review?'-review':'-work');
 // Only reviews are measured. You are in a discussion.
-const launch=()=>resources.run('agent',{container,label,onWait,...turn},job=>review?watched(job,{type:'review',agent:provider,dir},()=>session(job)):session(job));
+const launch=()=>resources.run('agent',{container,label,onWait,...turn},job=>review?watched(job,{type:'review',agent:provider,dir,ai},()=>session(job)):session(job));
 async function session(job){
   console.error('Preparing the checkout');
   const {diverged}=await gitTransport({repo,container,dir}).checkout({kind:args[index+1],number:review?args[index+5]:issue,expected:review?process.env.DISPATCH_REVIEW_HEAD||'':''});

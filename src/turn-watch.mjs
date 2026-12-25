@@ -65,7 +65,7 @@ const oneLine=text=>clean(withoutKeys(String(text||''))).replace(/\s+/g,' ').tri
 
 // Follows one turn. tick() runs every 30 seconds. Times are active time: when the
 // computer sleeps, the next tick still adds only 30 seconds.
-export function turnWatch({type,agent},{look,publish,store=history(),config=defaults,now=Date.now}){
+export function turnWatch({type,agent,ai},{look,publish,store=history(),config=defaults,now=Date.now}){
   const started=now(),normal=normalFor(type,store.runs(type,agent),config),window=quietWindow(normal);
   let last=started,active=0,checked=-Infinity,progress=0,quiet=0,misses=0,seen,cpu=[],busy=false,ended=false;
   const turn={type,started,at:started,active,normal,stage:'normal',activity:'unknown'};
@@ -115,21 +115,22 @@ export function turnWatch({type,agent},{look,publish,store=history(),config=defa
     },
     async end(finished){
       advance();ended=true;
-      await store.add(type,agent,{at:new Date(started).toISOString(),ms:active,result:!finished?'failed':turn.activity==='stuck'?'stuck':'finished',quiet});
+      await store.add(type,agent,{at:new Date(started).toISOString(),ms:active,result:!finished?'failed':turn.activity==='stuck'?'stuck':'finished',quiet,...ai});
     }
   };
 }
 
 // Runs a turn and measures it. A problem with the measuring never reaches the turn.
 // run resolves to false when the agent failed without throwing.
-export async function watched(job,{type,agent,dir},run){
+// ai is the {level, model, effort} it runs with, for the record.
+export async function watched(job,{type,agent,dir,ai},run){
   const abort=new AbortController();
   let watch,timer;
   try{
     const publish=turn=>registry().update(state=>{const mine=state.jobs.find(item=>item.id===job.id);if(mine)mine.turn={...turn};});
     const look=async({cause})=>JSON.parse((await exec('docker',['exec',job.container,'node','-e',probe,job.id,agent,dir,cause?'cause':''],
       {timeout:10000,maxBuffer:1<<20,signal:abort.signal})).stdout);
-    watch=turnWatch({type,agent},{look,publish});
+    watch=turnWatch({type,agent,ai},{look,publish});
     await publish(watch.turn);
     timer=setInterval(()=>watch.tick().catch(()=>{}),TICK);
   }catch{}

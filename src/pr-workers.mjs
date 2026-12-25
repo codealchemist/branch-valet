@@ -8,6 +8,7 @@ import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {container,interactive,editDiscussion} from './pr-runtime.mjs';
 import {clean} from './pr-model.mjs';
+import {withModel} from './agent-models.mjs';
 
 const exec=promisify(execFile);
 const image=process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local';
@@ -15,7 +16,7 @@ const limits=['--rm','--pull=never','--read-only','--cap-drop','ALL','--security
   '--memory','3g','--pids-limit','256','--cpus','3'];
 const volume=name=>'type=volume,source='+name+',target=/home/agent';
 
-export function providerArgs(provider,live=false) {
+export function providerArgs(provider,live=false,level) {
   const cmd=provider==='claude'?['claude','-p','--tools','','--no-session-persistence'] :
     ['codex','exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only','-'];
   if(live){
@@ -31,7 +32,7 @@ trap 'rm -rf "$dir"' EXIT
 cd "$dir"
 timeout -k 5 600 "$@"
 `;
-  return ['exec','-i','--workdir','/tmp',container(provider),'sh','-c',session,'pr-session',...cmd];
+  return ['exec','-i','--workdir','/tmp',container(provider),'sh','-c',session,'pr-session',...withModel(cmd,provider,level)];
 }
 
 export async function docker(args,input='',timeout=620000) {
@@ -67,7 +68,7 @@ export async function discuss(provider,pr,context,mode='read-only',run=docker,la
       console.error('Preparing the editable workspace and starting '+provider+'…');
       return await edit(provider,pr,dir);
     }
-    const args=['exec','-it','--workdir',dir,name,...cmd];
+    const args=['exec','-it','--workdir',dir,name,...withModel(cmd,provider)];
     await schedule('agent',{container:name,bucket:'review',label:pr.repo+' PR #'+pr.number+' discussion',
       onWait:reason=>console.error('Waiting for resources: '+reason)},job=>launch('docker',agentExec(args,job.id)));
   }finally{
@@ -99,7 +100,7 @@ export async function analyze(provider,pr,role,diff,logs='',discussion,onStage=(
       onStage(role==='review'?'Reviewing diff':'Analyzing test results');
       const live=role==='review';
       const finish=live?browserSession(container(provider),null,job.id,{repo:pr.repo,pr:pr.number,review:true,sha:pr.headRefOid}):null;
-      try{return await docker(agentExec(providerArgs(provider,live),job.id),prompt);}
+      try{return await docker(agentExec(providerArgs(provider,live,live?pr.level:undefined),job.id),prompt);}
       finally{await finish?.();}
     });
   if(!report.trim())throw Error('Provider returned an empty report.');

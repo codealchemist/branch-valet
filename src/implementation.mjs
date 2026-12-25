@@ -5,6 +5,7 @@ import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-vie
 import {describeFinding} from './advisories.mjs';
 import {resources,agentExec} from './resource-scheduler.mjs';
 import {watched} from './turn-watch.mjs';
+import {modelEnv,turnModel,withModel} from './agent-models.mjs';
 import {createHash} from 'node:crypto';
 import {approved,requests,validateChange,alerts,pause} from './approvals.mjs';
 import {acceptedHashes,describe,redact,summary as privacySummary} from './privacy.mjs';
@@ -52,7 +53,9 @@ let prBase,base,baseName,feedback='',prepared=false;
 // Whether the commits of this run answer the report of a test on the PR.
 let answersTest=false;
 let noteSources=[{number:n,pr}];
-const entry=message=>['exec','-i','-e','AGENT_NAME='+provider,'-e','REPO_URL=https://github.com/'+repo+'.git',
+// The level of the issue. Conflicts and edits of a PR come without one.
+const level=process.env.DISPATCH_LEVEL,ai=turnModel(provider,level);
+const entry=message=>['exec','-i',...modelEnv(ai),'-e','AGENT_NAME='+provider,'-e','REPO_URL=https://github.com/'+repo+'.git',
   container,'/usr/local/bin/agent-entrypoint',action,key,n,message];
 
 async function guard(){
@@ -315,7 +318,7 @@ async function implement(repair,stage,state){
   await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json']);
   instructions='';
   // You are in a discussion, so its duration says nothing.
-  const measured=edit?(job,run)=>run():(job,run)=>watched(job,{type:pr?'fix':'development',agent:provider,dir},run);
+  const measured=edit?(job,run)=>run():(job,run)=>watched(job,{type:pr?'fix':'development',agent:provider,dir,ai},run);
   await resources.run('agent',{label,container,onWait:reason=>stage('Waiting for '+provider+' · '+reason)},job=>measured(job,async()=>{
     stage(phase);
     let args=entry(message);
@@ -325,7 +328,7 @@ async function implement(repair,stage,state){
         ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c',
           'sandbox_workspace_write.writable_roots='+JSON.stringify([dir+'/.git']),
           '-c','sandbox_workspace_write.network_access=true',message];
-      args=['exec','-it','-w',dir,container,...cli];
+      args=['exec','-it','-w',dir,container,...withModel(cli,provider,level)];
     }
     const finishBrowser=browserSession(container,dir,job.id);
     const interactive=edit&&process.stdin.isTTY&&process.stdout.isTTY;
