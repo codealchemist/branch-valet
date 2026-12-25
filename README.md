@@ -208,7 +208,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
 | **p** / **i** | **p** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
-| **w** | Start or resume implementation | Start assigned review or test |
+| **w** | Start or resume implementation. If the PR of an issue in review has conflicts, fix them, after **P** to push the result or **h** to hold it | Start assigned review or test |
 | **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level) | Return to the issues |
 | **d** | Same as **w** | View diff |
 | **r** | Refresh from GitHub | Refresh from GitHub |

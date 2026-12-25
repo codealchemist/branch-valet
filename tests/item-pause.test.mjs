@@ -99,3 +99,37 @@ test('the PR list has the header of the issues and makes room for the conflicts'
   assert.ok(at>0);assert.match(lines[at+1],/claude is resolving/);assert.match(lines[at+2],/shelter\.ts/,'the whole description');
   assert.ok(lines.every(line=>line.length<=110));
 });
+
+test('w fixes the conflicts of the PR of an issue in review, after P or h',async t=>{
+  const conflicting={...pr(36,'agent/issue-42'),labels:[{name:codex}],mergeable:'CONFLICTING'};
+  setup(t,[issue(42,codex,'status:in-review'),issue(43,codex,'status:in-review')],[conflicting,pr(37,'agent/issue-43')]);
+  const work=()=>menuRows().flat().find(item=>item.shortcut==='w');
+  assert.deepEqual([work().label,work().disabled],['Start work · fix conflicts',false]);
+  s.sel=1;assert.deepEqual([work().label,work().disabled],['Start work',true],'no conflicts, as before');s.sel=0;
+  s.issues[0].labels=[codex,'status:ready'];assert.equal(work().label,'Start work','the agent of a ready issue merges the base branch itself');
+  s.issues[0].labels=[codex,'status:in-review'];
+  s.paused=true;assert.match(work().reason,/Press A/);await key('d');assert.equal(s.review,null);s.paused=false;
+  const frame=()=>plain(s.review.app.render(150,40));
+  await key('w');
+  assert.match(frame(),/Codex merges main into #36, then security checks and tests run[\s\S]*\[P\] Push when all pass[\s\S]*\[h\] Hold for my review/);
+  assert.equal(pullWork.busy.size,0,'nothing starts before P or h');
+  key(esc);key(esc);assert.equal(s.review,null);
+  // Choosing an agent on the issue chooses who fixes them.
+  key('1');await key('1');assert.match(frame(),/Claude merges main into #36/);
+  key(esc);key(esc);
+  pullWork.busy.set('claude',{number:36,issues:[42],role:'fix',started:Date.now()});
+  assert.match(work().reason,/being worked on/);pullWork.busy.clear();
+});
+
+test('w lets you choose the agent when nobody here wrote the PR',async t=>{
+  setup(t,[issue(42,codex,'status:in-review')],[{...pr(36,'agent/issue-42'),labels:[{name:'agent:human'}],mergeable:'CONFLICTING'}]);
+  await key('w');
+  assert.match(plain(s.review.app.render(150,40)),/Fix conflicts of #36 with main[\s\S]*\[1\] Claude[\s\S]*\[2\] Codex/);
+});
+
+test('w says so when the conflicts are gone by the time the PR is read',async t=>{
+  setup(t,[issue(42,codex,'status:in-review')],[pr(36,'agent/issue-42')]);
+  linkedPrs().set([{...pr(36,'agent/issue-42'),mergeable:'CONFLICTING'}]);
+  await key('w');
+  assert.match(s.review.app.s.message,/no conflicts now/);assert.equal(s.review.app.s.menus.length,0);
+});

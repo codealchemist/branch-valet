@@ -31,7 +31,7 @@ export function nextForIssue(pr,state,steps,status,returns=false){
   if(review.children?.some(step=>step.status==='running'))return '';
   if(pr.isDraft)return 'Mark the draft ready on GitHub';
   if(testResult(pr)==='changes-needed')return returns?'Your test found problems. Auto Send sends it back to its agent':'Your test found problems. Send it back to its agent · p, then R';
-  if(merge.status==='failed')return inPrs('x','Fix the conflicts');
+  if(merge.status==='failed')return ['status:ready','status:in-progress'].includes(status)?inPrs('x','Fix the conflicts'):'Fix the conflicts · w';
   if(tests.status==='failed')return inPrs('D','Fix the failing tests');
   if(review.status==='failed')return 'Read the review · V'+(status==='status:ready'?', or send it back to its agent · w':', then D to fix it');
   if(review.status==='running'||tests.status==='running')return '';

@@ -381,6 +381,22 @@ test('the flow view fixes conflicts, reruns the checks and pushes the merged com
   assert.match(frame,/✓\s+Merge base branch\s+Merged, conflicts resolved/);
 });
 
+test('Start work goes straight to P or h with the agent of the PR, and keeps every check',async t=>{
+  const calls=[];
+  const {app}=await pipelineFixture(t,{sha:'head',pushed:true},mergingPipeline(calls),consoleFor(conflicting));
+  app.startConflicts(99);assert.equal(app.s.menus.length,0,'another PR is selected');
+  app.startConflicts(30);
+  assert.match(text(app.render(120,40)),/Claude merges master into #30/);assert.equal(calls.length,0);
+  await app.key('P');
+  assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests','push']);
+});
+
+test('Start work leaves conflicts that are already fixed in a local update',async t=>{
+  const {app}=await pipelineFixture(t,{sha:'merged12',onto:'tip',expected:'head',provider:'claude'},async()=>'ok',consoleFor(conflicting));
+  app.startConflicts(30);
+  assert.match(app.s.message,/fixed in a local update. Press u/);assert.equal(app.s.menus.length,0);
+});
+
 test('a held conflict fix waits in Review update with its checks passed',async t=>{
   const calls=[];
   const {app}=await pipelineFixture(t,{sha:'head',pushed:true},mergingPipeline(calls),consoleFor(conflicting));

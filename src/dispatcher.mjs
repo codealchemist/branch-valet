@@ -540,7 +540,30 @@ function shownStatus(q,state,work=statusFor(q)){
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
  return issueStatus({labels:labels(q),state,work,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
 }
+// Conflicts in the PR of an issue that waits for review or merge. Start work fixes
+// them. A ready or interrupted issue starts its agent, which merges the base branch.
+function conflictedPr(q){
+ if(!q||labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))return;
+ return linkedPrs().of(q.number).find(pr=>pr.mergeable==="CONFLICTING");
+}
+function conflictReason(q){
+ if(ACTIVE.includes(latestRunner(q.number)?.status))return "This issue already has an active agent.";
+ return prWork(q.number)||(s.paused?"Dispatch paused. Press A in the main menu to resume.":pausedIssue(q.number)?PAUSED:"");
+}
+// Opens the PR list on that PR and asks there, where its progress shows.
+async function startConflicts(q,agent){
+ const reason=conflictReason(q);if(reason)return msg(reason);
+ const {number}=conflictedPr(q),{app}=pullsView();
+ mainMenu();app.reveal(number);s.review=pullList;draw();void app.poll();
+ await app.refresh();
+ if(pullsOpen())return app.startConflicts(number,agent&&runtimeProvider(agent));
+}
 function workButton(agent,shortcut="w"){
+ const q=currentIssue();
+ if(conflictedPr(q)){
+  const reason=conflictReason(q);
+  return {label:"Start work · fix conflicts",shortcut,disabled:!!reason,reason,action:()=>startConflicts(q,agent)};
+ }
  const work=statusFor(currentIssue(),agent);
  return {label:work.resume?"Resume work":"Start work",shortcut,disabled:!!work.reason,reason:work.reason,
   action:()=>agent?launchWork(agent):workAsAssigned()};
@@ -1066,6 +1089,7 @@ async function launchWork(agent,issueNumber){
 }
 function workAsAssigned(){
  const q=currentIssue();if(!q)return msg("Select an issue first.");
+ if(conflictedPr(q))return startConflicts(q);
  const work=statusFor(q);if(work.reason)return msg(work.reason);
  if(work.agent)return launchWork(work.agent);
  s.menuMode="work-agent";s.menuIndexes=[0,0,0];s.menuRow=0;
