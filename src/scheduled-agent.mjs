@@ -8,9 +8,11 @@ import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-vie
 
 const [provider,repo,issue,...args]=process.argv.slice(2);
 const container='branch-valet-agent-'+provider;
-const label=repo+' #'+issue+' '+args[args.indexOf('/usr/local/bin/agent-entrypoint')+1];
+const index=args.indexOf('/usr/local/bin/agent-entrypoint');
+const label=repo+' #'+issue+' '+args[index+1];
 const onWait=reason=>console.error('Waiting for resources: '+reason);
-const launch=()=>resources.run('agent',{container,label,onWait},async job=>{
+const turn=args[index+1]==='review'?{bucket:'review',reviewTarget:repo+'#'+args[index+5]}:{bucket:'development'};
+const launch=()=>resources.run('agent',{container,label,onWait,...turn},async job=>{
   const dir='/workspace/'+args[index+2]+'/issue-'+issue+(args[index+1]==='review'?'-review':'-work');
   const review=args[index+1]==='review';
   console.error('Preparing the checkout');
@@ -39,7 +41,6 @@ const launch=()=>resources.run('agent',{container,label,onWait},async job=>{
   if(discussion&&!process.exitCode)await collectNote(container,job.id,repo,issue,false,provider);
   }finally{await finishBrowser();if(viewer)await clearPreviews(container,job.id);}
 });
-const index=args.indexOf('/usr/local/bin/agent-entrypoint');
 if(args[index+1]==='discuss'){
   const workspace='workspace:/workspace/'+args[index+2]+'/issue-'+issue+'-work';
   await resources.run('workspace',{label,container:workspace,provider,onWait},launch);

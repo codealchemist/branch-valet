@@ -64,7 +64,7 @@ async function send(files,folder,line,button){
   return {done:'BranchValet did it.'+said,failed:'It failed.'+said,refused:'Not done. '+(resolve(files.readStatus(),item.line).why||'It is no longer possible, because something changed. Call get_actions for the current lines.')}[answer?.state]||'BranchValet started it and it is still running.'+said+' get_status and get_events show how it goes.';
 }
 const TOOLS={
-  get_status:{description:'The current state of BranchValet: first the line to repeat, then the details as JSON. "capacity" has what each agent is busy with, whether it can take another issue or pull request, and the turns that all agents share.',properties:{},
+  get_status:{description:'The current state of BranchValet: first the line to repeat, then the details as JSON. "capacity" has, for each agent, its development jobs and its reviews with how many more of each it can take, and the turns that run or wait in line.',properties:{},
     run(files){
       const status=files.readStatus(),now=Date.now();
       const waiting=allWaiting(status.consoles,now).map(item=>({...item,howToResolve:howTo(item)}));

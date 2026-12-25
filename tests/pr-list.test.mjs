@@ -104,7 +104,7 @@ test('two views share their work, so neither starts what the other runs',async t
   list.key('v');const running=list.key('1');await settle();
   assert.deepEqual([...work.busy.values()][0].issues,[8,7],'both issues of the PR know about it');
   assert.match(review.frame(),/Claude review/);
-  await assert.rejects(review.dispatch(pr,'review','claude'),/already/);
+  await assert.rejects(review.dispatch(pr,'review','claude'),/already/i);
   finish();await running;
   assert.equal(work.busy.size,0);
   assert.equal(review.about(pr).reports.review.decision,'APPROVE');

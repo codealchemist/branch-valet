@@ -10,7 +10,7 @@ import {choose,decide} from './approvals.mjs';
 import {labelDefinitions} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {TYPES,detect,redact} from './privacy.mjs';
-import {TURNS} from './agent-capacity.mjs';
+import {SLOTS} from './agent-capacity.mjs';
 
 const DETAILS=6000,FINDING=300,EACH=20;
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
@@ -84,9 +84,10 @@ For a PR, by state:
 ${rows(FITS.pr)}
 
 How much runs at the same time:
-- An agent takes one issue and one PR job at a time. A request over that is refused, and the answer says what the agent is doing. Send it again when that ends.
-- Reviews of different PRs can overlap, unless the agent does other PR work.
-- All agents share ${TURNS} turns. Work over that starts, and waits in line by itself.
+- Each agent takes up to ${SLOTS.development} development jobs and ${SLOTS.review} reviews at a time. The two limits are separate, so a review never holds up development. Issues and PRs count together.
+- Development is start, resume, send-back, conflicts, push and any discussion that can edit. Reviews are review, test and read-only discussions.
+- A request over a limit is refused, and the answer says what the agent is doing. Send it again when that ends.
+- Work can also wait in line by itself after it starts, when Docker has no memory for it yet.
 "capacity" in get_status shows who is busy with what, and what waits in line. Look at it before you ask for several things, and name the agent.
 
 start, resume, send-back, push and conflicts-push push to GitHub if the checks pass. review and post-test-report write on GitHub. Tell the owner that before you send one.

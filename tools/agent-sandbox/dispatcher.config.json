@@ -11,7 +11,7 @@
     "budgetMiB": 6144,
     "headroomMiB": 1536,
     "workers": {
-      "agent":     {"limit": 2, "mib": 1024},
+      "agent":     {"review": 2, "development": 2, "mib": 1024},
       "draft":     {"limit": 2, "mib": 384},
       "installer": {"limit": 1, "mib": 640},
       "scanner":   {"limit": 1, "mib": 1024},

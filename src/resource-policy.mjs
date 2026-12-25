@@ -5,7 +5,9 @@ export function policy(config){
     if(!Number.isSafeInteger(value)||value<0)throw Error('Invalid scheduler memory budget');
   for(const kind of ['agent','draft','installer','scanner','test','blender','updater']){
     const entry=config.workers[kind];
-    if(!Number.isSafeInteger(entry?.limit)||entry.limit<1||
+    // Agent turns have one limit for reviews and one for development, per agent.
+    const limits=kind==='agent'?[entry?.review,entry?.development]:[entry?.limit];
+    if(limits.some(limit=>!Number.isSafeInteger(limit)||limit<1)||
        !Number.isSafeInteger(entry.mib)||entry.mib<1||entry.mib>config.budgetMiB)
       throw Error('Invalid scheduler policy for '+kind);
   }
@@ -32,6 +34,10 @@ export function accounting(config,sample,running){
   return {budget,used,reserved,free:budget-used-reserved};
 }
 
+// Which limit an agent turn counts towards. A console opened before the limits were
+// separate only marks the reviews of pull requests.
+export const bucketOf=job=>job.bucket||(job.reviewTarget?'review':'development');
+
 // Admit in ticket order within a class. Independent classes can bypass blocked
 // work, so a waiting implementation can't prevent its blocker from finishing.
 export function plan(config,sample,jobs){
@@ -45,11 +51,15 @@ export function plan(config,sample,jobs){
     const reserved=peers.reduce((sum,x)=>sum+x.mib,0);
     const needed=Math.max(0,mib-Math.max(0,(sample.memory[container]||0)-reserved));
     job.reason='';
-    // Drafting new issues has its own limit. It shares a provider's container with
-    // issue and PR work, and neither waits for the other.
-    if(kind!=='draft'&&peers.some(x=>x.kind!=='draft'&&(!job.reviewTarget||!x.reviewTarget||x.reviewTarget===job.reviewTarget)))job.reason='Worker in use';
-    else if(kind!=='workspace'){
-      if(active.filter(x=>x.kind===kind).length>=config.workers[kind].limit)
+    // The work of an agent shares its container: reviews, development and drafts of new
+    // issues each have their own limit, and none waits for the other two.
+    if(kind==='agent'){
+      const turns=peers.filter(x=>x.kind==='agent'),bucket=bucketOf(job);
+      if(job.reviewTarget&&turns.some(x=>x.reviewTarget===job.reviewTarget))job.reason='Already under review';
+      else if(turns.filter(x=>bucketOf(x)===bucket).length>=config.workers.agent[bucket])job.reason=bucket+' limit';
+    }else if(kind!=='draft'&&peers.some(x=>!['agent','draft'].includes(x.kind)))job.reason='Worker in use';
+    if(!job.reason&&kind!=='workspace'){
+      if(kind!=='agent'&&active.filter(x=>x.kind===kind).length>=config.workers[kind].limit)
         job.reason=kind+' limit';
       else if(blocked.has(kind))job.reason='Earlier '+kind+' waiting';
       else if(mib>budget)job.reason='Exceeds Docker budget';

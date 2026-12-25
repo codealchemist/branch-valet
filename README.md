@@ -346,13 +346,18 @@ The default admission budget is the smaller of 6144 MiB and Docker's reported RA
 
 | Job | Parallel slots | Estimated MiB per job |
 | --- | ---: | ---: |
-| Agent turns, discussions and local reviews | 2 total, either provider can review two different PRs | 1024 |
-| Drafting [new issues](docs/new-issues.md) | 2 total, independent of the row above | 384 |
+| Agent development turns: issue work, fixes, conflicts and discussions that can edit | 2 per agent | 1024 |
+| Agent review turns: reviews, analysis of test results and read-only discussions | 2 per agent, for different PRs | 1024 |
+| Drafting [new issues](docs/new-issues.md) | 2 total, independent of the rows above | 384 |
 | Package resolution and installation | 1 | 640 |
 | Privacy scan, OSV scan or npm audit | 1 | 1024 |
 | Verification and PR tests | 2 | 1024 |
 | Blender | 1 | 2304 |
 | OSV database updater | 1 | 800 |
+
+**Reviews and development have separate limits for each agent**, so a review never holds up an issue. An agent can have four turns at once, and both agents eight. Memory is the limit in practice: at 1024 MiB each, the default budget fits five or six turns, and fewer while tests, browsers or other containers run. The rest wait and start by themselves. A Blender render needs 2304 MiB, so with four or more turns running it can wait until one ends. To change the limits, edit `review` and `development` under `agent` in the [resource settings](tools/agent-sandbox/dispatcher.config.json).
+
+The consoles apply the same limits before they start anything. There a job counts from its start to its end, including its checks, tests and push. With Auto Send on, each poll fills the free slots of an agent. Agents that work at the same time share one container with 4 CPUs and 6 GiB, and use up their [usage limit](#after-a-usage-limit) sooner.
 
 Eligible requests run in arrival order within a class. A waiting provider or job class leaves other independent work eligible. Waiting for admission happens before the model or worker starts and does not consume verification repair attempts. Blender waits up to six minutes to leave time for rendering before the client's timeout. A job larger than the available VM budget fails with a configuration error. Check Docker availability if the dashboard cannot measure usage.
 

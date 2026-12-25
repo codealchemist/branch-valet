@@ -40,17 +40,30 @@ test('use lower of configured budget and VM less headroom, avoiding double-count
   assert.match(queueLines({jobs,totals,sample:stats}).join('\n'),/2 running · 1 queued.*Waiting · test.*Needs/s);
 });
 test('enforce per-class and provider limits even when the VM is empty',()=>{
-  for(const kind of Object.keys(defaults.workers)){
+  for(const kind of Object.keys(defaults.workers).filter(kind=>kind!=='agent')){
     const limit=defaults.workers[kind].limit;
     const jobs=Array.from({length:limit+1},(_,i)=>job(kind,kind+i));
     plan(defaults,sample(),jobs);
     assert.equal(jobs.filter(x=>x.running).length,limit);
     assert.equal(jobs.at(-1).reason,kind+' limit');
   }
-  const jobs=[job('agent','codex'),job('agent','codex'),job('agent','claude')];
-  plan(defaults,sample(),jobs);
-  assert.equal(jobs[1].reason,'Worker in use');
-  assert.ok(jobs[2].running);
+  const turn=(container,bucket,reviewTarget)=>({...job('agent',container),bucket,reviewTarget}),states=jobs=>{plan(defaults,sample({},32768),jobs);return jobs.map(x=>x.running?'':x.reason);};
+  const each=container=>[turn(container,'development'),turn(container,'development'),turn(container,'development'),turn(container,'review','o/r#1'),turn(container,'review','o/r#1'),turn(container,'review','o/r#2'),turn(container,'review','o/r#3')];
+  const waits=['','','development limit','','Already under review','','review limit'];
+  const large={...defaults,budgetMiB:16384},jobs=[...each('codex'),...each('claude')];
+  plan(large,sample({},32768),jobs);
+  assert.deepEqual(jobs.map(x=>x.running?'':x.reason),[...waits,...waits]);
+  // A console opened before the limits were separate marks only its PR reviews.
+  assert.deepEqual(states([turn('codex'),turn('codex',undefined,'o/r#1'),turn('codex','development'),turn('codex','development')]),['','','','development limit']);
+  assert.throws(()=>policy({...defaults,workers:{...defaults.workers,agent:{review:0,development:2,mib:1024}}}),/agent/);
+});
+test('memory still decides how many turns run, whatever their kind',()=>{
+  const jobs=['codex','claude'].flatMap(container=>['development','development','review','review'].map((bucket,i)=>({...job('agent',container),bucket,reviewTarget:bucket==='review'?'o/r#'+i:undefined})));
+  plan(defaults,sample({codex:200,claude:200}),jobs);
+  assert.equal(jobs.filter(x=>x.running).length,6);
+  assert.match(jobs[6].reason,/^Needs \d+ MiB/);assert.equal(jobs[7].reason,'Earlier agent waiting');
+  for(const item of jobs)item.container='branch-valet-agent-'+item.container;
+  assert.match(queueLines({jobs,sample:sample()}).join('\n'),/Claude · development 2 of 2 · reviews 0 of 2\nCodex · development 2 of 2 · reviews 2 of 2/);
 });
 test('queued work runs once after pressure drops and releases on task failure',async t=>{
   const {store}=fixture(t);
@@ -66,8 +79,8 @@ test('cancelling a queued provider leaves its active sibling intact',async t=>{
   const {store}=fixture(t);
   const s=scheduler({store,probe:async()=>sample(),pollMs:1});
   const ctrl=new AbortController();
-  await s.run('agent',{label:'issue',container:'codex'},async()=>{
-    await assert.rejects(s.run('agent',{label:'review',container:'codex',signal:ctrl.signal,
+  await s.run('agent',{label:'issue',container:'codex',bucket:'review',reviewTarget:'o/r#1'},async()=>{
+    await assert.rejects(s.run('agent',{label:'review',container:'codex',bucket:'review',reviewTarget:'o/r#1',signal:ctrl.signal,
       onWait:()=>ctrl.abort()},()=>assert.fail()),{name:'AbortError'});
     assert.deepEqual(store.read().jobs.map(j=>j.label),['issue']);
   });
@@ -128,8 +141,8 @@ test('queued jobs keep their order while an independent class makes progress',()
 });
 
 test('drafting has its own limit and never waits for or blocks agent work on the same provider',()=>{
-  const jobs=[job('agent','codex'),job('draft','codex'),job('draft','codex'),job('draft','claude'),job('agent','claude'),job('agent','codex')];
+  const jobs=[job('agent','codex'),job('draft','codex'),job('draft','codex'),job('draft','claude'),job('agent','claude'),job('agent','codex'),job('agent','codex')];
   plan(defaults,sample(),jobs);
-  assert.deepEqual(jobs.map(x=>Boolean(x.running)),[true,true,true,false,true,false]);
-  assert.deepEqual([jobs[3].reason,jobs[5].reason],['draft limit','Worker in use']);
+  assert.deepEqual(jobs.map(x=>Boolean(x.running)),[true,true,true,false,true,true,false]);
+  assert.deepEqual([jobs[3].reason,jobs[6].reason],['draft limit','development limit']);
 });

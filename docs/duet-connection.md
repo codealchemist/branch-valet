@@ -182,16 +182,16 @@ The tables show what usually fits. The console decides, because a busy agent, a 
 
 | Limit | What happens over it |
 | --- | --- |
-| An agent takes one issue at a time | Refused |
-| An agent takes one PR job at a time: a conflict fix, a send-back, tests or a push. Reviews of different PRs can overlap | Refused |
-| All agents of both consoles share 2 turns, and an agent does one turn at a time except for reviews | It starts, and waits in line by itself |
+| Each agent takes up to 2 development jobs at a time: work on an issue, a send-back, a conflict fix, a push or a discussion that can edit | Refused |
+| Each agent takes up to 2 reviews at a time: a review, a test or a read-only discussion of a PR | Refused |
+| The same two limits for the turns of all open consoles together | It starts, and waits in line by itself |
 | Memory for Docker | It starts, and waits in line by itself |
 
-An agent can have one issue and one PR job together. The first two limits are fixed. The turns and the memory are in the [resource settings](../README.md#shared-resource-scheduler).
+The two limits are separate, so a review never holds up development. Issues and PRs count together. The limits and the memory are in the [resource settings](../README.md#shared-resource-scheduler).
 
-A refusal says why, for example "Codex is busy with PR 62, and it takes one PR job at a time". Nothing is queued: Duet sends the request again when that work ends. If a request names no agent and one of them is busy, it does not go to the other one by itself.
+A refusal says why, for example "Codex is busy with issue 54 and PR 62, and it takes 2 development jobs at a time". Nothing is queued: Duet sends the request again when that work ends. If a request names no agent and one of them is busy, it does not go to the other one by itself.
 
-Duet can look before it asks: `capacity` in `status.json` has what each agent does, whether it can take another issue or PR, when its [usage limit](../README.md#after-a-usage-limit) resets, and which turns run or wait. Each console knows only the PR work that it started.
+Duet can look before it asks: `capacity` in `status.json` has the development jobs and the reviews of each agent, how many more of each it can take, when its [usage limit](../README.md#after-a-usage-limit) resets, and which turns run or wait. Each console knows only the PR work that it started.
 
 ### Exact lines
 

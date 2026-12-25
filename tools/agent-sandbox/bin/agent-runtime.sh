@@ -111,6 +111,8 @@ ensure_instance() {
   fi
   if docker container inspect "$container" >/dev/null 2>&1; then
     docker start "$container" >/dev/null 2>&1 || true
+    # A container of an earlier version allowed fewer processes.
+    docker update --pids-limit 512 "$container" >/dev/null 2>&1 || true
   else
     # auth_mount expands to zero or one already-quoted Docker option.
     # shellcheck disable=SC2086
@@ -120,7 +122,7 @@ ensure_instance() {
       --mount "type=volume,source=$home_volume,target=/home/agent" $auth_mount \
       --mount "type=volume,source=$exchange_volume,target=/exchange" \
       --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 256 --memory 6g --cpus 4 \
+      --pids-limit 512 --memory 6g --cpus 4 \
       --env HOME=/home/agent --env CODEX_HOME=/home/agent/.codex \
       --env "HTTPS_PROXY=$proxy_url" --env "HTTP_PROXY=$proxy_url" --env "ALL_PROXY=$proxy_url" \
       --env "https_proxy=$proxy_url" --env "http_proxy=$proxy_url" --env "all_proxy=$proxy_url" \

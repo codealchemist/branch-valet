@@ -1,43 +1,54 @@
-// How much the agents can take at the same time, for Claude Duet: who is busy,
-// with what, and which turns wait in line. It holds only fixed words, numbers,
-// agents and repository names.
+// How much the agents can take at the same time. Each agent has separate slots for
+// reviews and for development, so neither waits for the other. For Claude Duet it
+// also says who is busy with what and which turns wait in line, only in fixed words,
+// numbers, agents and repository names.
 import {providerName} from './pr-model.mjs';
-import {defaults} from './resource-policy.mjs';
+import {bucketOf as turnBucket,defaults} from './resource-policy.mjs';
 import {registry} from './resource-registry.mjs';
 
-export const TURNS=defaults.workers.agent.limit;
+const {review,development}=defaults.workers.agent;
+export const SLOTS={review,development};
 const AGENTS=['claude','codex'];
 const WORK={work:'work',review:'review',test:'test',discussion:'discussion',fix:'send-back',pipeline:'update',proposal:'update'};
 const number=value=>Number.isSafeInteger(value)&&value>0;
 
-// Why an agent cannot start another job. held is {number} or undefined.
-export function busyText(agent,on,held){
+// What changes code takes a development slot: issue work, send-backs, conflicts and
+// pushes, and discussions that can edit. What only reads takes a review slot: reviews,
+// the analysis of test results and read-only discussions, which carry their bucket.
+export const bucketOf=({work,role=work,bucket})=>bucket||(['review','test'].includes(role)?'review':'development');
+// jobs are all jobs of one agent, as {on, number, work}. One without a number changes
+// its containers, which holds up everything.
+const inBucket=(jobs,bucket)=>jobs.filter(job=>number(job.number)&&bucketOf(job)===bucket);
+export const freeSlots=(jobs,bucket)=>jobs.some(job=>!number(job.number))?0:Math.max(0,SLOTS[bucket]-inBucket(jobs,bucket).length);
+
+// Why an agent cannot start another job of this kind now.
+export function busyText(agent,bucket,jobs){
   const name=providerName(agent);
-  if(!number(held?.number))return on==='pr'?'The containers of '+name+' are changing':name+' is busy';
-  return name+' is busy with '+(on==='pr'?'PR ':'issue ')+held.number+', and it takes one '+(on==='pr'?'PR job':'issue')+' at a time';
+  if(jobs.some(job=>!number(job.number)))return 'The containers of '+name+' are changing';
+  const list=inBucket(jobs,bucket).map(job=>(job.on==='pr'?'PR ':'issue ')+job.number),limit=SLOTS[bucket];
+  return name+' is busy with '+list.join(' and ')+', and it takes '+limit+' '+(bucket==='review'?'review':'development job')+(limit===1?'':'s')+' at a time';
 }
 
-const REASONS=[[/^Worker in use$/,'its agent is on another turn'],[/^(agent limit|Earlier agent waiting)$/,'all turns are taken'],[/^(Needs \d+ MiB|Exceeds)/,'not enough memory for Docker']];
+const REASONS=[[/^(review|development) limit$/,'its agent has all turns of this kind taken'],[/^Already under review$/,'another review of the same pull request runs'],
+  [/^(Needs \d+ MiB|Exceeds|Earlier agent waiting)/,'not enough memory for Docker']];
 // The turns of every console on this computer, from the shared scheduler.
 export function turns(jobs){
   const found=jobs.filter(job=>job.kind==='agent').map(job=>{
     const [,repo,pr,id]=/^([\w.-]+\/[\w.-]+) (?:(PR )|issue )?#(\d+)/.exec(job.label)||[];
     const agent=AGENTS.find(name=>job.container==='branch-valet-agent-'+name);
-    return {running:Boolean(job.running),agent,...(id?{on:pr?'pr':'issue',number:Number(id),repo}:{}),...(job.running?{}:{reason:REASONS.find(([rule])=>rule.test(job.reason||''))?.[1]})};
+    return {running:Boolean(job.running),agent,kind:turnBucket(job),...(id?{on:pr?'pr':'issue',number:Number(id),repo}:{}),...(job.running?{}:{reason:REASONS.find(([rule])=>rule.test(job.reason||''))?.[1]})};
   });
   const list=running=>found.filter(item=>item.running===running).map(({running,...item})=>item);
-  return {limit:TURNS,running:list(true),waiting:list(false)};
+  return {limitPerAgent:SLOTS,running:list(true),waiting:list(false)};
 }
 const jobsNow=()=>{try{return registry().read().jobs;}catch{return [];}};
 
-// agents: [{agent, issues, pulls, until}]. issues and pulls are the {number, work}
-// that the agent does. issues is missing in PR Dispatcher, which starts none.
+// agents: [{agent, jobs, until}]. jobs are the {on, number, work} that the agent does.
 export function capacity(agents,jobs=jobsNow()){
-  const list=(items,word)=>items.filter(item=>number(item.number)).map(item=>({number:item.number,work:WORK[item.work]||word}));
+  const slots=(list,bucket)=>({limit:SLOTS[bucket],free:freeSlots(list,bucket),jobs:inBucket(list,bucket).map(({on,number,work})=>({on:on==='pr'?'pr':'issue',number,work:WORK[work]||'work'}))});
   return {
-    agents:agents.filter(({agent})=>AGENTS.includes(agent)).map(({agent,issues,pulls=[],until})=>({agent,
-      ...(issues?{issues:list(issues,'work'),canTakeIssue:!issues.length}:{}),
-      pullRequests:list(pulls,'update'),canTakePullRequest:!pulls.length,
+    agents:agents.filter(({agent})=>AGENTS.includes(agent)).map(({agent,jobs:list=[],until})=>({agent,
+      development:slots(list,'development'),reviews:slots(list,'review'),
       ...(until?{usageLimitUntil:new Date(until).toISOString()}:{})})),
     turns:turns(jobs)
   };

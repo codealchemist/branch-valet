@@ -190,29 +190,30 @@ test('a busy agent is the reason, also for a line that Duet already had',async t
   const line=(agent,blocked)=>offer(repo,{action:'conflicts',push:true,on:'pr',number:57,agent,state:1,blocked,run(){}});
   const pr={number:57,headRefOid:head,baseRefOid:'b'.repeat(40),mergeable:'CONFLICTING',closingIssuesReferences:[],reviews:[],statusCheckRollup:[]};
   const steps=['Privacy and security','Tests','Push','Review','Merge'].map(name=>({name,status:name==='Merge'?'failed':'passed'}));
-  const items=()=>['claude','codex'].map(agent=>line(agent,busy.includes(agent)&&busyText(agent,'pr',{number:agent==='codex'?62:58})));
+  const items=()=>['claude','codex'].map(agent=>line(agent,busy.includes(agent)&&busyText(agent,'development',[{on:'issue',number:52,work:'work'},{on:'pr',number:agent==='codex'?62:58,work:'fix'}])));
   const bridge=startBridge({files,every:0,alert(){},actions:items,read:()=>({console:'prs',repo,pulls:[{pr,steps}],
-    capacity:capacity([{agent:'codex',pulls:[{number:62,work:'pipeline'}]},{agent:'claude',issues:[{number:52,work:'work'}],pulls:[]}],[])})});
+    capacity:capacity([{agent:'codex',jobs:[{on:'pr',number:62,work:'pipeline'},{on:'pr',number:63,work:'review'}]},{agent:'claude',jobs:[{on:'issue',number:52,work:'work'},{on:'issue',number:53,work:'work'}]}],[])})});
   const use=async(name,args)=>(await answer({id:1,method:'tools/call',params:{name,arguments:args}},files)).result.content.map(item=>item.text).join('\n');
   await bridge.tick();
   const {line:early}=items()[1],request='Do conflicts-push on PR 57 of o/r, seen conflicts';
   busy=['codex'];await bridge.tick();
-  assert.equal(await use('run_action',{line:early}),'Not done. Codex is busy with PR 62, and it takes one PR job at a time.');
-  assert.match(await use('run_action',{line:request}),/^Not done\. Codex is busy with PR 62.*\. What fits now:\nDo conflicts-push with claude on PR 57/,'another agent only by name');
+  assert.equal(await use('run_action',{line:early}),'Not done. Codex is busy with issue 52 and PR 62, and it takes 2 development jobs at a time.');
+  assert.match(await use('run_action',{line:request}),/^Not done\. Codex is busy with .*PR 62.*\. What fits now:\nDo conflicts-push with claude on PR 57/,'another agent only by name');
   busy=['codex','claude'];await bridge.tick();
-  assert.match(await use('run_action',{line:request}),/Claude is busy with PR 58.*Codex is busy with PR 62/);
+  assert.match(await use('run_action',{line:request}),/Claude is busy with .*PR 58.*Codex is busy with .*PR 62/);
   assert.match(await use('get_actions',{number:57}),/"blocked":"Codex is busy/);assert.doesNotMatch(await use('get_actions',{}),/blocked":/);
   const seen=JSON.parse((await use('get_status',{})).split('\n').slice(1).join('\n')).consoles[0].capacity;
-  assert.deepEqual(seen.agents,[{agent:'codex',pullRequests:[{number:62,work:'update'}],canTakePullRequest:false},{agent:'claude',issues:[{number:52,work:'work'}],canTakeIssue:false,pullRequests:[],canTakePullRequest:true}]);
+  assert.deepEqual(seen.agents,[{agent:'codex',development:{limit:2,free:1,jobs:[{on:'pr',number:62,work:'update'}]},reviews:{limit:2,free:1,jobs:[{on:'pr',number:63,work:'review'}]}},
+    {agent:'claude',development:{limit:2,free:0,jobs:[{on:'issue',number:52,work:'work'},{on:'issue',number:53,work:'work'}]},reviews:{limit:2,free:2,jobs:[]}}]);
 });
 
 test('the turns of all consoles, without their free text',()=>{
   const box=name=>'branch-valet-agent-'+name,found=turns([{kind:'agent',running:true,label:'o/r #52 work',container:box('claude'),mib:1},
-    {kind:'agent',label:'o/r PR #58',container:box('claude'),reason:'Worker in use'},{kind:'agent',label:'o/r issue #9',container:box('codex'),reason:'agent limit'},
+    {kind:'agent',bucket:'review',label:'o/r PR #58',container:box('claude'),reason:'review limit'},{kind:'agent',label:'o/r issue #9',container:box('codex'),reason:'Earlier agent waiting'},
     {kind:'agent',label:'my private words',container:'other',reason:'else'},{kind:'test',running:true,label:'x'}]);
-  assert.deepEqual(found,{limit:2,running:[{agent:'claude',on:'issue',number:52,repo}],waiting:[{agent:'claude',on:'pr',number:58,repo,reason:'its agent is on another turn'},
-    {agent:'codex',on:'issue',number:9,repo,reason:'all turns are taken'},{agent:undefined,reason:undefined}]});
-  assert.match(contract(),/All agents share 2 turns/);
+  assert.deepEqual(found,{limitPerAgent:{review:2,development:2},running:[{agent:'claude',kind:'development',on:'issue',number:52,repo}],waiting:[{agent:'claude',kind:'review',on:'pr',number:58,repo,reason:'its agent has all turns of this kind taken'},
+    {agent:'codex',kind:'development',on:'issue',number:9,repo,reason:'not enough memory for Docker'},{agent:undefined,kind:'development',reason:undefined}]});
+  assert.match(contract(),/up to 2 development jobs and 2 reviews at a time/);
 });
 
 test('several findings need the exact line of each choice',async t=>{
@@ -251,10 +252,12 @@ test('the pull request list offers what its keys do, and keeps the screen',async
   assert.ok(app.remoteAll().some(item=>item.action==='containers-restart'&&item.agent==='codex'));
   const store=workflow(repo,31,true);
   app.s.busy.set('codex',{number:62,role:'pipeline'});
+  assert.ok(app.remote(pr).every(item=>item.run),'one of two');
+  app.s.busy.set('codex fix',{provider:'codex',number:63,role:'fix'});
   const waits=app.remote(pr).filter(item=>item.blocked);
-  assert.deepEqual([...new Set(waits.map(item=>item.agent+' '+item.blocked))],['codex Codex is busy with PR 62, and it takes one PR job at a time']);
+  assert.deepEqual([...new Set(waits.map(item=>item.agent+' '+item.blocked))],['codex Codex is busy with PR 62 and PR 63, and it takes 2 development jobs at a time']);
   assert.ok(waits.every(item=>!item.run)&&app.remote(pr).some(item=>item.agent==='claude'&&item.run));
-  assert.deepEqual(app.agents().map(item=>[item.agent,item.pulls.length]),[['claude',0],['codex',1]]);app.s.busy.clear();
+  assert.deepEqual(app.agents().map(item=>[item.agent,item.jobs.length]),[['claude',0],['codex',2]]);app.s.busy.clear();
   store.save({provider:'codex',proposal:{provider:'codex',sha:'c'.repeat(40),expected:head,branch:'agent/issue-12'}});
   const push=app.remote(pr).find(item=>item.action==='push');
   await app.key('m');const {menus}=app.s;

@@ -1,7 +1,8 @@
 import {resources} from './resource-scheduler.mjs';
 import os from 'node:os';
 import {container} from './pr-runtime.mjs';
-import {local} from './pr-model.mjs';
+import {local,providerName} from './pr-model.mjs';
+import {bucketOf,defaults} from './resource-policy.mjs';
 
 const gib=n=>(n/2**30).toFixed(1);
 function ticks(){
@@ -87,10 +88,15 @@ export function queueLines(state){
     'Docker '+used+' MiB used + '+reserved+' reserved / '+budget+' budget':
     'Measuring Docker usage';
   const lines=[summary+' · '+(jobs.length-waiting.length)+' running · '+waiting.length+' queued'];
+  for(const provider of local){
+    const turns=jobs.filter(j=>j.kind==='agent'&&j.running&&j.container===container(provider));
+    if(turns.length)lines.push(providerName(provider)+' · '+[['development','development'],['review','reviews']]
+      .map(([bucket,name])=>name+' '+turns.filter(j=>bucketOf(j)===bucket).length+' of '+defaults.workers.agent[bucket]).join(' · '));
+  }
   for(const j of [...waiting,...jobs.filter(x=>x.running)]){
     const age=Math.max(0,Math.floor((Date.now()-j.created)/1000));
     const measured=state.sample?.memory[j.container];
-    const kind=['agent','draft'].includes(j.kind)?j.container.replace(/^branch-valet-agent-/,'')+(j.kind==='draft'?' draft':''):j.kind;
+    const kind=['agent','draft'].includes(j.kind)?j.container.replace(/^branch-valet-agent-/,'')+' '+(j.kind==='draft'?'draft':bucketOf(j)):j.kind;
     const status=j.orphan?'Recovering':j.running?'Running':'Waiting';
     const info=j.running?(measured===undefined?'starting':measured+' MiB measured'):(j.reason||'checking capacity');
     lines.push(status+' · '+kind+' · '+j.label+' · '+age+'s · '+info+' · '+j.mib+' MiB estimate');

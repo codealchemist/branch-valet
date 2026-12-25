@@ -21,8 +21,10 @@ test('assigned ready and interrupted actions, external and review states',()=>{
  assert.equal(button().label,'Resume work');
  assert.equal(button().disabled,false);
  assert.ok(statusFor(s.issues[0],claude).reason);
- s.runners.set(1,{issue:43,agent:codex,status:'running'});
- assert.match(button().reason,/busy/);
+ s.runners.set(1,{issue:43,agent:codex,kind:'work',status:'running'});s.runners.set(2,{issue:44,agent:codex,kind:'review',status:'reviewing'});
+ assert.equal(button().reason||'','','one development slot is free, and reviews do not count');
+ s.runners.set(3,{issue:45,agent:codex,kind:'work',status:'running'});
+ assert.equal(button().reason,'Codex is busy with issue 43 and issue 45, and it takes 2 development jobs at a time.');
  s.runners.clear();
  for(const [labels,state] of [
   [[claude,codex,'status:ready'],'conflict'],[['agent:copilot','status:ready'],'external'],
@@ -107,8 +109,10 @@ test('an issue in review offers an independent review by the other provider',()=
  assert.equal(review().label,'Review · claude');assert.equal(review().disabled,false);
  s.issues=[issue(claude,'status:in-review','review:complete')];
  assert.equal(review().label,'Review again · codex');
- s.runners.set(1,{issue:43,agent:codex,status:'running'});
- assert.match(review().reason,/busy/);
+ for(const [id,issue,kind] of [[1,43,'work'],[2,44,'work'],[3,45,'review']])s.runners.set(id,{issue,agent:codex,kind,status:'running'});
+ assert.equal(review().reason,'','development does not hold up a review');
+ s.runners.set(4,{issue:46,agent:codex,kind:'review',status:'reviewing'});
+ assert.match(review().reason,/busy with issue 45 and issue 46, and it takes 2 reviews at a time/);
  s.runners.clear();s.issues=[issue(codex,'status:ready')];
  assert.equal(review(),undefined);
 });
@@ -258,11 +262,11 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  const starts=()=>duetActions().filter(item=>['start','resume'].includes(item.action));
  assert.ok(starts().length===2&&starts().every(item=>!item.run&&item.blocked==='BranchValet is paused, so no work starts'));
  s.paused=false;const [free]=starts();assert.ok(free.run);
- s.runners.set(1,{id:'x',issue:52,agent:claude,kind:'work',status:'running'});
+ s.runners.set(1,{id:'x',issue:52,agent:claude,kind:'work',status:'running'});pullWork.busy.set('claude',{number:62,role:'fix'});
  const [held,open]=starts();
  assert.equal(held.line,free.line,'a refusal keeps the line, so that it can say why');
- assert.equal(held.blocked,'Claude is busy with issue 52, and it takes one issue at a time');assert.equal(open.blocked,undefined);
- s.runners.clear();
+ assert.equal(held.blocked,'Claude is busy with issue 52 and PR 62, and it takes 2 development jobs at a time');assert.equal(open.blocked,undefined);
+ s.runners.clear();pullWork.busy.clear();
  s.paused=false;s.issues=[issue(codex,'status:in-progress')];
  assert.ok(kinds().includes('resume codex 42'));
  for(const [labels,state] of [[['status:ready',codex],'ready'],[['status:in-progress',codex],'in-progress'],[['status:in-review',codex],'in-review'],[['status:done'],'done'],[[],'new']]){

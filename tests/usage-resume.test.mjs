@@ -44,7 +44,7 @@ test('Auto Send resumes the work once, five minutes after the reset, and holds t
   store(42).save(stopped(-2));
   assert.deepEqual(await round(),[],'the margin after the reset');
   store(42).save(stopped(-6));
-  assert.deepEqual(await round(),[[42,claude,'work']],'before new work');
+  assert.deepEqual(await round(),[[42,claude,'work'],[43,claude,'work']],'before new work, which takes the other slot');
   assert.match(store(42).read().reason,/repo view/,'the run ended for another reason');assert.equal(store(42).read().limit,undefined);
   assert.ok(!(await round()).some(([number])=>number===42),'the same limit never starts it again');
 });

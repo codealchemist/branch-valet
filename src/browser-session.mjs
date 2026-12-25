@@ -30,7 +30,7 @@ export async function trustedManifests(found,{repo,pr,base,head,branch},{api,sta
 }
 const github=async(path,raw)=>(await exec('gh',['api',path,...(raw?['-H','Accept: application/vnd.github.raw+json']:[])],{timeout:30000,maxBuffer:8<<20})).stdout;
 
-// Each provider already has one exclusive agent lease. Workers are created on first use.
+// Each agent turn has its own lease, app and browser. Workers are created on first use.
 export function browserSession(container,dir,id,options={}){
   const prefix='live-'+id,app=prefix+'-app',browser=prefix+'-browser';
   const relay=spawn('docker',['exec','-i','-e','DISPATCH_LEASE='+id,container,'browser-tool','--relay'],{stdio:['pipe','pipe','ignore']});

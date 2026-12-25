@@ -20,7 +20,7 @@ import {issueOf} from './bridge-state.mjs';
 import {issuesOf} from './issue-prs.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
-import {busyText} from './agent-capacity.mjs';
+import {bucketOf,busyText,freeSlots} from './agent-capacity.mjs';
 import {STEPS,SYNC,runSteps} from './push-pipeline.mjs';
 import {headerLines,holding,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
 import {wheelRows} from './wheel.mjs';
@@ -34,7 +34,7 @@ const pick=(key,title,action)=>({key,title,action});
 // why nothing can start on the PR, reviewRequest(pr): {title, provider, reason, action}|null}.
 // For one PR its review is the home view, under embed.heading. With embed.list it shows
 // all open PRs, plus {jump(): goes to the next running job, header(): {auto, paused, seconds, jobs, error}
-// for the top lines, paused(pr), pause(pr): what Space does, as {label, title, reason, run}, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
+// for the top lines, agentJobs(provider): its work on issues, which takes the same slots, paused(pr), pause(pr): what Space does, as {label, title, reason, run}, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
 // work is what consoles of one process share, so that none starts what another runs.
 // Its leaving is set when quitting had to wait for that work.
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
@@ -47,8 +47,17 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   const single=Boolean(embed&&!embed.list);
   let wanted=null;
   const activeJobs=()=>[...s.busy].map(([key,job])=>[job.provider??key,job]);
-  const occupied=(provider,role,pr)=>activeJobs().some(([owner,job])=>owner===provider&&
-    !(local.includes(provider)&&role==='review'&&job.role==='review'&&job.number!==pr?.number));
+  const inUse=provider=>activeJobs().some(([owner])=>owner===provider);
+  // An agent has separate slots for reviews and for development, see agent-capacity.mjs.
+  const agentJobs=provider=>[...(embed?.agentJobs?.(provider)||[]),
+    ...activeJobs().filter(([owner])=>owner===provider).map(([,job])=>({on:'pr',number:job.number,work:job.role,bucket:job.bucket}))];
+  const occupied=(provider,bucket='development')=>!freeSlots(agentJobs(provider),bucket);
+  // Jobs of one agent side by side, so the agent alone does not name one.
+  function begin(provider,job){
+    const key=provider+' '+job.role+' '+(job.number||'');
+    job.provider=provider;s.busy.set(key,job);
+    return ()=>s.busy.delete(key);
+  }
   const jobs=pr=>activeJobs().filter(([,job])=>job.number===pr.number);
   const hasJob=(pr,role)=>jobs(pr).some(([,job])=>job.role===role);
   const pending=pr=>pr.legacyPending||copilotRequested(pr)||s.pending.has(revision(pr));
@@ -218,8 +227,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(action==='details'||action==='activity'){
       return modal(providerName(provider)+' '+action,await manage(provider,action));
     }
-    if(occupied(provider))throw Error(provider+' is busy.');
-    s.busy.set(provider,{role:action});
+    if(inUse(provider))throw Error(provider+' is busy.');
+    const end=begin(provider,{role:action});
     show(provider+' · '+action+'…');
     try{
       await manage(provider,action);
@@ -230,7 +239,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       push(clean(error.stderr).trim()+'. '+providerName(action)+' anyway?',[pick('y','Force '+action,()=>{back();return operate(provider,'force-'+action);})]);
     }finally{
       await check(provider);
-      s.busy.delete(provider);paint();
+      end();paint();
     }
   }
   function controls(provider){
@@ -239,7 +248,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       if(['stop','restart'].includes(action))return push(providerName(action)+' shared '+provider+' agent and proxy?',[
         pick('y','Confirm '+action,()=>{back();return operate(provider,action);})]);
       return operate(provider,action);
-    })).filter(item=>!occupied(provider)||['3','6'].includes(item.key)));
+    })).filter(item=>!inUse(provider)||['3','6'].includes(item.key)));
     return check(provider);
   }
   let seq=0;
@@ -309,17 +318,15 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     const id=revision(pr),key=roleKey(role);
     const reason=embed?.busy?.(pr)||block(pr,role,provider);
     if(reason)throw Error(reason);
-    if(occupied(provider,role,pr))throw Error(provider+' already has a PR job.');
     if(hasJob(pr,'fix')||hasJob(pr,role))throw Error('Already running.');
+    if(occupied(provider,bucketOf({role})))throw Error(busyText(provider,bucketOf({role}),agentJobs(provider))+'.');
     if(role==='review'&&s.pending.has(id))throw Error('Copilot already requested for this revision.');
     const job={number:pr.number,issues:issuesOf(pr),role,started:Date.now(),head:pr.headRefOid,phase:'Checking assignment'};
     record(pr,provider,role,job.phase);
     let output='',exit=1;
     const keep=text=>{output+=(output?'\n\n':'')+text;};
     const stage=(phase,worker)=>{record(pr,provider,role,phase);job.phase=phase;job.worker=worker;paint();void sample();};
-    const jobKey=local.includes(provider)&&role==='review'?provider+'-review-'+pr.number:provider;
-    job.provider=provider;
-    s.busy.set(jobKey,job);closeMenu();void sample();
+    const end=begin(provider,job);closeMenu();void sample();
     show('Preparing '+provider+' '+role+' for #'+pr.number);
     try {
       if(ready&&local.includes(provider)){stage('Starting '+providerName(provider)+' agent');await ready(provider);}
@@ -385,7 +392,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       if(selected()?.number===pr.number)modal('Dispatch error',diagnostic(err.message));
     }finally{
       if(output)try{saveOutput(repo,'pr'+pr.number,role,provider,output,exit);}catch{}
-      s.busy.delete(jobKey);paint();await refresh();
+      end();paint();await refresh();
     }
   }
   // A report with private data waits in posts until you decide on each value.
@@ -479,7 +486,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     }
     push('Start '+role+' on #'+pr.number,choices.map((provider,i)=>{
       const why=block(pr,role,provider);
-      if(why||occupied(provider,role,pr))return null;
+      if(why||occupied(provider,bucketOf({role})))return null;
       return pick(String(i+1),providerName(provider),()=>dispatch(pr,role,provider));
     }).filter(Boolean));
   }
@@ -512,12 +519,12 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(hasJob(pr,'discussion')||hasJob(pr,'fix')||locked(pr,role))return false;
     const key=roleKey(role),assigned=route(pr,key);
     const options=role==='review'&&assigned.length?assigned:assignments[key];
-    return assigned.length<=1&&options.some(p=>!occupied(p,role,pr)&&!block(pr,role,p));
+    return assigned.length<=1&&options.some(p=>!occupied(p,bucketOf({role}))&&!block(pr,role,p));
   }
   function runnableAssignments(pr){
     return ['review','test'].filter(role=>canStart(pr,role)&&!(role==='review'&&embed?.reviewRequest(pr)))
       .map(role=>({role,provider:route(pr,roleKey(role))[0]}))
-      .filter(({role,provider})=>provider&&!occupied(provider,role,pr)&&!block(pr,role,provider));
+      .filter(({role,provider})=>provider&&!occupied(provider,bucketOf({role}))&&!block(pr,role,provider));
   }
   function openRequest(pr){
     const store=workflow(repo,pr.number,true);
@@ -557,14 +564,15 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     }
     if(!resumed){
       if(embed?.busy?.(pr))throw Error(embed.busy(pr));
-      if(occupied(provider)||jobs(pr).length||pending(pr))throw Error('Work is already active.');
+      if(jobs(pr).length||pending(pr))throw Error('Work is already active.');
+      if(occupied(provider))throw Error(busyText(provider,'development',agentJobs(provider))+'.');
       closeMenu();
     }
     const job={number:pr.number,issues:issuesOf(pr),role:'fix',started:resumed?.started||Date.now(),head:pr.headRefOid,phase:'Checking PR'};
     let claimed=Boolean(resumed?.claimed),after,run;
     const started=job_=>{run=job_;job.background=true;};
     if(!resumed)record(pr,provider,'fix',job.phase);
-    s.busy.set(provider,job);paint();
+    const end=begin(provider,job);paint();
     async function start(){
       if(ready)await ready(provider);
       const fresh=await git.view(pr.number);
@@ -596,7 +604,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       }
     }finally{
       if(claimed)await releaseReport(repo,pr,git,after);
-      s.busy.delete(provider);run?.close();await refresh();
+      end();run?.close();await refresh();
     }
   }
   // Follows the background jobs of a console that closed.
@@ -612,12 +620,14 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   const fixAction=(pr,provider,halt)=>talk&&editable(pr)?[pick('D','Fix in discussion',()=>{s.overlay=null;return fixInDiscussion(pr,provider,halt);})]:[];
   async function startDiscussion(pr,provider,mode='read-only',extra={}){
     if(embed?.busy?.(pr))throw Error(embed.busy(pr));
-    if(occupied(provider)||jobs(pr).length)throw Error('Work is already active.');
+    // Reading takes a review slot, because it changes no code.
+    const role='discussion',bucket=mode==='edit'?'development':'review';
+    if(jobs(pr).length)throw Error('Work is already active.');
+    if(occupied(provider,bucket))throw Error(busyText(provider,bucket,agentJobs(provider))+'.');
     closeMenu();
-    const role='discussion';
-    const job={number:pr.number,issues:issuesOf(pr),role,started:Date.now(),head:pr.headRefOid,phase:''};
+    const job={bucket,number:pr.number,issues:issuesOf(pr),role,started:Date.now(),head:pr.headRefOid,phase:''};
     let update=null;
-    s.busy.set(provider,job);
+    const end=begin(provider,job);
     const progress=phase=>{
       job.phase=phase;
       record(pr,provider,role,phase);
@@ -646,7 +656,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     }catch(err){
       record(pr,provider,role,'Failed during '+job.phase+' · '+err.message);
       if(!openRequest(pr))modal('Discussion error #'+pr.number,diagnostic(err.message));
-    }finally{s.busy.delete(provider);await refresh();}
+    }finally{end();await refresh();}
     if(!update)return;
     // New commits open in Review update. When the agent marked them ready, the
     // pipeline checks, pushes and comments right away, with every step on screen.
@@ -657,12 +667,12 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   }
   function chooseDiscussion(pr){
     const [reviewer]=route(pr,'reviewer');
-    const available=local.filter(provider=>!occupied(provider));
-    if(!available.length)return show('Both providers are busy.');
-    if(available.includes(reviewer))available.sort((a,b)=>Number(b===reviewer)-Number(a===reviewer));
+    const free=bucket=>local.filter(provider=>!occupied(provider,bucket)).sort((a,b)=>Number(b===reviewer)-Number(a===reviewer));
+    const available=free('review'),editors=editable(pr)?free('development'):[];
+    if(!available.length&&!editors.length)return show('Both providers are busy.');
     const options=available.map(provider=>pick(String(local.indexOf(provider)+1),
       providerName(provider)+(provider===reviewer?' · reviewer':''),()=>startDiscussion(pr,provider)));
-    if(editable(pr))options.push(pick('e','Edit mode',()=>push('Edit PR #'+pr.number,available.map(provider=>({
+    if(editors.length)options.push(pick('e','Edit mode',()=>push('Edit PR #'+pr.number,editors.map(provider=>({
       ...pick(String(local.indexOf(provider)+1),providerName(provider),()=>startDiscussion(pr,provider,'edit')),editLaunch:true
     })))));
     push('Discuss #'+pr.number+' · read-only by default',options);
@@ -706,7 +716,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   async function runPipeline(pr,p,actions,resumed){
     if(!resumed){
       if(embed?.busy?.(pr))return show(embed.busy(pr));
-      if(jobs(pr).length||occupied(p.provider))return show('Wait for active work to finish.');
+      if(jobs(pr).length)return show('Wait for active work to finish.');
+      if(occupied(p.provider))return show(busyText(p.provider,'development',agentJobs(p.provider))+'.');
     }
     const steps=(actions.includes('sync')?[SYNC,...STEPS]:STEPS).map(step=>{
       // A multi-step run skips checks that already passed for this commit.
@@ -716,7 +727,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     const flow={pr,p,steps,actions,log:'',halt:null,done:false};
     pipelines.set(pr.number,flow);
     const job={number:pr.number,issues:issuesOf(pr),role:'pipeline',phase:'Starting',started:resumed?.started||Date.now(),head:pr.headRefOid};
-    s.busy.set(p.provider,job);
+    const end=begin(p.provider,job);
     if(!resumed)showPipeline(flow);
     const changed=()=>{
       history.delete(pr.number);
@@ -730,7 +741,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       if(background)await background.pipeline(flow,{resumed,changed,started:job_=>{run=job_;job.background=true;}});
       else await runSteps(flow,{repo,ready,runProposal,record,changed});
       p=flow.p;
-    }finally{s.busy.delete(p.provider);paint();}
+    }finally{end();paint();}
     try{await afterPipeline(pr,p,actions,flow);}finally{run?.close();}
   }
   async function afterPipeline(pr,p,actions,flow){
@@ -772,7 +783,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       ]))));
   }
   function pipelineActions(flow){
-    if(!flow||s.busy.get(flow.p.provider)?.role==='pipeline')return [];
+    if(!flow||hasJob(flow.pr,'pipeline'))return [];
     const {p}=flow,pr=s.prs.find(item=>item.number===flow.pr.number)||flow.pr;
     if(flow.halt){
       const state=workflow(repo,pr.number,true).read();
@@ -873,8 +884,9 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     const act=async action=>{
       if(['security','tests'].includes(action))return runPipeline(pr,p,[action]);
       if(action==='all')return runPipeline(pr,p,STEPS.map(step=>step.id));
-      if(jobs(pr).length||occupied(p.provider))return show('Wait for active work.');
-      s.busy.set(p.provider,{number:pr.number,issues:issuesOf(pr),role:'proposal',phase:action,started:Date.now()});
+      if(jobs(pr).length)return show('Wait for active work.');
+      if(occupied(p.provider))return show(busyText(p.provider,'development',agentJobs(p.provider))+'.');
+      const end=begin(p.provider,{number:pr.number,issues:issuesOf(pr),role:'proposal',phase:action,started:Date.now()});
       show('Running '+action+' for #'+pr.number);
       try{
         const parent=s.menus.at(-1);
@@ -892,7 +904,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
           s.overlay.diff=action==='diff';
         }
       }catch(e){if(!openRequest(pr))modal(title,diagnostic(e.stderr||e.message));}
-      finally{s.busy.delete(p.provider);paint();}
+      finally{end();paint();}
     };
     const flow=pipelineFor(pr,p);
     const items=[pick('d','Diff',()=>act('diff')),pick('o','Sublime',()=>act('sublime')),pick('f','Files',()=>act('files'))];
@@ -1227,8 +1239,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     return result;
   }
   // What each agent does on pull requests, for the status and for refusals.
-  const agents=()=>local.map(agent=>({agent,pulls:activeJobs().filter(([owner])=>owner===agent).map(([,job])=>({number:job.number,work:job.role}))}));
-  const heldBy=(provider,role,pr)=>occupied(provider,role,pr)&&busyText(provider,'pr',agents().find(item=>item.agent===provider)?.pulls[0]);
+  const agents=()=>local.map(agent=>({agent,jobs:agentJobs(agent)}));
+  const heldBy=(provider,role)=>occupied(provider,bucketOf({role}))&&busyText(provider,bucketOf({role}),agentJobs(provider));
   // What Duet can ask for on this PR: the same work and conditions as the keys.
   function remote(pr){
     if(embed?.busy?.(pr)||pr.state!=='OPEN')return [];
@@ -1259,7 +1271,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       const elsewhere=role==='review'&&embed?.reviewRequest(pr)&&'Ask for this review on issue '+issueOf(pr)+', not on the PR';
       // Copilot reviews the PR on GitHub, so its issue has no part in it.
       for(const provider of role==='review'&&chosen.length?chosen:assignments[roleKey(role)])
-        if(!block(pr,role,provider))list.push(give({action:role,agent:provider,blocked:provider!=='copilot'&&elsewhere||heldBy(provider,role,pr),run:()=>dispatch(pr,role,provider)}));
+        if(!block(pr,role,provider))list.push(give({action:role,agent:provider,blocked:provider!=='copilot'&&elsewhere||heldBy(provider,role),run:()=>dispatch(pr,role,provider)}));
     }
     const report=s.reports.get(revision(pr))?.test;
     if(report?.complete&&!report.published&&!report.posting)list.push(give({action:'post-report',role:'test',state:[revision(pr),report.text],run:()=>publish(pr,'test',report)}));
@@ -1267,7 +1279,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   }
   // The shared containers, from the state that the console polls.
   function remoteContainers(){
-    return local.filter(provider=>manage&&states[provider]&&!occupied(provider)&&!states[provider].operation).flatMap(provider=>{
+    return local.filter(provider=>manage&&states[provider]&&!inUse(provider)&&!states[provider].operation).flatMap(provider=>{
       const {agent,proxy}=states[provider],up=agent==='running',some=up||proxy==='running';
       return [...(up&&proxy==='running'?[]:['start']),...(some?['stop','restart']:[])]
         .map(action=>offer(repo,{action:'containers-'+action,agent:provider,said:()=>s.message,run:()=>apart(()=>operate(provider,action))}));

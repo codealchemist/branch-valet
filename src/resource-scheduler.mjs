@@ -93,10 +93,10 @@ export function scheduler({store=registry(),config=defaults,probe=measure,live=a
     refreshing??=refresh().finally(()=>{refreshing=null;});
     return refreshing;
   }
-  async function run(kind,{label,container,signal,onWait,timeoutMs,provider,reviewTarget},execute){
+  async function run(kind,{label,container,signal,onWait,timeoutMs,provider,reviewTarget,bucket=kind==='agent'?'development':undefined},execute){
     signal?.throwIfAborted();
     const id=randomUUID(),created=Date.now();
-    const job={id,pid:process.pid,kind,created,provider,reviewTarget,label:String(label).replace(/[^a-zA-Z0-9._# /:-]/g,'').slice(0,95),
+    const job={id,pid:process.pid,kind,created,provider,reviewTarget,bucket,label:String(label).replace(/[^a-zA-Z0-9._# /:-]/g,'').slice(0,95),
       container:container||'dispatch-'+kind+'-'+id,mib:kind==='workspace'?0:config.workers[kind].mib};
     await store.update(state=>{state.jobs.push(job);});
     try{
