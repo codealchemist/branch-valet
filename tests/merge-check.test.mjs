@@ -24,16 +24,16 @@ test('a PR with conflicts keeps them until GitHub says otherwise',()=>{
   assert.deepEqual(seen(make(1,'MERGEABLE'),100*MIN),['MERGEABLE',undefined]);
 });
 
-test('a PR without conflicts stays ready for a moment, not for long',()=>{
+test('a PR without conflicts stays ready until GitHub says otherwise',()=>{
   seen(make(2,'MERGEABLE'),0);
   assert.deepEqual(seen(make(2,'UNKNOWN'),MIN),['MERGEABLE','checking']);
-  assert.deepEqual(seen(make(2,'UNKNOWN'),7*MIN),['UNKNOWN','late']);
-  assert.deepEqual(seen(make(2,'CONFLICTING'),8*MIN),['CONFLICTING',undefined]);
+  assert.deepEqual(seen(make(2,'UNKNOWN'),99*MIN),['MERGEABLE','late']);
+  assert.deepEqual(seen(make(2,'CONFLICTING'),100*MIN),['CONFLICTING',undefined]);
 });
 
-test('an answer is only about its commit and its PR',()=>{
+test('a new commit does not change the state, and each PR has its own',()=>{
   seen(make(3,'CONFLICTING'),0);
-  assert.deepEqual(seen(make(3,'UNKNOWN',B),1),['UNKNOWN','checking'],'a push may have fixed them');
+  assert.deepEqual(seen(make(3,'UNKNOWN',B),1),['CONFLICTING','checking'],'only GitHub knows whether they are fixed');
   assert.deepEqual(seen(make(4,'UNKNOWN'),1),['UNKNOWN','checking'],'never known');
   assert.deepEqual(seen({...make(3,'UNKNOWN',B),repo:'o/other'},1),['UNKNOWN','checking']);
   assert.deepEqual(seen({...make(3,'UNKNOWN'),state:'MERGED'},1),['UNKNOWN',undefined]);
@@ -67,8 +67,9 @@ test('the issues, the menu and Duet keep the conflicts after another PR is merge
   const file=name=>join(dir,name),labels=['agent:codex','status:in-review'].map(name=>({name}));
   fs.writeFileSync(file('issues'),JSON.stringify([{number:7,title:'Door',url:'u',updatedAt:'1',assignees:[],labels}]));
   fs.writeFileSync(file('one'),'{"mergeable":null}');
+  for(const name of ['authors','slow'])fs.writeFileSync(file(name),'');
   fs.writeFileSync(file('gh'),`#!/bin/sh
-case "$1 $2" in "issue list") cat '${file('issues')}';; "issue view") echo "{}";; "pr list") cat '${file('prs')}';; "api repos/o/shown/pulls/61") cat '${file('one')}';; "api --paginate"|"api repos/o/shown/issues/7") echo '{"number":7,"author_association":"OWNER","user":{"login":"x","type":"User"}}';; *) echo "[]";; esac
+case "$1 $2" in "issue list") cat '${file('issues')}'; . '${file('slow')}';; "issue view") echo "{}";; "pr list") cat '${file('prs')}';; "api repos/o/shown/pulls/61") cat '${file('one')}';; "api --paginate"|"api repos/o/shown/issues/7") . '${file('authors')}'; echo '{"number":7,"author_association":"OWNER","user":{"login":"x","type":"User"}}';; *) echo "[]";; esac
 `,{mode:0o755});
   fs.writeFileSync(file('docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});
   Object.assign(process.env,{PATH:dir+':'+saved.PATH,DISPATCH_STATE_DIR:dir});
@@ -84,9 +85,24 @@ case "$1 $2" in "issue list") cat '${file('issues')}';; "issue view") echo "{}";
   assert.deepEqual(await after('CONFLICTING'),conflicts);
   assert.deepEqual(await after('UNKNOWN'),conflicts,'GitHub has no answer yet');
   assert.deepEqual(await after('CONFLICTING'),conflicts);
-  assert.deepEqual(await after('UNKNOWN',B),{short:'Checking',x:false,waits:[],fixes:false},'a new commit');
+  assert.deepEqual(await after('UNKNOWN',B),conflicts,'a new commit');
   // The early read brings the answer, without another poll.
   fs.writeFileSync(file('one'),JSON.stringify({mergeable:true,head:{sha:B}}));
-  for(let i=0;i<120&&state().short==='Checking';i++)await wait(200);
+  for(let i=0;i<120&&state().short!=='✓ Ready';i++)await wait(200);
   assert.deepEqual(state(),{short:'✓ Ready',x:false,waits:['merge'],fixes:false});
+  // Merged: the PR leaves the list while the issue is still open.
+  const merged=async()=>{await poll();await wait(600);return rowStatus(s.issues[0],{}).short;};
+  fs.writeFileSync(file('prs'),'[]');
+  assert.equal(await merged(),'✓ Ready','the issues were read before the merge');
+  assert.equal(await merged(),'No open PR','read again, and still open');
+  // The authors cannot be read: what was known of each issue stays.
+  s.issues[0].outside='someone';fs.writeFileSync(file('authors'),'exit 1');
+  await poll();assert.match(s.error,/Issue authors/);assert.equal(s.issues[0].outside,'someone');
+  fs.writeFileSync(file('authors'),'');await poll();assert.equal(s.issues[0].outside,null);
+  // A read that started before a change of labels does not undo it.
+  fs.writeFileSync(file('slow'),'sleep 0.6');
+  const reading=poll();await wait(200);
+  await duetActions().find(item=>item.name==='add model:light').run();
+  assert.ok(s.issues[0].labels.includes('model:light'));
+  await reading;assert.ok(s.issues[0].labels.includes('model:light'));
 });

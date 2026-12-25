@@ -94,21 +94,20 @@ export function reviewerOf(pr) {
 
 // GitHub checks every open PR again when its base branch moves, for example after you
 // merge another one, and says UNKNOWN meanwhile. That is not an answer, so the last one
-// about the same commit stays. mergeCheck says that GitHub has not answered: "checking",
-// or "late" after five minutes. A PR with conflicts keeps them for as long as it takes.
-// Without an earlier answer, or late, a PR is not ready to merge: mergeable is UNKNOWN.
+// stays until GitHub gives another. mergeCheck says that it has not: "checking", or
+// "late" after five minutes. Without any answer yet, a PR is not ready to merge.
 const LATE=5*60000,answers=new Map();
 export function keepMergeable(pr,now=Date.now()) {
   delete pr.mergeCheck;
   if (pr.state && pr.state!=='OPEN') return pr;
-  const key=pr.repo+'#'+pr.number,old=answers.get(key),last=old?.head===pr.headRefOid?old:{head:pr.headRefOid};
+  const key=pr.repo+'#'+pr.number,last=answers.get(key)||{};
   if (pr.mergeable!=='UNKNOWN') {
-    if (pr.mergeable) answers.set(key,{head:pr.headRefOid,answer:pr.mergeable});
+    if (pr.mergeable) answers.set(key,{answer:pr.mergeable});
     return pr;
   }
   last.since??=now;answers.set(key,last);
   pr.mergeCheck=now-last.since>LATE?'late':'checking';
-  if (last.answer==='CONFLICTING' || last.answer && pr.mergeCheck==='checking') pr.mergeable=last.answer;
+  if (last.answer) pr.mergeable=last.answer;
   return pr;
 }
 

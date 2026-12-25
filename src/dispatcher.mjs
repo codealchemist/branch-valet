@@ -74,8 +74,20 @@ const loadPrs=()=>loadingPrs||=readPrs();
 let prRead=0,prsReadAt=0;
 async function savePrs(read){
  const turn=++prRead,at=Date.now(),list=await settleTests(s.repo,await read,github(s.repo),at);
- if(turn===prRead){linkedPrs().set(list);prsReadAt=at;readPrsAgain(list);}
+ if(turn===prRead){keepLeaving(list,at);linkedPrs().set(list);prsReadAt=at;readPrsAgain(list);}
  return list;
+}
+// A merged PR leaves the list before GitHub closes its issue. Until the issues are read
+// again, the issue keeps the status it had.
+const gone=new Map();
+let issuesAsked=0,leftRead;
+function keepLeaving(list,at){
+ const open=new Set(list.flatMap(issuesOf));
+ for(const q of s.issues){
+  if(open.has(q.number))gone.delete(q.number);
+  else if(linkedPrs().of(q.number).length)gone.set(q.number,{at,status:shownStatus(q,workflow(s.repo,q.number).read())});
+ }
+ if([...gone.values()].some(item=>item.at===at)){clearTimeout(leftRead);leftRead=setTimeout(()=>{void poll();},5000).unref();}
 }
 // GitHub needs a few seconds to check the open PRs again after a merge. Two early reads
 // get the answer. After that, the normal poll does.
@@ -92,6 +104,14 @@ async function readPrs(){
  finally{loadingPrs=null;draw();}
 }
 const labels=q=>(q.labels||[]).map(x=>typeof x==="string"?x:x.name);
+// A change of labels that GitHub accepted. A read of the issues that started before it
+// still has the old ones, so it does not undo this.
+const relabeled=new Map();
+function setLabels(q,names){
+ const listed=s.issues.find(x=>x.number===q.number);
+ q.labels=names;if(listed)listed.labels=names;
+ relabeled.set(q.number,{at:Date.now(),names});
+}
 const manualLabels=new Set(labelDefinitions.filter(x=>x.manual).map(x=>x.name));
 const isManuallyAssignable=name=>manualLabels.has(name);
 const find=(q,p)=>labels(q).find(x=>x.startsWith(p))||"—";
@@ -551,7 +571,9 @@ function shownStatus(q,state,work=statusFor(q)){
  if(choosing.has(q.number))return CHOOSING;
  if(pausedIssue(q.number)&&!undecided(state))return {short:"Paused",text:"Paused · Space resumes it",tone:"35"};
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
- return issueStatus({labels:labels(q),state,work,outside:q.outside,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
+ const status=issueStatus({labels:labels(q),state,work,outside:q.outside,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
+ const left=gone.get(q.number);
+ return left&&left.at>=issuesAsked&&status.short==="No open PR"?left.status:status;
 }
 // x fixes the conflicts of an issue's PR and asks which agent does it, as in the PR
 // list. Start work does the same with the PR's own agent while the issue waits for
@@ -882,9 +904,15 @@ function manualPoll(){
 let issuesReady;
 const issuesRead=new Promise(resolve=>{issuesReady=resolve;});
 async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();const asked=Date.now();try{
- const authors=readAuthors().catch(e=>{s.error="Issue authors: "+clip(e.stderr||e.message,70);return new Map();});
+ const authors=readAuthors().catch(e=>{s.error="Issue authors: "+clip(e.stderr||e.message,70);return null;});
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
- const previous=currentIssue()?.number;s.issues=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number);const known=await authors;for(const q of s.issues){q.outside=known.get(q.number)||null;if(published.get(q.number)>=asked)q.labels=inReview(q);}issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
+ const list=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number),known=await authors;
+ // Without the authors, each issue keeps what was known of its own.
+ for(const q of list){
+  q.outside=(known?known.get(q.number):s.issues.find(x=>x.number===q.number)?.outside)||null;
+  if(relabeled.get(q.number)?.at>=asked)q.labels=relabeled.get(q.number).names;
+ }
+ const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
  if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
@@ -952,7 +980,7 @@ async function setAgentLabel(issueNumber,details,agent){
  const old=(details.labels||[]).map(x=>x.name).filter(x=>x.startsWith("agent:")&&x!==agent);
  const args=["issue","edit",String(issueNumber),"--repo",s.repo,"--add-label",agent];
  if(old.length)args.push("--remove-label",old.join(","));
- try{await exec("gh",args,{cwd:project,timeout:20000});const q=s.issues.find(x=>x.number===issueNumber);if(q){q.labels=[...labels(q).filter(x=>!old.includes(x)),agent];syncIssueDetails(q);}return true;} catch(e){msg("Could not assign "+agent+": "+clip(e.stderr||e.message,70));return false;}
+ try{await exec("gh",args,{cwd:project,timeout:20000});const q=s.issues.find(x=>x.number===issueNumber);if(q){setLabels(q,[...labels(q).filter(x=>!old.includes(x)),agent]);syncIssueDetails(q);}return true;} catch(e){msg("Could not assign "+agent+": "+clip(e.stderr||e.message,70));return false;}
 }
 function makePrompt(q,d,agent,kind){
  const instruction=kind==="work"
@@ -1070,7 +1098,7 @@ async function startedWorkEnded(r,job,{code,signal,lost}){
  // A program that cannot start never took the issue. workEnded saves why.
  if(job.status().failedToStart&&!job.resume){
   exec("gh",["issue","edit",String(r.issue),"--repo",s.repo,"--add-label","status:ready","--remove-label","status:in-progress"],{cwd:project}).catch(()=>{});
-  const q=s.issues.find(x=>x.number===r.issue);if(q)q.labels=[...labels(q).filter(x=>x!=="status:in-progress"),"status:ready"];
+  const q=s.issues.find(x=>x.number===r.issue);if(q)setLabels(q,[...labels(q).filter(x=>x!=="status:in-progress"),"status:ready"]);
  }
  return workEnded(r,code,signal,lost);
 }
@@ -1121,7 +1149,7 @@ async function cleanMergedSessions(){
    await exec("gh",["issue","edit",String(number),"--repo",s.repo,...(closed?["--add-label","status:done"]:[]),"--remove-label","status:in-review,review:pending,review:complete"],{cwd:project,timeout:20000}).catch(()=>{});
    if(cleanupComplete)s.sessionIssues.delete(number);
    const q=s.issues.find(x=>x.number===number);
-   if(q){q.labels=labels(q).filter(x=>!x.startsWith("review:")&&x!=="status:in-review");syncIssueDetails(q);}
+   if(q){setLabels(q,labels(q).filter(x=>!x.startsWith("review:")&&x!=="status:in-review"));syncIssueDetails(q);}
    s.cleanPrs=true;
    msg(cleanupComplete?"Merged PR for issue #"+number+"; removed its agent sessions.":"Merged PR for issue #"+number+"; session cleanup is pending until containers are running.");
   }catch(e){s.error="Merged session cleanup: "+clip(e.stderr||e.message,70);}
@@ -1178,7 +1206,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
  const add=["status:in-progress",agent],remove=["status:ready","review:pending","review:complete",...oldAgents];
  if(!resume){try{await exec("gh",["issue","edit",String(q.number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")],{cwd:project,timeout:20000});}
  catch(e){msg("Could not assign or claim issue: "+clip(e.stderr||e.message,70));return;}
- q.labels=[...labels(q).filter(x=>x!=="status:ready"&&!oldAgents.includes(x)&&!remove.includes(x)),agent,"status:in-progress"];syncIssueDetails(q);}
+ setLabels(q,[...labels(q).filter(x=>x!=="status:ready"&&!oldAgents.includes(x)&&!remove.includes(x)),agent,"status:in-progress"]);syncIssueDetails(q);}
  const prompt=makePrompt(q,d,agent,"work")+(resume?" Resume this issue's existing session and continue from its current worktree and conversation.":""),v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,model:highestLevel(labels(q))||"standard"};
  // Before the agent process, which saves the same record.
  const held=store.read();
@@ -1190,9 +1218,8 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
 }
 // How work went is only a record, so a problem with it never stops the work.
 function noted(number,list,entry){try{records().note(number,list,entry);choices=null;}catch(e){s.error="Routing record: "+clip(e.message,70);}}
-// The agent process moves the issue to review on GitHub. The list shows it at once,
-// also when a poll that started earlier still has the old labels.
-const published=new Map(),inReview=q=>[...labels(q).filter(x=>!["status:ready","status:in-progress","status:in-review"].includes(x)),"status:in-review"];
+// The agent process moves the issue to review on GitHub. The list shows it at once.
+const inReview=q=>[...labels(q).filter(x=>!["status:ready","status:in-progress","status:in-review"].includes(x)),"status:in-review"];
 // Saves how the work ended, so that it is still known after a restart. The agent
 // process saves its own failures, except the ones before its workflow starts.
 async function workEnded(r,code,signal,lost=false){
@@ -1205,7 +1232,7 @@ async function workEnded(r,code,signal,lost=false){
   r.status="finished";
   const q=s.issues.find(x=>x.number===r.issue);
   if(q&&state.stage==="Published"&&own()){
-   published.set(r.issue,Date.now());q.labels=inReview(q);syncIssueDetails(q);
+   setLabels(q,inReview(q));syncIssueDetails(q);
    void Promise.resolve(loadingPrs).then(loadPrs);
   }
  }else if(stopped){
@@ -1283,7 +1310,7 @@ async function findOpenPullRequest(issueNumber){
 async function changeReviewLabels(q,add,remove){
  const args=["issue","edit",String(q.number),"--repo",s.repo];
  if(add.length)args.push("--add-label",add.join(","));if(remove.length)args.push("--remove-label",remove.join(","));
- try{await exec("gh",args,{cwd:project,timeout:20000});q.labels=[...labels(q).filter(x=>!remove.includes(x)),...add.filter(x=>!labels(q).includes(x))];syncIssueDetails(q);return true;}
+ try{await exec("gh",args,{cwd:project,timeout:20000});const now=labels(s.issues.find(x=>x.number===q.number)||q);setLabels(q,[...now.filter(x=>!remove.includes(x)),...add.filter(x=>!now.includes(x))]);syncIssueDetails(q);return true;}
  catch(e){s.error="Review labels: "+clip(e.stderr||e.message,70);return false;}
 }
 // Posts the review agent's verdict. Requested changes send the issue
@@ -1480,9 +1507,8 @@ async function changeLabels(number,add,remove,sent=()=>{}){
  if(add.length)args.push("--add-label",add.join(","));if(remove.length)args.push("--remove-label",remove.join(","));
  try{
   await exec("gh",args,{cwd:project,timeout:20000});sent();await poll();
-  // A poll that started earlier can still carry the old labels.
   const q=s.issues.find(x=>x.number===number);
-  if(q){q.labels=[...labels(q).filter(x=>!remove.includes(x)&&!add.includes(x)),...add];if(currentIssue()===q)syncIssueDetails(q);}
+  if(q){setLabels(q,[...labels(q).filter(x=>!remove.includes(x)&&!add.includes(x)),...add]);if(currentIssue()===q)syncIssueDetails(q);}
   msg("#"+number+": "+[...(add.length?["added "+add.join(", ")]:[]),...(remove.length?["removed "+remove.join(", ")]:[])].join(" · ")+".");
  }
  catch(e){msg("Could not apply labels: "+clip(e.stderr||e.message,70));}

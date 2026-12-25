@@ -68,7 +68,7 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 
 In the Issues console, **x** does the same on an issue whose PR has conflicts, with the same choice of agent, and stays in the issues. While the issue is in review, **w** is the short way: it skips the choice and uses the agent that has an unpushed update, or else the author. Issues in `status:ready` or `status:in-progress` still start their own agent with **w**, which merges the base branch as part of its work.
 
-When you merge a PR, GitHub checks the other open PRs again and has no answer for a few seconds. Until it answers, each PR keeps its last known state for the same commit, so a PR with conflicts still shows them. A PR without an earlier answer, for example after you open the console or after a push, shows that GitHub is checking and is not ready to merge. If GitHub takes more than 5 minutes, the PR asks you to look on GitHub.
+When you merge a PR, GitHub checks the other open PRs again and has no answer for a few seconds. Issues and PRs keep their last known state until GitHub confirms another one, however long it takes. So a PR with conflicts still shows them, and one that was ready stays ready. A PR without any answer yet, for example just after you open the console, shows that GitHub is checking and is not ready to merge. After 5 minutes it asks you to look on GitHub.
 
 **Diverged versions.** If the agent's PR checkout and GitHub both have new commits, the work stops before the agent starts. Press **U** to compare them and accept theirs, accept ours, merge both or discuss. See [when versions diverge](../README.md#when-versions-diverge).
 
