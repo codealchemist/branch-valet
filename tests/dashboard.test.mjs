@@ -203,7 +203,7 @@ test('the status file gets the state of this console, and nothing while it loads
  s.autoDispatch=false;
 });
 
-test('P lists all PRs over the issues while issue work goes on',async t=>{
+test('p lists all PRs over the issues while issue work goes on',async t=>{
  const dir=fs.mkdtempSync(join(tmpdir(),'pull-list-')),log=join(dir,'log'),path=process.env.PATH,state=process.env.DISPATCH_STATE_DIR;
  const pr=(number,headRefName,extra={})=>({number,title:'PR '+number,url:'u'+number,state:'OPEN',isDraft:false,isCrossRepository:false,headRefName,headRefOid:'head'+number,
   baseRefOid:'base',baseRefName:'main',author:{login:'x'},labels:[{name:codex}],closingIssuesReferences:[],mergeable:'MERGEABLE',changedFiles:1,additions:1,deletions:0,reviews:[],reviewRequests:[],statusCheckRollup:[],files:[],...extra});
@@ -218,14 +218,14 @@ test('P lists all PRs over the issues while issue work goes on',async t=>{
  s.repo='o/r';s.menuMode='main';s.menuRow=0;s.menuIndexes=[0,0,0];s.sel=0;s.paused=s.launching=s.flow=false;s.issues=[{...issue(codex,'status:in-review'),title:'T',url:'u'}];
  linkedPrs().set([prs[1]]);
  const plain=text=>text.replace(/\x1b\[[0-9;]*m/g,''),app=()=>s.review.app,frame=()=>plain(app().render(150,40));
- await key('P');
- assert.match(frame(),/Pull requests {2}o\/r {2}\| {2}2 open {2}\| {2}auto OFF · issue agents 0[\s\S]*37[\s\S]*PR 37[\s\S]*> +36[\s\S]*PR 36/,'starts on the PR of the selected issue');
+ await key('p');
+ assert.match(frame(),/Pull requests {2}o\/r {2}\| {2}2 open\n[\s\S]*Poll .*auto OFF .*dispatch enabled .*agents 0[\s\S]*37[\s\S]*PR 37[\s\S]*> +36[\s\S]*PR 36/,'starts on the PR of the selected issue');
  assert.match(frame(),/\[v\] Review /);
  key('v');assert.match(frame(),/\[1\] Claude[\s\S]*\[3\] Copilot/,'the review of the issue, or Copilot');key(esc);
  const [one]=menuRows()[0].filter(item=>item.shortcut==='v');assert.equal(one.disabled,false);
 
  s.runners.set(1,{issue:42,agent:codex,kind:'work',status:'running',started:Date.now()});
- assert.match(frame(),/issue agents 1[\s\S]*issue work[\s\S]*Issue #42 · codex · work/);
+ assert.match(frame(),/agents 1.*\n. Codex · Issue #42 · .*\[g\] Go to it[\s\S]*issue work[\s\S]*Issue #42 · codex · work/);
  key('D');await key('1');
  assert.match(app().s.message,/Issue #42 has an active agent/);assert.equal(pullWork.busy.size,0);
  assert.equal(progress().issues[0].running,'work');
@@ -234,7 +234,7 @@ test('P lists all PRs over the issues while issue work goes on',async t=>{
  // The other way round: work on the PR keeps its issue from starting.
  pullWork.busy.set('claude',{number:36,issues:[42],role:'fix',started:Date.now()});
  s.issues[0].labels=[codex,'status:ready'];
- assert.match(statusFor(s.issues[0]).reason,/P shows it/);
+ assert.match(statusFor(s.issues[0]).reason,/p shows it/);
  assert.deepEqual(progress().pulls.map(item=>[item.pr.number,item.issue,Boolean(item.running)]),[[37,undefined,false],[36,42,true]],'the status file has PRs without an issue too');
  s.menuMode='container-mode';s.pendingAgent=claude;s.containerStates={[claude]:{agent:'running',proxy:'running'}};
  assert.equal(menuRows()[0].find(item=>item.label==='Stop containers').disabled,true);
@@ -242,7 +242,7 @@ test('P lists all PRs over the issues while issue work goes on',async t=>{
 
  key('i');assert.equal(s.review,null);
  assert.equal(linkedPrs().of(42)[0].number,36);
- await key('P');key(esc);assert.equal(s.review,null);
+ await key('P');assert.ok(s.review,'the earlier key still works');key(esc);assert.equal(s.review,null);
 });
 
 test('Duet is offered what the menus allow, and a stopped issue its decision',async t=>{

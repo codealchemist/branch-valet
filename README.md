@@ -4,8 +4,8 @@ BranchValet coordinates Claude, Codex and GitHub Copilot across GitHub issues an
 
 | Console | Launch from the BranchValet checkout | Use it for |
 | --- | --- | --- |
-| Issues console | `npm start -- ../horizon-shelter` | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **P** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console), with everything PR Dispatcher does. |
-| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | **Going away**, because **P** in the Issues console opens the same list. The PR list on its own. Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
+| Issues console | `npm start -- ../horizon-shelter` | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **p** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console), with everything PR Dispatcher does. |
+| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | **Going away**, because **p** in the Issues console opens the same list. The PR list on its own. Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
 
 The project was called Issue Dispatcher before. If you used it under that name, [migrate your saved data](docs/migration.md) before you start a console.
 
@@ -76,7 +76,7 @@ gh auth status
 npm start -- ../horizon-shelter
 ```
 
-`npm start` opens the Issues console, the same as `npm run issues`. All the work happens there: **P** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
+`npm start` opens the Issues console, the same as `npm run issues`. All the work happens there: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
 
 If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
@@ -112,7 +112,7 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 
 1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready` and one local route, `agent:claude` or `agent:codex`. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the privacy and security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
-3. Choose the review path below. In the PR list (**P** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
+3. Choose the review path below. In the PR list (**p** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
 5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, which includes privacy, Tests, Push, Review). The column before it says how the work stands: `✓ PR opened`, `✓ Ready` to merge, `Interrupted`, `✗ Failed` or a decision for you. The selected issue shows the whole sentence, such as `✓ PR #61 opened · review next`, with the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
@@ -126,6 +126,16 @@ When the Claude or Codex account reaches its limit, the work is kept and the iss
 **It needs the console open and the computer awake** at that time. Otherwise it resumes when both are back. If the agent did not say when the limit resets, or needs more credits, the work waits for you. As with all work of Auto Send, resumed work uses your quota and pushes when its checks pass.
 
 The limit belongs to your account, so your own Claude or Codex sessions count too. BranchValet learns about it only when one of its agents runs into it.
+
+### Pause an issue or PR
+
+Press **Space** on an issue or a PR, then **y**, to set it aside. An issue and its PR pause together, from either list.
+
+- **Its agent stops**, and its work is kept. Work on the PR, such as fixes or a push, cannot be stopped, so it first runs to its end.
+- **Nothing starts on it**, by hand, from Duet or with Auto Send, until you press **Space** and **y** again. Then an agent that the pause stopped continues its work.
+- **The pause is saved**, so it also counts after you close the console. PR Dispatcher does not know about it.
+
+**A** pauses everything instead: no new work starts on any issue, and agents that already run go on. It lasts until you resume or close the console.
 
 ### When versions diverge
 
@@ -163,18 +173,20 @@ For manual control over review and revision, turn off Auto Send before the issue
 
 ## Keyboard reference
 
-Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In the issue list, **Space** moves the arrows into the pane below, such as the issue details or its flow. There **↑/↓**, **Space** and **Home/End** scroll, and **Esc** takes the arrows back to the list. In the PR list, **↑/↓**, **Space** and **Home/End** also scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
+Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In both lists, **z** moves the arrows into the pane below, such as the details or the flow of an issue. There **↑/↓**, **Space** and **Home/End** scroll, and **z** or **Esc** takes the arrows back to the list. In the PR list, the same keys scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
 
 The mouse wheel or trackpad works in every view of both consoles, on whatever is under the pointer. Over the list of issues, PRs or new issues it moves the selection. Over the pane below, it scrolls the details, flow, output or jobs. In diffs, reviews and decision screens it always scrolls the text, also while the arrows choose a file. To select text in the consoles, hold **Option** in iTerm2 and VS Code, **Fn** in Terminal or **Shift** in most others.
 
 | Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
-| **P** / **i** | **P** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
+| **p** / **i** | **p** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
 | **w** | Start or resume implementation | Start assigned review or test |
 | **d** | Same as **w** | View diff |
 | **r** | Refresh from GitHub | Refresh from GitHub |
 | **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
-| **p** / **s** | Pause dispatch / stop work | — |
+| **Space** | [Pause](#pause-an-issue-or-pr) the selected issue, or resume it, after **y** | Same, for the PR and its issue. PR Dispatcher has no pause |
+| **A** | Pause all, so that no new work starts, or resume, after **y** | — |
+| **s** | Stop the agent of the issue | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
 | **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: fix it in a discussion | Discuss reviews / send back for fixes |
@@ -195,7 +207,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **g** | Go to the running work: the PR or issue of each job in turn | Same. PR Dispatcher only has PR work |
 | **o** / **q** | Open on GitHub / quit | Open on GitHub / quit |
 
-The header is animated while anything runs. Under it, the issue list has a line for each job, with its agent, issue or PR, current step and time. The details of an issue show the same for its own work, on more rows when one is too short. In both lists, the animation at the left of a row marks an issue or PR that something works on here. A `status:in-progress` label alone does not show it. Work on a PR has to finish before the console can quit. Until then, a notice names it, and **g** goes to it.
+The header is animated while anything runs. Under it, both lists have a line for each job, with its agent, issue or PR, current step and time. The details of an issue or PR show the same for its own work, on more rows when one is too short. In both lists, the animation at the left of a row marks an issue or PR that something works on here. A `status:in-progress` label alone does not show it. Work on a PR has to finish before the console can quit. Until then, a notice names it, and **g** goes to it.
 
 In the issue label picker, toggle with **Space** or **Enter**, press **a** to apply or **Esc** to cancel. Priority labels are informational. See the [label and routing guide](docs/labels.md).
 

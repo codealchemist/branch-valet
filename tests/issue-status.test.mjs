@@ -25,7 +25,7 @@ test('finished work says what ended and what comes next',()=>{
   assert.equal(text('Get an independent review · v',[...inReview,'review:pending']),'✓ PR #61 opened · review in progress');
   assert.equal(text(''),'✓ PR #61 opened · checks or review in progress');
   assert.equal(text('Approve and merge on GitHub · f, then o'),'✓ PR #61 ready · waiting for your merge');
-  assert.equal(text('Fix the conflicts · P, then x'),'! PR #61 needs you · Fix the conflicts · P, then x');
+  assert.equal(text('Fix the conflicts · p, then x'),'! PR #61 needs you · Fix the conflicts · p, then x');
   assert.equal(show(inReview,state,{prsRead:1}).text,'✓ PR opened · review next','the PRs were read before it opened');
   assert.equal(show(inReview,state,{prsRead:9}).short,'No open PR');
   assert.equal(show(going,state).short,'✓ PR opened','GitHub still has the old label');

@@ -79,21 +79,35 @@ test('the wheel moves along the issues or scrolls the pane below',async t=>{
   key('\x1b[B');assert.deepEqual(at(),[2,4]);
 });
 
-test('Space moves the arrows into the pane below the issues and Esc takes them back',t=>{
+test('z moves the arrows into the pane below the issues and Esc or z takes them back',t=>{
   t.after(()=>{s.issues=[];s.sel=0;s.detailScroll=0;s.flow=s.reading=false;s.detailCache.clear();});
   s.issues=[1,2,3].map(number=>({number,title:'Issue '+number,labels:[],updatedAt:'u'}));
   for(const q of s.issues)s.detailCache.set(q.number,{...q,body:''});
   s.sel=0;s.detailScroll=0;s.panePage=8;
   const at=()=>[s.sel,s.detailScroll];
   key('f');key('\x1b[B');assert.deepEqual(at(),[1,0]);
-  key(' ');key('\x1b[B\x1b[B');assert.deepEqual(at(),[1,2],'repeated arrows arrive together');
+  key('z');key('\x1b[B\x1b[B');assert.deepEqual(at(),[1,2],'repeated arrows arrive together');
   key(' ');assert.deepEqual(at(),[1,10]);
   key('\x1b[A');key('\x1b[5~');assert.deepEqual(at(),[1,1]);
   key('\x1b[F');assert.equal(s.detailScroll,Infinity);key('\x1b[H');assert.equal(s.detailScroll,0);
   key('\x1b');assert.deepEqual([s.reading,s.flow],[false,true],'the flow stays open');
   key('\x1b[B');assert.deepEqual(at(),[2,0]);
-  key('\x1b[6~');assert.deepEqual(at(),[2,8],'PgDn works without Space');
+  key('\x1b[6~');assert.deepEqual(at(),[2,8],'PgDn works without z');
+  key('z');assert.equal(s.reading,true);key('z');assert.equal(s.reading,false);
   key('\x1b');assert.equal(s.flow,false);
+});
+
+test('z moves the arrows into the details of a PR, and another PR starts at the top',async()=>{
+  const prs=[1,2,3].map(pull),app=createConsole({repo:'o/r',paint(){},git:{list:async()=>prs,view:async number=>prs[number-1]}});
+  await app.refresh();
+  const frame=()=>app.render(100,30).replace(/\x1b\[[0-9;]*m/g,''),at=()=>[app.s.index,app.s.scroll];
+  assert.match(frame(),/─ PR details · 1–\d+ of \d+ ─/);
+  app.key('z');app.key('\x1b[B\x1b[B');assert.deepEqual(at(),[0,2]);
+  assert.match(frame(),/PR details · 3–\d+ of[\s\S]*z\/Esc choose PR/);
+  app.key(' ');assert.ok(app.s.scroll>10);app.key('\x1b[H');assert.equal(app.s.scroll,0);
+  app.key('\x1b');app.key('j');assert.deepEqual(at(),[1,0]);
+  app.key('z');app.wheel(3,app.s.paneTop);assert.deepEqual([app.s.index,app.s.reading],[2,false],'the wheel over the list chooses');
+  await pause(200);
 });
 
 test('the wheel scrolls a diff',async()=>{

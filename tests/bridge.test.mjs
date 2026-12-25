@@ -174,6 +174,6 @@ test('every kind has a key or a place to resolve it',()=>{
   // The Issues console reaches a PR through its list.
   const how=(kind,on,name)=>howTo({kind,on,console:name});
   assert.deepEqual([how('push','pr','issues'),how('push','pr','prs'),how('conflicts','pr','issues'),how('security','pr','issues'),how('security','issue','issues'),how('stopped','pr','issues'),how('merge','pr','issues')],
-    ['P, then u, then P','u, then P','P, then x','P, then U, then resume','U, then resume','P, then D or R','merge']);
+    ['p, then u, then P','u, then P','p, then x','p, then U, then resume','U, then resume','p, then D or R','merge']);
   const settings=bridgeFiles(join(tmpdir(),'none-'+process.pid));assert.deepEqual(settings.readSettings(),{notification:true,sound:true,githubLabels:[]});
 });

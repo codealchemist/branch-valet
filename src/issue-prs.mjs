@@ -24,13 +24,13 @@ const withoutKey=text=>text?.replace(/ · [a-zA-Z](?: [A-Z][\w ]*)?$/,'');
 // The review view of an issue has these keys too, once there is a review.
 // returns: Auto Send takes the problems of your test to the agent.
 export function nextForIssue(pr,state,steps,status,returns=false){
-  const inPrs=(key,text)=>text+' · '+(pr.reviews?.length&&key!=='v'?'V':'P')+', then '+key;
+  const inPrs=(key,text)=>text+' · '+(pr.reviews?.length&&key!=='v'?'V':'p')+', then '+key;
   const [,tests,,review,merge]=steps;
   if(state.pending&&!state.decision)return inPrs('U','Decide how the PR work continues');
   if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
   if(review.children?.some(step=>step.status==='running'))return '';
   if(pr.isDraft)return 'Mark the draft ready on GitHub';
-  if(testResult(pr)==='changes-needed')return returns?'Your test found problems. Auto Send sends it back to its agent':'Your test found problems. Send it back to its agent · P, then R';
+  if(testResult(pr)==='changes-needed')return returns?'Your test found problems. Auto Send sends it back to its agent':'Your test found problems. Send it back to its agent · p, then R';
   if(merge.status==='failed')return inPrs('x','Fix the conflicts');
   if(tests.status==='failed')return inPrs('D','Fix the failing tests');
   if(review.status==='failed')return 'Read the review · V'+(status==='status:ready'?', or send it back to its agent · w':', then D to fix it');

@@ -121,7 +121,7 @@ export const signIn=(repo,agent)=>waiting(repo,'agent',agent,'sign-in','',{agent
 // signIn: [agents]}. auto and paused exist only in the Issues console.
 export function consolePart({console:name,repo,auto,paused,issues=[],pulls=[],signIn:agents=[]}){
   if(!CONSOLES[name]||!repoName(repo))throw Error('Unknown console or repository name.');
-  const work=issues.map(item=>issueRecord(repo,{...item,auto:auto&&!paused})),prs=pulls.map(item=>pullRecord(repo,item));
+  const work=issues.map(item=>issueRecord(repo,{...item,auto:auto&&!paused&&!item.paused})),prs=pulls.map(item=>pullRecord(repo,item));
   return screened({console:name,repo,...(name==='issues'?{autoSend:Boolean(auto),paused:Boolean(paused)}:{}),
     issues:work.map(item=>item.record),pullRequests:prs.map(item=>item.record),
     waitingOnYou:[...work,...prs].map(item=>item.waiting).concat(agents.filter(agent=>AGENTS.includes(agent)).map(agent=>signIn(repo,agent))).filter(Boolean)});
@@ -176,7 +176,7 @@ export function howTo(item){
   const {resolve:how,where}=KINDS[item.kind]||{};
   if(typeof how==='object'&&(item.on!=='pr'||item.console==='prs'||item.kind==='changes'))return how[item.console];
   const key=typeof how==='object'?how.prs:how;
-  return key&&item.on==='pr'&&item.console==='issues'&&!where?'P, then '+key:key;
+  return key&&item.on==='pr'&&item.console==='issues'&&!where?'p, then '+key:key;
 }
 export function describeAll(items){
   const many=new Set(items.map(item=>item.repo)).size>1;

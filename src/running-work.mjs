@@ -2,6 +2,7 @@
 // the console cannot quit yet.
 import {duration} from './flow.mjs';
 import {clean,providerName} from './pr-model.mjs';
+import {color} from './dashboard.mjs';
 
 const oneLine=text=>clean(text||'').replace(/\s+/g,' ').trim();
 const cut=(text,width)=>text.length<=width?text:text.slice(0,Math.max(0,width-1))+'…';
@@ -28,6 +29,16 @@ export function jobLines(jobs,width,{frame='',limit=3}={}){
   });
   if(jobs.length>shown.length&&limit>0)lines.push(cut('  +'+(jobs.length-shown.length)+' more running'+(shown.length?'':'   [g] Go to them'),width));
   return lines;
+}
+
+// The top of both lists: what is open, what waits for you, how dispatch stands and
+// one line per job. updated is when GitHub was last read, every so many seconds.
+export function headerLines({title,running,auto,paused,wait,updated,polling,seconds,jobs,error,frame,limit},width){
+  return [color(cut((running?frame+' ':'')+title,width),auto?'97;105':'1;36'),
+    ...(wait?[color(cut(wait,width),'1;93')]:[]),
+    'Poll '+updated+(polling?' (running)':'')+' / '+seconds+'s  |  '+(auto?color(' 🚀 AUTO ON ','97;105'):' auto OFF ')+'  |  dispatch '+(paused?'PAUSED':'enabled')+
+      '  |  U approvals · J jobs  |  agents '+jobs.filter(job=>job.number).length+(error?'  |  '+cut(oneLine(error),50):''),
+    ...jobLines(jobs,width,{frame,limit}).map(line=>color(line,'1;33'))];
 }
 
 // The state of an agent above the details of its issue. When one row is too short,

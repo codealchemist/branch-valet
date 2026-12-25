@@ -12,7 +12,8 @@ import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
-import {issueJobs,jobLines,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
+import {itemPause} from "./item-pause.mjs";
+import {headerLines,issueJobs,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
 import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
@@ -132,17 +133,18 @@ function openIssueApproval(number){
  s.approval.over=()=>{const now=store.read();return now.pending?.id!==state.pending.id||Boolean(now.decision);};
  draw();return true;
 }
-// Pull requests open over the issue list: all of them with P, or the review of an
+// Pull requests open over the issue list: all of them with p, or the review of an
 // issue's PR with V. Both are the PR console. They share their work, so neither
 // starts what the other one runs, and issue agents and PR work keep off each other.
 const ACTIVE=["running","stopping","discussing","reviewing"],reviews=new Map();
 const pullWork=consoleWork();
 let pullList=null,pullPosts=null;
-const prWork=number=>[...pullWork.busy.values()].some(job=>job.issues?.includes(number))?"Its pull request is being worked on. P shows it.":"";
+const prWork=number=>[...pullWork.busy.values()].some(job=>job.issues?.includes(number))?"Its pull request is being worked on. p shows it.":"";
 const pullBusy=agent=>[...pullWork.busy].some(([key,job])=>(job.provider??key)===runtimeProvider(agent));
 // Issues whose agent is being prepared. Its runner is only listed once it starts.
 const claims=new Set();
 async function claimed(number,run){
+ if(pausedIssue(number)){msg("Issue #"+number+": "+PAUSED);return false;}
  if(prWork(number)){msg("Issue #"+number+": "+prWork(number));return false;}
  if(claims.has(number)){msg("Issue #"+number+" is already starting.");return false;}
  claims.add(number);
@@ -156,6 +158,50 @@ const issueAgent=number=>ACTIVE.includes(latestRunner(number)?.status)||claims.h
 function issueBusy(pr){
  const number=issuesOf(pr).find(issueAgent);
  return number?"Issue #"+number+" has an active agent. Wait for it or stop it first.":"";
+}
+// Space pauses the selected item: an issue together with its PR, or a PR without a
+// listed issue. Its agent stops, and nothing starts on it until you resume it.
+const PAUSED="Paused. Press Space to resume it.";
+const pausedIssue=number=>Boolean(itemPause(s.repo,number).read());
+const pausedPull=pr=>Boolean(itemPause(s.repo,pr.number,true).read())||issuesOf(pr).some(pausedIssue);
+const pullBlocked=pr=>pausedPull(pr)?"PR #"+pr.number+" is paused. Press Space on it to resume it.":issueBusy(pr);
+// What Space does now, as {label, title, reason, run}. title asks, run does it.
+function pauseRequest({q,pr}){
+ const of=pr?issuesOf(pr):[];
+ q||=s.issues.find(item=>of.includes(item.number));
+ const name=[q&&"issue #"+q.number,pr&&"PR #"+pr.number].filter(Boolean).join(" and "),Name=name.replace(/^i/,"I");
+ const held=[...new Set([q?.number,...of])].filter(Boolean).map(number=>itemPause(s.repo,number)).concat(pr?itemPause(s.repo,pr.number,true):[]).filter(item=>item.read());
+ const runner=q&&latestRunner(q.number);
+ if(held.length){
+  const agent=held.map(item=>item.read().agent).find(Boolean);
+  return {label:"Resume",title:"Resume "+name+"? "+(agent?runtimeProvider(agent)+" continues its work.":autoOn()?"Auto Send can start work on it again.":"Work can start on it again."),
+   reason:runner?.status==="stopping"?"Its agent is still stopping. Try again in a moment.":"",
+   run(){
+    for(const item of held)item.clear();
+    const work=agent&&statusFor(q,agent);
+    if(work&&!work.reason&&work.resume)return launchWork(agent,q.number);
+    msg(Name+" resumed."+(work?.reason?" "+work.reason:""));maybeAutoDispatch();
+   }};
+ }
+ const active=["running","reviewing"].includes(runner?.status),onPr=[...pullWork.busy.values()].some(job=>pr&&job.number===pr.number||q&&job.issues?.includes(q.number));
+ return {label:"Pause",title:"Pause "+name+"? "+(active?runtimeProvider(runner.agent)+" stops"+(runner.kind==="work"?" and its work is kept. ":" its review. "):"")+(onPr?"Work on the PR first runs to its end. ":"")+"Nothing starts until you resume it.",
+  reason:q&&claims.has(q.number)?"Its agent is just starting. Try again in a moment.":"",
+  run(){
+   if(q&&claims.has(q.number))return msg("Its agent is just starting. Try again in a moment.");
+   const now=q&&latestRunner(q.number),running=["running","reviewing"].includes(now?.status);
+   if(running){stop(q);if(now.status!=="stopping")return;}
+   (q?itemPause(s.repo,q.number):itemPause(s.repo,pr.number,true)).save({agent:running&&now.kind==="work"?now.agent:undefined});
+   msg(Name+" paused. Space resumes it.");
+  }};
+}
+// Asks with y in the menu of the issue list.
+function confirmFirst({title,label,run}){
+ s.confirm={title,label,run};s.menuMode="confirm";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
+}
+function askPauseAll(){
+ confirmFirst({label:s.paused?"Resume all":"Pause all",
+  title:s.paused?"Resume all? "+(s.autoDispatch?"Auto Send starts what waits.":"Work can start again."):"Pause all? No new work starts on any issue. Agents that run now go on.",
+  run(){s.paused=!s.paused;msg("Dispatch "+(s.paused?"paused.":"resumed."));if(!s.paused)maybeAutoDispatch();}});
 }
 function prConsole(view,prefix,options){
  view.said="";
@@ -173,7 +219,7 @@ function reviewView(issue,pr){
  const git=github(s.repo),view={issue};
  prConsole(view,"PR #"+pr.number+" · ",{
   git:{...git,list:async()=>[await git.view(pr.number)]},
-  embed:{busy:issueBusy,heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
+  embed:{busy:pullBlocked,heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
    close(){s.review=null;draw();},
    reviewRequest(){
     const button=reviewButtonFor(s.issues.find(q=>q.number===issue));
@@ -200,8 +246,8 @@ function pullsView(){
   cleanMerged:()=>{s.cleanPrs=true;return cleanPrCheckouts();},
   git:{...git,list:()=>savePrs(git.list())},
   waiting:()=>waitingLine(bridge?.waiting()||[]),
-  embed:{list:true,close:closePulls,jump:jumpToWork,busy:issueBusy,
-   status:()=>(s.autoDispatch?"🚀 AUTO ON":"auto OFF")+(s.paused?" · PAUSED":"")+" · issue agents "+[...s.runners.values()].filter(r=>ACTIVE.includes(r.status)).length,
+  embed:{list:true,close:closePulls,jump:jumpToWork,busy:pullBlocked,paused:pausedPull,pause:pr=>pauseRequest({pr}),
+   header:()=>({auto:s.autoDispatch,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error}),
    issueWork(pr){
     const r=issuesOf(pr).map(latestRunner).find(r=>ACTIVE.includes(r?.status));
     return r?{kind:r.kind,text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
@@ -277,6 +323,7 @@ function toggleAutoDispatch(){
  s.menuMode="auto";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
 }
 const autoOn=()=>s.autoDispatch&&!s.paused;
+const autoFor=number=>autoOn()&&!pausedIssue(number);
 // An independent review has no workflow record, so its limit is kept only in memory.
 const reviewLimits=new Map();
 // When Auto Send can use an agent again, or 0. Work that you resumed clears its limit.
@@ -288,16 +335,16 @@ function limitedUntil(agent,now=Date.now()){
 // Work that a usage limit stopped, once the limit has reset.
 function limitReady(q,agent,now=Date.now()){
  const state=workflow(s.repo,q.number).read(),routes=labels(q).filter(x=>x.startsWith("agent:"));
- return resumesItself(state,true)&&resumeAt(state.limit)<=now&&"agent:"+state.provider===agent&&routes.length===1&&routes[0]===agent&&find(q,"status:")==="status:in-progress"&&!prWork(q.number)&&!linkedPrs().unpushed(q.number);
+ return !pausedIssue(q.number)&&resumesItself(state,true)&&resumeAt(state.limit)<=now&&"agent:"+state.provider===agent&&routes.length===1&&routes[0]===agent&&find(q,"status:")==="status:in-progress"&&!prWork(q.number)&&!linkedPrs().unpushed(q.number);
 }
-const autoReady=(q,agent)=>!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
+const autoReady=(q,agent)=>!pausedIssue(q.number)&&!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
  (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
 // The agent that takes the problems of your test by itself, with Auto Send on. After an
 // attempt without new commits it waits for you, except when a usage limit stopped it.
 function testAgent(pr,state){
  const [owner]=pr.owners||[];
  if(testResult(pr)!=="changes-needed"||pr.owners.length!==1||!local.includes(owner)||!Object.hasOwn(cfg.agentCommands||{},"agent:"+owner))return null;
- if(pr.isDraft||pr.isCrossRepository||pr.legacyPending||state.pending||awaitingUpdate(pr,state.proposal))return null;
+ if(pausedPull(pr)||pr.isDraft||pr.isCrossRepository||pr.legacyPending||state.pending||awaitingUpdate(pr,state.proposal))return null;
  // The run of a requeued or unfinished issue reads the same comments.
  if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
  const {fix}=testRecord(s.repo,pr.number).read();
@@ -332,7 +379,7 @@ async function sendTestedBack(on){
 function autoQuestion(){
  const agents=Object.keys(cfg.agentCommands||{}),list=items=>items.slice(0,4).join(", ")+(items.length>4?" and "+(items.length-4)+" more":"");
  const work=s.issues.flatMap(q=>agents.filter(agent=>!limitedUntil(agent)&&(limitReady(q,agent)||autoReady(q,agent))).map(agent=>"#"+q.number+" "+runtimeProvider(agent)));
- const reviews=s.issues.filter(q=>find(q,"status:")==="status:in-review"&&!labels(q).includes("review:complete")&&agents.some(agent=>labels(q).includes(agent))).map(q=>"#"+q.number);
+ const reviews=s.issues.filter(q=>find(q,"status:")==="status:in-review"&&!pausedIssue(q.number)&&!labels(q).includes("review:complete")&&agents.some(agent=>labels(q).includes(agent))).map(q=>"#"+q.number);
  const marked=linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?["PR #"+pr.number+" "+agent]:[];});
  const now=[...(work.length?["work on "+list(work)]:[]),...(reviews.length?["review "+list(reviews)]:[]),...(marked.length?["fix "+list(marked)]:[])].join(" · ");
  return "Turn Auto on? Agents start work and reviews without asking. "+(s.paused?"Paused, so nothing starts until you resume. ":"")+(now?"Waiting: "+now:"Nothing is waiting now.");
@@ -353,7 +400,8 @@ function statusFor(q, requested) {
  if(work.reason)return work;
  if(prWork(q.number))return {...work,reason:prWork(q.number)};
  const agent=work.agent,state=s.containerStates[agent];
- if(s.paused)work.reason="Dispatch paused. Press p in the main menu to resume.";
+ if(s.paused)work.reason="Dispatch paused. Press A in the main menu to resume.";
+ else if(pausedIssue(q.number))work.reason=PAUSED;
  else if(s.launching)work.reason="Preparing another launch.";
  else if(agent&&activeRunner(agent))work.reason=agent+" is busy.";
  else if(state?.operation)work.reason=agent+" is "+state.operation+".";
@@ -378,8 +426,9 @@ function rowStatus(q,state,work=statusFor(q)){
  return shownStatus(q,state,work);
 }
 function shownStatus(q,state,work=statusFor(q)){
+ if(pausedIssue(q.number)&&!undecided(state))return {short:"Paused",text:"Paused · Space resumes it",tone:"35"};
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
- return issueStatus({labels:labels(q),state,work,auto:autoOn(),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
+ return issueStatus({labels:labels(q),state,work,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
 }
 function workButton(agent,shortcut="w"){
  const work=statusFor(currentIssue(),agent);
@@ -393,7 +442,7 @@ function back(){
  Object.assign(s,parentMenu);parentMenu=null;s.msgUntil=0;draw();
 }
 function mainMenu(){
- parentMenu=null;s.forceStop=null;s.msgUntil=0;
+ parentMenu=null;s.forceStop=s.confirm=null;s.msgUntil=0;
  s.menuMode="main";s.menuIndexes=[0,0,0];s.menuRow=0;draw();
 }
 const backButton={label:"Back",shortcut:"Esc",action:back};
@@ -416,6 +465,9 @@ function menuRows(){
  if(s.menuMode==="auto")return [
   [backButton,{label:"Turn Auto on",shortcut:"y",action:()=>{mainMenu();setAutoDispatch(true);}}],[],containerItems()
  ];
+ if(s.menuMode==="confirm"){const {label,run}=s.confirm;return [
+  [backButton,{label,shortcut:"y",action:()=>{mainMenu();return run();}}],[],containerItems()
+ ];}
  if(s.menuMode==="stats")return [
   stats.options().map(item=>({label:item.title,shortcut:item.key,action:()=>{item.toggle();draw();void sample();}})),
   [backButton],containerItems()
@@ -455,25 +507,30 @@ function menuRows(){
   {label:"Labels",shortcut:"l",action:openLabels},
   {label:"Refresh",shortcut:"r",action:manualPoll},
   {label:"Auto "+(s.autoDispatch?"On 🚀":"Off"),shortcut:"a",active:s.autoDispatch,action:toggleAutoDispatch},
-  {label:s.paused?"Resume":"Pause",shortcut:"p",action:()=>{s.paused=!s.paused;msg("Dispatch "+(s.paused?"paused.":"resumed."));}},
+  {label:s.paused?"Resume all":"Pause all",shortcut:"A",active:s.paused,action:askPauseAll},
   {label:"Stop",shortcut:"s",action:()=>stop()},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
   {label:s.flow&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...readReviewButton(),...reviewButtons(),flowButton(),...agentItems,...fixed.slice(1,4)],
-  [fixed[0],{label:"Pull requests",shortcut:"P",action:openPulls},...fixed.slice(4)],
+  [...haltButtons(),workButton(),...pauseButton(),...readReviewButton(),...reviewButtons(),flowButton(),...agentItems,...fixed.slice(1,4)],
+  [fixed[0],{label:"Pull requests",shortcut:"p",action:openPulls},...fixed.slice(4)],
   containerItems()
  ];
 }
 // A halted issue offers its decision and a discussion that fixes the problem in place.
 const canDiscuss=provider=>Array.isArray(cfg.agentCommands?.["agent:"+provider]?.discussionArgs);
 const openPr=()=>currentIssue()&&linkedPrs().of(currentIssue().number)[0];
+const pauseButton=()=>{
+ const q=currentIssue();if(!q)return [];
+ const request=pauseRequest({q});
+ return [{label:request.label,shortcut:" ",active:pausedIssue(q.number),disabled:Boolean(request.reason),reason:request.reason,action:()=>confirmFirst(request)}];
+};
 const flowButton=()=>({label:"Flow",shortcut:"f",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("f")});
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
- return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),state,auto:autoOn(),
+ return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),state,paused:pausedIssue(q.number),auto:autoFor(q.number),
   canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)||pullRuns(q)?null:shownStatus(q,state),
   running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
   prs:linkedPrs().of(q.number),prsLoaded:linkedPrs().loaded(),prNext:pullRuns(q)?"":linkedPrs().summary(q.number,find(q,"status:"))?.next,prLines:linkedPrs().lines(q.number,find(q,"status:"),width)},width);
@@ -490,7 +547,7 @@ function reviewButtonFor(q){
  const agent=reviewerFor(q);if(!agent)return null;
  const reason=["running","stopping","discussing","reviewing"].includes(latestRunner(q.number)?.status)?"This issue already has an active agent.":
   reviewHeld(q.number)?"A review waits for your privacy decision. Press U.":
-  prWork(q.number)?prWork(q.number):s.paused?"Dispatch paused. Press p to resume.":s.launching?"Preparing another launch.":activeRunner(agent)?agent+" is busy.":"";
+  prWork(q.number)?prWork(q.number):s.paused?"Dispatch paused. Press A to resume.":pausedIssue(q.number)?PAUSED:s.launching?"Preparing another launch.":activeRunner(agent)?agent+" is busy.":"";
  return {label:(labels(q).includes("review:complete")?"Review again":"Review")+" · "+runtimeProvider(agent),shortcut:"v",provider:runtimeProvider(agent),disabled:!!reason,reason,action:()=>reviewIssue(q,agent)};
 }
 async function reviewIssue(q,agent){
@@ -498,7 +555,7 @@ async function reviewIssue(q,agent){
  try{
   s.error="";
   const pr=await findOpenPullRequest(q.number);
-  if(!pr)return msg(s.error||"No open pull request on agent/issue-"+q.number+". P lists the PRs from other branches.");
+  if(!pr)return msg(s.error||"No open pull request on agent/issue-"+q.number+". p lists the PRs from other branches.");
   if(!await launchReview(agent,q.number,pr)&&Date.now()>=s.msgUntil)msg("The review did not start. Check that "+agent+" is running and signed in.");
  }finally{s.launching=false;draw();}
 }
@@ -515,7 +572,7 @@ function haltButtons(){
 }
 function menuPath(){
  const name=agent=>agent.replace(/^agent:/,"").replace(/^./,c=>c.toUpperCase());
- const parent=mode=>mode.menuMode==="auto"?["Turn Auto on"]:mode.menuMode==="stats"?["Stats"]:mode.menuMode==="agent-mode"?[name(mode.pendingAgent)]:
+ const parent=mode=>mode.menuMode==="auto"?["Turn Auto on"]:mode.menuMode==="confirm"?[mode.confirm.label]:mode.menuMode==="stats"?["Stats"]:mode.menuMode==="agent-mode"?[name(mode.pendingAgent)]:
   mode.menuMode==="work-agent"?[workButton().label]:mode.menuMode==="labels"?["Labels"]:[];
  if(s.labelPicker)return ["Labels"];
  if(s.menuMode!=="container-mode")return parent(s);
@@ -545,7 +602,7 @@ function footerLines(width=process.stdout.columns||120){
   if(row===2&&measure(buttons.join(" "))>width)
    return statusLines(buttons.map(x=>terminalSafe(x).trim().replaceAll(" · ", " ")));
   return fitButtons(buttons,index,width,measure);
- })].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · Esc choose issue":"↑↓ "+(s.jobsView?"scroll":"issue")+" · Tab/Shift+Tab rows · ←/→ move · Enter select · Esc back · "+(s.jobsView?"":"Space read · ")+"PgUp/PgDn details"]);
+ })].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · z/Esc choose issue":"↑↓ "+(s.jobsView?"scroll":"issue")+" · Tab/Shift+Tab rows · ←/→ move · Enter select · Esc back · "+(s.jobsView?"":"z read · ")+"PgUp/PgDn details"]);
 }
 const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
@@ -563,12 +620,10 @@ function draw(){
  const jobs=runningWork();
  const running=Boolean(pendingCommands||drafts?.running()||jobs.length||claims.size||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
- const a=[color((running?loadingFrame()+" ":"")+"Issues console  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
- "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  U approvals · J jobs  |  agents "+jobs.filter(job=>job.number).length+(s.error?"  |  "+clip(s.error,50):""),
+ const a=[...headerLines({title:"Issues console  "+(s.repo||"loading")+"  |  "+project,running,auto:s.autoDispatch,paused:s.paused,wait:waitingLine(bridge?.waiting()||[]),
+  updated:s.last,polling:s.polling,seconds:cfg.pollIntervalSeconds,jobs,error:s.error,frame:loadingFrame(),limit:h<24?1:3},w),
  color("─".repeat(Math.min(w,160)),"90"),""];
  const footer=footerLines(),bottomLines=footer.length+1;
- a.splice(2,0,...jobLines(jobs,w,{frame:loadingFrame(),limit:h<24?1:3}).map(line=>color(line,"1;33")));
- const wait=waitingLine(bridge?.waiting()||[]);if(wait)a.splice(1,0,color(clip(wait,w),"1;93"));
  a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
  const selected=currentIssue(),detailWidth=Math.max(1,w-2);
@@ -622,7 +677,7 @@ function draw(){
  if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:")),runner=latestRunner(selected.number);
   if(!ACTIVE.includes(runner?.status)&&!reviewHeld(selected.number)&&!pullRuns(selected)){const now=shownStatus(selected,issueState(selected.number));if(now.text)state({before:"",phase:now.text,after:""},"1;"+now.tone);}
-  if(link){a.push(clip("  "+link.flow+"   f Flow",w));if(link.next&&!pullRuns(selected))a.push(color(clip("  Next: "+link.next,w),"1;36"));}
+  if(link){a.push(clip("  "+link.flow+"   f Flow",w));if(link.next&&!pullRuns(selected)&&!pausedIssue(selected.number))a.push(color(clip("  Next: "+link.next,w),"1;36"));}
  }
  const detailAvailable=Math.max(1,h-a.length-bottomLines),maxScroll=Math.max(0,detailLines.length-detailAvailable);
  s.detailScroll=Math.max(0,Math.min(s.detailScroll,maxScroll));
@@ -639,6 +694,7 @@ function draw(){
  const hint=s.containerDetails||s.errorLoading||s.errorViewer?"Esc returns to the previous menu.":
   s.labelPicker?"Esc cancels label changes.":
   s.menuMode==="auto"?autoQuestion():
+  s.menuMode==="confirm"?s.confirm.title:
   s.forceStop?s.forceStop+(s.forcePower==="restart"?". Restart anyway?":". Stop anyway?"):
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
   focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":"Press w to choose a local agent.");
@@ -685,14 +741,14 @@ function selectIssue(index,settle=false){
 }
 // Views that take the arrows whole, because they are not about the selected issue.
 const paneOnly=()=>Boolean(s.jobsView||s.containerDetails||s.errorViewer||s.errorLoading);
-// Scrolls the pane below the list. Returns true when it used the key. Space moves
-// the arrows into the pane, for keyboards without PgUp and PgDn.
+// Scrolls the pane below the list. Returns true when it used the key. z moves
+// the arrows into the pane and back, for keyboards without PgUp and PgDn.
 function paneKey(k){
  if(s.labelPicker)return false;
  const page=s.panePage||10,open=paneOnly()||s.reading;
  let step={"\u001b[5~":-page,"\u001b[6~":page}[k];
- if(!open){if(k===" "&&currentIssue()){s.reading=true;draw();return true;}}
- else if(k==="\u001b"&&!paneOnly()){s.reading=false;draw();return true;}
+ if(!open){if(k==="z"&&currentIssue()){s.reading=true;draw();return true;}}
+ else if(["\u001b","z"].includes(k)&&!paneOnly()){s.reading=false;draw();return true;}
  else step??={"\u001b[A":-1,k:-1,"\u001b[B":1,j:1," ":page,"\u001b[H":-Infinity,"\u001b[F":Infinity}[k];
  if(step===undefined)return false;
  s.detailScroll=step===-Infinity?0:Math.max(0,s.detailScroll+step);draw();return true;
@@ -736,7 +792,7 @@ function latestRunnerForAgent(agent){return [...s.runners.values()].filter(r=>r.
 async function setContainerPower(agent,action){
  if(s.containerOps.has(agent))return;
  if(action!=="start"&&[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status)))return msg("Stop the active agent task first.");
- if(action!=="start"&&pullBusy(agent))return msg("Wait for the pull request work of "+agent+" to finish. P shows it.");
+ if(action!=="start"&&pullBusy(agent))return msg("Wait for the pull request work of "+agent+" to finish. p shows it.");
  if(action!=="start"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting new issues.");
  if(action!=="stop"&&action!=="force-stop"){
   const ok=await startRuntimeContainer(agent,action);if(ok){msg(agent+" containers "+(action==="start"?"started.":"restarted."));if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
@@ -965,7 +1021,7 @@ function maybeAutoDispatch(){
   const agents=Object.keys(cfg.agentCommands||{});
   const waitingReview=new Set();
   for(const q of s.issues){
-   if(find(q,"status:")!=="status:in-review"||labels(q).includes("review:complete")||labels(q).includes("review:pending")||prWork(q.number)||linkedPrs().unpushed(q.number))continue;
+   if(find(q,"status:")!=="status:in-review"||pausedIssue(q.number)||labels(q).includes("review:complete")||labels(q).includes("review:pending")||prWork(q.number)||linkedPrs().unpushed(q.number))continue;
    // A review of a version that needs fixes would be out of date.
    if(linkedPrs().of(q.number).some(pr=>testResult(pr)==="changes-needed"))continue;
    const route=labels(q).find(x=>x.startsWith("agent:")&&Object.hasOwn(cfg.agentCommands||{},x));
@@ -1097,6 +1153,7 @@ function fixInDiscussion(number){
 }
 async function discuss(agent){
  const q=currentIssue();if(!q)return msg("Select an issue first.");
+ if(pausedIssue(q.number))return msg("Issue #"+q.number+": "+PAUSED);
  if(activeRunner(agent))return msg(agent+" is already handling an issue.");
  const spec=cfg.agentCommands&&cfg.agentCommands[agent];
  if(!spec||typeof spec.command!=="string"||!Array.isArray(spec.discussionArgs))return msg("Configure discussionArgs for "+agent+" to use an interactive issue session.");
@@ -1325,7 +1382,8 @@ function key(k){
   draw();return;
  }
  if(k==="g")return jumpToWork();
- const shortcut=menuRows().flat().find(item=>item.shortcut===k);
+ // P opened the pull requests before p did.
+ const typed=k==="P"&&s.menuMode==="main"?"p":k,shortcut=menuRows().flat().find(item=>item.shortcut===typed);
  if(shortcut)return runMenuItem(shortcut);
  if(k==="q"){quit();return;}
  if(k==="\u001b[D"){menuMove(-1);return;}if(k==="\u001b[C"){menuMove(1);return;}
@@ -1366,13 +1424,13 @@ let bridge;
 function progress(){
  if(!prs?.loaded())return null;
  const active=number=>{const r=latestRunner(number);return ACTIVE.includes(r?.status)?r.kind:prWork(number)?"work":undefined;};
- const issues=s.issues.map(q=>({number:q.number,labels:labels(q),state:workflow(s.repo,q.number).read(),running:active(q.number),
+ const issues=s.issues.map(q=>({number:q.number,labels:labels(q),state:workflow(s.repo,q.number).read(),running:active(q.number),paused:pausedIssue(q.number),
   heldReview:reviewHeld(q.number)?[reviewRuns.get(q.number)?.pr.number,reviewRuns.get(q.number)?.r.id]:undefined}));
  const pulls=prs.details().filter(agentPull).map(item=>{
   // The PR views share their work, so any of them knows it all.
   const issue=issueOf(item.pr),q=s.issues.find(x=>x.number===issue),here=(pullList||[...reviews.values()][0])?.app.about(item.pr);
   return {...item,issue,running:Boolean(issue&&active(issue))||here?.running,heldReview:here?.heldReview,reports:here?.reports,tested:here?.tested,
-   auto:s.autoDispatch&&!s.paused&&Boolean(q)&&find(q,"status:")!=="status:in-review",returns:autoOn()&&testResult(item.pr)==="changes-needed"&&(Boolean(testAgent(item.pr,item.state))||Boolean(q)&&labels(q).includes("status:ready"))};
+   auto:Boolean(q)&&autoFor(q.number)&&find(q,"status:")!=="status:in-review",returns:autoOn()&&!pausedPull(item.pr)&&testResult(item.pr)==="changes-needed"&&(Boolean(testAgent(item.pr,item.state))||Boolean(q)&&labels(q).includes("status:ready"))};
  });
  const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
  const agents=Object.keys(cfg.agentCommands||{}).map(agent=>({agent:runtimeProvider(agent),issues:issuesOfAgent(agent),pulls:pullJobs(agent),until:limitedUntil(agent)}));

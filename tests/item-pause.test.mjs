@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {spawn} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {dashboard as s,duetActions,footerLines,key,linkedPrs,menuRows,progress,pullWork,rowStatus,statusFor} from '../src/dispatcher.mjs';
+import {itemPause} from '../src/item-pause.mjs';
+import {failures} from '../src/failure.mjs';
+
+const codex='agent:codex',esc='\x1b',plain=text=>text.replace(/\x1b\[[0-9;]*m/g,'');
+const issue=(number,...labels)=>({number,title:'T'+number,url:'u',labels});
+const pr=(number,headRefName)=>({number,title:'PR '+number,url:'u'+number,state:'OPEN',isDraft:false,isCrossRepository:false,headRefName,headRefOid:'head'+number,baseRefOid:'base',baseRefName:'main',
+  author:{login:'x'},labels:[],owners:['codex'],closingIssuesReferences:[],mergeable:'MERGEABLE',changedFiles:0,additions:0,deletions:0,reviews:[],reviewRequests:[],statusCheckRollup:[],files:[]});
+function setup(t,issues,prs=[]){
+  const dir=fs.mkdtempSync(join(tmpdir(),'item-pause-')),{PATH,DISPATCH_STATE_DIR:state}=process.env;
+  fs.writeFileSync(join(dir,'list.json'),JSON.stringify(prs));
+  for(const item of prs)fs.writeFileSync(join(dir,item.number+'.json'),JSON.stringify(item));
+  fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\ncase "$1 $2" in "pr list") cat "'+dir+'/list.json";; "pr view") cat "'+dir+'/$3.json";; *) echo "[]";; esac\n',{mode:0o755});
+  fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});
+  process.env.PATH=dir+':'+PATH;process.env.DISPATCH_STATE_DIR=dir;
+  t.after(()=>{process.env.PATH=PATH;if(state===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=state;
+    key(esc);key(esc);pullWork.busy.clear();s.runners.clear();linkedPrs().set([]);Object.assign(s,{issues:[],review:null,paused:false,autoDispatch:false,containerStates:{}});fs.rmSync(dir,{recursive:true,force:true});});
+  Object.assign(s,{repo:'o/r',issues,sel:0,menuMode:'main',menuRow:0,menuIndexes:[0,0,0],paused:false,launching:false,autoDispatch:false,flow:false,reading:false,review:null,approval:null,containerStates:{}});
+  s.runners.clear();linkedPrs().set(prs);
+}
+const button=label=>menuRows().flat().find(item=>item.label===label);
+
+test('Space pauses the selected issue after y, and nothing starts on it until it resumes',t=>{
+  setup(t,[issue(42,codex,'status:ready'),issue(43,codex,'status:ready')]);
+  assert.match(plain(footerLines(300).join('\n')),/\[Space\] Pause .*\n.*\[p\] Pull requests .*\[A\] Pause all/);
+  key(' ');assert.equal(s.menuMode,'confirm');assert.match(s.confirm.title,/^Pause issue #42\? Nothing starts/);
+  key(esc);assert.equal(itemPause('o/r',42).read(),null,'Esc changes nothing');
+  key(' ');key('y');
+  assert.ok(itemPause('o/r',42).read(),'saved, so a new console knows it');
+  assert.match(statusFor(s.issues[0]).reason,/Paused\. Press Space/);assert.equal(statusFor(s.issues[1]).reason,undefined);
+  assert.equal(rowStatus(s.issues[0],{}).short,'Paused');
+  assert.match(rowStatus(s.issues[0],{pending:{kind:'security',items:['x']}}).short,/U\]/,'a decision that waits stays visible');
+  const start=number=>duetActions().find(item=>item.action==='start'&&item.number===number);
+  assert.match(start(42).blocked,/^Paused/);assert.equal(start(43).blocked,undefined);
+  key(' ');assert.match(s.confirm.title,/^Resume issue #42\?/);key('y');
+  assert.equal(itemPause('o/r',42).read(),null);assert.equal(statusFor(s.issues[0]).reason,undefined);
+});
+
+test('Auto Send does not count a paused issue as waiting work',t=>{
+  setup(t,[issue(42,codex,'status:ready'),issue(43,codex,'status:ready')]);
+  itemPause('o/r',42).save();
+  const question=plain(duetActions().find(item=>item.action==='auto-on').details);
+  assert.match(question,/#43 codex/);assert.doesNotMatch(question,/#42/);
+  const limit={provider:'codex',resetsAt:Date.now()+60000},state={held:true,stage:'Implementation',limit,history:[],failures:0};
+  const resumes=paused=>failures({auto:true,issues:[{number:42,state,paused}]})[0].limit.resumesByItself;
+  assert.deepEqual([resumes(false),resumes(true)],[true,false]);
+});
+
+test('pausing stops the agent of the issue and remembers it',async t=>{
+  setup(t,[issue(42,codex,'status:in-progress')]);
+  const child=spawn('sleep',['30'],{detached:true,stdio:'ignore'}),ended=new Promise(resolve=>child.on('exit',(code,signal)=>resolve(signal)));
+  const runner={id:'x',issue:42,agent:codex,kind:'work',status:'running',pid:child.pid,child,started:Date.now()};s.runners.set('x',runner);
+  key(' ');assert.match(s.confirm.title,/codex stops and its work is kept/);assert.equal(runner.status,'running','not before y');
+  key('y');assert.equal(runner.status,'stopping');assert.equal(await ended,'SIGTERM');
+  assert.equal(itemPause('o/r',42).read().agent,codex);
+  assert.match(button('Resume').reason,/still stopping/);
+  runner.status='interrupted';key(' ');assert.match(s.confirm.title,/codex continues its work/);
+});
+
+test('A pauses everything, also after y',t=>{
+  setup(t,[issue(42,codex,'status:ready')]);
+  key('A');assert.equal(s.paused,false);key('y');assert.equal(s.paused,true);
+  assert.match(statusFor(s.issues[0]).reason,/Press A/);
+  key('A');key('y');assert.equal(s.paused,false);
+});
+
+test('Space in the PR list pauses the PR with its issue, or a PR on its own',async t=>{
+  setup(t,[issue(42,codex,'status:in-review')],[pr(37,'someone/idea'),pr(36,'agent/issue-42')]);
+  await key('p');
+  const {app}=s.review,frame=()=>plain(app.render(150,40));
+  assert.match(frame(),/\[Space\] Pause/);
+  await key(' ');assert.match(frame(),/Pause issue #42 and PR #36\?/);assert.equal(itemPause('o/r',42).read(),null);
+  await key('y');assert.ok(itemPause('o/r',42).read());
+  assert.match(frame(),/> +36 .* paused +PR 36[\s\S]*Paused · Space resumes it[\s\S]*\[Space\] Resume/);
+  await key('D');await key('1');assert.match(app.s.message,/PR #36 is paused/);assert.equal(pullWork.busy.size,0);
+  await key(esc);await key(' ');await key('y');assert.equal(itemPause('o/r',42).read(),null);
+  app.focus(37);await key(' ');await key('y');
+  assert.ok(itemPause('o/r',37,true).read());assert.equal(itemPause('o/r',42).read(),null);
+  assert.match(frame(),/37 .* paused +PR 37/);
+  key('i');assert.equal(s.review,null);
+  assert.deepEqual(progress().issues.map(item=>item.paused),[false]);
+});
+
+test('the PR list has the header of the issues and makes room for the conflicts',async t=>{
+  setup(t,[issue(42,codex,'status:in-progress'),issue(7,codex,'status:in-progress')],[pr(36,'agent/issue-42')]);
+  await key('p');
+  s.runners.set(1,{issue:7,agent:codex,kind:'work',status:'running',started:Date.now()});
+  pullWork.busy.set('claude',{number:36,issues:[42],role:'pipeline',step:'sync',phase:'Merge base branch · claude is resolving '+'src/world/shelter.ts, '.repeat(9),started:Date.now()});
+  const frame=plain(s.review.app.render(110,40)),lines=frame.split('\n');
+  assert.match(frame,/Poll .*auto OFF .*dispatch enabled .*U approvals · J jobs .*agents 2\n. Claude · PR #36 .*\[g\] Go to it\n. Codex · Issue #7 /,'also work without a PR');
+  assert.match(frame,/REVIEW {14}TITLE\n>. 36 .*Resolving conflicts PR 36/);
+  const at=lines.findIndex(line=>/pipeline · Merge base branch · 0:0\d {3}a Activity/.test(line));
+  assert.ok(at>0);assert.match(lines[at+1],/claude is resolving/);assert.match(lines[at+2],/shelter\.ts/,'the whole description');
+  assert.ok(lines.every(line=>line.length<=110));
+});

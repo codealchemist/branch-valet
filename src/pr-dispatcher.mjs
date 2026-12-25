@@ -19,7 +19,7 @@ import {settleTests} from './test-labels.mjs';
 import {agentPull} from './bridge-state.mjs';
 import {startBridge,waitingLine} from './bridge.mjs';
 
-const LEAVING='npm run prs is going away. Use npm start, then P.';
+const LEAVING='npm run prs is going away. Use npm start, then p.';
 async function main(){
   const [folder,command,provider]=process.argv.slice(2);
   if(!folder||folder==='--help'){

@@ -9,9 +9,10 @@ const WORK=['Prepare','Implementation','Privacy and security','Verification','Pu
 const name=agent=>agent.replace(/^agent:/,'').replace(/^./,c=>c.toUpperCase());
 
 // What to do now, with the key that does it. Empty while an agent works.
-export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss}){
+export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss,paused}){
   if(running)return '';
   if(state.pending&&!state.decision)return 'Decide how the work continues · U';
+  if(paused)return 'Resume it · Space';
   if(state.held&&state.limit)return resumesItself(state,auto)?'Wait: Auto Send continues it after the limit resets, or continue it now · w':'Continue the work when the limit has reset · w';
   if(state.held)return (canDiscuss?'Fix it with the agent · D, or continue the work · w':'Continue the work · w');
   const agents=labels.filter(x=>x.startsWith('agent:')),has=status=>labels.includes('status:'+status);

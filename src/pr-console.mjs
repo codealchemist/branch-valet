@@ -7,7 +7,7 @@ import {reviewMarkdown} from './pr-review.mjs';
 import {startLiveTest} from './live-test.mjs';
 import {noteFailure} from './pr-checks.mjs';
 import {workflow,graph} from './workflow.mjs';
-import {markdown,literalLines} from './markdown.mjs';
+import {markdown,literalLines,textLines} from './markdown.mjs';
 import {stripVTControlCharacters} from 'node:util';
 import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
@@ -22,7 +22,7 @@ import {issuesOf} from './issue-prs.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {busyText} from './agent-capacity.mjs';
-import {nextJob,pullJobs,quitNotice,rowStart} from './running-work.mjs';
+import {headerLines,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
 import {wheelRows} from './wheel.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
@@ -31,15 +31,16 @@ const field=(value,width)=>shorten(clean(value).replaceAll('\n',' '),width).padE
 const pick=(key,title,action)=>({key,title,action});
 // waiting returns the line about what waits for you. notice shows while there is no message.
 // embed runs this console inside the Issues console: {close(), pushed(pr), busy(pr):
-// why an issue's agent keeps the PR locked, reviewRequest(pr): {title, provider, reason, action}|null}.
+// why nothing can start on the PR, reviewRequest(pr): {title, provider, reason, action}|null}.
 // For one PR its review is the home view, under embed.heading. With embed.list it shows
-// all open PRs, plus {jump(): goes to the next running job, status(): text, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
+// all open PRs, plus {jump(): goes to the next running job, header(): {auto, paused, seconds, jobs, error}
+// for the top lines, paused(pr), pause(pr): what Space does, as {label, title, reason, run}, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
 // work is what consoles of one process share, so that none starts what another runs.
 // Its leaving is set when quitting had to wait for that work.
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
 export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
-    reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
+    reading:false,reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
   const single=Boolean(embed&&!embed.list);
   let wanted=null;
@@ -53,13 +54,16 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   const selected=()=>s.prs[s.index];
   const show=text=>{s.message=clean(text).replaceAll('\n',' ');paint();};
   const closeMenu=()=>{s.menus=[];s.column=s.row=0;};
+  // z moves the arrows from the list into the details below, and back.
+  const reading=()=>s.reading&&!s.overlay&&!s.menus.length;
   let invoking,commands=0;
-  const running=()=>Boolean(commands||s.busy.size||s.prs.some(pr=>embed?.issueWork?.(pr))||s.loading||s.approval?.running?.()||s.live?.starting);
+  const running=()=>Boolean(commands||s.busy.size||embed?.header?.().jobs.length||s.prs.some(pr=>embed?.issueWork?.(pr))||s.loading||s.approval?.running?.()||s.live?.starting);
   const push=(title,items)=>{if(s.overlay?.review)s.overlay=null;s.menus.push({title,items,parent:invoking?.title||title});s.column=s.row=0;paint();};
   const back=()=>{
     if(s.overlay?.live&&s.live){stopLive();return;}
     if(single&&s.overlay?.review)return embed.close();
     if(fileView()?.reading)return readDiff(false);
+    if(reading()){s.reading=false;s.message='';paint();return;}
     if(s.overlay){s.overlay=s.overlay.from||null;s.column=s.row=s.scroll=0;}
     else if(s.menus.length){if(fileView())s.scroll=0;s.menus.pop();s.column=s.row=0;}
     else if(embed?.list)return embed.close();
@@ -259,6 +263,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const left=!s.updated||s.prs.some(pr=>!prs.some(now=>now.number===pr.number));
       prs.forEach(reconcile);s.prs=prs;history.clear();
       if (!prs.length || !old) s.column=s.row=0;
+      if(!prs.some(x=>x.number===old?.number))s.reading=false;
       s.index=Math.max(0,prs.findIndex(x=>x.number===(wanted??old?.number)));wanted=null;
       if(old&&(!selected()||!sameRevision(old,selected())||pending(old)!==pending(selected()))){closeMenu();s.scroll=0;}
       s.updated=new Date().toLocaleTimeString();
@@ -273,7 +278,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   // settle: the wheel passes over many PRs, so only the one it stops on is read.
   function move(delta,settle=false){
     const view=fileView();
-    if(s.overlay||view?.reading){s.scroll=Math.max(0,s.scroll+delta);paint();return;}
+    if(s.overlay||view?.reading||reading()&&!settle){s.scroll=Math.max(0,s.scroll+delta);paint();return;}
     if(view){
       const index=Math.min(view.paths.length-1,Math.max(0,view.index+delta));
       if(index>=0&&index!==view.index)return selectFile(view,index);
@@ -283,7 +288,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const before=s.index;
     s.index=Math.max(0,Math.min(s.prs.length-1,s.index+delta));
     if(settle&&s.index===before)return;
-    s.row=s.column=s.scroll=0;s.message='';clearTimeout(settled);
+    s.row=s.column=s.scroll=0;s.reading=false;s.message='';clearTimeout(settled);
     if(settle){seq++;s.details=null;settled=setTimeout(()=>details().catch(fail),150);}
     else details().catch(fail);
     paint();
@@ -975,6 +980,11 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     return [...(keys.has('v')?['v Re-review']:[]),...(keys.has('b')?['b Live test']:[]),
       'head '+pr.headRefOid.slice(0,8)+' is on GitHub, nothing to push',...(reviewed?['last reviewed '+reviewed]:[])].join(' · ');
   }
+  // Asks with y. The paused item is the PR together with its issue.
+  function pauseButton(pr){
+    const {label,title,reason,run}=embed.pause(pr);
+    return {...pick(' ',label,()=>push(title,[pick('y',label,()=>{closeMenu();return run();})])),disabled:()=>Boolean(reason),reason};
+  }
   const refreshButton=()=>pick('r','Refresh',()=>Promise.all([refresh(),status&&poll()]));
   function menu(){
     home();
@@ -992,7 +1002,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     if(s.menus.length)return [s.menus.at(-1).items,[pick('Esc','Back',back)]];
     return [
       pr?prActions(pr):[],
-      [...(embed?.list?[pick('i','Issues',()=>embed.close())]:[]),...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),pick('J','Jobs',()=>{modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
+      [...(embed?.list?[pick('i','Issues',()=>embed.close())]:[]),...(pr&&embed?.pause?[pauseButton(pr)]:[]),...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),pick('J','Jobs',()=>{modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
     ].filter(row=>row.length);
   }
   function key(k){
@@ -1019,8 +1029,9 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       return;
     }
     if(k==='\x1b'||k==='f'&&s.overlay?.flow)return back();
-    if(k==='\x1b[5~'||k==='\x1b[6~'||(k===' '&&(s.overlay||fileView()))){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-1:1)*Math.max(1,(s.page||7)-1));paint();return;}
-    if((s.overlay||fileView())&&['\x1b[H','\x1b[F'].includes(k)){s.scroll=k==='\x1b[H'?0:Infinity;paint();return;}
+    if(k==='\x1b[5~'||k==='\x1b[6~'||(k===' '&&(s.overlay||fileView()||reading()))){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-1:1)*Math.max(1,(s.page||7)-1));paint();return;}
+    if((s.overlay||fileView()||reading())&&['\x1b[H','\x1b[F'].includes(k)){s.scroll=k==='\x1b[H'?0:Infinity;paint();return;}
+    if(k==='z'&&!s.overlay&&!s.menus.length&&selected()){s.reading=!s.reading;s.message='';paint();return;}
     if(k==='\x1b[A'||k==='k')return move(-1);
     if(k==='\x1b[B'||k==='j')return move(1);
     if(k==='\t'&&fileView()&&fileView().paths.length)return readDiff(!fileView().reading);
@@ -1076,45 +1087,59 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const actions=wrapped.length<=Math.max(rows.length,Math.floor(height/4))?wrapped:
       buttonRows.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
     const files=fileView();
-    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
+    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   z/Esc choose PR':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   z read   PgUp/PgDn details',width),
       ...(work.leaving?[shorten(quitNotice(pullJobs(s.busy),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
       field(s.message||(embed?'':notice),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
-    const out=[color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open'+(embed?.status?'  |  '+embed.status():''))+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
-    const line=waiting();
+    const top=embed?.header?.(),name=(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open';
+    // The Issues console shows the same header over both lists.
+    const out=top?headerLines({...top,title:name,running:running(),wait:waiting(),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width):
+      [color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:name)+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
+    const line=!top&&waiting();
     if(line)out.push(color(shorten(line,width),'1;93'));
     if(!s.overlay){
-      for(const [provider,job] of activeJobs()){
+      if(!top)for(const [provider,job] of activeJobs()){
         if(!local.includes(provider))continue;
         if(!job?.number)continue;
         const line=loadingFrame()+' '+providerName(provider)+' #'+job.number+' '+job.role+'  '+elapsed(job)+'  '+(job.phase||'Starting');
         out.push(color(shorten(line,width),'33'));
       }
-      for(const line of stats.lines(height-footer.length-out.length-5))out.push(color(shorten(line,width),'36'));
+      const lines=stats.lines(height-footer.length-out.length-5).map(line=>color(shorten(line,width),'36'));
+      if(top)out.splice(1,0,...lines);else out.push(...lines);
     }
-    if(!s.overlay)out.push(rule,color(shorten(compact?'   #    REVIEWER    S T P R  REVIEW          TITLE':
-      '   #    AUTHOR    REVIEWER     TESTER    CI       S T P R  REVIEW          TITLE',width),'1;36'));
-    const count=s.overlay?0:Math.max(0,Math.min(s.prs.length,Math.ceil((height-footer.length-out.length)/3),height-footer.length-out.length-2));
+    const room=height-footer.length-out.length-2;
+    const count=s.overlay?0:Math.max(0,Math.min(s.prs.length,Math.ceil(room/3),room-2));
     const start=Math.max(0,Math.min(s.index-Math.floor(count/2),s.prs.length-count));
-    for(const item of s.prs.slice(start,start+count)){
+    const list=s.prs.slice(start,start+count).map(item=>{
       const active=jobs(item),running=active[0];
       const reports=s.reports.get(revision(item));
       const both=active.length>1||(pending(item)&&running?.[1].role==='test');
       const state=reviewState(item),review=reports?.review;
       const saved=workflow(repo,item.number,true).read(),held=approvalStatus(saved);
-      const status=held|| (heldRole(item)?'Privacy [U]':both?'review + test':running?running[1].role+' · '+running[0]:
-        embed?.issueWork?.(item)?'issue '+embed.issueWork(item).kind:
+      const elsewhere=embed?.issueWork?.(item);
+      const status=held|| (heldRole(item)?'Privacy [U]':both?'review + test':
+        running?(['pipeline','proposal'].includes(running[1].role)?pullStatus(running[1]).short:running[1].role+' · '+running[0]):
+        elsewhere?'issue '+elsewhere.kind:
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
+        embed?.paused?.(item)?'paused':
         needsFixes(item)?'test: fix':
         review&&!review.published?'not posted [L]':
         state!=='unattended'?state:
         review?.published?(review.decision==='APPROVE'?'advisory OK':'advisory fixes'):
         reports?.test?(reports.test.tests.ok?'tests passed':'tests failed'):state);
+      return {item,saved,status:status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,working:Boolean(running||elsewhere),
+        wide:!held&&!heldRole(item)&&!both&&running&&pullStatus(running[1]).wide};
+    });
+    // The Review column only grows for a text that asks for it. The titles give way.
+    const statusWidth=Math.max(16,...list.map(row=>row.wide?row.status.length+1:0));
+    if(!s.overlay)out.push(rule,color(shorten((compact?'   #    REVIEWER    S T P R  ':
+      '   #    AUTHOR    REVIEWER     TESTER    CI       S T P R  ')+'REVIEW'.padEnd(statusWidth)+'TITLE',width),'1;36'));
+    for(const {item,saved,status,working} of list){
       const reviewer=route(item,'reviewer').join()||'—';
       const columns=compact?field(reviewer,12):field(item.owners.join('/')||'?',10)+
         field(reviewer,13)+field(route(item,'tester').join()||'—',10)+field(ci(item),9);
-      const row=rowStart(item.number,item===pr,(running||embed?.issueWork?.(item))&&loadingFrame(),{width:8})+columns+field(flowIcons(stepsFor(item,saved).slice(0,4)),9)+field(status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,16)+item.title;
-      const tone=running?'33':ci(item)==='failed'||['changes','advisory fixes','not posted [L]','test: fix'].includes(status)?'31':
+      const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(stepsFor(item,saved).slice(0,4)),9)+field(status,statusWidth)+item.title;
+      const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||['changes needed','advisory fixes','not posted [L]','test: fix'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(field(row,width),item===pr?'30;103':tone));
     }
@@ -1125,11 +1150,15 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     // Keep active work for the selected PR visible above its details.
     if(pr&&!s.overlay&&!fileView()){
       if(!s.menus.length)out.push(shorten('  '+flowSummary(stepsFor(pr),{frame:'▶'})+'   f Flow',width));
-      for(const [provider,job] of jobs(pr))out.push(color(shorten('  '+loadingFrame()+' '+providerName(provider)+' '+job.role+' · '+(job.phase||'Starting')+' · '+elapsed(job)+'   a Activity',width),'1;33'));
+      // Whole, on more rows when one is too short, but the details keep some rows.
+      for(const [provider,job] of jobs(pr))out.push(...stateLines({before:loadingFrame()+' '+providerName(provider)+' '+job.role+' · ',phase:clean(job.phase||'Starting').replace(/\s+/g,' '),after:' · '+elapsed(job)+'   a Activity'},
+        width-2,textLines,height-out.length-footer.length-4).map(line=>color('  '+line,'1;33')));
       if(pending(pr)&&!jobs(pr).length)out.push(color(shorten('  '+loadingFrame()+' '+(pr.legacyPending?'Issue review pending':'Copilot review requested · waiting for GitHub'),width),'1;33'));
       const elsewhere=embed?.issueWork?.(pr);
       if(elsewhere)out.push(color(shorten('  '+loadingFrame()+' '+elsewhere.text,width),'1;33'));
-      const next=!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,new Set(rows.flat().map(item=>item.key)));
+      const paused=!elsewhere&&embed?.paused?.(pr);
+      if(paused)out.push(color(shorten('  Paused · Space resumes it',width),'1;35'));
+      const next=!paused&&!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,new Set(rows.flat().map(item=>item.key)));
       if(next)out.push(color(shorten('  '+next,width),'1;36'));
     }
     const report=pr&&s.reports.get(revision(pr));
@@ -1185,10 +1214,10 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const suffix=(fileDiff.added||fileDiff.removed?' · +'+fileDiff.added+' −'+fileDiff.removed:'')+(position?' · '+position:'')+' ';
       const path=shorten('─ Diff · '+clean(files.paths[files.index]).replaceAll('\n',' '),Math.max(1,width-suffix.length));
       out[out.length-1]=color(fitWidth((path+suffix).padEnd(width,'─'),width),files.reading?'30;103':'1;36');
-    }else if(s.overlay&&position){
-      const title=shorten(' '+clean(s.overlay.title).replaceAll('\n',' '),Math.max(1,width-position.length-4))+' · '+position+' ';
+    }else if(!files&&(position||reading())){
+      const title=shorten(' '+clean(s.overlay?.title||s.menus.at(-1)?.title||'PR details').replaceAll('\n',' '),Math.max(1,width-position.length-4))+(position?' · '+position:'')+' ';
       const start=Math.max(0,Math.floor((width-title.length)/2));
-      out[captionAt]=color(('─'.repeat(start)+title+'─'.repeat(width)).slice(0,width),'90');
+      out[captionAt]=color(('─'.repeat(start)+title+'─'.repeat(width)).slice(0,width),reading()?'30;103':'90');
     }
     out.push(...details.slice(s.scroll,s.scroll+remaining).map(line=>'  '+line));
     while(out.length<height-footer.length)out.push('');
@@ -1263,7 +1292,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   function focus(number){
     const index=s.prs.findIndex(pr=>pr.number===number);
     if(index<0){wanted=number;return;}
-    if(index!==s.index){s.index=index;s.row=s.column=s.scroll=0;details().catch(fail);}
+    if(index!==s.index){s.index=index;s.reading=false;s.row=s.column=s.scroll=0;details().catch(fail);}
   }
   // Shows a PR in the list, without the views open over it.
   function reveal(number){

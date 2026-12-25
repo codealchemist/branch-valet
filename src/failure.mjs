@@ -143,5 +143,5 @@ export function failureRecord({on,number,state,auto=false,head,tested}){
       ...(findings.length>LIMIT.findings?{moreFindings:findings.length-LIMIT.findings}:{})}:{})};
 }
 // input is what a console gives to consolePart.
-export const failures=({issues=[],pulls=[],auto,paused})=>[...issues.map(({number,state,running})=>!running&&failureRecord({on:'issue',number,state,auto:auto&&!paused})),
+export const failures=({issues=[],pulls=[],auto,paused})=>[...issues.map(({number,state,running,paused:aside})=>!running&&failureRecord({on:'issue',number,state,auto:auto&&!paused&&!aside})),
   ...pulls.map(({pr,state,running,tested})=>!running&&failureRecord({on:'pr',number:pr.number,state,tested,head:pr.headRefOid}))].filter(Boolean);

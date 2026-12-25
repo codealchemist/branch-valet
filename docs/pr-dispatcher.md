@@ -1,6 +1,6 @@
 # BranchValet PR Dispatcher
 
-Open the PR list with **P** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which `npm start` opens. From the BranchValet checkout, install dependencies once and start the console.
+Open the PR list with **p** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which `npm start` opens. From the BranchValet checkout, install dependencies once and start the console.
 
 ```sh
 npm ci
@@ -11,9 +11,9 @@ Starting this console leaves the issue queue and Auto Send setting unchanged. Th
 
 ## Inside the Issues console
 
-Press **P** in the Issues console to switch from the issues to all open PRs, including PRs without an issue. It opens on the PR of the selected issue. **i** or **Esc** returns to the issues. Everything on this page works there, with these differences:
+Press **p** in the Issues console to switch from the issues to all open PRs, including PRs without an issue. It opens on the PR of the selected issue. **i** or **Esc** returns to the issues. Everything on this page works there, with these differences:
 
-- **Issue work goes on.** Polling, Auto Send and running agents continue while the list is open, and PR work continues when you leave it. The header shows Auto Send and the number of active issue agents. Messages from the issues appear at the bottom, marked **Issues**.
+- **Issue work goes on.** Polling, Auto Send and running agents continue while the list is open, and PR work continues when you leave it. The header is the one of the issue list: Auto Send, the number of agents and a line for each job, also those on issues. Messages from the issues appear at the bottom, marked **Issues**.
 - **One task per PR.** While an agent works on an issue, its PRs show **issue work**, **issue review** or **issue discussion**, and no review, test, discussion, fix or push starts on them. While a PR is being worked on, no agent starts on its issues. This covers the PR list, the review view (**V** on an issue) and Auto Send. It does not cover PR Dispatcher in another terminal, so use one of the two for a PR.
 - **Reviews keep the issue's labels in step.** On the branch of an issue in review, **v** offers the review of the Issues console by the other provider, or **3** for Copilot. A Copilot review leaves the issue's labels as they are. A push returns the issue to review. Other PRs are reviewed as described here.
 - **Decisions of the issue** show up as **U** on its PR. They open over the issue list.
@@ -48,6 +48,8 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 | PgUp / PgDn, Esc | Scroll details and return one level |
 | Mouse wheel or trackpad | Over the PR list, move the selection. Anywhere else, scroll the text |
 | ↑/↓, Space, Home / End | Scroll an open view such as a diff, log or flow |
+| z | Move the arrows into the PR details, or back to the list |
+| Space | In the Issues console: [pause](../README.md#pause-an-issue-or-pr) the PR and its issue, or resume them |
 | Tab, n / p | In a changed files list, switch between choosing a file and reading its diff, or open the next or previous file |
 | f | Flow of the PR: steps completed, history and next actions |
 | x | Fix conflicts with the base branch, rerun the checks and push |

@@ -132,13 +132,13 @@ test('the console and Duet show both results',()=>{
   const waits=part(make());
   assert.deepEqual([waits.pullRequests[0].test,waits.pullRequests[0].state],['changes-needed','test-changes-needed']);
   assert.equal(describeAll(waits.waitingOnYou.map(item=>({...item,console:'issues'}))),'send PR 64, which needs changes after your test, back to its agent in the Issues console');
-  assert.equal(howTo({...waits.waitingOnYou[0],console:'issues'}),'P, then R');
+  assert.equal(howTo({...waits.waitingOnYou[0],console:'issues'}),'p, then R');
   const returns=part(make(),{returns:true});
   assert.deepEqual([returns.pullRequests[0].test,returns.waitingOnYou],['changes-needed',[]]);
   const passed=make({labels:[label(TEST.passed)]});
   assert.deepEqual([part(passed).pullRequests[0].test,part(passed).waitingOnYou],['passed',[]]);
   const next=returns=>nextForIssue(make(),{},prSteps({pr:make()}),'status:in-review',returns);
-  assert.match(next(false),/P, then R/);assert.match(next(true),/Auto Send/);
+  assert.match(next(false),/p, then R/);assert.match(next(true),/Auto Send/);
   const failed='2026-12-24T10:00:00.000Z · claude · fix · '+A.slice(0,10)+' · Failed during x · y';
   assert.equal(prSteps({pr:make(),log:[failed]})[3].children[0].status,'failed');
   assert.equal(prSteps({pr:passed,log:[failed]})[3].children,undefined,'the label is gone, and so is the stop');

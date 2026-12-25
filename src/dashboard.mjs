@@ -91,7 +91,7 @@ export function footerRow(line,width,bottom=false){
 }
 
 export function menuButton(item,selected,rowIsSetup=false){
- const text=(item.shortcut?"["+item.shortcut+"] ":"")+item.label;
+ const text=(item.shortcut?"["+(item.shortcut===" "?"Space":item.shortcut)+"] ":"")+item.label;
  if(rowIsSetup)return color((selected?"‹ ":"  ")+text+(selected?" ›":"  "),item.ready?"35;107":"97;45");
  if(item.disabled)return color(selected?"‹ "+text+" ›":"  "+text+"  ",selected?"30;47":"38;5;250");
  if(item.editLaunch)return selected?color("‹ "+text+" ›","30;105"):color("  "+text+"  ","97;45");
