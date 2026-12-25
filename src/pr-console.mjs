@@ -1057,6 +1057,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       return 'Local update '+p.sha.slice(0,8)+' is not pushed yet · u Review update to test and push it';
     if(needsFixes(pr))return (keys.has('R')?'R Send back · ':'')+'your test found problems, and its comments say what to fix';
     if(conflicted(pr))return (keys.has('x')?'x Fix conflicts · ':'')+'conflicts with '+clean(pr.baseRefName||'the base branch')+(reviewState(pr)==='new commits'?' · re-review after they are fixed':'');
+    if(pr.mergeable==='UNKNOWN'&&reviewState(pr)!=='new commits')return pr.mergeCheck==='late'?'o Open GitHub · GitHub has not said whether it has conflicts':'GitHub is checking for conflicts';
     if(reviewState(pr)!=='new commits')return testResult(pr)==='passed'?'Your test of this version passed':'';
     const reviewed=pr.reviews.findLast(x=>x.commit?.oid)?.commit.oid.slice(0,8);
     return [...(keys.has('v')?['v Re-review']:[]),...(keys.has('b')?['b Live test']:[]),

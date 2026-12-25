@@ -35,6 +35,7 @@ export function nextForIssue(pr,state,steps,status,returns=false){
   if(tests.status==='failed')return inPrs('D','Fix the failing tests');
   if(review.status==='failed')return 'Read the review · V'+(status==='status:ready'?', or send it back to its agent · w':', then D to fix it');
   if(review.status==='running'||tests.status==='running')return '';
+  if(review.status==='passed'&&pr.mergeable==='UNKNOWN')return pr.mergeCheck==='late'?'Check on GitHub whether it has conflicts · f, then o':'Wait for GitHub to check for conflicts';
   if(review.status==='passed')return 'Approve and merge on GitHub · f, then o';
   const again=reviewState(pr)==='new commits'?'Review the new commits':'Get an independent review';
   return status==='status:in-review'?again+' · v':inPrs('v',again);

@@ -130,7 +130,7 @@ npm run duet:labels -- off owner/name
 | `valet:reviewing` | A review is running. |
 | `valet:idle` | Work has started, and nothing is running or blocked. |
 | `valet:needs-you` | It can't continue without you. The label never says why. |
-| `valet:ready-to-merge` | The review passed, and only your merge is missing. |
+| `valet:ready-to-merge` | The review passed, GitHub reported no conflicts, and only your merge is missing. |
 
 **These labels only show the state.** BranchValet never reads them, so changing one by hand starts, approves and stops nothing. The other labels on this page keep working as before.
 

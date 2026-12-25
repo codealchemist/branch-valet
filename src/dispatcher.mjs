@@ -74,8 +74,17 @@ const loadPrs=()=>loadingPrs||=readPrs();
 let prRead=0,prsReadAt=0;
 async function savePrs(read){
  const turn=++prRead,at=Date.now(),list=await settleTests(s.repo,await read,github(s.repo),at);
- if(turn===prRead){linkedPrs().set(list);prsReadAt=at;}
+ if(turn===prRead){linkedPrs().set(list);prsReadAt=at;readPrsAgain(list);}
  return list;
+}
+// GitHub needs a few seconds to check the open PRs again after a merge. Two early reads
+// get the answer. After that, the normal poll does.
+const EARLY=[5000,15000];
+let early=0,earlyRead;
+function readPrsAgain(list){
+ clearTimeout(earlyRead);
+ if(!list.some(pr=>pr.mergeCheck)){early=0;return;}
+ if(early<EARLY.length)earlyRead=setTimeout(()=>{void (pullsOpen()?pullList.app.refresh():loadPrs());},EARLY[early++]).unref();
 }
 async function readPrs(){
  try{await savePrs(github(s.repo).list(s.issues.map(q=>({number:q.number,labels:labels(q).map(name=>({name}))}))));}

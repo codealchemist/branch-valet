@@ -106,7 +106,8 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
     if(merge.status==='failed')return find('conflicts',[head,pr.baseRefOid]);
     if(tests.status==='failed')return find('tests',head);
     if(review.status==='failed')return auto?undefined:find('changes',head);
-    if(review.status==='passed')return find('merge',head);
+    // Not ready while GitHub has not said whether it has conflicts.
+    if(review.status==='passed'&&pr.mergeable!=='UNKNOWN')return find('merge',head);
   }
   const waits=stop();
   return {record:{number:id,url:link(repo,'pr',id),state:running?'working':word(waits)||'open',head:sha(head),draft:Boolean(pr.isDraft),issues:[...new Set([...(pr.closingIssuesReferences||[]).map(ref=>ref.number),branchIssue(pr)])].filter(number),

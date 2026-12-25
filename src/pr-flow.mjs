@@ -177,7 +177,8 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
   const sync=pipeline&&!pipeline.done&&pipeline.steps.find(step=>step.id==='sync'&&['running','failed','held'].includes(step.status));
   const merge=sync?{...sync,detail:'Fixing conflicts · '+(sync.detail||'Starting')}:
     local&&p.onto?{status:'pending',detail:'Conflicts are fixed in local update '+short(sha)+' · push it first'}:
-    pr.mergeable==='CONFLICTING'?{status:'failed',detail:'Conflicts with '+(pr.baseRefName||'the base branch')+' · x Fix conflicts'}:
+    pr.mergeable==='CONFLICTING'?{status:'failed',detail:'Conflicts with '+(pr.baseRefName||'the base branch')+(pr.mergeCheck?' · GitHub is checking again':'')+' · x Fix conflicts'}:
+    pr.mergeable==='UNKNOWN'?{status:'pending',detail:pr.mergeCheck==='late'?'GitHub has not said whether it has conflicts':'GitHub is checking for conflicts'}:
     {status:'pending',detail:'You approve and merge on GitHub'};
   const feedback=feedbackStep({pr,state,issues,log,jobs,now});
   return [

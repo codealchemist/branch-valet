@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {labelDefinitions} from './labels.mjs';
 import {highestLevel} from './agent-models.mjs';
 import {shownReview,trusted} from './trust.mjs';
-import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,block} from './pr-model.mjs';
+import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,block,keepMergeable} from './pr-model.mjs';
 
 const execute=promisify(execFile);
 const fields='number,title,url,author,state,isDraft,isCrossRepository,headRefOid,headRefName,baseRefOid,baseRefName,labels,closingIssuesReferences,reviewRequests,reviews,reviewDecision,mergeable,statusCheckRollup,changedFiles,additions,deletions,updatedAt';
@@ -44,8 +44,17 @@ export function github(repo, run=gh) {
     if(!forks.has(pr.number))try{forks.set(pr.number,!trusted(JSON.parse(await api('pulls/'+pr.number))));}catch{return true;}
     return forks.get(pr.number);
   }
+  // Reading one PR makes GitHub check it for conflicts, and may already have the answer.
+  async function askMergeable(pr){
+    if(pr.mergeable!=='UNKNOWN'||pr.state!=='OPEN')return;
+    try{
+      const {mergeable,head}=JSON.parse(await api('pulls/'+pr.number));
+      if(typeof mergeable==='boolean'&&head?.sha===pr.headRefOid)pr.mergeable=mergeable?'MERGEABLE':'CONFLICTING';
+    }catch{}
+  }
   const item=async(pr,issues)=>{
     pr.repo=repo;
+    await askMergeable(pr);keepMergeable(pr);
     pr.outside=await fromOutside(pr);
     // Someone from outside can write "Fixes #12". That does not make it the PR of issue 12.
     pr.closingIssuesReferences=pr.outside?[]:(pr.closingIssuesReferences||[]).filter(ref=>linkedHere(ref,repo));
