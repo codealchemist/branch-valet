@@ -105,8 +105,13 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     }
     return history.get(pr.number);
   }
+  // The Issues console runs the independent reviews of its issues itself.
+  const working=pr=>{
+    const review=embed?.issueWork?.(pr);
+    return review?.kind==='review'&&review.pull===pr.number?[...jobs(pr),[review.provider,{role:'review',phase:'Independent review',started:review.started}]]:jobs(pr);
+  };
   const stepsFor=(pr,state=workflow(repo,pr.number,true).read())=>prSteps({pr,state,...historyOf(pr),
-    reports:s.reports.get(revision(pr)),jobs:jobs(pr),pipeline:pipelines.get(pr.number)});
+    reports:s.reports.get(revision(pr)),jobs:working(pr),pipeline:pipelines.get(pr.number)});
   const flowTitle=pr=>'Flow #'+pr.number+' · '+clean(pr.title).replaceAll('\n',' ');
   function showFlow(pr){
     s.reading=false;

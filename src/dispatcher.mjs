@@ -68,7 +68,7 @@ const stats=resourceStats(["Machine"],interactive?usage:null,draw);
 const sample=()=>stats.sample();
 // Open PRs linked to the listed issues. Read after each poll, without delaying it.
 let prs=null,loadingPrs=null;
-const linkedPrs=()=>prs||=issuePrs(s.repo,{returns:(pr,state)=>autoOn()&&Boolean(testAgent(pr,state))});
+const linkedPrs=()=>prs||=issuePrs(s.repo,{returns:(pr,state)=>autoOn()&&Boolean(testAgent(pr,state)),live:pullLive});
 const loadPrs=()=>loadingPrs||=readPrs();
 // The issue poll and the PR list both read the PRs. The read that started last counts.
 let prRead=0,prsReadAt=0;
@@ -251,6 +251,17 @@ function askPauseAll(){
   title:s.paused?"Resume all? "+(s.autoDispatch?"Auto Send starts what waits.":"Work can start again."):"Pause all? No new work starts on any issue. Agents that run now go on.",
   run(){s.paused=!s.paused;msg("Dispatch "+(s.paused?"paused.":"resumed."));if(!s.paused)maybeAutoDispatch();}});
 }
+// What the agent of the issue of a PR does now, or null. pull is the PR it reviews.
+function issueWork(pr){
+ const r=issuesOf(pr).map(latestRunner).find(r=>ACTIVE.includes(r?.status));
+ return r?{issue:r.issue,kind:r.kind,pull:r.pr,started:r.started,provider:runtimeProvider(r.agent),text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
+}
+// The work of this console on a PR, for the steps that its issue shows.
+function pullLive(pr){
+ const jobs=[...pullWork.busy].filter(([,job])=>job.number===pr.number).map(([key,job])=>[job.provider??key,job]),work=issueWork(pr);
+ if(work?.kind==="review"&&work.pull===pr.number)jobs.push([work.provider,{role:"review",phase:"Independent review",started:work.started}]);
+ return {jobs,pipeline:pullWork.pipelines.get(pr.number)};
+}
 function prConsole(view,prefix,options){
  view.said="";
  const paint=()=>{
@@ -267,7 +278,7 @@ function reviewView(issue,pr){
  const git=github(s.repo),view={issue};
  prConsole(view,"PR #"+pr.number+" · ",{
   git:{...git,list:async()=>[await git.view(pr.number)]},
-  embed:{busy:pullBlocked,agentJobs:provider=>issuesOfAgent("agent:"+provider),heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
+  embed:{busy:pullBlocked,agentJobs:provider=>issuesOfAgent("agent:"+provider),issueWork,heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
    close(){s.review=null;draw();},
    reviewRequest(){
     const button=reviewButtonFor(s.issues.find(q=>q.number===issue));
@@ -296,10 +307,7 @@ function pullsView(){
   waiting:()=>waitingLine(bridge?.waiting()||[]),
   embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),close:closePulls,jump:jumpToWork,busy:pullBlocked,paused:pausedPull,pause:pr=>pauseRequest({pr}),
    header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error}),
-   issueWork(pr){
-    const r=issuesOf(pr).map(latestRunner).find(r=>ACTIVE.includes(r?.status));
-    return r?{issue:r.issue,kind:r.kind,provider:runtimeProvider(r.agent),text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
-   },
+   issueWork,
    decision(pr){
     const number=issuesOf(pr).find(n=>s.issues.some(q=>q.number===n)&&(reviewHeld(n)||(state=>state.pending&&!state.decision)(issueState(n))));
     if(!number)return null;
@@ -713,6 +721,7 @@ function flowView(q,width){
   chosen:choiceLine(q),choice:choosing.has(q.number)?"now":waitsForChoice(q)?"next":choiceBlocked(q)?"":"possible",
   canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)||pullRuns(q)?null:shownStatus(q,state),
   running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
+  since:busy&&runner.kind==="work"?runner.started:undefined,reviewing:busy&&runner.kind==="review",
   prs:linkedPrs().of(q.number),prsLoaded:linkedPrs().loaded(),prNext:pullRuns(q)?"":linkedPrs().summary(q.number,find(q,"status:"))?.next,prLines:linkedPrs().lines(q.number,find(q,"status:"),width)},width);
 }
 // Independent review on request, also with Auto Send off.

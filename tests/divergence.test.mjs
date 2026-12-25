@@ -222,6 +222,7 @@ test('work submitted in a discussion goes to the checks without another agent tu
   assert.equal(read(root,'agent.log'),null,'no new agent turn');
   assert.equal(await git('rev-parse','HEAD'),sha);
   assert.ok(store.read().events.some(event=>/^Privacy scan/.test(event.name))&&store.read().events.some(event=>/^Security scan/.test(event.name)),'the checks run');
+  assert.equal(store.read().submitted,true,'so the flow shows Privacy and Security, not Prepare');
 });
 
 test('a paused divergence has its own message',()=>{

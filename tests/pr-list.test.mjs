@@ -143,7 +143,7 @@ test('the columns say who reviewed, how the tests went and that there is no CI',
   workflow('org/project',7).save({history:[{sha:'head31',result:'Passed'}]});
   workflow('org/project',8).save({history:[{sha:'head36',result:'Failed'}]});
   let reviewing=false;
-  const app=open({issueWork:pr=>reviewing&&pr.number===34?{kind:'review',provider:'claude',text:'Issue #9 · claude · review'}:null});
+  const app=open({issueWork:pr=>reviewing&&pr.number===34?{kind:'review',pull:34,provider:'claude',text:'Issue #9 · claude · review'}:null});
   await app.refresh();await settle();
   const row=number=>app.frame().split('\n').find(line=>line.includes('PR '+number)&&/^[ >]/.test(line)&&!line.includes('#'+number));
   assert.match(app.frame(),/AUTHOR +REVIEWER +TESTS +CI +Y S T P R/);
@@ -156,6 +156,7 @@ test('the columns say who reviewed, how the tests went and that there is no CI',
   assert.match(app.frame(),/CI · GitHub reports no checks for this commit/);
   reviewing=true;
   assert.match(row(34),/codex +claude +—/,'who is reviewing now');
+  assert.match(row(34),/ ▶ /,'and its Review step runs');
   const narrow=plain(app.render(80,45));
   assert.match(narrow,/REVIEWER +Y S T P R/);assert.match(narrow,/> +31 +claude +✓/);
 });

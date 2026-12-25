@@ -41,8 +41,9 @@ export function nextForIssue(pr,state,steps,status,returns=false){
   return status==='status:in-review'?again+' · v':inPrs('v',again);
 }
 
-// store(number,pr) returns the saved workflow state.
-export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,number,pr).read(),now=Date.now,returns=()=>false}={}){
+// store(number,pr) returns the saved workflow state. live(pr) returns {jobs,
+// pipeline}, the work of this console on a PR, which the saved records don't have.
+export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,number,pr).read(),now=Date.now,returns=()=>false,live=()=>({})}={}){
   let map=null,all=[],cache=new Map();
   const safe=(read,fallback)=>{try{return read();}catch{return fallback;}};
   // Saved records are read again after two seconds, not on every frame.
@@ -53,8 +54,10 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
     const source={pr,state,log:safe(()=>log.read(pr.number),[]),
       issues:(pr.closingIssuesReferences||[]).flatMap(ref=>safe(()=>[{...store(ref.number,false),number:ref.number}],[]))};
     const plain=step=>({...step,detail:withoutKey(step.detail),...(step.children?{children:step.children.map(plain)}:{})});
-    const steps=prSteps(source).map(plain);
-    const entry={time:now(),state,steps,events:prTimeline(source)};
+    const saw=prSteps(source).map(plain),{jobs,pipeline}=live(pr);
+    // Without jobs, the records alone say whether another console still works on it.
+    const steps=jobs?.length||pipeline?prSteps({...source,jobs:jobs?.length?jobs:undefined,pipeline}).map(plain):saw;
+    const entry={time:now(),state,saw,steps,events:prTimeline(source)};
     cache.set(pr.number,entry);
     return entry;
   }
@@ -63,7 +66,7 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
     set(prs){all=[...prs];map=linkPrs(prs);cache=new Map();},
     of,
     // The saved state and steps of every open PR, for the status file.
-    details:()=>all.map(pr=>{const {state,steps}=info(pr);return {pr,state,steps};}),
+    details:()=>all.map(pr=>{const {state,saw}=info(pr);return {pr,state,steps:saw};}),
     loaded:()=>Boolean(map),
     // Table cell: "#31 ✓ ✓ ✓ ✓ ○", with "+1" when more PRs are open.
     cell(number,icons=true){

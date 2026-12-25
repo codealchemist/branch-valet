@@ -6,6 +6,10 @@ const ICONS={passed:'✓',failed:'✗',held:'!',pending:'○',skipped:'–'};
 const TONES={passed:'32',failed:'31',held:'35',running:'33',pending:'90',skipped:'90'};
 const WORDS={passed:'passed',failed:'failed',held:'needs your decision',pending:'waiting',skipped:'skipped',running:'running'};
 
+// A detail such as "Waiting for codex" or "Review requested" already says that
+// nothing runs yet, or that it does.
+const runningText=detail=>!detail?WORDS.running:/running|waiting|requested|pending/i.test(detail)?detail:WORDS.running+' · '+detail;
+
 export function duration(ms){
   const seconds=Math.max(0,Math.floor(ms/1000));
   return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
@@ -21,7 +25,7 @@ export function flowLines(steps,{width=80,now=Date.now(),styled=true,frame=loadi
     const status=step.status||'pending';
     const icon=status==='running'?frame:ICONS[status]||'○';
     const time=step.started?' · '+duration((step.ended||now)-step.started):'';
-    const detail=(step.detail||WORDS[status])+(status==='pending'||status==='skipped'?'':time);
+    const detail=(status==='running'?runningText(step.detail):step.detail||WORDS[status])+(status==='pending'||status==='skipped'?'':time);
     const text=(icon+(indent?' ':'  ')+step.name.padEnd(nameWidth-(indent?2:0))+detail).slice(0,Math.max(0,width-(indent?6:1)));
     return paint(text,status==='running'?'1;'+TONES.running:TONES[status]);
   }

@@ -16,6 +16,8 @@ test('flow lines show each step with its status, activity and elapsed time',()=>
     ' ○  Push and comment  waiting']);
   assert.equal(flowSummary(steps.map((s,i)=>({...s,short:['Security','Tests','Push'][i]})),{frame:'*'}),'✓ Security ─ * Tests ─ ○ Push');
   assert.equal(duration(3725000),'62:05');
+  const detail=text=>flowLines([{name:'Work',status:'running',detail:text}],{styled:false,frame:'*'})[0].trim();
+  assert.deepEqual(['Self-review',undefined,'Waiting for codex · busy'].map(detail),['*  Work  running · Self-review','*  Work  running','*  Work  Waiting for codex · busy']);
 });
 
 test('workflow stages map onto the implementation pipeline, including holds',()=>{
@@ -72,7 +74,7 @@ test('the screen writer repaints only changed rows and redraws fully after a res
 test('children appear below their step, and in the summary while active',()=>{
   const steps=[{name:'Review',status:'failed',detail:'Changes requested',children:[{name:'Address feedback',status:'running',detail:'Claude · Implementation'}]},{name:'Merge',status:'pending'}];
   assert.deepEqual(flowLines(steps,{styled:false,frame:'*'}),[
-    ' ✗  Review              Changes requested',' │  └ * Address feedback  Claude · Implementation',' │',
+    ' ✗  Review              Changes requested',' │  └ * Address feedback  running · Claude · Implementation',' │',
     ' ○  Merge               waiting']);
   assert.ok(flowLines(steps,{styled:false,frame:'*',width:30}).every(line=>line.length<=30));
   assert.equal(flowSummary(steps,{frame:'*'}),'✗ Review (* Address feedback) ─ ○ Merge');

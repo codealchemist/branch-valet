@@ -276,6 +276,8 @@ async function prepare(state,stage){
   }
   const sha=await git('rev-parse','HEAD');
   const missing=discussed?await unfinished(sha):'',finished=discussed&&!missing;
+  // The flow shows the checks as steps of their own, because the work is done.
+  if(finished)state.submitted=true;
   if(missing)versionNote=(versionNote&&versionNote+' ')+'The user asked you in the discussion to publish this work. Before you submit it: '+missing+'.';
   let write=false;
   const single=oneByOne(pending?.kind);

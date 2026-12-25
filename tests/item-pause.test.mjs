@@ -165,3 +165,16 @@ test('the conflict fix runs with the issues on screen',async t=>{
   await done;
   assert.equal(s.review,null);assert.match(s.msg,/#36 · Pipeline halted/,'docker is missing here');
 });
+
+test('the PR steps of an issue show the review and the checks that this console runs',t=>{
+  setup(t,[issue(42,codex,'status:in-review')]);
+  const pr={number:7,title:'Fix',url:'u',headRefOid:'h'.repeat(40),headRefName:'agent/issue-42',baseRefName:'main',reviews:[],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[]};
+  const steps=()=>{linkedPrs().set([pr]);return plain(linkedPrs().lines(42,'status:in-review',100).join('\n'));};
+  t.after(()=>{linkedPrs().set([]);pullWork.busy.clear();});
+  assert.match(steps(),/○ +Review +Not reviewed yet/);
+  s.runners.set('r',{id:'r',issue:42,agent:'agent:claude',kind:'review',pr:7,status:'reviewing',started:Date.now()});
+  assert.match(steps(),/Review +running · Claude · Independent review/);
+  s.runners.clear();
+  pullWork.busy.set('codex test 7',{provider:'codex',number:7,role:'test',phase:'Running tests',started:Date.now()});
+  assert.match(steps(),/Tests +Running tests · 0:/);
+});

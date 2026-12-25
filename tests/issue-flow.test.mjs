@@ -28,6 +28,14 @@ test('a stopped step names its reason and key, a running one asks for nothing',(
   const busy=show(['agent:codex','status:in-progress'],{running:'codex · running',state:{...state,held:false,pending:undefined,stage:'Implementation'}});
   assert.match(busy,/codex · running[\s\S]*▶ +Implementation/);assert.doesNotMatch(busy,/Next:/);
 });
+test('work that starts shows as running before it records anything',()=>{
+  const flow=extra=>show(['agent:codex','status:in-progress'],{running:'codex · running',since:1000,...extra});
+  assert.match(flow(),/▶ +Prepare +running · Starting the agent[\s\S]*○ +Implementation +waiting/);
+  const old={provider:'codex',stage:'Published',failures:0,history:[],updated:900,events:[]};
+  assert.match(flow({state:old}),/▶ +Prepare +running/,'the record is from an earlier run');
+  assert.match(flow({state:{...old,stage:'Self-review',updated:1100}}),/✓ +Prepare[\s\S]*▶ +Implementation +running · Self-review/);
+  assert.doesNotMatch(show(['status:in-review'],{running:'claude · independent review',reviewing:true,state:{...old,stage:'Implementation'}}),/Implementation +running/,'a review does not implement');
+});
 test('an open pull request follows the work with its own steps',()=>{
   const state={provider:'codex',stage:'Published',failures:0,history:[],updated:1,events:[]};
   const text=show(['agent:codex','status:in-review'],{state,prs:[{number:40}],prNext:'Approve and merge on GitHub · f, then o',prLines:['PR #40 · Robot']});

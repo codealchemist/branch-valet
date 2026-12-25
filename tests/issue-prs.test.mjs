@@ -57,6 +57,18 @@ test('the PR view shows steps and history without keys of the other console',()=
   assert.deepEqual(list.lines(9,'',100),[]);
 });
 
+test('the issue shows the work that runs on its PR, and the status file only what is saved',()=>{
+  const flow=live=>{
+    const list=issuePrs('o/r',{log:{read:()=>[]},store:(number,isPr)=>isPr?{proposal:{sha:'edit',expected:head}}:passed,live:()=>live});
+    list.set([pr(31)]);return Object.assign(list,{text:plain(list.lines(7,'status:in-review',100).join('\n'))});
+  };
+  const saved=flow({jobs:[]});assert.match(saved.text,/○ +Tests +waiting/);
+  const checks=flow({jobs:[['codex',{role:'pipeline'}]],pipeline:{p:{sha:'edit'},steps:[{id:'tests',status:'running',detail:'npm test',started:Date.now()}]}});
+  assert.match(checks.text,/Tests +running · npm test/);assert.equal(checks.cell(7),'#31    ○ ○ ▶ ○ ○');
+  assert.deepEqual(checks.details()[0].steps,saved.details()[0].steps);
+  assert.match(flow({jobs:[['claude',{role:'review',phase:'Independent review'}]]}).text,/Review +running · Claude · Independent review/);
+});
+
 test('the PR list reuses issues the caller already read',async()=>{
   const calls=[];
   const result=await github('o/r',async args=>{calls.push(args[0]);return JSON.stringify([pr(1,{closingIssuesReferences:[{number:7}]})]);})
