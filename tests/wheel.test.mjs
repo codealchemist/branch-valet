@@ -90,11 +90,11 @@ test('z moves the arrows into the pane below the issues and Esc or z takes them 
   key(' ');assert.deepEqual(at(),[1,10]);
   key('\x1b[A');key('\x1b[5~');assert.deepEqual(at(),[1,1]);
   key('\x1b[F');assert.equal(s.detailScroll,Infinity);key('\x1b[H');assert.equal(s.detailScroll,0);
-  key('\x1b');assert.deepEqual([s.reading,s.flow],[false,true],'the flow stays open');
+  key('z');assert.deepEqual([s.reading,s.flow],[false,true],'the flow stays open');
   key('\x1b[B');assert.deepEqual(at(),[2,0]);
   key('\x1b[6~');assert.deepEqual(at(),[2,8],'PgDn works without z');
   key('z');assert.equal(s.reading,true);key('z');assert.equal(s.reading,false);
-  key('\x1b');assert.equal(s.flow,false);
+  key('z');key('\x1b');assert.deepEqual([s.reading,s.flow],[false,false],'Esc closes the flow at once');
 });
 
 test('z moves the arrows into the details of a PR, and another PR starts at the top',async()=>{

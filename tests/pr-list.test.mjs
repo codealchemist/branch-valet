@@ -159,3 +159,17 @@ test('the columns say who reviewed, how the tests went and that there is no CI',
   const narrow=plain(app.render(80,45));
   assert.match(narrow,/REVIEWER +Y S T P R/);assert.match(narrow,/> +31 +claude +✓/);
 });
+
+test('f opens the flow below the PR list, then over it, then closes it, and Esc closes it at any point',async t=>{
+  const app=fixture(t,[make(31),make(32)]).open({});
+  await app.refresh();
+  const list=/PR 31[\s\S]*PR 32[\s\S]*─ Flow/,title=()=>app.s.overlay?.title;
+  app.key('f');assert.match(app.frame(),list);assert.match(app.frame(),/f full screen/);
+  app.key('j');await settle();
+  assert.match(app.frame(),list);assert.equal(title(),'Flow #32 · PR 32','the flow follows the selected PR');
+  app.key('z');app.key('j');assert.equal(app.s.index,1,'the arrows scroll the flow after z');
+  app.key('f');assert.doesNotMatch(app.frame(),list);assert.match(app.frame(),/Flow #32[\s\S]*f\/Esc close flow/);
+  app.key('k');assert.equal(app.s.index,1);
+  app.key('f');assert.equal(app.s.overlay,null);assert.match(app.frame(),/PR details/);
+  for(const keys of ['f','fz','ff']){for(const key of keys)app.key(key);app.key('\x1b');assert.deepEqual([app.s.overlay,app.s.reading],[null,false],keys);}
+});

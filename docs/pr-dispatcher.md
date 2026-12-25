@@ -48,10 +48,10 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 | PgUp / PgDn, Esc | Scroll details and return one level |
 | Mouse wheel or trackpad | Over the PR list, move the selection. Anywhere else, scroll the text |
 | ↑/↓, Space, Home / End | Scroll an open view such as a diff, log or flow |
-| z | Move the arrows into the PR details, or back to the list |
+| z | Move the arrows into the PR details or the flow below the list, or back to the list |
 | Space | In the Issues console: [pause](../README.md#pause-an-issue-or-pr) the PR and its issue, or resume them |
 | Tab, n / p | In a changed files list, switch between choosing a file and reading its diff, or open the next or previous file |
-| f | Flow of the PR: steps completed, history and next actions |
+| f | Flow of the PR: steps completed, history and next actions. The first press opens it below the list, the second gives it the place of the list and the third closes it. Esc closes it at any point |
 | x | Fix conflicts with the base branch, rerun the checks and push |
 
 **Read the columns.** They need a terminal at least 85 columns wide. A narrower one shows only Reviewer and the steps.

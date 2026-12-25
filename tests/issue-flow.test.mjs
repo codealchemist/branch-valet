@@ -38,5 +38,11 @@ test('f opens the flow without a pull request and highlights its button',()=>{
   s.runners.clear();s.labelPicker=null;s.menuMode='main';s.sel=0;s.issues=[{number:32,title:'x',labels:['status:ready']}];
   const button=()=>menuRows().flat().find(item=>item.shortcut==='f');
   assert.deepEqual([button().label,button().active],['Flow',false]);
-  for(const close of ['\x1b','f']){key('f');assert.equal(button().active,true);key(close);assert.equal(button().active,false);}
+  key('f');assert.equal(button().active,true);key('\x1b');assert.equal(button().active,false);
+  // Three presses: below the list, over the list, closed.
+  key('f');assert.equal(s.flow,true);
+  key('f');assert.equal(s.flow,'full');assert.equal(button().active,true);
+  key('\x1b[B');assert.deepEqual([s.sel,s.detailScroll],[0,1],'the arrows scroll while the list is hidden');
+  key('f');assert.deepEqual([s.flow,s.detailScroll],[false,0]);
+  key('f');key('f');key('\x1b');assert.equal(s.flow,false,'Esc also closes the full flow');
 });

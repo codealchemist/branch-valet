@@ -201,7 +201,7 @@ For manual control over review and revision, turn off Auto Send before the issue
 
 ## Keyboard reference
 
-Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In both lists, **z** moves the arrows into the pane below, such as the details or the flow of an issue. There **↑/↓**, **Space** and **Home/End** scroll, and **z** or **Esc** takes the arrows back to the list. In the PR list, the same keys scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
+Use **↑/↓** or **j/k** to select an item, **Tab/Shift+Tab** to switch menu rows, **←/→** to choose an action and **Enter** to activate it. **Esc** goes back one level. The divider above a submenu shows its parent. **PgUp/PgDn** scroll details. In both lists, **z** moves the arrows into the pane below, such as the details or the flow of an issue. There **↑/↓**, **Space** and **Home/End** scroll, and **z** or **Esc** takes the arrows back to the list. With the flow open, **Esc** closes it instead. In the PR list, the same keys scroll full-screen views, and **Tab** in a changed files list moves the arrows into the diff.
 
 The mouse wheel or trackpad works in every view of both consoles, on whatever is under the pointer. Over the list of issues, PRs or new issues it moves the selection. Over the pane below, it scrolls the details, flow, output or jobs. In diffs, reviews and decision screens it always scrolls the text, also while the arrows choose a file. To select text in the consoles, hold **Option** in iTerm2 and VS Code, **Fn** in Terminal or **Shift** in most others.
 
@@ -220,7 +220,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
 | **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: fix it in a discussion | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
-| **f** | Flow of the issue: every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR: completed steps, history and next actions |
+| **f** | Flow of the issue. Press **f** once to open it below the list, again to give it the place of the list, and a third time to close it. **Esc** closes it at any point. It shows every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR, with the same three steps: completed steps, history and next actions |
 | **x** | Fix the conflicts of the issue's PR with the base branch and rerun the checks. Choose the agent, then **P** to push the result or **h** to hold it. The view does not change | Same, for the PR |
 | **n** | New issues: draft one from an idea or import from a file | — |
 | **U** | Review privacy or security findings or package requests, or compare diverged versions | Same |

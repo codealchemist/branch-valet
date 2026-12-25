@@ -469,6 +469,7 @@ test('the shortcuts match the Issues console, also inside the flow',async t=>{
   assert.equal(app.running(),false);
   app.key('f');assert.ok(app.s.overlay.flow);
   await app.key('r');assert.equal(lists,before+2);assert.ok(app.s.overlay.flow,'the flow stays open');
+  app.key('f');assert.ok(app.s.overlay.full);
   app.key('f');assert.equal(app.s.overlay,null);
   for(const old of ['g','G']){app.key(old);assert.equal(app.s.overlay,null);}
   assert.equal(lists,before+2);

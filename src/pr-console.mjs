@@ -67,7 +67,10 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   const show=text=>{s.message=clean(text).replaceAll('\n',' ');paint();};
   const closeMenu=()=>{s.menus=[];s.column=s.row=0;};
   // z moves the arrows from the list into the details below, and back.
-  const reading=()=>s.reading&&!s.overlay&&!s.menus.length;
+  // The flow opens below the list, and f gives it the place of the list. Every
+  // other view takes that place at once.
+  const listed=()=>!s.overlay||Boolean(s.overlay.flow&&!s.overlay.full);
+  const reading=()=>s.reading&&listed()&&!s.menus.length;
   let invoking,commands=0;
   const running=()=>Boolean(commands||s.busy.size||embed?.header?.().jobs.length||s.prs.some(pr=>embed?.issueWork?.(pr))||s.loading||s.approval?.running?.()||s.live?.starting);
   const push=(title,items)=>{if(s.overlay?.review)s.overlay=null;s.menus.push({title,items,parent:invoking?.title||title});s.column=s.row=0;paint();};
@@ -75,8 +78,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(s.overlay?.live&&s.live){stopLive();return;}
     if(single&&s.overlay?.review)return embed.close();
     if(fileView()?.reading)return readDiff(false);
-    if(reading()){s.reading=false;s.message='';paint();return;}
-    if(s.overlay){s.overlay=s.overlay.from||null;s.column=s.row=s.scroll=0;}
+    if(reading()&&!s.overlay){s.reading=false;s.message='';paint();return;}
+    if(s.overlay){s.reading=false;s.overlay=s.overlay.from||null;s.column=s.row=s.scroll=0;}
     else if(s.menus.length){if(fileView())s.scroll=0;s.menus.pop();s.column=s.row=0;}
     else if(embed?.list)return embed.close();
     s.message='';paint();
@@ -103,8 +106,10 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   }
   const stepsFor=(pr,state=workflow(repo,pr.number,true).read())=>prSteps({pr,state,...historyOf(pr),
     reports:s.reports.get(revision(pr)),jobs:jobs(pr),pipeline:pipelines.get(pr.number)});
+  const flowTitle=pr=>'Flow #'+pr.number+' · '+clean(pr.title).replaceAll('\n',' ');
   function showFlow(pr){
-    modal('Flow #'+pr.number+' · '+clean(pr.title).replaceAll('\n',' '),'');
+    s.reading=false;
+    modal(flowTitle(pr),'');
     s.overlay.flow=pr;
   }
   // The PR's next steps, available without leaving its flow. Actions that open
@@ -144,6 +149,9 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   function home(){
     if(s.approval?.over?.())s.approval=null;
     if(single&&!s.overlay&&!s.menus.length&&!s.approval&&selected())openReview(selected());
+    // Below the list, the flow is the one of the selected PR.
+    if(s.overlay?.flow&&listed()&&selected()&&selected().number!==s.overlay.flow.number)
+      Object.assign(s.overlay,{flow:selected(),title:flowTitle(selected())});
   }
   function reviewActions(overlay){
     const pr=s.prs.find(item=>item.number===overlay.review.number)||overlay.review;
@@ -292,7 +300,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   // settle: the wheel passes over many PRs, so only the one it stops on is read.
   function move(delta,settle=false){
     const view=fileView();
-    if(s.overlay||view?.reading||reading()&&!settle){s.scroll=Math.max(0,s.scroll+delta);paint();return;}
+    if(!listed()||view?.reading||reading()&&!settle){s.scroll=Math.max(0,s.scroll+delta);paint();return;}
     if(view){
       const index=Math.min(view.paths.length-1,Math.max(0,view.index+delta));
       if(index>=0&&index!==view.index)return selectFile(view,index);
@@ -1081,10 +1089,11 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       try{if(workflow(repo,selected().number,true).read().decision)return Promise.resolve(resumeDecision(selected())).catch(fail);if(!openRequest(selected())){const waits=embed?.decision?.(selected());if(waits)return waits.action();show('No undecided request.');}}catch(e){show(e.message);}
       return;
     }
+    if(k==='f'&&s.overlay?.flow&&listed()){s.overlay.full=true;s.reading=false;paint();return;}
     if(k==='\x1b'||k==='f'&&s.overlay?.flow)return back();
     if(k==='\x1b[5~'||k==='\x1b[6~'||(k===' '&&(s.overlay||fileView()||reading()))){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-1:1)*Math.max(1,(s.page||7)-1));paint();return;}
     if((s.overlay||fileView()||reading())&&['\x1b[H','\x1b[F'].includes(k)){s.scroll=k==='\x1b[H'?0:Infinity;paint();return;}
-    if(k==='z'&&!s.overlay&&!s.menus.length&&selected()){s.reading=!s.reading;s.message='';paint();return;}
+    if(k==='z'&&listed()&&!s.menus.length&&selected()){s.reading=!s.reading;s.message='';paint();return;}
     if(k==='\x1b[A'||k==='k')return move(-1);
     if(k==='\x1b[B'||k==='j')return move(1);
     if(k==='\t'&&fileView()&&fileView().paths.length)return readDiff(!fileView().reading);
@@ -1114,7 +1123,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   // scrolls the open view, also while the arrows choose a file.
   function wheel(lines,row){
     if(s.approval)s.approval.wheel(lines);
-    else if(!s.overlay&&!s.menus.length&&row<=s.paneTop)return move(wheelRows(lines),true);
+    else if(listed()&&!s.menus.length&&row<=s.paneTop)return move(wheelRows(lines),true);
     else s.scroll=Math.max(0,s.scroll+lines);
     paint();
   }
@@ -1140,7 +1149,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     const actions=wrapped.length<=Math.max(rows.length,Math.floor(height/4))?wrapped:
       buttonRows.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
     const files=fileView();
-    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   z/Esc choose PR':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   z read   PgUp/PgDn details',width),
+    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):!listed()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay.flow?'f/Esc close flow':'Esc back'):reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):s.overlay?'↑↓ PR   ←→ move   Enter select   z read   Space/PgDn PgUp page   f full screen   Esc close flow':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   z read   PgUp/PgDn details',width),
       ...(work.leaving?[shorten(quitNotice(pullJobs(holding(s.busy)),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
       field(s.message||(embed?'':notice),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
@@ -1150,7 +1159,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       [color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:name)+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
     const line=!top&&waiting();
     if(line)out.push(color(shorten(line,width),'1;93'));
-    if(!s.overlay){
+    if(listed()){
       if(!top)for(const [provider,job] of activeJobs()){
         if(!local.includes(provider))continue;
         if(!job?.number)continue;
@@ -1161,7 +1170,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       if(top)out.splice(1,0,...lines);else out.push(...lines);
     }
     const room=height-footer.length-out.length-2;
-    const count=s.overlay?0:Math.max(0,Math.min(s.prs.length,Math.ceil(room/3),room-2));
+    const count=!listed()?0:Math.max(0,Math.min(s.prs.length,Math.ceil(room/3),room-2));
     const start=Math.max(0,Math.min(s.index-Math.floor(count/2),s.prs.length-count));
     const list=s.prs.slice(start,start+count).map(item=>{
       const active=jobs(item),running=active[0];
@@ -1188,7 +1197,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     });
     // The Review column only grows for a text that asks for it. The titles give way.
     const statusWidth=Math.max(16,...list.map(row=>row.wide?row.status.length+1:0));
-    if(!s.overlay)out.push(rule,color(shorten((compact?'   #    REVIEWER    Y S T P R  ':
+    if(listed())out.push(rule,color(shorten((compact?'   #    REVIEWER    Y S T P R  ':
       '   #    AUTHOR    REVIEWER     TESTS     CI       Y S T P R  ')+'REVIEW'.padEnd(statusWidth)+'TITLE',width),'1;36'));
     for(const {item,steps,reviewer,tests,status,working} of list){
       const columns=compact?field(shorten(reviewer,11),12):field(item.owners.join('/')||'?',10)+

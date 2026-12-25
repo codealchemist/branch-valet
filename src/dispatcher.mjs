@@ -754,7 +754,7 @@ function footerLines(width=process.stdout.columns||120){
   if(row===2&&measure(buttons.join(" "))>width)
    return statusLines(buttons.map(x=>terminalSafe(x).trim().replaceAll(" · ", " ")));
   return fitButtons(buttons,index,width,measure);
- })].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · z/Esc choose issue":"↑↓ "+(s.jobsView?"scroll":"issue")+" · Tab/Shift+Tab rows · ←/→ move · Enter select · Esc back · "+(s.jobsView?"":"z read · ")+"PgUp/PgDn details"]);
+ })].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):flowFull()||s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · "+(flowFull()?"f/Esc close flow":s.flow?"z choose issue · Esc close flow":"z/Esc choose issue"):"↑↓ "+(s.jobsView?"scroll":"issue")+" · Tab/Shift+Tab rows · ←/→ move · Enter select · Esc back · "+(s.jobsView?"":"z read · ")+"PgUp/PgDn details"]);
 }
 const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
@@ -776,10 +776,12 @@ function draw(){
   updated:s.last,polling:s.polling,seconds:cfg.pollIntervalSeconds,jobs,error:s.error,frame:loadingFrame(),limit:h<24?1:3},w),
  color("─".repeat(Math.min(w,160)),"90"),""];
  const footer=footerLines(),bottomLines=footer.length+1;
- a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
+ const full=flowFull();
+ // The full flow also takes the rows of the stats, the list and its heading.
+ if(full)a.length-=2;else a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
  const selected=currentIssue(),detailWidth=Math.max(1,w-2);
- const detailLines=s.jobsView?wrapText(stats.queue(),detailWidth):s.flow&&selected?flowView(selected,detailWidth):s.containerDetails?[
+ const detailLines=s.jobsView?wrapText(stats.queue(),detailWidth):s.flow&&selected&&!flowOver()?flowView(selected,detailWidth):s.containerDetails?[
   "Container details: "+s.containerDetails.agent,"",
   ...wrapText(s.containerDetails.text,detailWidth)
  ]:s.errorLoading?["Loading agent output…"]:s.errorViewer?[
@@ -796,14 +798,14 @@ function draw(){
  const rows=s.labelPicker?[]:s.issues.slice(start,start+listRows).map(q=>rowStatus(q,workflow(s.repo,q.number).read()));
  // The Agent column only grows for a text that asks for it. The titles give way.
  const agentWidth=Math.max(11,...rows.map(now=>now.wide?now.short.length:0));
- a[a.length-1]=color(clip("   #  STATUS          ASSIGNMENT      "+"AGENT".padEnd(agentWidth+2)+(w>=100?"PR     Y S T P R  ":"PR     ")+"ISSUE",w),"1;36");
+ if(!full)a[a.length-1]=color(clip("   #  STATUS          ASSIGNMENT      "+"AGENT".padEnd(agentWidth+2)+(w>=100?"PR     Y S T P R  ":"PR     ")+"ISSUE",w),"1;36");
  if(s.labelPicker){
   if(!s.labelPicker.names.length)a.push("   No manually assignable labels found.");
   for(let i=start;i<Math.min(s.labelPicker.names.length,start+listRows);i++){
    const name=s.labelPicker.names[i],checked=s.labelPicker.checked.has(name),row=menuButton({label:"["+(checked?"x":" ")+"] "+name},i===s.labelPicker.index&&s.labelPicker.focus==="options");
    a.push(row.padEnd(w));
   }
- }else{
+ }else if(!full){
   if(!s.issues.length)a.push("   No open issues. Press n to create some.",color(clip("   From Claude Duet or GitHub, check the text for private data before you create one.",w),"90"));
   for(let i=start;i<Math.min(s.issues.length,start+listRows);i++){
    const q=s.issues[i],st=find(q,"status:");
@@ -814,7 +816,7 @@ function draw(){
    a.push(i===s.sel?color((head+before+state+after).padEnd(w),"30;103"):color(head,issueWorking(q.number)?"1;33":statusColor)+color(before,statusColor)+color(state,now.tone||statusColor)+color(after,statusColor));
   }
  }
- const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · f to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
+ const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow&&!flowOver()?(full?" Flow · f or Esc to close ":" Flow · f full screen · Esc to close "):s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
  const captionAt=a.length;a.push(color(rule.slice(0,ruleStart)+caption+rule.slice(ruleStart+caption.length),"90"));
  // Keep active work for the selected issue visible above its details, whole, and
  // leave some rows for these.
@@ -897,16 +899,22 @@ function selectIssue(index,settle=false){
  s.detailRequest++;s.issueDetails=null;s.detailsFor=null;s.detailsLoading=true;
  settled=setTimeout(loadSelectedDetails,150);draw();
 }
-// Views that take the arrows whole, because they are not about the selected issue.
-const paneOnly=()=>Boolean(s.jobsView||s.containerDetails||s.errorViewer||s.errorLoading);
+// s.flow is false, true (below the list) or "full" (over the list, too). The
+// label picker takes the place of the list, so it brings that place back. Output
+// and container details open over the flow, and Esc returns to it.
+const flowOver=()=>Boolean(s.containerDetails||s.errorViewer||s.errorLoading);
+const flowFull=()=>s.flow==="full"&&!s.labelPicker&&Boolean(currentIssue());
+// Views that take the arrows whole: the list is hidden, or they are not about the selected issue.
+const paneOnly=()=>Boolean(s.jobsView||s.containerDetails||s.errorViewer||s.errorLoading||flowFull());
 // Scrolls the pane below the list. Returns true when it used the key. z moves
-// the arrows into the pane and back, for keyboards without PgUp and PgDn.
+// the arrows into the pane and back, for keyboards without PgUp and PgDn. Esc
+// does the same, but closes the flow when it is open.
 function paneKey(k){
  if(s.labelPicker)return false;
  const page=s.panePage||10,open=paneOnly()||s.reading;
  let step={"\u001b[5~":-page,"\u001b[6~":page}[k];
  if(!open){if(k==="z"&&currentIssue()){s.reading=true;draw();return true;}}
- else if(["\u001b","z"].includes(k)&&!paneOnly()){s.reading=false;draw();return true;}
+ else if((k==="z"||k==="\u001b"&&!s.flow)&&!paneOnly()){s.reading=false;draw();return true;}
  else step??={"\u001b[A":-1,k:-1,"\u001b[B":1,j:1," ":page,"\u001b[H":-Infinity,"\u001b[F":Infinity}[k];
  if(step===undefined)return false;
  s.detailScroll=step===-Infinity?0:Math.max(0,s.detailScroll+step);draw();return true;
@@ -1543,8 +1551,10 @@ function key(k){
  if((k==="J"||s.jobsView&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
   s.jobsView=!s.jobsView;s.flow=s.reading=false;s.detailScroll=0;draw();void sample();return;
  }
- if((k==="f"||s.flow&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
+ if((k==="f"||s.flow&&k==="\u001b")&&!s.labelPicker&&!flowOver()){
   if(!currentIssue())return msg("Select an issue first.");
+  // f opens the flow, gives it the place of the list, then closes it.
+  if(k==="f"&&s.flow===true){s.flow="full";s.reading=false;draw();return;}
   s.flow=!s.flow;s.jobsView=s.reading=false;s.detailScroll=0;draw();return;
  }
  if(s.labelPicker){
