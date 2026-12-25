@@ -182,10 +182,19 @@ Choices need **y**. Every choice keeps GitHub's commits in the history, so nothi
 Once a PR has a review, press **V** on its issue or in the PR list. The view shows every review, newest first, with its commit, then the inline comments and the conversation.
 
 - **o** opens it in Sublime Text and **g** opens the PR on GitHub. **d** shows the diff.
-- **D** discusses it with an agent. The discussion is read-only unless you choose **e** for edit mode.
+- **D** discusses it with an agent. The discussion is read-only unless you choose **e** for edit mode. While the PR cannot be edited, for example because a review is pending, the button says why.
 - When you ask the agent to update the PR and exit, the security checks, the isolated tests and the push run right away, with every step on screen. Commits it leaves unpushed wait under **u** Review update.
 
 In the Issues console, a push from this view or from the PR list returns the issue to `status:in-review` and clears `review:complete`, so the next review covers the new commits. While an edit is open or waiting to be pushed, Auto Send leaves the issue alone. With Auto Send on, requested changes go back to the agent right away, so turn it off if you want to read reviews first.
+
+### Fix an issue in a discussion
+
+**D** on a held issue, or **1** / **2** and then **2** on any issue, opens the agent in the checkout of the issue. It can change files, run checks, merge the base branch to resolve conflicts and commit. It cannot reach GitHub.
+
+- **To publish what you agreed,** ask the agent to update the pull request, then exit. The privacy and security checks, the isolated tests and the push start by themselves, and the pull request is opened or updated. An issue in review goes back to `status:in-progress` until then. If something is missing, such as a merge of the newest base branch, the agent finishes it first.
+- **If you exit without asking for that,** nothing starts. The commits stay in the checkout and **w** continues the work.
+
+No discussion merges or closes a pull request. You do that on GitHub.
 
 ### Choose a review path
 
@@ -218,7 +227,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **s** | Stop the agent of the issue | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
-| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: fix it in a discussion | Discuss reviews / send back for fixes |
+| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), where the agent can edit and commit | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **f** | Flow of the issue. Press **f** once to open it below the list, again to give it the place of the list, and a third time to close it. **Esc** closes it at any point. It shows every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR, with the same three steps: completed steps, history and next actions |
 | **x** | Fix the conflicts of the issue's PR with the base branch and rerun the checks. Choose the agent, then **P** to push the result or **h** to hold it. The view does not change | Same, for the PR |

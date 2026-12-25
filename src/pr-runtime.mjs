@@ -100,6 +100,7 @@ export async function editDiscussion(provider,pr,dir,launch=interactive){
     'If review.json contains a halt entry, the dispatcher stopped at that step: start by explaining the problem and propose a fix. '+
     'To show a screenshot or Blender render, run image-preview --share FILE and tell the user to press Ctrl+\\ to view it in full resolution. '+
     'Try edits and run the project checks as requested. Commit the changes the user wants to keep. '+
+    'To resolve conflicts with the base branch, merge origin/'+(pr.baseRefName||'HEAD')+', which is up to date, and never rebase. '+
     'When the user asks to update the PR, commit, write a short summary of the change and the checks you ran to .git/dispatcher-ready, and tell the user to exit: '+
     'the dispatcher then runs its security checks and isolated tests, pushes and posts your summary as the PR comment. '+commentGuide+' '+
     'This session has no GitHub access. review.json holds the PR, its linked issues, reviews and comments as of now. If you need newer or other GitHub data, ask the user to paste it or to reopen the discussion. '+

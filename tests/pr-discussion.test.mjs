@@ -82,6 +82,29 @@ test('edit mode selects a provider and rechecks the branch before launch',async(
   assert.match(app.s.overlay.text,/unavailable/);
 });
 
+test('Edit mode is always offered, and says why it cannot be used',async()=>{
+  const open={...pr,isCrossRepository:false,headRefName:'feature'};
+  const talks=[];
+  const menu=async(change,jobs=[])=>{
+    const item={...open,...change};
+    const app=createConsole({repo:pr.repo,posts:fakePosts(pr.repo),paint(){},talk:async(...args)=>talks.push(args),
+      git:{list:async()=>[item],view:async()=>item,diff:async()=>'',discussion:async()=>({}),linkedIssues:async()=>[]},
+      embed:{list:true,busy:()=>'',reviewRequest:()=>null,agentJobs:()=>jobs,pushed(){}}});
+    await app.refresh();app.key('D');
+    const shown=text(app.render(140,40));await app.key('e');
+    return [shown,app.s.message];
+  };
+  assert.match((await menu({}))[0],/Edit mode(?! ·)/);
+  for(const [change,note,reason] of [[{legacyPending:true},'review pending',/a review of its issue is pending/],[{reviewRequests:[{login:'Copilot'}]},'review pending',/Copilot review is requested/],
+    [{isDraft:true},'draft',/Mark it ready on GitHub/],[{isCrossRepository:true},'fork',/not in this repository/]]){
+    const [shown,message]=await menu(change);
+    assert.ok(shown.includes('Edit mode · '+note),note);assert.match(message,reason);
+  }
+  const [shown,message]=await menu({},[{on:'issue',number:1,work:'work'},{on:'issue',number:2,work:'work'}]);
+  assert.match(shown,/Edit mode · busy/);assert.match(message,/Claude is busy with issue 1 and issue 2.*Codex is busy/);
+  assert.equal(talks.length,0);
+});
+
 test('edit discussion keeps the snapshot until PR work finishes and cleans up on failure',async()=>{
   const calls=[];
   const run=async(...args)=>calls.push(args);

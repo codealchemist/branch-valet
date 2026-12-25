@@ -153,6 +153,15 @@ if [ "$action" = has-work ]; then
   docker exec "$container" sh -c 'test -s "$1.session" || test -f "$1.active"' sh "$base"
   exit 0
 fi
+# Says when the agent last asked to publish its work on an issue. Empty if it did not.
+if [ "$action" = submission ]; then
+  repo=${3:?Repository required}
+  issue=${4:?Issue required}
+  case "$issue" in *[!0-9]*) exit 2 ;; esac
+  repo_key=$(repo_key_for "$repo")
+  docker exec "$container" sh -c 'stat -c "%y %s" "$1" 2>/dev/null || true' sh "/workspace/$repo_key/issue-$issue-work/.git/dispatcher-ready"
+  exit 0
+fi
 if [ "$action" = restart ] || [ "$action" = force-restart ]; then
   force=; if [ "$action" = force-restart ]; then force=force; fi
   require_migrated

@@ -102,7 +102,7 @@ test('the versions screen compares, explains and saves only a confirmed choice',
 
 // Runs the real host runner. docker and gh are local stand-ins.
 async function runner(t){
-  const data=await diverged(t),{root,dir,remote,git}=data,bin=join(root,'bin'),state=join(root,'state');
+  const data=await diverged(t),{root,dir,remote,git}=data,bin=join(root,'bin'),state=join(root,'state'),scanner=fileURLToPath(new URL('./fake-scanner.mjs',import.meta.url));
   await git('remote','add','origin','https://github.com/o/r.git');
   mkdirSync(bin);
   writeFileSync(join(bin,'gh'),`#!/bin/sh
@@ -114,7 +114,7 @@ case "$*" in
 esac
 `);
   writeFileSync(join(bin,'docker'),`#!/bin/sh
-case "$1" in info) echo 17179869184; exit;; stats) exit;; exec) shift;; *) echo "no docker $*" >&2; exit 9;; esac
+case "$1" in info) echo 17179869184; exit;; stats) exit;; run) exec '${process.execPath}' '${scanner}' "$@";; exec) shift;; *) echo "no docker $*" >&2; exit 9;; esac
 while :; do case "$1" in -w) shift 2;; -e) case "$2" in *=*) export "$2";; esac; shift 2;; -i) shift;; *) break;; esac; done
 shift
 cd '${dir}'
@@ -126,7 +126,7 @@ exec "$@"
 `);
   for(const name of ['gh','docker'])chmodSync(join(bin,name),0o755);
   const file=fileURLToPath(new URL('../src/implementation.mjs',import.meta.url));
-  const run=()=>exec(process.execPath,[file,'box','image','key','work','claude','o/r','7','Do it'],{timeout:60000,env:{...process.env,
+  const run=(extra={})=>exec(process.execPath,[file,'box','image','key','work','claude','o/r','7','Do it'],{timeout:60000,env:{...process.env,...extra,
     PATH:bin+':'+process.env.PATH,DISPATCH_STATE_DIR:state,DISPATCH_MANUAL:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'url.'+remote+'.insteadOf',GIT_CONFIG_VALUE_0:'https://github.com/o/r.git'}});
   return {...data,run,store:workflow('o/r',7,false,state)};
 }
@@ -207,6 +207,21 @@ test('an agent that reaches its usage limit is held with the reason, in both pla
   const state=store.read();
   assert.deepEqual([state.stage,state.limit.provider,state.limit.window,state.reason],['Awaiting user review','claude','5-hour',limited]);
   assert.ok(state.limit.resetsAt>Date.now()-60000);
+});
+
+test('work submitted in a discussion goes to the checks without another agent turn',async t=>{
+  const {root,dir,git,commit,base,theirs,run,store}=await runner(t),submit={DISPATCH_SUBMITTED:'1'};
+  await git('reset','-q','--hard',theirs);
+  const sha=await commit({'fix.txt':'fixed\n'},'Fix agreed in the discussion');
+  // The rejected finding of before was the reason for the discussion.
+  store.save({history:[],failures:0,stage:'Security review',held:true,provider:'claude',pending:{kind:'security',id:'s',base,branch:'agent/issue-7',sha:theirs,items:['x']},decision:{id:'s',allowed:[],message:'Fixing this in a discussion'}});
+  writeFileSync(join(dir,'.git/dispatcher-ready'),'Fixed it. Tests pass.');
+  // This fixture has no installer, so the run ends there.
+  await assert.rejects(run(submit),error=>!/Decision discarded/.test(error.stderr));
+  assert.equal(store.read().decision,undefined);
+  assert.equal(read(root,'agent.log'),null,'no new agent turn');
+  assert.equal(await git('rev-parse','HEAD'),sha);
+  assert.ok(store.read().events.some(event=>/^Privacy scan/.test(event.name))&&store.read().events.some(event=>/^Security scan/.test(event.name)),'the checks run');
 });
 
 test('a paused divergence has its own message',()=>{

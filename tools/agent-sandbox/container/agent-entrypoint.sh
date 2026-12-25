@@ -153,9 +153,18 @@ set -- codex
 if [ -n "$model" ]; then set -- "$@" -c "model=\"$model\""; fi
 if [ -n "$effort" ]; then set -- "$@" -c "model_reasoning_effort=\"$effort\""; fi
 
+# A discussion can edit and commit, like the edit discussion of a pull request. On its
+# own Codex keeps .git read-only.
+codex_discussion() {
+  run_discussion codex ${model:+-c "model=\"$model\""} ${effort:+-c "model_reasoning_effort=\"$effort\""} \
+    -c 'approval_policy="never"' -c 'sandbox_mode="workspace-write"' \
+    -c 'sandbox_workspace_write.network_access=true' \
+    -c "sandbox_workspace_write.writable_roots=[\"$workdir/.git\"]" "$@"
+}
+
 # Keep interactive sign-in and discussion separate from unattended turns.
 if [ "$action" = discuss ] && [ -n "$session_id" ]; then
-  run_discussion "$@" resume "$session_id" "$prompt"
+  codex_discussion resume "$session_id" "$prompt"
   exit $?
 fi
 
@@ -188,5 +197,5 @@ cat "$session_log"
 session_id=$(node -e 'const fs=require("node:fs");let id="";for(const line of fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/)){try{const x=JSON.parse(line);if(x.type==="thread.started"&&x.thread_id)id=x.thread_id;}catch{}}process.stdout.write(id)' "$session_log")
 if [ -z "$session_id" ]; then echo "Codex did not return a session id; session cannot be resumed." >&2; exit 1; fi
 printf '%s' "$session_id" > "$session_file"
-if [ "$action" = discuss ] && [ "$status" -eq 0 ]; then run_discussion codex resume "$session_id"; exit $?; fi
+if [ "$action" = discuss ] && [ "$status" -eq 0 ]; then codex_discussion resume "$session_id"; exit $?; fi
 exit "$status"

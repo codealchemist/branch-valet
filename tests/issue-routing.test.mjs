@@ -50,7 +50,9 @@ test('the container starts the tools with the model of the turn, also for a save
   const options='codex|-c|model="m-1"|-c|model_reasoning_effort="high"|';
   assert.ok(run('codex','work').startsWith(options+'-c|approval_policy="never"|exec|--sandbox|workspace-write|'));
   assert.match(run('codex','work'),/^codex\|-c\|model="m-1".*\|exec\|.*\|resume\|--json\|t1\|/);
-  assert.ok(run('codex','discuss').startsWith(options+'resume|t1|'));
+  const edits='-c|approval_policy="never"|-c|sandbox_mode="workspace-write"|-c|sandbox_workspace_write.network_access=true|-c|sandbox_workspace_write.writable_roots=["'+join(work,'key/issue-7-work/.git')+'"]|resume|t1|';
+  assert.ok(run('codex','discuss').startsWith(options+edits),'a discussion can commit');
+  assert.ok(run('codex','discuss',{}).startsWith('codex|'+edits),'also from an older launcher');
   assert.ok(run('codex','review').startsWith(options+'-c|approval_policy="never"|-c|permissions.'));
 });
 

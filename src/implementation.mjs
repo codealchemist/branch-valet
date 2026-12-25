@@ -34,6 +34,8 @@ let expected=initialHead;
 const pr=action==='pr-work',branch=pr?head:'agent/issue-'+n;
 const edit=pr&&process.env.DISPATCH_PR_EDIT;
 const proposalStep=process.env.DISPATCH_PROPOSAL_ACTION;
+// The agent committed this work in a discussion, where you asked it to publish it.
+const discussed=!pr&&process.env.DISPATCH_SUBMITTED==='1';
 const store=proposalStep?tracked(workflow(repo,n,pr)):workflow(repo,n,pr);
 // The consoles keep the output of issue work themselves.
 const toLog=pr&&(proposalStep||!process.env.DISPATCH_PR_EDIT)?teeOutput(repo,'pr'+n,proposalStep||'fix',provider):()=>{};
@@ -239,8 +241,18 @@ async function enterCheckout(state,step){
   if(!edit||choice!=='discuss')diverged(ours,theirs,ours);
   versionNote='This checkout ('+ours+') and the PR on GitHub ('+theirs+') both have new commits. Compare them with the user first. The update needs a merge of '+theirs+' into this branch.';
 }
+// What a discussion left to do before its commits can be checked and pushed, or ''.
+async function unfinished(sha){
+  if(!await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''))return 'write the PR summary';
+  if(await git('branch','--show-current')!==branch||await git('status','--porcelain'))return 'commit or discard the unsaved changes';
+  if(!await isAncestor(base,'HEAD'))return 'merge the base revision';
+  return sha===base?'commit the work':'';
+}
 async function prepare(state,stage){
   base=prBase=await guard();
+  // The discussion answered the request. The checks below ask again about anything
+  // that is still there.
+  if(discussed&&state.pending&&state.pending.kind!=='diverged'){delete state.pending;delete state.decision;delete state.candidate;}
   if(!state.pending||state.pending.kind==='diverged')await enterCheckout(state,stage);
   const pending=state.pending,decision=state.decision;
   // A local update that merged a newer base is compared with that base.
@@ -261,6 +273,8 @@ async function prepare(state,stage){
     }
   }
   const sha=await git('rev-parse','HEAD');
+  const missing=discussed?await unfinished(sha):'',finished=discussed&&!missing;
+  if(missing)versionNote=(versionNote&&versionNote+' ')+'The user asked you in the discussion to publish this work. Before you submit it: '+missing+'.';
   let write=false;
   const single=oneByOne(pending?.kind);
   const rejected=single?!approved(state):pending?.kind==='security'&&!decision.allowed.length;
@@ -285,7 +299,7 @@ async function prepare(state,stage){
     manifests=await readPair(sha);
     validateChange(await trustedPair(state,await readPair(base)),manifests);
   }else{
-    await inspect(sha,state,stage,single||pending?.kind==='security'?pending.submission:null);
+    await inspect(sha,state,stage,single||pending?.kind==='security'?pending.submission:finished?{ready:true}:null);
   }
   if(pending?.kind==='dependencies'){
     const declined=pending.items.filter(x=>!decision.allowed.some(y=>x.name===y.name));
@@ -322,7 +336,7 @@ async function prepare(state,stage){
     answersTest=!pr&&names({labels}).includes(TEST.changes);
   }
   prepared=true;
-  if(!edit&&pending?.submission?.ready&&!instructions)return sha;
+  if(!edit&&(pending?.submission?.ready||finished)&&!instructions)return sha;
 }
 async function implement(repair,stage,state){
   if(!prepared){

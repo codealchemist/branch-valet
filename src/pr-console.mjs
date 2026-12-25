@@ -620,15 +620,25 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   }
   // Follows the background jobs of a console that closed.
   const resume=job=>job.kind==='pipeline'?runPipeline(job.pr,job.flow.p,job.flow.actions,job):fix(job.pr,job.provider,{resumed:job});
-  const editable=pr=>pr.state==='OPEN'&&!pr.isDraft&&pr.isCrossRepository===false&&pr.headRefName&&!pending(pr);
+  // Why an agent cannot edit this PR now, as {note,reason} for its button, or nothing.
+  function editBlock(pr){
+    const no=(note,reason)=>({note,reason:'PR #'+pr.number+' cannot be edited: '+reason});
+    if(pr.state!=='OPEN')return no('PR closed','it is not open.');
+    if(pr.isDraft)return no('draft','it is a draft. Mark it ready on GitHub first.');
+    if(pr.isCrossRepository!==false||!pr.headRefName)return no('fork','its branch is not in this repository.');
+    if(pr.legacyPending)return no('review pending','a review of its issue is pending. Wait for it to end.');
+    if(pending(pr))return no('review pending','a Copilot review is requested. Wait for it, or remove the request on GitHub.');
+  }
+  const editable=pr=>!editBlock(pr);
   // Opens an edit discussion with the original provider so the problem that
   // halted the work can be fixed in place. halt reaches the agent in review.json.
   function fixInDiscussion(pr,provider,halt){
     const fresh=s.prs.find(item=>item.number===pr.number)||pr;
-    if(!talk||!editable(fresh))return show('PR #'+pr.number+' cannot be edited here. Check that it is open, not a draft and from this repository.');
+    if(!talk||!editable(fresh))return show(editBlock(fresh)?.reason||'Discussions are not available here.');
     return startDiscussion(fresh,provider,'edit',halt?{halt}:{});
   }
-  const fixAction=(pr,provider,halt)=>talk&&editable(pr)?[pick('D','Fix in discussion',()=>{s.overlay=null;return fixInDiscussion(pr,provider,halt);})]:[];
+  const blockedBy=block=>block?{disabled:()=>true,...block}:{};
+  const fixAction=(pr,provider,halt)=>talk?[{...pick('D','Fix in discussion',()=>{s.overlay=null;return fixInDiscussion(pr,provider,halt);}),...blockedBy(editBlock(pr))}]:[];
   async function startDiscussion(pr,provider,mode='read-only',extra={}){
     if(embed?.busy?.(pr))throw Error(embed.busy(pr));
     // Reading takes a review slot, because it changes no code.
@@ -683,9 +693,11 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(!available.length&&!editors.length)return show('Both providers are busy.');
     const options=available.map(provider=>pick(String(local.indexOf(provider)+1),
       providerName(provider)+(provider===reviewer?' · reviewer':''),()=>startDiscussion(pr,provider)));
-    if(editors.length)options.push(pick('e','Edit mode',()=>push('Edit PR #'+pr.number,editors.map(provider=>({
+    // Always there, so that it says why you cannot use it now.
+    const blocked=editBlock(pr)||(editors.length?null:{note:'busy',reason:local.map(provider=>busyText(provider,'development',agentJobs(provider))).join('. ')+'.'});
+    options.push({...pick('e','Edit mode',()=>push('Edit PR #'+pr.number,editors.map(provider=>({
       ...pick(String(local.indexOf(provider)+1),providerName(provider),()=>startDiscussion(pr,provider,'edit')),editLaunch:true
-    })))));
+    })))),...blockedBy(blocked)});
     push('Discuss #'+pr.number+' · read-only by default',options);
   }
   function fileView(){
@@ -1140,7 +1152,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     const buttonRows=rows.map((row,i)=>{
       const index=i===s.row?s.column:0;
       const buttons=row.map((item,j)=>menuButton({
-        shortcut:item.key,disabled:item.disabled?.(),editLaunch:item.editLaunch,label:shorten(item.title+(item.disabled?.()?' · busy':''),Math.max(1,width-item.key.length-7))
+        shortcut:item.key,disabled:item.disabled?.(),editLaunch:item.editLaunch,label:shorten(item.title+(item.disabled?.()?' · '+(item.note||'busy'):''),Math.max(1,width-item.key.length-7))
       },i===s.row&&j===index));
       return {buttons,index};
     });
