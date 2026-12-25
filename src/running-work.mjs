@@ -18,6 +18,9 @@ const DOING={fix:'feedback',review:'reviewing',test:'testing',discussion:'discus
 // The table makes room for a wide one.
 export const pullStatus=job=>job.step==='sync'?{short:'Resolving conflicts',wide:true,tone:'33'}:{short:DOING[job.role]||'PR work',tone:'33'};
 
+// Work that ends with the console, so quitting waits for it.
+export const holding=busy=>new Map([...busy].filter(([,job])=>!job.background));
+
 const target=job=>job.number?(job.on==='pr'?'PR':'Issue')+' #'+job.number:'containers';
 // Only the phase gives way when the line is too long.
 export function jobLines(jobs,width,{frame='',limit=3}={}){
@@ -79,4 +82,10 @@ export function quitNotice(jobs,width,go='Press g'){
   const see=jobs.some(job=>job.number)?' '+go+' to see '+(jobs.length>1?'them':'it')+'.':'';
   const full="Can't quit yet: "+what+'.'+see;
   return full.length<=width?full:"Can't quit yet: "+jobs.length+' PR job'+(jobs.length>1?'s':'')+' running.'+see;
+}
+
+// Printed after quitting, for the work that goes on without the console.
+export function stillRunning(jobs){
+  if(!jobs.length)return '';
+  return ['These go on without the console. Open it again to see how they went:',...jobs.map(job=>'  '+providerName(job.provider)+' · '+target(job)+' · '+job.phase.split(' · ')[0])].join('\n')+'\n';
 }

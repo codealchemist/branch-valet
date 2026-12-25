@@ -5,7 +5,6 @@ import {outbox} from './outbox.mjs';
 import {openInSublime,reviewTools as defaultReviewTools} from './review-tools.mjs';
 import {reviewMarkdown} from './pr-review.mjs';
 import {startLiveTest} from './live-test.mjs';
-import {noteFailure} from './pr-checks.mjs';
 import {workflow,graph} from './workflow.mjs';
 import {markdown,literalLines,textLines} from './markdown.mjs';
 import {stripVTControlCharacters} from 'node:util';
@@ -22,7 +21,8 @@ import {issuesOf} from './issue-prs.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {busyText} from './agent-capacity.mjs';
-import {headerLines,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
+import {STEPS,SYNC,runSteps} from './push-pipeline.mjs';
+import {headerLines,holding,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
 import {wheelRows} from './wheel.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
@@ -38,7 +38,9 @@ const pick=(key,title,action)=>({key,title,action});
 // work is what consoles of one process share, so that none starts what another runs.
 // Its leaving is set when quitting had to wait for that work.
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
-export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
+// background runs updates and fixes so that they outlive the console, see
+// background-work.mjs. Without it they run in this process.
+export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reading:false,reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
@@ -547,19 +549,23 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   const needsFixes=pr=>testResult(pr)==='changes-needed';
   const canSendBack=pr=>pr.reviews.length>0||needsFixes(pr);
   // automatic: Auto Send starts it for the label, and only for the label.
-  async function fix(pr,provider,{automatic=false}={}){
-    if(awaitingUpdate(pr,workflow(repo,pr.number,true).read().proposal)){
+  // resumed is the background job of a console that closed.
+  async function fix(pr,provider,{automatic=false,resumed}={}){
+    if(!resumed&&awaitingUpdate(pr,workflow(repo,pr.number,true).read().proposal)){
       proposalMenu(pr);
       return show('Review the saved edit before starting more fixes.');
     }
-    if(embed?.busy?.(pr))throw Error(embed.busy(pr));
-    if(occupied(provider)||jobs(pr).length||pending(pr))throw Error('Work is already active.');
-    closeMenu();
-    const job={number:pr.number,issues:issuesOf(pr),role:'fix',started:Date.now(),head:pr.headRefOid,phase:'Checking PR'};
-    let claimed=false,after;
-    record(pr,provider,'fix',job.phase);
+    if(!resumed){
+      if(embed?.busy?.(pr))throw Error(embed.busy(pr));
+      if(occupied(provider)||jobs(pr).length||pending(pr))throw Error('Work is already active.');
+      closeMenu();
+    }
+    const job={number:pr.number,issues:issuesOf(pr),role:'fix',started:resumed?.started||Date.now(),head:pr.headRefOid,phase:'Checking PR'};
+    let claimed=Boolean(resumed?.claimed),after,run;
+    const started=job_=>{run=job_;job.background=true;};
+    if(!resumed)record(pr,provider,'fix',job.phase);
     s.busy.set(provider,job);paint();
-    try{
+    async function start(){
       if(ready)await ready(provider);
       const fresh=await git.view(pr.number);
       if(!sameRevision(pr,fresh)||fresh.headRefName!==pr.headRefName||fresh.state!=='OPEN'||fresh.isDraft||
@@ -570,7 +576,11 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
         if(!claimed)throw Error('Another console has just taken this test report.');
       }
       job.phase='Addressing reviews and comments';record(pr,provider,'fix',job.phase);paint();
-      const output=await rework(provider,fresh,...(claimed?[{tested:true}]:[]));
+      return background?background.rework(provider,fresh,{claimed,started}):rework(provider,fresh,...(claimed?[{tested:true}]:[]));
+    }
+    try{
+      if(resumed)job.phase='Addressing reviews and comments';
+      const output=await (resumed?background.rework(provider,pr,{resumed,claimed,started}):start());
       after=await git.view(pr.number);
       if(after.headRefOid!==pr.headRefOid)await embed?.pushed(pr);
       record(pr,provider,'fix',after.headRefOid===pr.headRefOid?'Finished without new commits':'New head '+after.headRefOid);
@@ -586,9 +596,11 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       }
     }finally{
       if(claimed)await releaseReport(repo,pr,git,after);
-      s.busy.delete(provider);await refresh();
+      s.busy.delete(provider);run?.close();await refresh();
     }
   }
+  // Follows the background jobs of a console that closed.
+  const resume=job=>job.kind==='pipeline'?runPipeline(job.pr,job.flow.p,job.flow.actions,job):fix(job.pr,job.provider,{resumed:job});
   const editable=pr=>pr.state==='OPEN'&&!pr.isDraft&&pr.isCrossRepository===false&&pr.headRefName&&!pending(pr);
   // Opens an edit discussion with the original provider so the problem that
   // halted the work can be fixed in place. halt reaches the agent in review.json.
@@ -676,12 +688,6 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   // Push pipeline for a reviewed local update: security checks, isolated
   // tests, then push and comment. Each step shows its status and current
   // activity. A problem halts the flow at that step with the reason.
-  const STEPS=[
-    {id:'security',name:'Privacy and security',short:'Security',hint:'s Security',done:'No blocking findings'},
-    {id:'tests',name:'Isolated tests',short:'Tests',hint:'t Tests',done:'Tests passed'},
-    {id:'push',name:'Push and comment',short:'Push',hint:'P Run checks and push',done:'Pushed and summary posted'}
-  ];
-  const SYNC={id:'sync',name:'Merge base branch',short:'Merge base',done:'Merged, conflicts resolved'};
   // The latest pipeline per PR. A new update replaces the previous run and its log.
   const pipelines=work.pipelines;
   const pipelineFor=(pr,p)=>{const flow=pipelines.get(pr.number);return flow?.p.sha===p.sha?flow:null;};
@@ -696,9 +702,12 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     s.overlay={title:pipelineTitle(flow),pipeline:flow};
     s.column=s.row=s.scroll=0;paint();
   }
-  async function runPipeline(pr,p,actions){
-    if(embed?.busy?.(pr))return show(embed.busy(pr));
-    if(jobs(pr).length||occupied(p.provider))return show('Wait for active work to finish.');
+  // resumed is the background job of a console that closed.
+  async function runPipeline(pr,p,actions,resumed){
+    if(!resumed){
+      if(embed?.busy?.(pr))return show(embed.busy(pr));
+      if(jobs(pr).length||occupied(p.provider))return show('Wait for active work to finish.');
+    }
     const steps=(actions.includes('sync')?[SYNC,...STEPS]:STEPS).map(step=>{
       // A multi-step run skips checks that already passed for this commit.
       const passed=p.pushed||(step.id!=='push'&&actions.length>1&&passedBefore(p,step));
@@ -706,49 +715,26 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     });
     const flow={pr,p,steps,actions,log:'',halt:null,done:false};
     pipelines.set(pr.number,flow);
-    const job={number:pr.number,issues:issuesOf(pr),role:'pipeline',phase:'Starting',started:Date.now(),head:pr.headRefOid};
+    const job={number:pr.number,issues:issuesOf(pr),role:'pipeline',phase:'Starting',started:resumed?.started||Date.now(),head:pr.headRefOid};
     s.busy.set(p.provider,job);
-    showPipeline(flow);
+    if(!resumed)showPipeline(flow);
+    const changed=()=>{
+      history.delete(pr.number);
+      job.phase=flow.phase||job.phase;
+      if(flow.step&&job.step!==flow.step){job.step=flow.step;show('Push pipeline · '+steps.find(step=>step.id===flow.step).name+' running for #'+pr.number+'…');}
+      if(s.overlay?.pipeline===flow)s.overlay.title=pipelineTitle(flow);
+      paint();
+    };
+    let run;
     try{
-      for(const step of steps){
-        if(step.status!=='pending')continue;
-        Object.assign(step,{status:'running',started:Date.now(),ended:undefined,detail:'Starting'});
-        flow.log='';job.phase=step.name;job.step=step.id;record(pr,p.provider,'pipeline',step.name+' started');
-        show('Push pipeline · '+step.name+' running for #'+pr.number+'…');
-        try{
-          if(step.id==='sync'&&ready)await ready(p.provider);
-          flow.log=clean(await runProposal(pr,p,step.id,null,line=>{
-            const detail=clean(line).replace(/\s+/g,' ').slice(0,2000);
-            step.detail=detail.slice(0,200);job.phase=step.name+' · '+detail;paint();
-          }));
-          Object.assign(step,{status:'passed',ended:Date.now(),detail:step.done});
-          if(step.id==='sync'){
-            // Later steps check and push the commit this merge produced.
-            const merged=workflow(repo,pr.number,true).read().proposal;
-            if(!merged?.onto||merged.expected!==pr.headRefOid)throw Error('The merge did not produce a local update.');
-            p=flow.p=merged;
-            if(s.overlay?.pipeline===flow)s.overlay.title=pipelineTitle(flow);
-          }
-          record(pr,p.provider,'pipeline',step.name+' passed');
-        }catch(error){
-          step.ended=Date.now();
-          try{noteFailure(workflow(repo,pr.number,true),step.id,{sha:p.sha,expected:pr.headRefOid,started:step.started},error);}catch{}
-          const state=workflow(repo,pr.number,true).read();
-          if(state.pending&&!state.decision){
-            const versions=state.pending.kind==='diverged',privacy=state.pending.kind==='privacy';
-            Object.assign(step,{status:'held',detail:versions||privacy?pendingText(state.pending):'Security review required · '+state.pending.items.length+' finding'+(state.pending.items.length===1?'':'s')});
-            flow.halt={step:step.name,reason:privacy?'Press U to decide on the private data that this push would publish. Accepting all of it reruns the checks and continues the pipeline. Rejecting any of it sends the update back to '+p.provider+'.':versions?'This checkout and GitHub both have new commits. Press U to compare them and choose how to continue.':'Press U to review the findings. Accepting them reruns the security checks and continues the pipeline. Requesting changes sends the update back to '+p.provider+'.'};
-          }else{
-            Object.assign(step,{status:'failed',detail:'Stopped'});
-            flow.halt={step:step.name,reason:diagnostic(error.stderr||error.message)};
-          }
-          flow.log=clean(error.stdout||'');
-          record(pr,p.provider,'pipeline',step.name+' halted · '+flow.halt.reason);
-          break;
-        }
-      }
-      flow.done=!flow.halt;
+      if(background)await background.pipeline(flow,{resumed,changed,started:job_=>{run=job_;job.background=true;}});
+      else await runSteps(flow,{repo,ready,runProposal,record,changed});
+      p=flow.p;
     }finally{s.busy.delete(p.provider);paint();}
+    try{await afterPipeline(pr,p,actions,flow);}finally{run?.close();}
+  }
+  async function afterPipeline(pr,p,actions,flow){
+    const {steps}=flow;
     if(flow.done&&actions.includes('push'))await embed?.pushed(pr);
     await refresh();
     if(flow.done&&!actions.includes('push')&&s.overlay?.pipeline===flow){
@@ -758,7 +744,8 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const next=STEPS.find(step=>!workflow(repo,pr.number,true).read().proposal?.[step.id]);
       show('✓ '+steps.filter(step=>actions.includes(step.id)).map(step=>step.name).join(' and ')+' passed for '+p.sha.slice(0,8)+
         (next?' · next: '+next.hint:'')+(actions.includes('tests')?' · b Live test':''));
-    }else if(flow.done)show('Pushed '+p.sha.slice(0,8)+' to '+p.branch+' · press v for a fresh review');
+    }else if(flow.done&&!actions.includes('push'))show('✓ Checks passed for '+p.sha.slice(0,8)+' · u to review the update');
+    else if(flow.done)show('Pushed '+p.sha.slice(0,8)+' to '+p.branch+' · press v for a fresh review');
     else show('Pipeline halted at '+flow.halt.step+' · '+flow.halt.reason.split('\n')[0]);
   }
   // Merges the base branch, with an agent resolving any conflicts, then runs
@@ -1009,7 +996,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     // Fast key repeat can deliver several arrows at once.
     if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))key(arrow);return;}
     if(k==='\x03')return quit();
-    if(!s.busy.size)work.leaving=false;
+    if(!holding(s.busy).size)work.leaving=false;
     home();
     if(s.approval){
       try{
@@ -1088,7 +1075,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       buttonRows.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
     const files=fileView();
     const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   z/Esc choose PR':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   z read   PgUp/PgDn details',width),
-      ...(work.leaving?[shorten(quitNotice(pullJobs(s.busy),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
+      ...(work.leaving?[shorten(quitNotice(pullJobs(holding(s.busy)),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
       field(s.message||(embed?'':notice),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
     const top=embed?.header?.(),name=(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open';
@@ -1305,5 +1292,5 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
   }
   // For Auto Send: your test report goes back, and the screen stays as it is.
   const sendTested=(pr,provider)=>apart(()=>fix(pr,provider,{automatic:true}));
-  return {sendTested,remote,remoteAll,agents,reveal,s,key,wheel,render,refresh,dispatch,poll,sample,running,progress,about,focus};
+  return {resume,sendTested,remote,remoteAll,agents,reveal,s,key,wheel,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

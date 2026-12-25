@@ -6,7 +6,7 @@ import {pendingText,status as pendingStatus} from './approvals.mjs';
 const WAITS=/^(Awaiting user review|Privacy review|Security review|Versions diverged|Dependency approval)$/;
 // The agent or a limit stopped the work on purpose, so nothing broke.
 const NOT_AN_ERROR=/^Agent stopped without submitting|^Two automatic review rework|Decision discarded/;
-const CAUSES={you:'you stopped it',container:'its container stopped or restarted',console:'the console closed'};
+const CAUSES={you:'you stopped it',container:'its container stopped or restarted',console:'the console closed',process:'its process ended without a result, for example because the computer restarted'};
 
 // The last step that really ran. A hold such as "Awaiting user review" is not one.
 export const lastStep=state=>[...(state.events||[]).map(event=>event.name),WAITS.test(state.stage)?'':state.stage].filter(name=>name&&!WAITS.test(name)).at(-1)||'';

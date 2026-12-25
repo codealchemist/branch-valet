@@ -137,6 +137,25 @@ Press **Space** on an issue or a PR, then **y**, to set it aside. An issue and i
 
 **A** pauses everything instead: no new work starts on any issue, and agents that already run go on. It lasts until you resume or close the console.
 
+### Close the console while agents work
+
+You can close the Issues console, or its terminal window, while work runs. It goes on as long as the computer is awake and Docker runs. When you quit with **q**, the console lists what goes on. Open it again on the same project to see that work as running, with its output, or how it ended.
+
+| Work | Without a console |
+| --- | --- |
+| Work on an issue | Runs to its end, including the checks, the push and the PR |
+| Fixes for a PR (**R**), conflicts and the push pipeline | Same |
+| Review of an issue's PR | The agent finishes. The review is posted when a console opens |
+| Review or test started from the PR list, discussions, drafts and live tests | End with the console. **q** waits for a review or test, but closing the window does not |
+
+- **The checks do not change.** A privacy, security or package decision still stops the work before anything is published, and waits for you.
+- **Nothing new starts** without a console, not even with Auto Send on.
+- **To stop work, stop it before you quit**, with **s**, or open the console again. Quitting used to stop the agents of issues, and no longer does.
+- **One console follows each job.** A second one leaves that issue or PR alone, and takes over if the first one closes.
+- If the computer restarts, the work ends. Its files and commits stay in the checkout. An issue shows `Interrupted` and **w** resumes it. A PR update halts at its step.
+
+The standalone PR Dispatcher (`npm run prs`) still ends its work when it closes.
+
 ### When versions diverge
 
 Issue work and PR work (**R**, **x**, **D → e**) use separate checkouts of the same branch. A checkout that is only behind catches up before the agent starts. If it and GitHub both have new commits, the work stops before the agent starts. Press **U** to compare them:
@@ -207,7 +226,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **g** | Go to the running work: the PR or issue of each job in turn | Same. PR Dispatcher only has PR work |
 | **o** / **q** | Open on GitHub / quit | Open on GitHub / quit |
 
-The header is animated while anything runs. Under it, both lists have a line for each job, with its agent, issue or PR, current step and time. The details of an issue or PR show the same for its own work, on more rows when one is too short. In both lists, the animation at the left of a row marks an issue or PR that something works on here. A `status:in-progress` label alone does not show it. Work on a PR has to finish before the console can quit. Until then, a notice names it, and **g** goes to it.
+The header is animated while anything runs. Under it, both lists have a line for each job, with its agent, issue or PR, current step and time. The details of an issue or PR show the same for its own work, on more rows when one is too short. In both lists, the animation at the left of a row marks an issue or PR that something works on here. A `status:in-progress` label alone does not show it. Most work [goes on after you quit](#close-the-console-while-agents-work). A review or test started from the PR list has to finish first: a notice names it, and **g** goes to it.
 
 In the issue label picker, toggle with **Space** or **Enter**, press **a** to apply or **Esc** to cancel. Priority labels are informational. See the [label and routing guide](docs/labels.md).
 

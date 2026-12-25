@@ -13,7 +13,7 @@ import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
 import {itemPause} from "./item-pause.mjs";
-import {headerLines,issueJobs,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
+import {headerLines,issueJobs,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,holding,quitNotice,stillRunning} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
 import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
@@ -37,6 +37,8 @@ import {awaitingUpdate} from "./pr-flow.mjs";
 import {newIssues} from "./new-issues.mjs";
 import {outbox} from "./outbox.mjs";
 import {agentPull,issueOf} from "./bridge-state.mjs";
+import {adoptJobs,otherJobs,startJob} from "./background.mjs";
+import {consoleJobs} from "./background-work.mjs";
 import {startBridge,waitingLine} from "./bridge.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {labelDefinitions} from "./labels.mjs";
@@ -147,6 +149,7 @@ async function claimed(number,run){
  if(pausedIssue(number)){msg("Issue #"+number+": "+PAUSED);return false;}
  if(prWork(number)){msg("Issue #"+number+": "+prWork(number));return false;}
  if(claims.has(number)){msg("Issue #"+number+" is already starting.");return false;}
+ if(elsewhere([number])){msg("Issue #"+number+": "+elsewhere([number]));return false;}
  claims.add(number);
  try{return await run();}finally{claims.delete(number);}
 }
@@ -154,6 +157,8 @@ async function claimed(number,run){
 const prJobs=number=>pullWorkJobs(pullWork.busy).filter(job=>job.issues.includes(number));
 // Something really works on the issue or its PR here. The label alone does not count.
 const issueWorking=number=>issueAgent(number)||Boolean(prWork(number));
+// Work of another open console on these issues or on this PR.
+const elsewhere=(issues,pull)=>otherJobs(s.repo).some(job=>job.on==="issue"?issues.includes(job.number):job.number===pull||issuesOf(job.pr).some(number=>issues.includes(number)))?"Another console is working on it.":"";
 const issueAgent=number=>ACTIVE.includes(latestRunner(number)?.status)||claims.has(number);
 function issueBusy(pr){
  const number=issuesOf(pr).find(issueAgent);
@@ -164,7 +169,7 @@ function issueBusy(pr){
 const PAUSED="Paused. Press Space to resume it.";
 const pausedIssue=number=>Boolean(itemPause(s.repo,number).read());
 const pausedPull=pr=>Boolean(itemPause(s.repo,pr.number,true).read())||issuesOf(pr).some(pausedIssue);
-const pullBlocked=pr=>pausedPull(pr)?"PR #"+pr.number+" is paused. Press Space on it to resume it.":issueBusy(pr);
+const pullBlocked=pr=>pausedPull(pr)?"PR #"+pr.number+" is paused. Press Space on it to resume it.":issueBusy(pr)||elsewhere(issuesOf(pr),pr.number);
 // What Space does now, as {label, title, reason, run}. title asks, run does it.
 function pauseRequest({q,pr}){
  const of=pr?issuesOf(pr):[];
@@ -211,7 +216,7 @@ function prConsole(view,prefix,options){
   if(text&&text!==view.said&&s.review!==view&&!s.discussion){view.said=text;return msg(prefix+text);}
   view.said=text;draw();
  };
- return view.app=createConsole({repo:s.repo,work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),saveOutput:saveLog,paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready,
+ return view.app=createConsole({repo:s.repo,background:consoleJobs(s.repo),work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),saveOutput:saveLog,paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready,
   open:item=>openUrl(item.url),talk:(...args)=>inTerminal(()=>discussPr(...args)),...options});
 }
 function reviewView(issue,pr){
@@ -280,7 +285,7 @@ const activeRunners=()=>[...s.runners.values()].filter(r=>ACTIVE.includes(r.stat
 const runningWork=()=>[...pullWorkJobs(pullWork.busy),...issueJobs(activeRunners(),number=>issueState(number).stage)];
 // Goes to the next running job: its PR in the PR list, or its issue.
 function jumpToWork(){
- const jobs=pullWork.leaving&&pullWork.busy.size?pullWorkJobs(pullWork.busy):runningWork();
+ const jobs=pullWork.leaving&&holding(pullWork.busy).size?pullWorkJobs(holding(pullWork.busy)):runningWork();
  const app=pullsOpen()&&pullList.app,at=app?{on:"pr",number:app.s.prs[app.s.index]?.number}:{on:"issue",number:currentIssue()?.number};
  const job=nextJob(jobs,at);
  if(!job)return msg(jobs.length?"Only containers are changing.":"Nothing is running.");
@@ -698,7 +703,7 @@ function draw(){
   s.forceStop?s.forceStop+(s.forcePower==="restart"?". Restart anyway?":". Stop anyway?"):
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
   focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":"Press w to choose a local agent.");
- a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:pullWork.leaving?quitNotice(pullWorkJobs(pullWork.busy),w):hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
+ a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:pullWork.leaving?quitNotice(pullWorkJobs(holding(pullWork.busy)),w):hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
  terminal.paint(a.slice(0,h).map(line=>terminalSafe(line).length>w?clip(terminalSafe(line),w):line).join("\n"),w,h);
 }
 async function repo(){return (await exec("gh",["repo","view","--json","nameWithOwner","--jq",".nameWithOwner"],{cwd:project,timeout:15000})).stdout.trim();}
@@ -708,11 +713,14 @@ function manualPoll(){
  if(Date.now()-lastManualPoll<5000)return msg("Wait five seconds between refreshes.");
  lastManualPoll=Date.now();void refreshContainerStatuses();void poll();
 }
+// Jobs of a closed console may have ended already, and what follows needs the issues.
+let issuesReady;
+const issuesRead=new Promise(resolve=>{issuesReady=resolve;});
 async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();const asked=Date.now();try{
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
- const previous=currentIssue()?.number;s.issues=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number);for(const q of s.issues)if(published.get(q.number)>=asked)q.labels=inReview(q);const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
+ const previous=currentIssue()?.number;s.issues=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number);for(const q of s.issues)if(published.get(q.number)>=asked)q.labels=inReview(q);issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){void loadPrs();void s.review?.app.refresh();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+ if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
 function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.agent===agent)&&["running","stopping","discussing","reviewing"].includes(x.status));}
 async function readIssue(q){
@@ -852,6 +860,33 @@ async function viewOutput(issue,runner=latestRunner(issue)){
  }catch(e){if(s.errorLoading===request)msg("Could not read task output: "+e.message);}
  finally{if(s.errorLoading===request)s.errorLoading=false;draw();}
 }
+// Follows a background job of this console, or of one that closed.
+function followJob(job,id=job.id){
+ const r={id,issue:job.number,agent:job.agent,kind:job.kind,started:job.started,get pid(){return job.pid;},job,status:job.stopped?"stopping":job.kind==="review"?"reviewing":"running",logfile:job.logfile,logFlushed:false,...(job.pr?{pr:job.pr.number}:{})};
+ r.flushed=job.ended.then(()=>{r.logFlushed=true;});
+ s.runners.set(r.id,r);s.sessionIssues.add(r.issue);
+ // What follows can need the issue, which a console that just opened has not read.
+ job.ended.then(async end=>{await issuesRead;return job.kind==="review"?reviewEnded(r,job,end):startedWorkEnded(r,job,end);})
+  .catch(e=>{r.status="failed";msg("Issue #"+r.issue+": could not save how the work ended: "+e.message);}).finally(()=>{job.close();draw();});
+ return r;
+}
+// Takes over the work of consoles that closed.
+let adopting=null;
+const adoptWork=()=>adopting||=adoptJobs(s.repo).then(jobs=>{
+ for(const job of jobs){
+  if(job.on==="issue")followJob(job);
+  else pullsView().app.resume({...job,ended:job.ended.then(async end=>{await issuesRead;return end;})}).catch(e=>msg("PR #"+job.number+": "+e.message));
+ }
+ if(jobs.length)msg("Work of the closed console: "+jobs.map(job=>(job.on==="pr"?"PR":"issue")+" #"+job.number).join(", ")+".",15000);
+}).catch(e=>msg("Could not read the work of closed consoles: "+e.message)).finally(()=>{adopting=null;});
+async function startedWorkEnded(r,job,{code,signal,lost}){
+ // A program that cannot start never took the issue. workEnded saves why.
+ if(job.status().failedToStart&&!job.resume){
+  exec("gh",["issue","edit",String(r.issue),"--repo",s.repo,"--add-label","status:ready","--remove-label","status:in-progress"],{cwd:project}).catch(()=>{});
+  const q=s.issues.find(x=>x.number===r.issue);if(q)q.labels=[...labels(q).filter(x=>x!=="status:in-progress"),"status:ready"];
+ }
+ return workEnded(r,code,signal,lost);
+}
 function trackOutput(r){
  capture(r,err=>msg("Cannot save task output: "+err.message),closeLog);
  s.runners.set(r.id,r);s.sessionIssues.add(r.issue);
@@ -951,11 +986,9 @@ async function startWork(agent,issueNumber,resume,manual){
  // Before the agent process, which saves the same record.
  const store=workflow(s.repo,q.number),held=store.read();
  if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
- const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"work",agent); const child=spawn(runtimeCommand(agent),runtimeArgs,{cwd:project,stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32",env:{...process.env,DISPATCH_MANUAL:manual?"1":"0"}});
- const r={id:id,issue:q.number,agent:agent,kind:"work",started:Date.now(),pid:child.pid,child:child,status:"running",logfile:logfile,logFlushed:false};trackOutput(r);
- // A process that cannot start closes too, and workEnded saves why.
- child.on("error",()=>{if(resume)return;exec("gh",["issue","edit",String(q.number),"--repo",s.repo,"--add-label","status:ready","--remove-label","status:in-progress"],{cwd:project}).catch(()=>{});q.labels=[...labels(q).filter(x=>x!=="status:in-progress"),"status:ready"];});
- child.on("close",(code,signal)=>{workEnded(r,code,signal).catch(e=>{r.status="failed";msg("Issue #"+r.issue+": could not save how the work ended: "+e.message);});});
+ const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"work",agent);
+ const job=startJob({repo:s.repo,on:"issue",number:q.number,kind:"work",provider:runtimeProvider(agent),agent,logfile,keepLog:true,resume},{command:runtimeCommand(agent),args:runtimeArgs},{cwd:project,env:{...process.env,DISPATCH_MANUAL:manual?"1":"0"}});
+ followJob(job,id);
  s.recoveryIssues.delete(q.number);mainMenu();msg((resume?"Resumed ":"Started ")+agent+" on issue #"+q.number+" · e for output");
 }
 // The agent process moves the issue to review on GitHub. The list shows it at once,
@@ -963,13 +996,13 @@ async function startWork(agent,issueNumber,resume,manual){
 const published=new Map(),inReview=q=>[...labels(q).filter(x=>!["status:ready","status:in-progress","status:in-review"].includes(x)),"status:in-review"];
 // Saves how the work ended, so that it is still known after a restart. The agent
 // process saves its own failures, except the ones before its workflow starts.
-async function workEnded(r,code,signal){
+async function workEnded(r,code,signal,lost=false){
  if(r.status==="failed")return;
  await r.flushed;
  const store=workflow(s.repo,r.issue),stopped=r.status==="stopping";
  let state=store.read();
  const own=()=>state.updated>=r.started,save=change=>{state={...state,...change,updated:Date.now()};store.save(state);};
- if(code===0){
+ if(code===0||lost&&own()&&state.stage==="Published"){
   r.status="finished";
   const q=s.issues.find(x=>x.number===r.issue);
   if(q&&state.stage==="Published"&&own()){
@@ -982,6 +1015,8 @@ async function workEnded(r,code,signal){
  }else{
   if(own()&&!state.pending&&await containerStopped(r.agent,state.events?.findLast(event=>event.name==="Dependencies"&&event.time>=r.started)?.time)){
    state=store.read();save({interrupted:{by:"container"},held:true,reason:state.reason||"The agent container stopped."});
+  }else if(lost){
+   if(!state.pending&&!(own()&&state.held))save({interrupted:{by:"process"},provider:runtimeProvider(r.agent)});
   }else if(!own()||!state.held){
    const reason=diagnostic(await failureText(r.logfile,code,signal)).trim().slice(0,600);
    if(state.held)save({reason,interrupted:undefined,limit:undefined});
@@ -1014,7 +1049,7 @@ function maybeAutoDispatch(){
    s.recovered=true;
    for(const q of s.issues){
     if(find(q,"status:")==="status:in-progress"&&s.sessionIssues.has(q.number))s.recoveryIssues.add(q.number);
-    if(find(q,"status:")==="status:in-review"&&labels(q).includes("review:pending"))await changeReviewLabels(q,[],["review:pending"]);
+    if(find(q,"status:")==="status:in-review"&&labels(q).includes("review:pending")&&!issueAgent(q.number)&&!elsewhere([q.number]))await changeReviewLabels(q,[],["review:pending"]);
    }
   }
   await sendTestedBack(on);if(!on())return;
@@ -1116,21 +1151,22 @@ async function startReview(agent,issueNumber,pr){
  const prompt=makePrompt(q,d,agent,"review")+"\nReview pull request #"+pr.number+" ("+pr.url+"). Its head is checked out. Inspect git diff origin/"+context.base+"...HEAD."+context.text;
  const v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,pr:String(pr.number)};
  const args=spec.reviewArgs.map(x=>fill(x,v)),id="review-"+q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"review",agent);
- const child=spawn(runtimeCommand(agent),args,{cwd:project,stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32",env:{...process.env,DISPATCH_REVIEW_HEAD:context.head}});
- const r={id:id,issue:q.number,agent:agent,kind:"review",started:Date.now(),pr:pr.number,pid:child.pid,child:child,status:"reviewing",logfile:logfile,logFlushed:false};trackOutput(r);
- child.on("error",e=>{r.status="failed";draw();changeReviewLabels(q,[],["review:pending"]);msg("Review agent failed to start: "+e.message);});
- child.on("close",async code=>{
-  if(r.status==="failed")return;
-  r.status=r.status==="stopping"?"stopped":code===0?"finished":"failed";
-  if(r.status==="finished")return postReview(q,pr,agent,r,context);
-  if(r.status==="failed"){
-   await r.flushed;
-   const {limit}=agentEnd(runtimeProvider(agent),await fs.promises.readFile(logfile,"utf8").then(text=>text.slice(-65536).replace(/\n\[Process ended · .*\]\s*$/,""),()=>""));
-   if(limit)reviewLimits.set(agent,limit);
-  }
-  await changeReviewLabels(q,[],["review:pending"]);
-  draw();msg("PR #"+pr.number+" review "+r.status+" · e for output");});
+ followJob(startJob({repo:s.repo,on:"issue",number:q.number,kind:"review",provider:runtimeProvider(agent),agent,logfile,keepLog:true,pr,context:{head:context.head,base:context.base}},
+  {command:runtimeCommand(agent),args},{cwd:project,env:{...process.env,DISPATCH_REVIEW_HEAD:context.head}}),id);
  msg("Started "+agent+" review of PR #"+pr.number+" for issue #"+q.number+".");return true;
+}
+async function reviewEnded(r,{pr,context},{code}){
+ const q=s.issues.find(x=>x.number===r.issue),agent=r.agent;
+ // Closed or sent back while no console was open.
+ if(!q||!labels(q).includes("review:pending")){r.status="finished";return msg("The review of PR #"+pr.number+" was not posted, because issue #"+r.issue+" no longer waits for it · e for output",15000);}
+ r.status=r.status==="stopping"?"stopped":code===0?"finished":"failed";
+ if(r.status==="finished")return postReview(q,pr,agent,r,context);
+ if(r.status==="failed"){
+  const {limit}=agentEnd(runtimeProvider(agent),await fs.promises.readFile(r.logfile,"utf8").then(text=>text.slice(-65536).replace(/\n\[Process ended · .*\]\s*$/,""),()=>""));
+  if(limit)reviewLimits.set(agent,limit);
+ }
+ await changeReviewLabels(q,[],["review:pending"]);
+ draw();msg("PR #"+pr.number+" review "+r.status+" · e for output");
 }
 // Explains why the dispatcher halted this issue so a discussion can fix it.
 function haltContext(number){
@@ -1223,7 +1259,7 @@ async function changeLabels(number,add,remove,sent=()=>{}){
 function cancelLabels(){s.labelPicker=null;mainMenu();}
 function stop(q=currentIssue()){
  const r=q&&[...s.runners.values()].find(x=>x.issue===q.number&&["running","reviewing","discussing"].includes(x.status));if(!r)return msg("No local agent active for selected issue.");
- try{r.status="stopping";cancelAgent(r.pid,runtimeProvider(r.agent)).catch(e=>msg("Agent cancellation: "+e.message));if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");msg("Stop requested.");setTimeout(()=>{if(r.status==="stopping")try{if(process.platform!=="win32")process.kill(-r.pid,"SIGKILL");else r.child.kill("SIGKILL");}catch{}},5000).unref();}catch(e){r.status=r.kind==="review"?"reviewing":"running";msg(e.message);}
+ try{r.status="stopping";r.job?.stopping();cancelAgent(r.job?.status().child??r.pid,runtimeProvider(r.agent)).catch(e=>msg("Agent cancellation: "+e.message));if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");msg("Stop requested.");setTimeout(()=>{if(r.status==="stopping")try{if(process.platform!=="win32")process.kill(-r.pid,"SIGKILL");else r.child.kill("SIGKILL");}catch{}},5000).unref();}catch(e){r.status=r.kind==="review"?"reviewing":"running";msg(e.message);}
 }
 function openIssue(){const q=s.flow&&openPr()||currentIssue();if(q)openUrl(q.url);}
 function openUrl(url){const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",url]:[url],{stdio:"ignore",detached:true}).unref();}
@@ -1288,12 +1324,12 @@ function runCodexSetup(){
 // Unfinished drafting is stopped first, so no agent keeps running unattended.
 let quitting=0,leaving=0;
 function quit(){
- const say=text=>{if(s.drafting)return drafts.note(text);if(s.review)s.review.app.s.message=text;msg(text);},exit=()=>{cleanup();process.exit(0);};
+ const say=text=>{if(s.drafting)return drafts.note(text);if(s.review)s.review.app.s.message=text;msg(text);},exit=()=>{const left=stillRunning(runningWork());cleanup();if(left)process.stdout.write("\x1b[999;1H\n"+left);process.exit(0);};
  if(drafts?.creating())return say("Wait until the issues are created.");
- if(pullWork.busy.size){
+ if(holding(pullWork.busy).size){
   // The notice stays in both views until this work ends.
   pullWork.leaving=true;s.msgUntil=0;
-  if(s.drafting)return drafts.note(quitNotice(pullWorkJobs(pullWork.busy),process.stdout.columns||120,"Press Esc, then g,"));
+  if(s.drafting)return drafts.note(quitNotice(pullWorkJobs(holding(pullWork.busy)),process.stdout.columns||120,"Press Esc, then g,"));
   if(s.review)s.review.app.s.message="";
   return draw();
  }
@@ -1327,7 +1363,7 @@ function key(k){
  frameStates.clear();
  if(s.discussion||s.containerShellRunning)return;
  if(k==="\u0003"){quit();return;}
- if(!pullWork.busy.size)pullWork.leaving=false;
+ if(!holding(pullWork.busy).size)pullWork.leaving=false;
  if(s.drafting){if(drafts.key(k)==="close")s.drafting=false;draw();return;}
  if(s.review)return s.review.app.key(k);
  if(s.approval){
@@ -1417,7 +1453,7 @@ const refreshContainers=()=>{void refreshContainerStatuses();if(pullsOpen())void
 // console. Resuming resets the screen writer so the next frame repaints every row.
 function suspendTerminal(title=""){animate(false);terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);process.stdin.removeListener("data",onInput);process.stdin.setRawMode(false);process.stdin.pause();process.stdout.write("\x1b[0m\x1b[?25h\x1b[2J\x1b[H"+title);}
 function resumeTerminal(){process.stdin.setRawMode(true);process.stdin.resume();process.stdin.on("data",onInput);terminal.reset();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);}
-function cleanup(){animate(false);terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);for(const r of s.runners.values())if(["running","reviewing","discussing","stopping"].includes(r.status))try{if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");}catch{}if(process.stdin.isTTY){process.stdin.setRawMode(false);process.stdin.pause();}process.stdout.write("\x1b[?25h\n");}
+function cleanup(){animate(false);terminal.wheel(false);clearInterval(pt);clearInterval(mt);clearInterval(ct);for(const r of s.runners.values())if(["discussing","stopping"].includes(r.status))try{if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");}catch{}if(process.stdin.isTTY){process.stdin.setRawMode(false);process.stdin.pause();}process.stdout.write("\x1b[?25h\n");}
 // What the status file and the alerts say about this console. Null until the first
 // issues and PRs are read, so that starting does not end what waits.
 let bridge;
@@ -1496,7 +1532,7 @@ process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);
 process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding("utf8");process.stdin.on("data",onInput);process.once("exit",()=>terminal.wheel(false));
 // Shows drafts saved earlier on the New issues button. Opening the view reports problems.
 try{loadDrafts();}catch{}
-s.cleanPrs=true;draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);
+s.cleanPrs=true;await adoptWork();draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
 bridge=startBridge({logs:jobSummaries({repo:s.repo}),read:progress,actions:duetActions,changed:draw,say:msg});
 poll();sample();

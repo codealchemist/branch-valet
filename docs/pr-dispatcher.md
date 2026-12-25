@@ -43,7 +43,7 @@ Select with ↑/↓ or j/k. Look for **unattended** or **needs re-review**. The 
 | J | Show shared jobs from both consoles |
 | c / C | Manage shared Claude / Codex containers |
 | g | Go to the next PR with running work |
-| o / r / q | Open on GitHub, refresh or quit. While PR work runs, **q** names it and the console stays open |
+| o / r / q | Open on GitHub, refresh or quit. While a review or test runs, **q** names it and the console stays open. In the Issues console, [other PR work goes on](../README.md#close-the-console-while-agents-work) after you quit |
 | Tab / Shift+Tab, ←/→, Enter | Navigate action rows, select and activate |
 | PgUp / PgDn, Esc | Scroll details and return one level |
 | Mouse wheel or trackpad | Over the PR list, move the selection. Anywhere else, scroll the text |

@@ -9,7 +9,7 @@ import {promisify} from 'node:util';
 const exec=promisify(execFile);
 const root=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'consoles');
 // After a crash, another program can get the number of the old process.
-async function isConsole(pid){
+export async function isConsole(pid){
   try{return /dispatcher\.mjs/.test((await exec('ps',['-p',String(pid),'-o','args='],{timeout:5000})).stdout);}
   catch(error){return error.code!==1;}
 }
