@@ -213,8 +213,8 @@ function pauseRequest({q,pr}){
   }};
 }
 // Asks with y in the menu of the issue list.
-function confirmFirst({title,label,run}){
- s.confirm={title,label,run};s.menuMode="confirm";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
+function confirmFirst({title,label,run,items}){
+ s.confirm={title,label,items:items||[{label,shortcut:"y",action:()=>{mainMenu();return run();}}]};s.menuMode="confirm";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
 }
 function askPauseAll(){
  confirmFirst({label:s.paused?"Resume all":"Pause all",
@@ -540,23 +540,32 @@ function shownStatus(q,state,work=statusFor(q)){
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
  return issueStatus({labels:labels(q),state,work,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
 }
-// Conflicts in the PR of an issue that waits for review or merge. Start work fixes
-// them. A ready or interrupted issue starts its agent, which merges the base branch.
-function conflictedPr(q){
- if(!q||labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))return;
- return linkedPrs().of(q.number).find(pr=>pr.mergeable==="CONFLICTING");
-}
+// x fixes the conflicts of an issue's PR and asks which agent does it, as in the PR
+// list. Start work does the same with the PR's own agent while the issue waits for
+// review or merge. A ready or interrupted issue starts its agent, which merges the
+// base branch.
+const conflictingPr=q=>q&&linkedPrs().of(q.number).find(pr=>pr.mergeable==="CONFLICTING");
+const conflictedPr=q=>labels(q||{}).some(name=>["status:ready","status:in-progress"].includes(name))?undefined:conflictingPr(q);
+const conflictButton=()=>{
+ const q=currentIssue();if(!conflictingPr(q))return [];
+ const reason=conflictReason(q);
+ return [{label:"Fix conflicts",shortcut:"x",disabled:!!reason,reason,action:()=>startConflicts(q,null,true)}];
+};
 function conflictReason(q){
  if(ACTIVE.includes(latestRunner(q.number)?.status))return "This issue already has an active agent.";
  return prWork(q.number)||(s.paused?"Dispatch paused. Press A in the main menu to resume.":pausedIssue(q.number)?PAUSED:"");
 }
-// Opens the PR list on that PR and asks there, where its progress shows.
-async function startConflicts(q,agent){
+// Asks here, in the menu of the issues, and leaves this view as it is.
+function startConflicts(q,agent,choose=false){
  const reason=conflictReason(q);if(reason)return msg(reason);
- const {number}=conflictedPr(q),{app}=pullsView();
- mainMenu();app.reveal(number);s.review=pullList;draw();void app.poll();
- await app.refresh();
- if(pullsOpen())return app.startConflicts(number,agent&&runtimeProvider(agent));
+ const menu=pullsView().app.conflictMenu(conflictingPr(q),{provider:agent&&runtimeProvider(agent),choose});
+ return menu.reason?msg(menu.reason):chooseFirst("Fix conflicts",menu);
+}
+function chooseFirst(label,{title,items}){
+ confirmFirst({title,label,items:items.map(item=>({label:item.title,shortcut:item.key,action:()=>{
+  if(item.menu)return chooseFirst(label,item.menu);
+  mainMenu();return Promise.resolve(item.action()).catch(e=>msg(e.message));
+ }}))});
 }
 function workButton(agent,shortcut="w"){
  const q=currentIssue();
@@ -598,9 +607,9 @@ function menuRows(){
  if(s.menuMode==="auto")return [
   [backButton,{label:"Turn Auto on",shortcut:"y",action:()=>{mainMenu();setAutoDispatch(true);}}],[],containerItems()
  ];
- if(s.menuMode==="confirm"){const {label,run}=s.confirm;return [
-  [backButton,{label,shortcut:"y",action:()=>{mainMenu();return run();}}],[],containerItems()
- ];}
+ if(s.menuMode==="confirm")return [
+  [backButton,...s.confirm.items],[],containerItems()
+ ];
  if(s.menuMode==="stats")return [
   stats.options().map(item=>({label:item.title,shortcut:item.key,action:()=>{item.toggle();draw();void sample();}})),
   [backButton],containerItems()
@@ -647,7 +656,7 @@ function menuRows(){
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...pauseButton(),...readReviewButton(),...reviewButtons(),...chooseButton(),flowButton(),...agentItems,...fixed.slice(1,4)],
+  [...haltButtons(),workButton(),...conflictButton(),...pauseButton(),...readReviewButton(),...reviewButtons(),...chooseButton(),flowButton(),...agentItems,...fixed.slice(1,4)],
   [fixed[0],{label:"Pull requests",shortcut:"p",action:openPulls},...fixed.slice(4)],
   containerItems()
  ];
@@ -1528,6 +1537,8 @@ function key(k){
   try{if(!openHeldReview(currentIssue().number)&&!openIssueApproval(currentIssue().number))msg("No undecided request for issue #"+currentIssue().number+".");}catch(e){msg(e.message);}
   return;
  }
+ // Esc leaves a question before it closes the flow that was open under it.
+ if(k==="\u001b"&&s.menuMode==="confirm")return back();
  if(paneKey(k))return;
  if((k==="J"||s.jobsView&&k==="\u001b")&&!s.labelPicker&&!s.errorViewer&&!s.containerDetails){
   s.jobsView=!s.jobsView;s.flow=s.reading=false;s.detailScroll=0;draw();void sample();return;

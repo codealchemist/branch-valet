@@ -116,6 +116,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       if(item.key==='o')return item.action();
       s.overlay=null;
       const result=item.action();
+      // The conflict fix returns to this view once you answer.
+      if(item.key==='x'&&s.menus.length)s.menus[0].from=overlay;
       if(!s.overlay&&!s.menus.length&&!s.approval)s.overlay=overlay;
       const link=()=>{if(s.overlay&&s.overlay!==overlay&&['d','L','V'].includes(item.key))s.overlay.from=overlay;};
       link();
@@ -713,8 +715,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     s.overlay={title:pipelineTitle(flow),pipeline:flow};
     s.column=s.row=s.scroll=0;paint();
   }
-  // resumed is the background job of a console that closed.
-  async function runPipeline(pr,p,actions,resumed){
+  // resumed is the background job of a console that closed. stay keeps the view.
+  async function runPipeline(pr,p,actions,resumed,stay=false){
     if(!resumed){
       if(embed?.busy?.(pr))return show(embed.busy(pr));
       if(jobs(pr).length)return show('Wait for active work to finish.');
@@ -729,7 +731,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     pipelines.set(pr.number,flow);
     const job={number:pr.number,issues:issuesOf(pr),role:'pipeline',phase:'Starting',started:resumed?.started||Date.now(),head:pr.headRefOid};
     const end=begin(p.provider,job);
-    if(!resumed)showPipeline(flow);
+    if(!resumed&&!stay)showPipeline(flow);
     const changed=()=>{
       history.delete(pr.number);
       job.phase=flow.phase||job.phase;
@@ -758,53 +760,75 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
         (next?' · next: '+next.hint:'')+(actions.includes('tests')?' · b Live test':''));
     }else if(flow.done&&!actions.includes('push'))show('✓ Checks passed for '+p.sha.slice(0,8)+' · u to review the update');
     else if(flow.done)show('Pushed '+p.sha.slice(0,8)+' to '+p.branch+' · press v for a fresh review');
-    else show('Pipeline halted at '+flow.halt.step+' · '+flow.halt.reason.split('\n')[0]);
+    else show('#'+pr.number+' · Pipeline halted at '+flow.halt.step+' · '+flow.halt.reason.split('\n')[0]);
   }
   // Merges the base branch, with an agent resolving any conflicts, then runs
   // the same checks and push as any other local update.
   const conflicted=pr=>pr.mergeable==='CONFLICTING';
   // Why the conflicts cannot be fixed now, or nothing.
   function conflictBlock(pr,state){
-    if(jobs(pr).length)return 'PR #'+pr.number+' is being worked on. Press a for activity.';
-    if(state.pending)return 'PR #'+pr.number+' waits for your decision. Press U.';
-    if(awaitingUpdate(pr,state.proposal)&&state.proposal.onto)return 'The conflicts of #'+pr.number+' are fixed in a local update. Press u to check and push it.';
+    if(jobs(pr).length)return 'PR #'+pr.number+' is being worked on. p shows it.';
+    if(state.pending)return 'PR #'+pr.number+' waits for your decision · p, then U';
+    if(awaitingUpdate(pr,state.proposal)&&state.proposal.onto)return 'The conflicts of #'+pr.number+' are fixed in a local update · p, then u to check and push it';
     return editable(pr)?'':'PR #'+pr.number+' cannot be edited here. Check that it is open, not a draft and from this repository.';
   }
   const canFixConflicts=(pr,state)=>conflicted(pr)&&!conflictBlock(pr,state);
-  // Start work in the Issues console, on an issue whose PR has conflicts. It asks
-  // how to push, like x, but takes the agent you chose or else the PR's own one.
-  function startConflicts(number,provider){
-    const pr=selected();
-    // You moved on while the list loaded.
-    if(pr?.number!==number||s.overlay||s.menus.length||s.approval)return;
-    if(pr.mergeable==='UNKNOWN')return show('GitHub is still checking #'+number+' for conflicts. Press r in a moment.');
-    if(!conflicted(pr))return show('#'+number+' has no conflicts now.');
-    const reason=embed?.busy?.(pr)||conflictBlock(pr,workflow(repo,number,true).read());
-    return reason?show(reason):fixConflicts(pr,{provider});
-  }
-  // direct: skips the choice of agent when one is given or the PR has its own.
-  function fixConflicts(pr,direct){
-    const saved=workflow(repo,pr.number,true).read().proposal,base=clean(pr.baseRefName||'the base branch');
-    // Unpushed commits live in one provider's checkout, so the merge starts there.
-    const own=awaitingUpdate(pr,saved)?saved.provider:null;
+  // Who can fix them. Unpushed commits live in one provider's checkout, so the
+  // merge starts there.
+  function conflictAgents(pr){
+    const saved=workflow(repo,pr.number,true).read().proposal,own=awaitingUpdate(pr,saved)?saved.provider:null;
     const preferred=own||(pr.owners.length===1?pr.owners[0]:null);
     const available=local.filter(provider=>!occupied(provider)&&(!own||provider===own)).sort((a,b)=>Number(b===preferred)-Number(a===preferred));
-    if(!available.length)return show((own?providerName(own)+' is':'Both providers are')+' busy.');
-    const chosen=direct&&(direct.provider||preferred);
-    if(chosen&&own&&chosen!==own)return show(providerName(own)+' has an unpushed update of #'+pr.number+', so it has to fix the conflicts.');
-    if(chosen&&local.includes(chosen)&&!available.includes(chosen))return show(busyText(chosen,'development',agentJobs(chosen))+'. x lets you choose another agent.');
-    const start=(provider,actions)=>{
-      closeMenu();
-      return runPipeline(pr,{provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},actions);
+    return {own,preferred,available};
+  }
+  const conflictTitle=pr=>'Fix conflicts of #'+pr.number+' with '+clean(pr.baseRefName||'the base branch');
+  const agentTitle=(provider,{own,preferred})=>providerName(provider)+(provider===own?' · has the unpushed update':provider===preferred?' · author':'');
+  // The last question before the work. The view you are in stays: the PR shows the
+  // progress in its row and its flow, and u opens the steps.
+  function pushChoice(pr,provider,start){
+    const checks=['sync','security','tests'];
+    return {title:providerName(provider)+' merges '+clean(pr.baseRefName||'the base branch')+' into #'+pr.number+', then security checks and tests run',items:[
+      pick('P','Push when all pass',()=>start(provider,[...checks,'push'])),
+      pick('h','Hold for my review before pushing',()=>start(provider,checks))
+    ]};
+  }
+  const syncPipeline=(pr,provider,actions)=>runPipeline(pr,{provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},actions,undefined,true);
+  // For the Issues console, which asks in its own menu. choose asks for the agent
+  // like x here. Without it, provider or else the PR's own agent does the work.
+  // Returns {reason}, or {title,items}, where the items of an agent have a menu.
+  function conflictMenu(pr,{provider,choose=false}={}){
+    const reason=embed?.busy?.(pr)||conflictBlock(pr,workflow(repo,pr.number,true).read());
+    if(reason)return {reason};
+    const agents=conflictAgents(pr),{own,preferred,available}=agents,chosen=choose?null:provider||preferred;
+    if(!available.length)return {reason:(own?providerName(own)+' is':'Both providers are')+' busy.'};
+    if(chosen&&own&&chosen!==own)return {reason:providerName(own)+' has an unpushed update of #'+pr.number+', so it has to fix the conflicts.'};
+    if(local.includes(chosen)&&!available.includes(chosen))return {reason:busyText(chosen,'development',agentJobs(chosen))+'. x lets you choose another agent.'};
+    const start=async(provider,actions)=>{
+      // The list of the Issues console can be a minute old.
+      show('Reading #'+pr.number+'…');
+      const fresh=await git.view(pr.number);
+      if(fresh.mergeable==='MERGEABLE')return show('#'+pr.number+' has no conflicts now.');
+      const reason=embed?.busy?.(fresh)||conflictBlock(fresh,workflow(repo,pr.number,true).read());
+      if(reason)return show(reason);
+      show('Fixing the conflicts of #'+pr.number+'…');
+      return apart(()=>syncPipeline(fresh,provider,actions));
     };
-    const confirm=provider=>push(providerName(provider)+' merges '+base+' into #'+pr.number+', then security checks and tests run',[
-      pick('P','Push when all pass',()=>start(provider,['sync','security','tests','push'])),
-      pick('h','Hold for my review before pushing',()=>start(provider,['sync','security','tests']))
-    ]);
     // An author such as Copilot or a person cannot do it here, so you choose.
-    if(available.includes(chosen))return confirm(chosen);
-    push('Fix conflicts of #'+pr.number+' with '+base,available.map(provider=>pick(String(local.indexOf(provider)+1),
-      providerName(provider)+(provider===own?' · has the unpushed update':provider===preferred?' · author':''),()=>confirm(provider))));
+    if(available.includes(chosen))return pushChoice(pr,chosen,start);
+    return {title:conflictTitle(pr),items:available.map(provider=>({...pick(String(local.indexOf(provider)+1),agentTitle(provider,agents)),menu:pushChoice(pr,provider,start)}))};
+  }
+  function fixConflicts(pr){
+    const agents=conflictAgents(pr),{own,available}=agents;
+    if(!available.length)return show((own?providerName(own)+' is':'Both providers are')+' busy.');
+    const start=(provider,actions)=>{
+      const from=s.menus[0]?.from;
+      closeMenu();s.overlay=from||null;
+      return syncPipeline(pr,provider,actions);
+    };
+    push(conflictTitle(pr),available.map(provider=>pick(String(local.indexOf(provider)+1),agentTitle(provider,agents),()=>{
+      const {title,items}=pushChoice(pr,provider,start);
+      push(title,items);
+    })));
   }
   function pipelineActions(flow){
     if(!flow||hasJob(flow.pr,'pipeline'))return [];
@@ -949,7 +973,10 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(heldRole(pr))actions.push(pick('U','Review private data',()=>openHeld(pr)));
     else if(state.pending)actions.push(pick('U',state.decision?'Resume decision':pendingLabel(state.pending),()=>state.decision?resumeDecision(pr):openRequest(pr)));
     else if(embed?.decision?.(pr)){const {title,action}=embed.decision(pr);actions.push(pick('U',title,action));}
-    if(proposal)actions.push(pick('u','Review update',()=>{
+    // A conflict fix has no update to review until its merge is done.
+    const fixing=pipelines.get(pr.number);
+    if(fixing?.actions.includes('sync')&&!fixing.done&&(!fixing.halt||fixing.p.expected===pr.headRefOid&&(!proposal||proposal.sha!==fixing.p.sha)))actions.push(pick('u','Conflict fix',()=>showPipeline(fixing)));
+    else if(proposal)actions.push(pick('u','Review update',()=>{
       proposalMenu(pr);
       const flow=pipelineFor(pr,proposal);
       if(flow&&!flow.done&&!flow.halt)showPipeline(flow);
@@ -1333,5 +1360,5 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   }
   // For Auto Send: your test report goes back, and the screen stays as it is.
   const sendTested=(pr,provider)=>apart(()=>fix(pr,provider,{automatic:true}));
-  return {resume,sendTested,startConflicts,remote,remoteAll,agents,reveal,s,key,wheel,render,refresh,dispatch,poll,sample,running,progress,about,focus};
+  return {resume,sendTested,conflictMenu,remote,remoteAll,agents,reveal,s,key,wheel,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

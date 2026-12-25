@@ -39,8 +39,7 @@ test('the next step names the key that works in this console',()=>{
   const edited={state:{proposal:{sha:'edit',expected:head}}};
   assert.match(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready',edited),/push the local update · V, then u$/);
   assert.deepEqual([links([pr(31)],edited).unpushed(7),links([pr(31)]).unpushed(7)],[true,false]);
-  assert.equal(next({mergeable:'CONFLICTING'}),'Fix the conflicts · w');
-  assert.match(next({mergeable:'CONFLICTING'},'status:ready'),/p, then x$/);
+  assert.equal(next({mergeable:'CONFLICTING'}),'Fix the conflicts · x');
   assert.match(next({},undefined,{state:{pending:{kind:'security',items:['x']}}}),/p, then U$/);
   assert.equal(next({legacyPending:true}),'');
 });

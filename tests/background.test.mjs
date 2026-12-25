@@ -168,7 +168,7 @@ test('an update whose process died halts at its step and does not push again',as
   process.kill(-JSON.parse(fs.readFileSync(join(dir,'background',files(dir)[0],'status.json'))).pid,'SIGKILL');await wait(50);
   const [job]=await adopt(),{app,pushed}=reopened();
   await app.resume(job);
-  assert.match(app.s.message,/^Pipeline halted at Privacy and security · The process of this step ended/);
+  assert.match(app.s.message,/^#\d+ · Pipeline halted at Privacy and security · The process of this step ended/);
   assert.deepEqual([pushed,files(dir)],[[],[]]);
   assert.match(workflow(repo,36,true).read().check.reason,/ended without a result/);
 });

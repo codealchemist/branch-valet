@@ -376,25 +376,24 @@ test('the flow view fixes conflicts, reruns the checks and pushes the merged com
   assert.equal(calls.length,0);
   await app.key('P');
   assert.deepEqual(calls,[['sync','claude',undefined],['security','claude','merged12'],['tests','claude','merged12'],['push','claude','merged12']]);
-  frame=text(app.render(120,40));
-  assert.match(frame,/Fix conflicts · #30 · merged12/);
-  assert.match(frame,/✓\s+Merge base branch\s+Merged, conflicts resolved/);
+  assert.ok(app.s.overlay.flow,'the flow stays open');
+  assert.match(app.s.message,/^Pushed merged12/);
 });
 
-test('Start work goes straight to P or h with the agent of the PR, and keeps every check',async t=>{
+test('Start work asks for P or h outside this view, and keeps every check',async t=>{
   const calls=[];
   const {app}=await pipelineFixture(t,{sha:'head',pushed:true},mergingPipeline(calls),consoleFor(conflicting));
-  app.startConflicts(99);assert.equal(app.s.menus.length,0,'another PR is selected');
-  app.startConflicts(30);
-  assert.match(text(app.render(120,40)),/Claude merges master into #30/);assert.equal(calls.length,0);
-  await app.key('P');
+  const menu=app.conflictMenu(conflicting);
+  assert.match(menu.title,/Claude merges master into #30/);assert.deepEqual(menu.items.map(item=>item.key),['P','h']);
+  assert.equal(app.s.menus.length,0);assert.equal(calls.length,0);
+  await menu.items[0].action();
   assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests','push']);
+  assert.equal(app.s.overlay,null);
 });
 
 test('Start work leaves conflicts that are already fixed in a local update',async t=>{
   const {app}=await pipelineFixture(t,{sha:'merged12',onto:'tip',expected:'head',provider:'claude'},async()=>'ok',consoleFor(conflicting));
-  app.startConflicts(30);
-  assert.match(app.s.message,/fixed in a local update. Press u/);assert.equal(app.s.menus.length,0);
+  assert.match(app.conflictMenu(conflicting).reason,/fixed in a local update · p, then u/);
 });
 
 test('a held conflict fix waits in Review update with its checks passed',async t=>{
@@ -402,6 +401,8 @@ test('a held conflict fix waits in Review update with its checks passed',async t
   const {app}=await pipelineFixture(t,{sha:'head',pushed:true},mergingPipeline(calls),consoleFor(conflicting));
   await app.key('x');await app.key('2');await app.key('h');
   assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests']);
+  assert.deepEqual([app.s.overlay,app.s.menus.length],[null,0],'the list stays');
+  await app.key('u');
   const frame=text(app.render(120,40));
   assert.match(frame,/\[P\] Run checks and push/);
   assert.match(frame,/✓ Security ─ ✓ Tests ─ ○ Push/);
@@ -417,7 +418,10 @@ test('a merge that needs a decision halts, and retry starts with the merge',asyn
     return merge(...args);
   },consoleFor(conflicting));
   await app.key('x');await app.key('1');await app.key('P');
-  assert.match(text(app.render(120,40)),/Halted at Merge base branch\s+The merge is not finished\. Which tier wins\?/);
+  assert.equal(app.s.overlay,null,'the list stays');
+  assert.match(app.s.message,/#30 · Pipeline halted at Merge base branch/);
+  await app.key('u');
+  assert.match(text(app.render(120,40)),/Fix conflicts · #30[\s\S]*Halted at Merge base branch\s+The merge is not finished\. Which tier wins\?/);
   assert.match(text(app.render(120,40)),/Fix in discussion/);
   await app.key('r');
   assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests','push']);

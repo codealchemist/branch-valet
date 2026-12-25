@@ -109,27 +109,59 @@ test('w fixes the conflicts of the PR of an issue in review, after P or h',async
   s.issues[0].labels=[codex,'status:ready'];assert.equal(work().label,'Start work','the agent of a ready issue merges the base branch itself');
   s.issues[0].labels=[codex,'status:in-review'];
   s.paused=true;assert.match(work().reason,/Press A/);await key('d');assert.equal(s.review,null);s.paused=false;
-  const frame=()=>plain(s.review.app.render(150,40));
-  await key('w');
-  assert.match(frame(),/Codex merges main into #36, then security checks and tests run[\s\S]*\[P\] Push when all pass[\s\S]*\[h\] Hold for my review/);
+  const choices=()=>menuRows()[0].map(item=>item.shortcut+' '+item.label);
+  key('w');
+  assert.equal(s.review,null,'the issues stay on screen');
+  assert.match(s.confirm.title,/^Codex merges main into #36, then security checks and tests run$/);
+  assert.deepEqual(choices(),['Esc Back','P Push when all pass','h Hold for my review before pushing']);
   assert.equal(pullWork.busy.size,0,'nothing starts before P or h');
-  key(esc);key(esc);assert.equal(s.review,null);
+  key(esc);assert.equal(s.menuMode,'main');
   // Choosing an agent on the issue chooses who fixes them.
-  key('1');await key('1');assert.match(frame(),/Claude merges main into #36/);
+  key('1');key('1');assert.match(s.confirm.title,/^Claude merges main into #36/);
   key(esc);key(esc);
   pullWork.busy.set('claude',{number:36,issues:[42],role:'fix',started:Date.now()});
   assert.match(work().reason,/being worked on/);pullWork.busy.clear();
 });
 
+test('x on an issue asks which agent fixes the conflicts, as in the PR list',async t=>{
+  const conflicting={...pr(36,'agent/issue-42'),labels:[{name:codex}],mergeable:'CONFLICTING'};
+  setup(t,[issue(42,codex,'status:in-review'),issue(43,codex,'status:in-review')],[conflicting,pr(37,'agent/issue-43')]);
+  const items=()=>menuRows()[0].map(item=>item.shortcut+' '+item.label);
+  assert.equal(button('Fix conflicts').shortcut,'x');
+  s.sel=1;assert.equal(button('Fix conflicts'),undefined);s.sel=0;
+  s.issues[0].labels=[codex,'status:ready'];assert.equal(button('Fix conflicts').disabled,false,'any status, as in the PR list');
+  s.flow=true;key('x');
+  assert.equal(s.confirm.title,'Fix conflicts of #36 with main');assert.deepEqual(items(),['Esc Back','2 Codex · author','1 Claude']);
+  key('1');assert.match(s.confirm.title,/^Claude merges main into #36/);assert.deepEqual(items().slice(1),['P Push when all pass','h Hold for my review before pushing']);
+  assert.deepEqual([s.review,s.flow],[null,true],'the view stays');
+  key(esc);assert.deepEqual([s.menuMode,s.flow],['main',true],'also when you leave the question');s.flow=false;
+  // The same questions in the PR list.
+  await key('p');const frame=()=>plain(s.review.app.render(150,40));
+  key('x');assert.match(frame(),/\[2\] Codex · author.*\[1\] Claude/);
+  key('1');assert.match(frame(),/Claude merges main into #36/);assert.equal(pullWork.busy.size,0);
+  key(esc);key(esc);
+});
+
 test('w lets you choose the agent when nobody here wrote the PR',async t=>{
-  setup(t,[issue(42,codex,'status:in-review')],[{...pr(36,'agent/issue-42'),labels:[{name:'agent:human'}],mergeable:'CONFLICTING'}]);
-  await key('w');
-  assert.match(plain(s.review.app.render(150,40)),/Fix conflicts of #36 with main[\s\S]*\[1\] Claude[\s\S]*\[2\] Codex/);
+  setup(t,[issue(42,codex,'status:in-review')],[{...pr(36,'agent/issue-42'),labels:[{name:'agent:human'}],owners:['human'],mergeable:'CONFLICTING'}]);
+  key('w');assert.equal(s.confirm.title,'Fix conflicts of #36 with main');
+  assert.deepEqual(menuRows()[0].map(item=>item.label),['Back','Claude','Codex']);
+  key('2');assert.match(s.confirm.title,/^Codex merges main into #36/);assert.equal(s.review,null);
 });
 
 test('w says so when the conflicts are gone by the time the PR is read',async t=>{
   setup(t,[issue(42,codex,'status:in-review')],[pr(36,'agent/issue-42')]);
   linkedPrs().set([{...pr(36,'agent/issue-42'),mergeable:'CONFLICTING'}]);
-  await key('w');
-  assert.match(s.review.app.s.message,/no conflicts now/);assert.equal(s.review.app.s.menus.length,0);
+  key('w');await key('P');
+  assert.match(s.msg,/no conflicts now/);assert.deepEqual([s.review,s.menuMode,pullWork.busy.size],[null,'main',0]);
+});
+
+test('the conflict fix runs with the issues on screen',async t=>{
+  setup(t,[issue(42,codex,'status:in-review')],[{...pr(36,'agent/issue-42'),labels:[{name:codex}],mergeable:'CONFLICTING'}]);
+  key('w');const done=key('P');
+  for(let i=0;i<200&&!pullWork.busy.size;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal([...pullWork.busy.values()][0].number,36);
+  assert.deepEqual([s.review,s.menuMode],[null,'main']);
+  await done;
+  assert.equal(s.review,null);assert.match(s.msg,/#36 · Pipeline halted/,'docker is missing here');
 });

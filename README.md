@@ -208,7 +208,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
 | **p** / **i** | **p** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
-| **w** | Start or resume implementation. If the PR of an issue in review has conflicts, fix them, after **P** to push the result or **h** to hold it | Start assigned review or test |
+| **w** | Start or resume implementation. If the PR of an issue in review has conflicts, same as **x** with the PR's own agent | Start assigned review or test |
 | **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level) | Return to the issues |
 | **d** | Same as **w** | View diff |
 | **r** | Refresh from GitHub | Refresh from GitHub |
@@ -221,7 +221,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: fix it in a discussion | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **f** | Flow of the issue: every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR: completed steps, history and next actions |
-| **x** | — | Fix conflicts with the base branch, rerun the checks and push |
+| **x** | Fix the conflicts of the issue's PR with the base branch and rerun the checks. Choose the agent, then **P** to push the result or **h** to hold it. The view does not change | Same, for the PR |
 | **n** | New issues: draft one from an idea or import from a file | — |
 | **U** | Review privacy or security findings or package requests, or compare diverged versions | Same |
 | **v** | Independent review of an issue in review, by the other provider | Start review or re-review |
