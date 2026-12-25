@@ -18,7 +18,7 @@ test('discussion selects reviewer by default, permits override and returns to th
   await app.refresh();
   app.s.reports.set('30/head/base',{review:{provider:'codex',text:'draft report'}});
   for(const key of ['\r','1']){
-    app.key('D');await app.key(key);
+    app.key('D');app.key('1');await app.key(key);
     assert.equal(app.s.busy.size,0);
     assert.equal(app.s.menus.length,0);
   }
@@ -27,7 +27,7 @@ test('discussion selects reviewer by default, permits override and returns to th
   assert.equal(calls[0][2].reports[0].text,'draft report');
   assert.equal(calls[0][2].inline[0].body,'question');
   assert.equal(calls[0][2].diff,'+change');
-  app.key('D');head='moved';await app.key('2');
+  app.key('D');app.key('1');head='moved';await app.key('2');
   assert.equal(calls.length,2);
   assert.match(app.s.overlay.text,/changed/);
 });
@@ -288,12 +288,17 @@ test('a halted pipeline opens an edit discussion with the halt details',async t=
   await app.key('u');await app.key('P');
   assert.match(text(app.render(100,30)),/Fix in discussion/);
   await app.key('D');
+  assert.match(text(app.render(100,30)),/choose the mode[\s\S]*\[1\] Read-only[\s\S]*\[e\] Edit mode/);
+  assert.equal(talks.length,0,'nothing starts before you choose');
+  await app.key('e');
   for(let i=0;i<20&&!talks.length;i++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.equal(talks.length,1);
   assert.equal(talks[0].provider,'codex');
   assert.equal(talks[0].mode,'edit');
   assert.equal(talks[0].halt.step,'Isolated tests');
   assert.match(talks[0].halt.output,/not ok 3 - renders the board/);
+  await app.key('u');await app.key('p');await app.key('D');await app.key('1');
+  assert.deepEqual([talks[1].mode,talks[1].halt.step],['read-only','Isolated tests']);
 });
 
 test('live test serves the checked commit and Esc stops it',async t=>{

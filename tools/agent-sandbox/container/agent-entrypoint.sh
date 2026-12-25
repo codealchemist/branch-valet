@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-action=${1:?Usage: agent-entrypoint work|pr-work|discuss|review|cleanup|list REPO_KEY [ISSUE] [PROMPT] [PR]}
+action=${1:?Usage: agent-entrypoint work|pr-work|discuss|discuss-read|review|cleanup|list REPO_KEY [ISSUE] [PROMPT] [PR]}
 repo_key=${2:?Repository key is required}
 issue_number=${3:-}
 prompt=${4:-}
@@ -12,7 +12,7 @@ repo_url=${REPO_URL:?REPO_URL is required}
 case "$agent_name" in claude|codex) ;; *) echo "AGENT_NAME must be claude or codex" >&2; exit 2 ;; esac
 case "$repo_key" in *[!A-Za-z0-9_.-]*|'') echo "Invalid repository key" >&2; exit 2 ;; esac
 case "$action" in list) ;; *) case "$issue_number" in *[!0-9]*|'') echo "ISSUE must be numeric" >&2; exit 2 ;; esac ;; esac
-case "$action" in work|pr-work|discuss|review|cleanup|cancel|recover|list) ;; *) echo "Unknown action: $action" >&2; exit 2 ;; esac
+case "$action" in work|pr-work|discuss|discuss-read|review|cleanup|cancel|recover|list) ;; *) echo "Unknown action: $action" >&2; exit 2 ;; esac
 
 root="/workspace/$repo_key"
 state="/home/agent/.branch-valet/$repo_key"
@@ -90,6 +90,10 @@ mkdir -p "$workdir"
 [ -d "$workdir/.git" ] || { echo "Missing checkout $workdir. Start this task from the dispatcher." >&2; exit 1; }
 cd "$workdir"
 if [ "$action" = pr-work ]; then action=work; fi
+# A read-only discussion shares the checkout and the conversation of the issue, but
+# its tools cannot change files.
+read_only=false
+if [ "$action" = discuss-read ]; then action=discuss; read_only=true; fi
 if [ "$action" = work ] && [ -n "${DISPATCH_NPM_DIR:-}" ]; then
   deps=$DISPATCH_NPM_DIR
   printf '%s' "$deps" | grep -Eq '^/tmp/tmp[.][A-Za-z0-9]+$' || exit 1
@@ -130,7 +134,8 @@ run_discussion() {
 model=${AGENT_MODEL:-}
 effort=${AGENT_EFFORT:-}
 if [ "$agent_name" = claude ]; then
-  set -- claude --dangerously-skip-permissions
+  if [ "$read_only" = true ]; then set -- claude --permission-mode default --tools Read,Grep,Glob --strict-mcp-config
+  else set -- claude --dangerously-skip-permissions; fi
   if [ -n "$model" ]; then set -- "$@" --model "$model"; fi
   if [ -n "$effort" ]; then set -- "$@" --effort "$effort"; fi
   if [ -z "$session_id" ]; then
@@ -153,9 +158,14 @@ set -- codex
 if [ -n "$model" ]; then set -- "$@" -c "model=\"$model\""; fi
 if [ -n "$effort" ]; then set -- "$@" -c "model_reasoning_effort=\"$effort\""; fi
 
-# A discussion can edit and commit, like the edit discussion of a pull request. On its
-# own Codex keeps .git read-only.
+# In edit mode a discussion can commit, like the edit discussion of a pull request. On
+# its own Codex keeps .git read-only.
 codex_discussion() {
+  if [ "$read_only" = true ]; then
+    run_discussion codex ${model:+-c "model=\"$model\""} ${effort:+-c "model_reasoning_effort=\"$effort\""} \
+      -c 'approval_policy="never"' -c 'sandbox_mode="read-only"' "$@"
+    return
+  fi
   run_discussion codex ${model:+-c "model=\"$model\""} ${effort:+-c "model_reasoning_effort=\"$effort\""} \
     -c 'approval_policy="never"' -c 'sandbox_mode="workspace-write"' \
     -c 'sandbox_workspace_write.network_access=true' \
@@ -179,6 +189,8 @@ elif [ "$action" = work ]; then
   set -- "$@" -c 'approval_policy="never"' exec --sandbox workspace-write \
     -c 'sandbox_workspace_write.network_access=true' \
     -c "sandbox_workspace_write.writable_roots=[\"$workdir/.git\"]"
+elif [ "$read_only" = true ]; then
+  set -- "$@" -c 'approval_policy="never"' exec --sandbox read-only
 else
   set -- "$@" exec
 fi

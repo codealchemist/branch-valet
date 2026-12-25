@@ -112,7 +112,7 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 
 1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready`. You can also set the route, `agent:claude` or `agent:codex`, and the model level. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the privacy and security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
-3. Choose the review path below. In the PR list (**p** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
+3. Choose the review path below. In the PR list (**p** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a discussion: **D → 1 → 1/2** is read-only, and **D → e → 1/2** is an edit discussion where the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
 5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **Y S T P R** steps as PR Dispatcher (Privacy, Security, Tests, Push, Review). The column before it says how the work stands: `✓ PR opened`, `✓ Ready` to merge, `Interrupted`, `✗ Failed` or a decision for you. The selected issue shows the whole sentence, such as `✓ PR #61 opened · review next`, with the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
@@ -182,14 +182,19 @@ Choices need **y**. Every choice keeps GitHub's commits in the history, so nothi
 Once a PR has a review, press **V** on its issue or in the PR list. The view shows every review, newest first, with its commit, then the inline comments and the conversation.
 
 - **o** opens it in Sublime Text and **g** opens the PR on GitHub. **d** shows the diff.
-- **D** discusses it with an agent. The discussion is read-only unless you choose **e** for edit mode. While the PR cannot be edited, for example because a review is pending, the button says why.
+- **D** discusses it with an agent. First choose **1** for read-only or **e** for edit mode, then the agent. While the PR cannot be edited, for example because a review is pending, the button says why.
 - When you ask the agent to update the PR and exit, the security checks, the isolated tests and the push run right away, with every step on screen. Commits it leaves unpushed wait under **u** Review update.
 
 In the Issues console, a push from this view or from the PR list returns the issue to `status:in-review` and clears `review:complete`, so the next review covers the new commits. While an edit is open or waiting to be pushed, Auto Send leaves the issue alone. With Auto Send on, requested changes go back to the agent right away, so turn it off if you want to read reviews first.
 
 ### Fix an issue in a discussion
 
-**D** on a held issue, or **1** / **2** and then **2** on any issue, opens the agent in the checkout of the issue. It can change files, run checks, merge the base branch to resolve conflicts and commit. It cannot reach GitHub.
+**D** on a held issue, or **1** / **2** and then **2** on any issue, starts a discussion in the checkout of the issue. First you choose the mode:
+
+- **1** **Read-only:** the agent reads the code and answers. It cannot change files, commit or publish.
+- **e** **Edit mode:** the agent can also change files, run checks, merge the base branch to resolve conflicts and commit. It cannot reach GitHub.
+
+In edit mode:
 
 - **To publish what you agreed,** ask the agent to update the pull request, then exit. The privacy and security checks, the isolated tests and the push start by themselves, and the pull request is opened or updated. An issue in review goes back to `status:in-progress` until then. If something is missing, such as a merge of the newest base branch, the agent finishes it first.
 - **If you exit without asking for that,** nothing starts. The commits stay in the checkout and **w** continues the work.
@@ -227,7 +232,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **s** | Stop the agent of the issue | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
-| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), where the agent can edit and commit | Discuss reviews / send back for fixes |
+| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **f** | Flow of the issue. Press **f** once to open it below the list, again to give it the place of the list, and a third time to close it. **Esc** closes it at any point. It shows every step from ready to merge, the next action, the agent's work and its PR. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR, with the same three steps: completed steps, history and next actions |
 | **x** | Fix the conflicts of the issue's PR with the base branch and rerun the checks. Choose the agent, then **P** to push the result or **h** to hold it. The view does not change | Same, for the PR |

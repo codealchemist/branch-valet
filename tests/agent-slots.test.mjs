@@ -82,9 +82,9 @@ test('the turn of an issue review counts as a review of its PR, and a discussion
   const dir=fs.mkdtempSync(join(tmpdir(),'agent-turn-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexec sleep 5\n',{mode:0o755});
   const launcher=fileURLToPath(new URL('../src/scheduled-agent.mjs',import.meta.url));
-  for(const [action,expected] of [[['review','key','45','prompt','58'],{bucket:'review',reviewTarget:'o/r#58'}],[['discuss','key','45','prompt'],{bucket:'development'}]]){
-    const state=join(dir,action[0]),jobs=()=>registry(join(state,'resources')).read().jobs.filter(job=>job.kind==='agent');
-    const child=spawn(process.execPath,[launcher,'codex','o/r','45','exec','-i','box','/usr/local/bin/agent-entrypoint',...action],{env:{...process.env,PATH:dir+':'+process.env.PATH,DISPATCH_STATE_DIR:state},stdio:'ignore'});
+  for(const [action,expected,mode=''] of [[['review','key','45','prompt','58'],{bucket:'review',reviewTarget:'o/r#58'}],[['discuss','key','45','prompt'],{bucket:'development'}],[['discuss','key','45','prompt'],{bucket:'review'},'read-only']]){
+    const state=join(dir,action[0]+mode),jobs=()=>registry(join(state,'resources')).read().jobs.filter(job=>job.kind==='agent');
+    const child=spawn(process.execPath,[launcher,'codex','o/r','45','exec','-i','box','/usr/local/bin/agent-entrypoint',...action],{env:{...process.env,PATH:dir+':'+process.env.PATH,DISPATCH_STATE_DIR:state,DISPATCH_DISCUSSION:mode},stdio:'ignore'});
     try{
       // A discussion first takes its checkout, which needs a reading of Docker.
       if(action[0]==='discuss'){fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\ncase "$1" in info) echo 17179869184;; stats) ;; *) exec sleep 5;; esac\n',{mode:0o755});}

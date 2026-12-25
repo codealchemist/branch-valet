@@ -83,7 +83,7 @@ test('no PR work starts while an issue agent has the PR',async t=>{
   const app=open({busy:()=>reason,issueWork:()=>reason?{kind:'work',text:'Issue #7 · codex · work'}:null});
   await app.refresh();
   assert.match(app.frame(),/issue work[\s\S]*Issue #7 · codex · work/);
-  for(const keys of ['v1','t1','D1','De1','uP']){
+  for(const keys of ['v1','t1','D11','De1','uP']){
     for(const key of keys)await app.key(key);
     assert.match(app.s.message,/Issue #7 has an active agent/,keys);
     while(app.s.menus.length)app.key('\x1b');

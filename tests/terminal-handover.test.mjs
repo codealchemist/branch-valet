@@ -47,7 +47,7 @@ esac
 `;
 // The agent commits, and asks to publish when "publish" says so.
 const talking=publish=>`#!/bin/sh
-echo "$1 submitted=$DISPATCH_SUBMITTED" >> "$HOME/calls"
+echo "$1 $DISPATCH_DISCUSSION submitted=$DISPATCH_SUBMITTED" >> "$HOME/calls"
 case "$1" in
   status) echo 'running|running|false' ;;
   submission) cat "$HOME/ready" 2>/dev/null || true ;;
@@ -88,7 +88,7 @@ async function open(t,{runtime,status='status:in-progress',before}){
 test('Fix in discussion starts on a clear screen and returns to a full console',{timeout:30000},async t=>{
   const {child,seen,output}=await open(t,{runtime:failing});
   await seen('Fix in discussion');
-  child.stdin.write('D');
+  child.stdin.write('D');await seen('choose the mode');child.stdin.write('e');
   const title=await seen('--- Discuss issue #7 with agent:codex');
   assert.ok(output().slice(0,title).endsWith('\x1b[2J\x1b[H'),'the screen is cleared right before the title');
   const end=await seen('press any key to return',title);
@@ -105,17 +105,19 @@ test('what you agree in a discussion of an issue goes on to the checks and the p
   // An earlier request to publish is still in the checkout.
   const {child,seen,file}=await open(t,{runtime:talking(true),before:'old'});
   await seen('Fix in discussion');
-  child.stdin.write('D');
+  child.stdin.write('D');await seen('choose the mode');
+  assert.doesNotMatch(file('calls'),/^discuss/m,'nothing starts before you choose');
+  child.stdin.write('e');
   await seen('Edit mode: the agent can change files and commit.');
   await seen('Resumed agent:codex on issue #7');
-  for(let i=0;i<100&&!/^work /m.test(file('calls'));i++)await wait(50);
-  assert.match(file('calls'),/^discuss submitted=\n[\s\S]*^work submitted=1$/m);
+  for(let i=0;i<100&&!/^work .*=1/m.test(file('calls'));i++)await wait(50);
+  assert.match(file('calls'),/^discuss edit submitted=\n[\s\S]*^work .*submitted=1$/m);
   assert.match(file('prompt'),/merge origin\/HEAD[\s\S]*\.git\/dispatcher-ready[\s\S]*Never push/);
 });
 
 test('an issue in review goes back to work for the commits of its discussion',{timeout:30000},async t=>{
   const {child,seen,file}=await open(t,{runtime:talking(true),status:'status:in-review'});
-  child.stdin.write('D');
+  child.stdin.write('D');await seen('choose the mode');child.stdin.write('e');
   await seen('Resumed agent:codex on issue #7');
   assert.match(file('labels'),/--add-label status:in-progress --remove-label status:in-review/);
 });
@@ -123,7 +125,19 @@ test('an issue in review goes back to work for the commits of its discussion',{t
 test('a discussion that does not ask to publish starts nothing',{timeout:30000},async t=>{
   const {child,seen,file}=await open(t,{runtime:talking(false),before:'old'});
   await seen('Fix in discussion');
-  child.stdin.write('D');
+  child.stdin.write('D');await seen('choose the mode');child.stdin.write('e');
   await seen('Discussion ended.');await wait(300);
   assert.doesNotMatch(file('calls'),/^work /m);
+});
+
+test('a read-only discussion of an issue publishes nothing, also when the agent asks for it',{timeout:30000},async t=>{
+  const {child,seen,file}=await open(t,{runtime:talking(true),before:'old'});
+  await seen('Fix in discussion');
+  child.stdin.write('D');await seen('choose the mode');
+  // Read-only is the one that Enter takes.
+  child.stdin.write('\r');
+  await seen('Read-only: the agent cannot change files, commit or publish.');
+  await seen('Discussion ended.');await wait(300);
+  assert.match(file('calls'),/^discuss read-only /m);assert.doesNotMatch(file('calls'),/^work /m);
+  assert.match(file('prompt'),/read-only[\s\S]*how you would fix it/);assert.doesNotMatch(file('prompt'),/dispatcher-ready/);
 });

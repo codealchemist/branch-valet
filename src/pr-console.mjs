@@ -542,7 +542,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     const state=store.read();
     if(!state.pending||state.decision||s.approval)return false;
     s.overlay=null;
-    s.approval=decisionView(store,{...reviewTools({repo,number:pr.number,pr:true,store,paint}),discuss:Boolean(talk&&editable(pr))});
+    s.approval=decisionView(store,{...reviewTools({repo,number:pr.number,pr:true,store,paint}),discuss:Boolean(talk)});
     s.approval.pr=pr;
     // Another view of this process may have decided meanwhile.
     s.approval.over=()=>{const now=store.read();return now.pending?.id!==state.pending.id||Boolean(now.decision);};
@@ -630,15 +630,19 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(pending(pr))return no('review pending','a Copilot review is requested. Wait for it, or remove the request on GitHub.');
   }
   const editable=pr=>!editBlock(pr);
-  // Opens an edit discussion with the original provider so the problem that
-  // halted the work can be fixed in place. halt reaches the agent in review.json.
+  // Opens a discussion with the original provider about the problem that halted the
+  // work, which edit mode can fix in place. halt reaches the agent in review.json.
   function fixInDiscussion(pr,provider,halt){
     const fresh=s.prs.find(item=>item.number===pr.number)||pr;
-    if(!talk||!editable(fresh))return show(editBlock(fresh)?.reason||'Discussions are not available here.');
-    return startDiscussion(fresh,provider,'edit',halt?{halt}:{});
+    if(!talk)return show('Discussions are not available here.');
+    const start=mode=>startDiscussion(fresh,provider,mode,halt?{halt}:{});
+    push('Fix #'+pr.number+' in a discussion with '+providerName(provider)+' · choose the mode. Read-only changes nothing',[
+      pick('1','Read-only',()=>start('read-only')),
+      {...pick('e','Edit mode',()=>start('edit')),editLaunch:true,...blockedBy(editBlock(fresh))}
+    ]);
   }
   const blockedBy=block=>block?{disabled:()=>true,...block}:{};
-  const fixAction=(pr,provider,halt)=>talk?[{...pick('D','Fix in discussion',()=>{s.overlay=null;return fixInDiscussion(pr,provider,halt);}),...blockedBy(editBlock(pr))}]:[];
+  const fixAction=(pr,provider,halt)=>talk?[pick('D','Fix in discussion',()=>{s.overlay=null;return fixInDiscussion(pr,provider,halt);})]:[];
   async function startDiscussion(pr,provider,mode='read-only',extra={}){
     if(embed?.busy?.(pr))throw Error(embed.busy(pr));
     // Reading takes a review slot, because it changes no code.
@@ -686,19 +690,21 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(update.requested)return runPipeline(current,update,STEPS.map(step=>step.id));
     show(providerName(provider)+' left unpushed commits on #'+pr.number+' · s Security · t Tests · P Run checks and push');
   }
+  // The mode comes first, then the agent. Both modes are always there, so that one you
+  // cannot use now says why.
   function chooseDiscussion(pr){
     const [reviewer]=route(pr,'reviewer');
-    const free=bucket=>local.filter(provider=>!occupied(provider,bucket)).sort((a,b)=>Number(b===reviewer)-Number(a===reviewer));
-    const available=free('review'),editors=editable(pr)?free('development'):[];
-    if(!available.length&&!editors.length)return show('Both providers are busy.');
-    const options=available.map(provider=>pick(String(local.indexOf(provider)+1),
-      providerName(provider)+(provider===reviewer?' · reviewer':''),()=>startDiscussion(pr,provider)));
-    // Always there, so that it says why you cannot use it now.
-    const blocked=editBlock(pr)||(editors.length?null:{note:'busy',reason:local.map(provider=>busyText(provider,'development',agentJobs(provider))).join('. ')+'.'});
-    options.push({...pick('e','Edit mode',()=>push('Edit PR #'+pr.number,editors.map(provider=>({
-      ...pick(String(local.indexOf(provider)+1),providerName(provider),()=>startDiscussion(pr,provider,'edit')),editLaunch:true
-    })))),...blockedBy(blocked)});
-    push('Discuss #'+pr.number+' · read-only by default',options);
+    const mode=(key,title,name,bucket,block)=>{
+      const free=local.filter(provider=>!occupied(provider,bucket)).sort((a,b)=>Number(b===reviewer)-Number(a===reviewer));
+      const blocked=block||(free.length?null:{note:'busy',reason:local.map(provider=>busyText(provider,bucket,agentJobs(provider))).join('. ')+'.'});
+      const edit=name==='edit';
+      return {...pick(key,title,()=>push((edit?'Edit':'Discuss')+' PR #'+pr.number+' · '+(edit?'the agent can change files and commit':'read-only'),free.map(provider=>({
+        ...pick(String(local.indexOf(provider)+1),providerName(provider)+(provider===reviewer?' · reviewer':''),()=>startDiscussion(pr,provider,name)),editLaunch:edit
+      })))),editLaunch:edit,...blockedBy(blocked)};
+    };
+    push('Discuss #'+pr.number+' · choose the mode. Read-only changes nothing',[
+      mode('1','Read-only','read-only','review'),
+      mode('e','Edit mode','edit','development',editBlock(pr))]);
   }
   function fileView(){
     return !s.overlay && s.menus.at(-1)?.files;

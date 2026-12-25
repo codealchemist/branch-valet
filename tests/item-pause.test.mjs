@@ -78,8 +78,8 @@ test('Space in the PR list pauses the PR with its issue, or a PR on its own',asy
   await key(' ');assert.match(frame(),/Pause issue #42 and PR #36\?/);assert.equal(itemPause('o/r',42).read(),null);
   await key('y');assert.ok(itemPause('o/r',42).read());
   assert.match(frame(),/> +36 .* paused +PR 36[\s\S]*Paused · Space resumes it[\s\S]*\[Space\] Resume/);
-  await key('D');await key('1');assert.match(app.s.message,/PR #36 is paused/);assert.equal(pullWork.busy.size,0);
-  await key(esc);await key(' ');await key('y');assert.equal(itemPause('o/r',42).read(),null);
+  await key('D');await key('1');await key('1');assert.match(app.s.message,/PR #36 is paused/);assert.equal(pullWork.busy.size,0);
+  await key(esc);await key(esc);await key(' ');await key('y');assert.equal(itemPause('o/r',42).read(),null);
   app.focus(37);await key(' ');await key('y');
   assert.ok(itemPause('o/r',37,true).read());assert.equal(itemPause('o/r',42).read(),null);
   assert.match(frame(),/37 .* paused +PR 37/);

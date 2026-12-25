@@ -52,6 +52,10 @@ test('the container starts the tools with the model of the turn, also for a save
   assert.match(run('codex','work'),/^codex\|-c\|model="m-1".*\|exec\|.*\|resume\|--json\|t1\|/);
   const edits='-c|approval_policy="never"|-c|sandbox_mode="workspace-write"|-c|sandbox_workspace_write.network_access=true|-c|sandbox_workspace_write.writable_roots=["'+join(work,'key/issue-7-work/.git')+'"]|resume|t1|';
   assert.ok(run('codex','discuss').startsWith(options+edits),'a discussion can commit');
+  const reads=run('codex','discuss-read');
+  assert.ok(reads.startsWith(options+'-c|approval_policy="never"|-c|sandbox_mode="read-only"|resume|t1|'));
+  const looks=run('claude','discuss-read');
+  assert.match(looks,/\|--tools\|Read,Grep,Glob\|--strict-mcp-config\|/);assert.doesNotMatch(looks,/skip-permissions/);
   assert.ok(run('codex','discuss',{}).startsWith('codex|'+edits),'also from an older launcher');
   assert.ok(run('codex','review').startsWith(options+'-c|approval_policy="never"|-c|permissions.'));
 });

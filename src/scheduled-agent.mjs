@@ -15,8 +15,9 @@ const ai=turnModel(provider,process.env.DISPATCH_LEVEL);
 args.splice(args.indexOf('/usr/local/bin/agent-entrypoint')-1,0,...modelEnv(ai));
 const index=args.indexOf('/usr/local/bin/agent-entrypoint');
 const label=repo+' #'+issue+' '+args[index+1];
+const readOnly=args[index+1]==='discuss'&&process.env.DISPATCH_DISCUSSION==='read-only';
 const onWait=reason=>console.error('Waiting for resources: '+reason);
-const turn=args[index+1]==='review'?{bucket:'review',reviewTarget:repo+'#'+args[index+5]}:{bucket:'development'};
+const turn=args[index+1]==='review'?{bucket:'review',reviewTarget:repo+'#'+args[index+5]}:{bucket:readOnly?'review':'development'};
 const review=args[index+1]==='review',dir='/workspace/'+args[index+2]+'/issue-'+issue+(review?'-review':'-work');
 // Only reviews are measured. You are in a discussion.
 const launch=()=>resources.run('agent',{container,label,onWait,...turn},job=>review?watched(job,{type:'review',agent:provider,dir,ai},()=>session(job)):session(job));
@@ -29,7 +30,9 @@ async function session(job){
   }
   const finishBrowser=browserSession(container,dir,job.id,{repo,review,pr:args[index+5]});
   const discussion=args[index+1]==='discuss';
-  if(discussion)args[index+4]+='\n'+writerGuide+handoffContext(repo,[{number:issue,pr:false}]);
+  if(discussion)args[index+4]+=(readOnly?'':'\n'+writerGuide)+handoffContext(repo,[{number:issue,pr:false}]);
+  // Its own action, so that a container with an earlier entrypoint refuses it.
+  if(readOnly)args[index+1]='discuss-read';
   if(review)args[index+4]+='\n'+reviewEvidenceGuide+handoffContext(repo,prNoteSources(repo,args[index+5],[{number:issue}]));
   // Interactive discussions get Ctrl+\ for images the agent shares.
   const viewer=discussion&&process.stdin.isTTY;
@@ -44,7 +47,7 @@ async function session(job){
   child.once('close',code=>{process.exitCode=code??1;resolve();});
   });
   if(shortcuts)await shortcuts();
-  if(discussion&&!process.exitCode)await collectNote(container,job.id,repo,issue,false,provider);
+  if(discussion&&!readOnly&&!process.exitCode)await collectNote(container,job.id,repo,issue,false,provider);
   }finally{await finishBrowser();if(viewer)await clearPreviews(container,job.id);}
   return !process.exitCode;
 }
