@@ -12,7 +12,7 @@ import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,route,sameRevision,testResult} from './pr-model.mjs';
+import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,reviewerOf,route,sameRevision,testResult} from './pr-model.mjs';
 import {claimReport,hasReport,releaseReport} from './test-labels.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
@@ -1126,18 +1126,19 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
         state!=='unattended'?state:
         review?.published?(review.decision==='APPROVE'?'advisory OK':'advisory fixes'):
         reports?.test?(reports.test.tests.ok?'tests passed':'tests failed'):state);
-      return {item,saved,status:status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,working:Boolean(running||elsewhere),
+      const steps=stepsFor(item,saved),tests=steps.find(step=>step.short==='Tests').status;
+      const reviewing=active.find(([,job])=>job.role==='review')?.[0]||(elsewhere?.kind==='review'?elsewhere.provider:'');
+      return {item,steps,reviewer:reviewing||reviewerOf(item)||'—',tests:{pending:'waiting',skipped:'—'}[tests]||tests,status:status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,working:Boolean(running||elsewhere),
         wide:!held&&!heldRole(item)&&!both&&running&&pullStatus(running[1]).wide};
     });
     // The Review column only grows for a text that asks for it. The titles give way.
     const statusWidth=Math.max(16,...list.map(row=>row.wide?row.status.length+1:0));
     if(!s.overlay)out.push(rule,color(shorten((compact?'   #    REVIEWER    S T P R  ':
-      '   #    AUTHOR    REVIEWER     TESTER    CI       S T P R  ')+'REVIEW'.padEnd(statusWidth)+'TITLE',width),'1;36'));
-    for(const {item,saved,status,working} of list){
-      const reviewer=route(item,'reviewer').join()||'—';
-      const columns=compact?field(reviewer,12):field(item.owners.join('/')||'?',10)+
-        field(reviewer,13)+field(route(item,'tester').join()||'—',10)+field(ci(item),9);
-      const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(stepsFor(item,saved).slice(0,4)),9)+field(status,statusWidth)+item.title;
+      '   #    AUTHOR    REVIEWER     TESTS     CI       S T P R  ')+'REVIEW'.padEnd(statusWidth)+'TITLE',width),'1;36'));
+    for(const {item,steps,reviewer,tests,status,working} of list){
+      const columns=compact?field(shorten(reviewer,11),12):field(item.owners.join('/')||'?',10)+
+        field(shorten(reviewer,12),13)+field(tests,10)+field(ci(item)==='none'?'no CI':ci(item),9);
+      const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(steps.slice(0,4)),9)+field(status,statusWidth)+item.title;
       const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||['changes needed','advisory fixes','not posted [L]','test: fix'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(field(row,width),item===pr?'30;103':tone));
@@ -1200,6 +1201,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
         ...plain('Review · '+x.author?.login+' · '+x.state+' · '+(x.commit?.oid?.slice(0,8)||'?')),
         ...rich(x.body||''),''
       ]),
+      ...(d.statusCheckRollup.length?[]:plain('CI · GitHub reports no checks for this commit. BranchValet runs its own tests: f Flow')),
       ...d.statusCheckRollup.flatMap(x=>plain('CI · '+(x.name||x.context)+' · '+(x.conclusion||x.state||x.status))),
       ...rich(d.body||'(No description)'),
       ...plain([d.changedFiles+' files · +'+d.additions+' −'+d.deletions,...d.files.map(x=>x.path)].join('\n'))

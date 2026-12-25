@@ -67,6 +67,24 @@ export function reviewState(pr) {
   return pr.reviews?.length?'new commits':'unattended';
 }
 
+// Claude and Codex post under your account, so the first line of a review says who wrote it.
+function writer(review) {
+  const name=login(review.author);
+  return /^\*\*(Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(review.body||'')?.[1].toLowerCase()||
+    (['copilot','copilot-pull-request-reviewer'].includes(name)?'copilot':
+      name&&['APPROVED','CHANGES_REQUESTED'].includes(review.state)?'@'+name:'');
+}
+// Who reviews this PR: the assigned one, or else who wrote the last review. Reviews
+// from the Issues console set no label. Plain comments are not a review.
+export function reviewerOf(pr) {
+  const assigned=route(pr,'reviewer');
+  if (assigned.length) return assigned.join();
+  if (copilotRequested(pr)) return 'copilot';
+  const reviews=(pr.reviews||[]).filter(x=>!['DISMISSED','PENDING'].includes(x.state) && writer(x));
+  const last=reviews.findLast(x=>x.commit?.oid===pr.headRefOid)||reviews.at(-1);
+  return last?writer(last):'';
+}
+
 export function sameRevision(a,b) {
   return a.number===b.number && a.headRefOid===b.headRefOid && a.baseRefOid===b.baseRefOid;
 }

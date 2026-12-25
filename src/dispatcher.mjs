@@ -264,7 +264,7 @@ function pullsView(){
    header:()=>({auto:s.autoDispatch,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error}),
    issueWork(pr){
     const r=issuesOf(pr).map(latestRunner).find(r=>ACTIVE.includes(r?.status));
-    return r?{kind:r.kind,text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
+    return r?{kind:r.kind,provider:runtimeProvider(r.agent),text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
    },
    decision(pr){
     const number=issuesOf(pr).find(n=>s.issues.some(q=>q.number===n)&&(reviewHeld(n)||(state=>state.pending&&!state.decision)(issueState(n))));

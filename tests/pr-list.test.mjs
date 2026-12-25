@@ -128,3 +128,34 @@ test('the request of its issue can be decided from the PR',async t=>{
   assert.match(app.frame(),/\[U\] Review private data · issue #7/);
   app.key('U');assert.deepEqual(calls,['decide']);
 });
+
+test('the columns say who reviewed, how the tests went and that there is no CI',async t=>{
+  const review=(who,number,changes={})=>({author:{login:'bert'},state:'COMMENTED',body:'**'+who+' review · APPROVE** · head'+number+'\n\nFine',commit:{oid:'head'+number},...changes});
+  const prs=[
+    make(31,{headRefName:'agent/issue-7',closingIssuesReferences:[{number:7}],reviews:[review('Claude',31)]}),
+    make(32,{reviews:[review('Codex',32,{commit:{oid:'older'}})],statusCheckRollup:[{name:'build',conclusion:'SUCCESS'}]}),
+    make(33,{labels:[{name:'reviewer:codex'},{name:'tester:claude'}],reviews:[review('Claude',33)]}),
+    make(34,{reviews:[{author:{login:'bert'},state:'COMMENTED',body:'A note',commit:{oid:'head34'}}]}),
+    make(35,{reviews:[{author:{login:'someone-with-a-long-name'},state:'APPROVED',body:'',commit:{oid:'head35'}}]}),
+    make(36,{reviewRequests:[{login:'Copilot'}],closingIssuesReferences:[{number:8}]})
+  ];
+  const {open}=fixture(t,prs);
+  workflow('org/project',7).save({history:[{sha:'head31',result:'Passed'}]});
+  workflow('org/project',8).save({history:[{sha:'head36',result:'Failed'}]});
+  let reviewing=false;
+  const app=open({issueWork:pr=>reviewing&&pr.number===34?{kind:'review',provider:'claude',text:'Issue #9 · claude · review'}:null});
+  await app.refresh();await settle();
+  const row=number=>app.frame().split('\n').find(line=>line.includes('PR '+number)&&/^[ >]/.test(line)&&!line.includes('#'+number));
+  assert.match(app.frame(),/AUTHOR +REVIEWER +TESTS +CI +S T P R/);
+  assert.match(row(31),/codex +claude +passed +no CI +✓ ✓/,'a review from the Issues console sets no label');
+  assert.match(row(32),/codex +codex +passed +passed/,'the last review still says who, and CI is apart');
+  assert.match(row(33),/codex +codex +— +no CI/,'an assigned reviewer goes first');
+  assert.match(row(34),/codex +— +— +no CI/,'a plain comment is not a review');
+  assert.match(row(35),/codex +@someone-\S+ +— /);
+  assert.match(row(36),/codex +copilot +failed +no CI/);
+  assert.match(app.frame(),/CI · GitHub reports no checks for this commit/);
+  reviewing=true;
+  assert.match(row(34),/codex +claude +—/,'who is reviewing now');
+  const narrow=plain(app.render(80,45));
+  assert.match(narrow,/REVIEWER +S T P R/);assert.match(narrow,/> +31 +claude +✓/);
+});
