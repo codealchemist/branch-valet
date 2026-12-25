@@ -41,6 +41,7 @@ import {agentPull,issueOf} from "./bridge-state.mjs";
 import {adoptJobs,otherJobs,startJob} from "./background.mjs";
 import {consoleJobs} from "./background-work.mjs";
 import {startBridge,waitingLine} from "./bridge.mjs";
+import {queueHold,stayAwake} from "./stay-awake.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {labelDefinitions} from "./labels.mjs";
 import os from "node:os";
@@ -262,7 +263,7 @@ function pullsView(){
   git:{...git,list:()=>savePrs(git.list())},
   waiting:()=>waitingLine(bridge?.waiting()||[]),
   embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),close:closePulls,jump:jumpToWork,busy:pullBlocked,paused:pausedPull,pause:pr=>pauseRequest({pr}),
-   header:()=>({auto:s.autoDispatch,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error}),
+   header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error}),
    issueWork(pr){
     const r=issuesOf(pr).map(latestRunner).find(r=>ACTIVE.includes(r?.status));
     return r?{issue:r.issue,kind:r.kind,provider:runtimeProvider(r.agent),text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
@@ -364,6 +365,36 @@ function testAgent(pr,state){
  if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
  const {fix}=testRecord(s.repo,pr.number).read();
  return !fix||fix.state==="failed"&&resumesItself(state,true)?owner:null;
+}
+// The agent that reviews an issue for Auto Send, when its PR needs a review now.
+function reviewerWaiting(q){
+ if(find(q,"status:")!=="status:in-review"||pausedIssue(q.number)||labels(q).includes("review:complete")||labels(q).includes("review:pending")||issueAgent(q.number)||prWork(q.number)||linkedPrs().unpushed(q.number))return;
+ // A review of a version that needs fixes would be out of date.
+ if(linkedPrs().of(q.number).some(pr=>testResult(pr)==="changes-needed"))return;
+ const agents=Object.keys(cfg.agentCommands||{}),route=labels(q).find(x=>x.startsWith("agent:")&&agents.includes(x));
+ return route&&agents.find(x=>x!==route);
+}
+// What Auto Send will start by itself, now or once a usage limit resets.
+function queuedWork(){
+ if(!autoOn())return [];
+ const agents=Object.keys(cfg.agentCommands||{}),limits=new Map(agents.map(agent=>[agent,limitedUntil(agent)]));
+ const item=(id,agent)=>({id:id+" "+agent,until:limits.get(agent)});
+ return [
+  ...s.issues.flatMap(q=>agents.filter(agent=>limitReady(q,agent,Infinity)||autoReady(q,agent)).map(agent=>item("work "+q.number,agent))),
+  ...s.issues.flatMap(q=>{const agent=reviewerWaiting(q);return agent?[item("review "+q.number,agent)]:[];}),
+  ...linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?[item("fix "+pr.number,"agent:"+agent)]:[];})
+ ];
+}
+// A discussion waits for you, so it does not keep the computer awake.
+const agentsWorking=()=>Boolean(drafts?.running())||activeRunners().some(r=>r.status!=="discussing")||[...pullWork.busy.values()].some(job=>job.role!=="discussion");
+const awake=stayAwake({say:text=>msg(text,15000)}),holdsQueue=queueHold();
+function keepAwake(){
+ const before=s.awake,working=agentsWorking();
+ let queue=[];
+ // A record that cannot be read stops its own work elsewhere, not this check.
+ try{queue=queuedWork();}catch{}
+ s.awake=awake.set(holdsQueue(working,queue)||working);
+ if(s.awake!==before)draw();
 }
 const silentReports=new Set();
 async function sendTestedBack(on){
@@ -637,7 +668,7 @@ function draw(){
  const jobs=runningWork();
  const running=Boolean(pendingCommands||drafts?.running()||jobs.length||claims.size||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
- const a=[...headerLines({title:"Issues console  "+(s.repo||"loading")+"  |  "+project,running,auto:s.autoDispatch,paused:s.paused,wait:waitingLine(bridge?.waiting()||[]),
+ const a=[...headerLines({title:"Issues console  "+(s.repo||"loading")+"  |  "+project,running,auto:s.autoDispatch,awake:s.awake,paused:s.paused,wait:waitingLine(bridge?.waiting()||[]),
   updated:s.last,polling:s.polling,seconds:cfg.pollIntervalSeconds,jobs,error:s.error,frame:loadingFrame(),limit:h<24?1:3},w),
  color("─".repeat(Math.min(w,160)),"90"),""];
  const footer=footerLines(),bottomLines=footer.length+1;
@@ -1069,13 +1100,8 @@ function maybeAutoDispatch(){
   await sendTestedBack(on);if(!on())return;
   const agents=Object.keys(cfg.agentCommands||{});
   for(const q of s.issues){
-   if(find(q,"status:")!=="status:in-review"||pausedIssue(q.number)||labels(q).includes("review:complete")||labels(q).includes("review:pending")||issueAgent(q.number)||prWork(q.number)||linkedPrs().unpushed(q.number))continue;
-   // A review of a version that needs fixes would be out of date.
-   if(linkedPrs().of(q.number).some(pr=>testResult(pr)==="changes-needed"))continue;
-   const route=labels(q).find(x=>x.startsWith("agent:")&&Object.hasOwn(cfg.agentCommands||{},x));
-   const reviewer=agents.find(x=>x!==route);
-   if(!route||!reviewer)continue;
-   if(limitedUntil(reviewer)||!freeFor(reviewer,"review"))continue;
+   const reviewer=reviewerWaiting(q);
+   if(!reviewer||limitedUntil(reviewer)||!freeFor(reviewer,"review"))continue;
    const pr=await findOpenPullRequest(q.number);if(!on())return;if(pr){await launchReview(reviewer,q.number,pr);}
   }
   for(const agent of agents){
@@ -1525,7 +1551,7 @@ function duetActions(){
 }
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
+export {queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
@@ -1545,5 +1571,6 @@ s.cleanPrs=true;await adoptWork();draw();pt=setInterval(poll,cfg.pollIntervalSec
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
 bridge=startBridge({logs:jobSummaries({repo:s.repo}),read:progress,actions:duetActions,changed:draw,say:msg});
 poll();sample();
+keepAwake();setInterval(keepAwake,5000);
 scheduleUpdates(msg);
 }

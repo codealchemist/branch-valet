@@ -12,6 +12,7 @@ import {diagnostic,prLog} from './pr-log.mjs';
 import {ready} from './pr-runtime.mjs';
 import {runSteps} from './push-pipeline.mjs';
 import {alive} from './resource-registry.mjs';
+import {stayAwake} from './stay-awake.mjs';
 import {capture} from './task-output.mjs';
 
 const folder=process.argv[2];
@@ -20,6 +21,8 @@ for(const signal of ['SIGTERM','SIGINT','SIGHUP'])process.on(signal,()=>{});
 let status={pid:process.pid};
 const save=change=>{status={...status,...change};writeFile(folder,'status',status);};
 save({});
+// Without a console, only this process keeps the computer awake for the job.
+stayAwake().set(true);
 const {repo,provider,logfile,keepLog}=readFile(folder,'job'),work=readFile(folder,'work');
 rmSync(join(folder,'work.json'),{force:true});
 

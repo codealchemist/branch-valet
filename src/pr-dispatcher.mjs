@@ -18,6 +18,7 @@ import {clean} from './pr-model.mjs';
 import {settleTests} from './test-labels.mjs';
 import {agentPull} from './bridge-state.mjs';
 import {startBridge,waitingLine} from './bridge.mjs';
+import {stayAwake} from './stay-awake.mjs';
 
 const LEAVING='npm run prs is going away. Use npm start, then p.';
 async function main(){
@@ -90,6 +91,8 @@ async function main(){
   const metrics=setInterval(app.sample,2000);
   app.poll();
   const timer=setInterval(app.refresh,60000);
+  const awake=stayAwake({say:message=>{app.s.message=message;paint();}});
+  setInterval(()=>awake.set([...app.s.busy.values()].some(job=>job.role!=='discussion')),5000);
   process.once('exit',cleanup);
   process.once('SIGTERM',()=>process.exit(0));
   process.on('SIGINT',quit);

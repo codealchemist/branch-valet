@@ -123,7 +123,7 @@ When the Claude or Codex account reaches its limit, the work is kept and the iss
 - **Off or paused:** nothing starts by itself. Resume with **w** after the reset.
 - **On:** the console resumes the issue with the same agent about five minutes after the reset, on its next poll. It does so once for each limit reached. Until then it starts no other work or review with that agent, and the other agent goes on.
 
-**It needs the console open and the computer awake** at that time. Otherwise it resumes when both are back. If the agent did not say when the limit resets, or needs more credits, the work waits for you. As with all work of Auto Send, resumed work uses your quota and pushes when its checks pass.
+**It needs the console open and the computer awake** at that time. BranchValet [keeps the Mac awake](#keep-the-mac-awake) for resets within six hours. Otherwise it resumes when both are back. If the agent did not say when the limit resets, or needs more credits, the work waits for you. As with all work of Auto Send, resumed work uses your quota and pushes when its checks pass.
 
 The limit belongs to your account, so your own Claude or Codex sessions count too. BranchValet learns about it only when one of its agents runs into it.
 
@@ -136,6 +136,15 @@ Press **Space** on an issue or a PR, then **y**, to set it aside. An issue and i
 - **The pause is saved**, so it also counts after you close the console. PR Dispatcher does not know about it.
 
 **A** pauses everything instead: no new work starts on any issue, and agents that already run go on. It lasts until you resume or close the console.
+
+### Keep the Mac awake
+
+An idle Mac goes to sleep, also with the screen locked, and then agents stop and Auto Send starts nothing. BranchValet holds that back with macOS's own `caffeinate`, and the top line shows **awake**. It does so while:
+
+- **An agent works** on an issue, a PR, a review or a draft, also after you close the console. A discussion does not count, because it waits for you.
+- **Auto Send has work to start** and the console is open. If nothing starts for 30 minutes, for example because an agent needs a sign-in, the Mac can sleep again until the queue changes. Work that waits for a usage limit counts when the limit resets within six hours.
+
+The screen still locks and turns off. **The Mac still sleeps if you close the lid**, choose Sleep or run out of battery, and work goes on when it wakes. On battery this uses more charge. To turn it off, set `keepAwake` to `false` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json) and reopen the console.
 
 ### Close the console while agents work
 
