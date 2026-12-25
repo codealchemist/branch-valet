@@ -54,6 +54,28 @@ test('the container starts the tools with the model of the turn, also for a save
   assert.ok(run('codex','review').startsWith(options+'-c|approval_policy="never"|-c|permissions.'));
 });
 
+test('a discussion gets the terminal, also the first one of an issue',t=>{
+  const dir=fs.mkdtempSync(join(tmpdir(),'talk-')),bin=join(dir,'bin'),home=join(dir,'home'),work=join(dir,'work');t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  for(const path of [bin,join(work,'key/issue-7-work/.git'),join(home,'.claude/projects'),join(home,'.branch-valet/key'),join(dir,'guides')])fs.mkdirSync(path,{recursive:true});
+  for(const name of ['CLAUDE.md','CODEX.md'])fs.writeFileSync(join(dir,'guides',name),'guide');
+  // Like the real Codex: a turn with exec needs no terminal, its screen does.
+  for(const tool of ['claude','codex'])fs.writeFileSync(join(bin,tool),`#!/bin/sh
+case " $* " in *" exec "*) echo '{"type":"thread.started","thread_id":"t1"}'; exit;; esac
+[ -t 0 ] || { echo "Error: stdin is not a terminal"; exit 1; }
+[ "$(cat "${home}/.branch-valet/active.pid")" = "$$" ] || { echo "no pid to stop"; exit 1; }
+echo "${tool} has the terminal"; exit 3
+`,{mode:0o755});
+  const file=join(dir,'entry.sh');
+  fs.writeFileSync(file,fs.readFileSync(new URL('../tools/agent-sandbox/container/agent-entrypoint.sh',import.meta.url),'utf8')
+    .replaceAll('/home/agent',home).replaceAll('/workspace',work).replaceAll('/exchange',join(dir,'exchange')).replaceAll('/opt/agent-guides',join(dir,'guides')));
+  for(const tool of ['codex','codex','claude']){
+    const {status,stdout}=spawnSync('python3',['-c','import os,pty,sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))','sh',file,'discuss','key','7','hello'],
+      {env:{PATH:bin+':'+process.env.PATH,AGENT_NAME:tool,REPO_URL:'u',AGENT_MODEL:'m-1',AGENT_EFFORT:'high'},encoding:'utf8',input:''});
+    assert.match(stdout,new RegExp(tool+' has the terminal'));assert.equal(status,3,'the exit code of the tool');
+    assert.equal(fs.existsSync(join(home,'.branch-valet/active.pid')),false);
+  }
+});
+
 test('the analysis reads only, has limits, and only its fixed words count',async()=>{
   const args=analysisArgs('/workspace/x').join(' ');
   assert.match(args,/timeout -k 5 300 claude --model claude-opus-5-6 --effort medium -p --output-format json --max-budget-usd 0.5 --no-session-persistence --tools Read,Grep,Glob$/);

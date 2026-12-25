@@ -116,6 +116,14 @@ run_agent() {
   rm -f "$active_pid_file"
   return "$status"
 }
+# For a discussion. run_agent starts its command in the background, where sh gives it
+# /dev/null as input. An interactive screen needs the terminal, so it runs in front.
+run_discussion() {
+  status=0
+  sh -c 'printf "%s" "$$" > "$1"; shift; exec "$@"' sh "$active_pid_file" "$@" || status=$?
+  rm -f "$active_pid_file"
+  return "$status"
+}
 
 # The dispatcher chooses the model and the effort of each turn. A resumed session
 # would otherwise keep the ones it was saved with.
@@ -131,9 +139,9 @@ if [ "$agent_name" = claude ]; then
   fi
   if [ "$action" = discuss ]; then
     if [ -n "$(find /home/agent/.claude/projects -type f -name "$session_id.jsonl" -print -quit 2>/dev/null)" ]; then
-      run_agent "$@" --resume "$session_id" "$prompt"; exit $?
+      run_discussion "$@" --resume "$session_id" "$prompt"; exit $?
     fi
-    run_agent "$@" --session-id "$session_id" "$prompt"; exit $?
+    run_discussion "$@" --session-id "$session_id" "$prompt"; exit $?
   fi
   if [ -n "$(find /home/agent/.claude/projects -type f -name "$session_id.jsonl" -print -quit 2>/dev/null)" ]; then
     run_agent "$@" --resume "$session_id" -p "$prompt"; exit $?
@@ -147,7 +155,7 @@ if [ -n "$effort" ]; then set -- "$@" -c "model_reasoning_effort=\"$effort\""; f
 
 # Keep interactive sign-in and discussion separate from unattended turns.
 if [ "$action" = discuss ] && [ -n "$session_id" ]; then
-  run_agent "$@" resume "$session_id" "$prompt"
+  run_discussion "$@" resume "$session_id" "$prompt"
   exit $?
 fi
 
@@ -180,5 +188,5 @@ cat "$session_log"
 session_id=$(node -e 'const fs=require("node:fs");let id="";for(const line of fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/)){try{const x=JSON.parse(line);if(x.type==="thread.started"&&x.thread_id)id=x.thread_id;}catch{}}process.stdout.write(id)' "$session_log")
 if [ -z "$session_id" ]; then echo "Codex did not return a session id; session cannot be resumed." >&2; exit 1; fi
 printf '%s' "$session_id" > "$session_file"
-if [ "$action" = discuss ] && [ "$status" -eq 0 ]; then run_agent codex resume "$session_id"; exit $?; fi
+if [ "$action" = discuss ] && [ "$status" -eq 0 ]; then run_discussion codex resume "$session_id"; exit $?; fi
 exit "$status"
