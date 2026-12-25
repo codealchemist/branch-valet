@@ -24,7 +24,7 @@ import {reconcile} from './divergence.mjs';
 import {awaitingUpdate} from './pr-flow.mjs';
 import {tracked} from './pr-checks.mjs';
 import {teeOutput} from './job-logs.mjs';
-import {readable} from './task-output.mjs';
+import {commentGuide,finalMessage,readable,withoutOldOutput} from './task-output.mjs';
 import {gitTransport,ciDiff,ciChanges} from './git-transport.mjs';
 
 const exec=promisify(execFile);
@@ -124,7 +124,7 @@ async function inspect(sha,state,stage,submission){
 }
 // The texts that publish() posts with the commits. The issue title is on GitHub already.
 const publication=async(state,ready)=>{
-  const text=proposalStep?state.proposal?.summary:ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
+  const text=proposalStep?withoutOldOutput(state.proposal?.summary||''):ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
   return text?[{place:'PR summary',scope:'github:pulls',text}]:[];
 };
 async function checkPrivacy(sha,state,stage,context){
@@ -176,7 +176,8 @@ async function checkAudit(state,stage,context){
   if(pending.length)pause('security',{...context,audit:pending.map(v=>v.risk),scan:state.acceptedScan,
     comparison:result.summary},pending.map(describeFinding));
 }
-// Asks an agent to resolve conflicted files. Returns its summary.
+// Asks an agent to resolve conflicted files. Returns its summary, which is posted
+// on the PR. The rest of its output is only for the log of the job.
 const resolveConflicts=(baseName,onto,step)=>files=>
   resources.run('agent',{label,container,onWait:reason=>step('Waiting for '+provider+' · '+reason)},job=>watched(job,{type:'fix',agent:provider,dir},async()=>{
     step(provider+' is resolving '+(files.length?files.join(', '):'the merge'));
@@ -184,7 +185,8 @@ const resolveConflicts=(baseName,onto,step)=>files=>
     const task=exec('docker',agentExec(entry(prompt),job.id),{maxBuffer:64<<20});
     task.child.stdin.end();
     const {stdout}=await task.catch(error=>{const output=error.stdout+'\n'+error.stderr;throw agentEnd(provider,output).message?agentError(provider,error.code,output):error;});
-    return readable(stdout).trim().slice(-6000);
+    toLog(readable(stdout)+'\n');
+    return finalMessage(provider,stdout);
   }));
 const remoteHead=()=>pr?expected:git('rev-parse','-q','--verify','refs/remotes/origin/'+branch).catch(()=>'');
 let versionNote='';
@@ -312,8 +314,8 @@ async function implement(repair,stage,state){
     'Use blender-job --check SCRIPT to validate Blender models or blender-job SCRIPT --pull art/out to export assets. '+
     'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text, eval or screenshot, and look at each screenshot. '+'Work locally without GitHub credentials. '+'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
-    (versionNote?versionNote+' ':'')+(edit||repair?'':finishingPass)+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it.':
-      '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. If blocked, omit that file. Never push.')+
+    (versionNote?versionNote+' ':'')+(edit||repair?'':finishingPass)+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
+      '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. '+commentGuide+' If blocked, omit that file. Never push.')+
     (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
   await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json']);
   instructions='';
@@ -432,7 +434,7 @@ async function updateFromBase(){
   const {sha,files,summary}=await mergeBase({git,onto,expected,branch,baseName,step,resolve:resolveConflicts(baseName,onto,step)});
   const title='Merged '+baseName+' '+onto.slice(0,8)+' into the PR'+(files.length?' and resolved conflicts in '+files.join(', '):'')+'.';
   Object.assign(state,{provider,held:false,reason:'',stage:'Proposal merged '+baseName,updated:Date.now(),proposal:{sha,base:prBase,onto,expected,branch,provider,dir,container,requested:false,onlyMerge:!local||Boolean(previous.onlyMerge),
-    summary:[...(local?[previous.summary]:[]),title,summary].filter(Boolean).join('\n\n')}});
+    summary:[...(local?[withoutOldOutput(previous.summary)]:[]),title,summary].filter(Boolean).join('\n\n')}});
   state.events=[...(state.events||[]),{time:state.updated,name:title}].slice(-100);
   store.save(state);
   console.log([title,summary].filter(Boolean).join('\n\n'));
@@ -476,7 +478,7 @@ async function proposalAction(action){
   }else if(action==='push'){
     if(!proposal.security||!proposal.tests)throw Error('Run security checks and tests before pushing.');
     answersTest=!proposal.onlyMerge;
-    await publish(sha,proposal.summary,()=>{proposal.pushed=true;store.save(state);},step);
+    await publish(sha,withoutOldOutput(proposal.summary),()=>{proposal.pushed=true;store.save(state);},step);
     console.log('Pushed '+sha+' to '+branch+' and posted the summary comment.');
   }else throw Error('Unknown proposal action');
 }

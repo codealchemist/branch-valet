@@ -1,6 +1,8 @@
 // Merges the current base branch into a PR checkout. Git does the merge. An
 // agent is only asked to resolve the files that conflict, and the result is
 // checked before it can become a local update.
+import {commentGuide} from './task-output.mjs';
+
 const lines=text=>text.split('\n').filter(Boolean);
 
 export function conflictPrompt({number,target='PR #'+number,baseName,onto,branch,files}){
@@ -11,7 +13,7 @@ export function conflictPrompt({number,target='PR #'+number,baseName,onto,branch
     'Limit edits to what the merge needs, including callers that no longer fit together. Never weaken tests. Regenerate generated files with the project tools instead of merging them by hand.',
     'Run the relevant project checks. Then git add the files and finish the merge with git commit --no-edit. Leave a clean working tree.',
     'Do not rebase, reset, abort the merge, install packages or push. If a conflict needs a product decision, leave the merge unfinished and explain the question.',
-    'End with a short summary of how you resolved each file. It is posted on the PR.'
+    'End with a short summary of how you resolved each file. It is posted on the PR. '+commentGuide
   ].join('\n');
 }
 

@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {capture,lastOutput,readable,taskPath,reviewBlock,reviewVerdict} from '../src/task-output.mjs';
+import {capture,finalMessage,withoutOldOutput,lastOutput,readable,taskPath,reviewBlock,reviewVerdict} from '../src/task-output.mjs';
 import {dashboard as state,key,menuRows} from '../src/dispatcher.mjs';
 
 const repo='sample/game',agent='agent:codex';
@@ -75,4 +75,25 @@ test('review verdicts come from the last block in Claude text or Codex events',(
   assert.equal(reviewVerdict(block('MERGE','now')),null);
   assert.equal(reviewVerdict(block('APPROVE','')),null);
   assert.equal(reviewVerdict(reviewBlock.start+'\nAPPROVE\nunterminated'),null);
+});
+
+const event=item=>JSON.stringify({type:'item.completed',item});
+test('only the closing message of an agent can go into a comment',()=>{
+ const raw=['Prepared.',event({type:'agent_message',text:'I will look at the conflict.'}),
+  event({type:'command_execution',status:'completed',command:'npm test',aggregated_output:'Error: boom\n at /workspace/x'}),
+  event({type:'agent_message',text:'Kept both sides.\n\n- `a.ts` has both rules.'}),
+  event({type:'command_execution',status:'failed',command:'git status',aggregated_output:'late output'}),
+  JSON.stringify({type:'turn.completed',usage:{}})].join('\n');
+ assert.equal(finalMessage('codex',raw),'Kept both sides.\n\n- `a.ts` has both rules.');
+ // Without a closing message there is nothing to post, not the output.
+ assert.equal(finalMessage('codex',event({type:'command_execution',status:'completed',command:'ls',aggregated_output:'x'})),'');
+ assert.equal(finalMessage('claude','Kept both.\n\n- one\n'),'Kept both.\n\n- one');
+ const long=finalMessage('claude','First line.\n'+'word '.repeat(700)+'\n'+'more '.repeat(700));
+ assert.ok(long.startsWith('First line.')&&long.endsWith('word\n\n(Shortened.)')&&long.length<4020);
+});
+test('an update saved with the old output posts only its first line',()=>{
+ const title='Merged master 5385fad0 into the PR and resolved conflicts in a.ts.';
+ assert.equal(withoutOldOutput(title+'\n\nst -n 5\n[completed] npm test\nok\n\nDone.'),title);
+ assert.equal(withoutOldOutput('Earlier work.\n\n'+title+'\n\n'+'x'.repeat(6000)),'Earlier work.\n\n'+title);
+ for(const text of [title+'\n\nKept both.',title,'Fixes the door.\n\n[completed] is a label here.',''])assert.equal(withoutOldOutput(text),text);
 });

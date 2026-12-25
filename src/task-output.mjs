@@ -61,8 +61,36 @@ export function readable(raw){
   }else if(event?.type==='error'||event?.type==='turn.failed')output.push(event.message||event.error?.message||line);
   else if(!['thread.started','turn.started','turn.completed','item.started','item.completed'].includes(event?.type)||item?.status==='failed')output.push(line);
  }
- return maskTokens(output.join('\n').replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g,'')
+ return plain(output.join('\n'));
+}
+const plain=text=>maskTokens(text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g,'')
   .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' '));
+
+// What people read on GitHub. The output of an agent also holds every command it
+// ran, so only the message that ends its turn can become part of a comment.
+export const commentGuide='People read this text on GitHub. Say what was done or found and why, which checks ran and their result, and what is still open. Never paste command output, logs, stack traces, diffs or workspace paths. If one error line explains a problem, quote only that line.';
+export function finalMessage(provider,raw,limit=4000){
+ let text=String(raw||'');
+ // Codex prints one event per line. Claude Code prints only its last message.
+ if(provider==='codex'){
+  text='';
+  for(const line of String(raw||'').split('\n'))try{
+   const {type,item}=JSON.parse(line);
+   if(type==='item.completed'&&item?.type==='agent_message')text=String(item.text||'');
+  }catch{}
+ }
+ text=plain(text).trim();
+ if(text.length<=limit)return text;
+ const start=text.slice(0,limit),end=start.lastIndexOf('\n');
+ return start.slice(0,end>0?end:limit).trimEnd()+'\n\n(Shortened.)';
+}
+// Updates saved by earlier versions can still hold the last 6,000 characters of
+// the agent's output after this first line. Only the line is worth posting.
+export function withoutOldOutput(summary){
+ const match=/^Merged \S+ [0-9a-f]{8} into the PR.*\.\n\n/m.exec(summary);
+ if(!match)return summary;
+ const end=match.index+match[0].length,rest=summary.slice(end);
+ return rest.length>=6000||/^\[(?:completed|failed|declined)\] /m.test(rest)?summary.slice(0,end).trimEnd():summary;
 }
 
 // Review sessions have read-only GitHub access. They end their final message

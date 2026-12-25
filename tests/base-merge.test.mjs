@@ -87,7 +87,7 @@ async function hostRunner(t){
 case "$*" in
   "pr view "*) echo '${JSON.stringify({state:'OPEN',headRefName:'topic',headRefOid:expected,baseRefOid:base,baseRefName:'master',isCrossRepository:false,isDraft:false,closingIssuesReferences:[]})}';;
   "api repos/o/r/commits/master") echo '{"sha":"${onto}"}';;
-  "pr comment "*) ;;
+  "pr comment "*) printf '%s' "$7" > '${root}/comment';;
   "api -X DELETE "*) echo "$4" >> '${root}/labels';;
   "api --paginate "*) echo '[]';;
   *) echo "unexpected gh $*" >&2; exit 1;;
@@ -111,7 +111,7 @@ if [ "$1" = /usr/local/bin/agent-entrypoint ]; then
     git reset -q --soft '${expected}'; git rm -qf --cached notes.md; rm notes.md
     git -c user.name=t -c user.email=t@example.invalid commit -qm clean; echo Clean > .git/dispatcher-ready; exit 0;;
   esac
-  echo both > a.txt; git add a.txt; git -c user.name=t -c user.email=t@example.invalid commit -q --no-edit; echo "Kept both values."; exit 0
+  echo both > a.txt; git add a.txt; git -c user.name=t -c user.email=t@example.invalid commit -q --no-edit; if [ -f '${root}/answer' ]; then cat '${root}/answer'; else echo "Kept both values."; fi; exit 0
 fi
 # The hook scan uses GNU find, which macOS lacks.
 case "$*" in *.git/hooks*) exit 0;; esac
@@ -120,7 +120,7 @@ exec "$@"
   for(const name of ['gh','docker'])chmodSync(join(bin,name),0o755);
   const state=join(root,'state');
   const runner=fileURLToPath(new URL('../src/implementation.mjs',import.meta.url));
-  const run=(action,sha='',extra={})=>exec(process.execPath,[runner,'box','image','key','pr-work','claude','o/r','5','x','topic',expected],
+  const run=(action,sha='',extra={},agent='claude')=>exec(process.execPath,[runner,'box','image','key','pr-work',agent,'o/r','5','x','topic',expected],
     {timeout:60000,env:{...process.env,PATH:bin+':'+process.env.PATH,GH_TOKEN:'fixture',GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'url.'+remote+'.insteadOf',GIT_CONFIG_VALUE_0:'https://github.com/o/r.git',DISPATCH_STATE_DIR:state,
       GIT_AUTHOR_NAME:'t',GIT_AUTHOR_EMAIL:'t@example.invalid',GIT_COMMITTER_NAME:'t',GIT_COMMITTER_EMAIL:'t@example.invalid',
       DISPATCH_PR_EDIT:base,DISPATCH_PROPOSAL_ACTION:action,DISPATCH_PROPOSAL_SHA:sha,...extra}});
@@ -232,4 +232,25 @@ test('the tests of an update leave their result, their log and the point where t
   container('exit 0');
   await run('tests',proposal.sha);
   assert.equal(why(),null);
+});
+
+// PR 74: the comment held the last 6,000 characters of Codex's output.
+test('the comment on a conflict fix has the closing message of Codex, and the job log has the rest',async t=>{
+  const {root,run,store}=await hostRunner(t),event=item=>JSON.stringify({type:'item.completed',item});
+  writeFileSync(join(root,'answer'),[event({type:'agent_message',text:'Looking at both sides.'}),
+    event({type:'command_execution',status:'completed',command:'npm test',aggregated_output:'RAW-OUTPUT at /workspace/key/issue-5-work\n'.repeat(300)}),
+    event({type:'agent_message',text:'Kept both values.\n\nAll checks passed.'})].join('\n')+'\n');
+  const {stdout}=await run('sync','',{},'codex'),{proposal}=store.read();
+  assert.doesNotMatch(stdout+proposal.summary,/RAW-OUTPUT|Looking at/);
+  const logs=join(root,'state','job-logs'),log=readdirSync(logs).filter(name=>name.includes('-sync-')).map(name=>readFileSync(join(logs,name),'utf8')).join('');
+  assert.match(log,/\[completed\] npm test\nRAW-OUTPUT/);
+  const push=async summary=>{
+    store.save({...store.read(),proposal:{...proposal,summary,security:true,tests:true}});
+    await run('push',proposal.sha,{},'codex');
+    return readFileSync(join(root,'comment'),'utf8');
+  };
+  const title='Merged master '+proposal.onto.slice(0,8)+' into the PR and resolved conflicts in a.txt.',end='\n\nDispatcher verification passed for '+proposal.sha+'.';
+  assert.equal(await push(proposal.summary),title+'\n\nKept both values.\n\nAll checks passed.'+end);
+  // An update that an earlier version saved with the output, still to push.
+  assert.equal(await push(title+'\n\ncut off\n[completed] npm test\nRAW-OUTPUT\n\nDone.'),title+end);
 });

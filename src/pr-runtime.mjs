@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {connectBlender} from './blender.mjs';
 import {local} from './pr-model.mjs';
+import {commentGuide} from './task-output.mjs';
 
 const exec=promisify(execFile);
 const script=name=>fileURLToPath(new URL('../tools/agent-sandbox/bin/'+name+'.sh',import.meta.url));
@@ -100,7 +101,7 @@ export async function editDiscussion(provider,pr,dir,launch=interactive){
     'To show a screenshot or Blender render, run image-preview --share FILE and tell the user to press Ctrl+\\ to view it in full resolution. '+
     'Try edits and run the project checks as requested. Commit the changes the user wants to keep. '+
     'When the user asks to update the PR, commit, write a short summary of the change and the checks you ran to .git/dispatcher-ready, and tell the user to exit: '+
-    'the dispatcher then runs its security checks and isolated tests, pushes and posts your summary as the PR comment. '+
+    'the dispatcher then runs its security checks and isolated tests, pushes and posts your summary as the PR comment. '+commentGuide+' '+
     'This session has no GitHub access. review.json holds the PR, its linked issues, reviews and comments as of now. If you need newer or other GitHub data, ask the user to paste it or to reopen the discussion. '+
     'Do not try to push, comment, merge or approve. Never include private notes or secrets in commits or summaries. Commit new images so they can be linked.';
   return launch(script('agent-runtime'),['pr-work',provider,pr.repo,String(pr.number),prompt,pr.headRefName,pr.headRefOid],
