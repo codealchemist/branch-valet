@@ -1,3 +1,4 @@
+import {hasRole} from './trust.mjs';
 export const local = ['claude','codex'];
 export const providerName = name => name.charAt(0).toUpperCase()+name.slice(1);
 export const reviewers = [...local,'copilot'];
@@ -32,9 +33,11 @@ export function authors(pr, issues) {
   return [...found];
 }
 
+export const OUTSIDE_PR='Its author is not a collaborator, so agents do not work on this PR.';
 export function block(pr,role,provider) {
   if (pr.state !== 'OPEN' || pr.isDraft) return 'Only open, non-draft PRs can be dispatched.';
   if (!(role==='review'?reviewers:local).includes(provider)) return 'Choose an eligible provider.';
+  if (pr.outside) return OUTSIDE_PR;
   if (pr.owners.length!==1 || !assignments.agent.includes(pr.owners[0]))
     return 'Verify authorship. Set one agent label on the PR and resolve any linked issue conflicts.';
   if (pr.owners.includes(provider)) return 'Choose a provider other than the author.';
@@ -58,7 +61,8 @@ export function reviewState(pr) {
   if (pr.reviewRequests?.length) return 'requested';
   const reviews=pr.reviews||[];
   const current=reviews.filter(x=>x.commit?.oid===pr.headRefOid && !['DISMISSED','PENDING'].includes(x.state));
-  const decision=current.findLast(x=>['APPROVED','CHANGES_REQUESTED'].includes(x.state) ||
+  // Only people with a role in the repository decide.
+  const decision=current.filter(hasRole).findLast(x=>['APPROVED','CHANGES_REQUESTED'].includes(x.state) ||
     (x.state==='COMMENTED' && /^\*\*(Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.test(x.body)));
   if(decision?.state==='COMMENTED')return decision.body.startsWith('**Claude review · APPROVE')||
     decision.body.startsWith('**Codex review · APPROVE')?'advisory OK':'advisory fixes';

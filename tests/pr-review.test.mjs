@@ -13,7 +13,7 @@ const pr={number:36,title:'Fix the grid',url:'https://example.invalid/36',state:
   headRefOid:head,baseRefOid:'base',headRefName:'agent/issue-1',baseRefName:'main',isCrossRepository:false,mergeable:'MERGEABLE',
   reviewRequests:[],closingIssuesReferences:[],statusCheckRollup:[],files:[],reviews:[
     {state:'COMMENTED',commit:{oid:'b'.repeat(40)},author:{login:'copilot'},submittedAt:'2026-12-20T10:00:00Z',body:'An older note'},
-    {state:'COMMENTED',commit:{oid:head},author:{login:'owner'},submittedAt:'2026-12-22T10:00:00Z',body:'**Claude review · REQUEST_CHANGES** · '+head+'\n\nThe **grid** is wrong.\x1b[2J'}]};
+    {authorAssociation:'OWNER',state:'COMMENTED',commit:{oid:head},author:{login:'owner'},submittedAt:'2026-12-22T10:00:00Z',body:'**Claude review · REQUEST_CHANGES** · '+head+'\n\nThe **grid** is wrong.\x1b[2J'}]};
 const inline=[{author:'copilot',body:'Off by one',path:'src/grid.js',line:12,commit:head}];
 const plain=frame=>frame.replace(/\x1b\[[0-9;]*m/g,'');
 const settle=()=>new Promise(resolve=>setTimeout(resolve,10));

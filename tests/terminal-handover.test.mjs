@@ -37,12 +37,13 @@ if(args.startsWith('repo view'))console.log(args.includes('--jq')||args.includes
 else if(args.startsWith('issue edit')){if(args.includes('status:in-progress'))fs.appendFileSync(edits,args+'\\n');}
 else if(args.startsWith('issue view'))console.log(JSON.stringify(issue));
 else if(args.startsWith('issue list'))console.log(JSON.stringify([issue]));
+else if(args.includes("issues/7 "))console.log(JSON.stringify({author_association:"OWNER"}));
 else console.log('[]');
 `;
 const failing=`#!/bin/sh
 case "$1" in
   status) echo 'running|running|false' ;;
-  discuss) echo 'cat: /opt/agent-guides/CODEX.md: Permission denied' >&2; exit 1 ;;
+  discuss) echo 'cat: /opt/agent-guides/GUIDE.md: Permission denied' >&2; exit 1 ;;
 esac
 `;
 // The agent commits, and asks to publish when "publish" says so.

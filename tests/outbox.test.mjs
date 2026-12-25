@@ -34,7 +34,7 @@ test('the PR console holds a review with private data until U decides it',async(
   const sha='b'.repeat(40),bodies=[],calls=found();
   const pr={number:5,title:'PR',body:'',repo:'o/outbox',url:'u',state:'OPEN',headRefOid:sha,baseRefOid:'a'.repeat(40),baseRefName:'main',headRefName:'topic',labels:[{name:'reviewer:claude'}],
     author:{login:'x'},owners:['codex'],closingIssuesReferences:[],reviewRequests:[],reviews:[],statusCheckRollup:[],files:[],isDraft:false,isCrossRepository:false};
-  const app=createConsole({repo:'o/outbox',posts:fakePosts('o/outbox',calls),paint(){},analyze:async()=>'APPROVE\nUses '+secret+' of '+mail,
+  const app=createConsole({repo:'o/outbox',posts:fakePosts('o/outbox',calls),paint(){},analyze:async()=>'<<<DISPATCHER REVIEW\nAPPROVE\nUses '+secret+' of '+mail+'\nDISPATCHER REVIEW>>>',
     git:{list:async()=>[pr],view:async()=>pr,verify:async()=>pr,diff:async()=>'+x',review:async(_,body,role,provider,event)=>{bodies.push(body);return event;}}});
   await app.refresh();await app.dispatch(pr,'review','claude');
   assert.equal(bodies.length,0);

@@ -133,7 +133,7 @@ test('a review is not posted when its issue moved on',async t=>{
 });
 
 const pr={number:36,repo,title:'Grid',url:'u',state:'OPEN',labels:[],owners:['codex'],headRefOid:'a'.repeat(40),baseRefOid:'base',headRefName:'agent/issue-1',baseRefName:'main',isCrossRepository:false,
-  mergeable:'MERGEABLE',reviewRequests:[],closingIssuesReferences:[],statusCheckRollup:[],files:[],reviews:[{state:'COMMENTED',commit:{oid:'a'.repeat(40)},submittedAt:'2026-12-20T10:00:00Z',body:'x'}]};
+  mergeable:'MERGEABLE',reviewRequests:[],closingIssuesReferences:[],statusCheckRollup:[],files:[],reviews:[{authorAssociation:'OWNER',state:'COMMENTED',commit:{oid:'a'.repeat(40)},submittedAt:'2026-12-20T10:00:00Z',body:'x'}]};
 const p={sha:'b'.repeat(40),expected:pr.headRefOid,provider:'codex',branch:pr.headRefName,base:'base'};
 const closedConsole=(call,view={})=>'const {createConsole}=await import('+JSON.stringify(source('pr-console.mjs'))+'),{consoleJobs}=await import('+JSON.stringify(source('background-work.mjs'))+');'+
   'const pr='+JSON.stringify({...pr,...view})+',app=createConsole({repo:"o/r",posts:{has:()=>false},paint(){},background:consoleJobs("o/r"),rework(){},git:{list:async()=>[pr],view:async()=>pr,takeLabel:async()=>true}});'+

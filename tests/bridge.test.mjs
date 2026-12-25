@@ -9,7 +9,7 @@ import {alertYou,notify} from '../src/alerts.mjs';
 import {prSteps} from '../src/pr-flow.mjs';
 
 const head='a'.repeat(40),T0=Date.parse('2026-12-24T10:00:00Z');
-const verdict=decision=>({state:'COMMENTED',commit:{oid:head},submittedAt:'2026-12-22T10:00:00Z',body:'**Claude review · '+decision+'** · x'});
+const verdict=decision=>({authorAssociation:'OWNER',state:'COMMENTED',commit:{oid:head},submittedAt:'2026-12-22T10:00:00Z',body:'**Claude review · '+decision+'** · x'});
 const pull=(number,extra={},more={})=>{
   const pr={number,title:'Secret title',url:'https://example.invalid',headRefOid:head,baseRefOid:'b'.repeat(40),headRefName:'agent/issue-7',baseRefName:'main',owners:['codex'],
     reviews:[],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[{number:7}],...extra},state=more.state||{};

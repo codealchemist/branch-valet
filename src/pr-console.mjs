@@ -12,7 +12,8 @@ import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,reviewerOf,route,sameRevision,testResult} from './pr-model.mjs';
+import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,reviewerOf,route,sameRevision,testResult,OUTSIDE_PR} from './pr-model.mjs';
+import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,releaseReport} from './test-labels.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
@@ -133,7 +134,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   const feedback=new Map();
   async function loadFeedback(pr){
     let entry;
-    try{entry=await git.discussion(pr);}catch(err){entry={error:diagnostic(err.message)};}
+    try{entry=await git.discussion(pr,{outside:true});}catch(err){entry={error:diagnostic(err.message)};}
     feedback.set(pr.number,entry);paint();
   }
   const reviewText=pr=>reviewMarkdown(pr,feedback.get(pr.number)||null);
@@ -371,7 +372,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
           const conversation=await git.discussion?.(fresh);
           discussion={
             handoff:handoffContext(repo,prNoteSources(repo,fresh.number,fresh.closingIssuesReferences)),
-            comments:conversation?.comments||[],inline:conversation?.inline||[],reviews:fresh.reviews||[]
+            comments:conversation?.comments||[],inline:conversation?.inline||[],reviews:conversation?.reviews||[]
           };
         }
         stage(role==='review'?'Reviewing diff':'Analyzing test results');
@@ -381,13 +382,13 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
         keep(text);exit=tests?.code||0;
         save(pr,role,entry);
         if(role==='review'){
-          const match=/^(APPROVE|REQUEST_CHANGES)\r?\n([\s\S]+)$/.exec(text.trim());
-          if(!match||!match[2].trim()){
+          const verdict=reviewVerdict(text);
+          if(!verdict){
             entry.complete=false;
             throw Error('Missing or invalid review decision. Inspect Reports and re-review.');
           }
-          entry.decision=match[1];
-          entry.text=match[2].trim();
+          entry.decision=verdict.decision;
+          entry.text=verdict.body;
           stage('Posting '+entry.decision+' to GitHub');
           return await publish(pr,role,entry,undefined,true);
         }
@@ -624,6 +625,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   function editBlock(pr){
     const no=(note,reason)=>({note,reason:'PR #'+pr.number+' cannot be edited: '+reason});
     if(pr.state!=='OPEN')return no('PR closed','it is not open.');
+    if(pr.outside)return no('not a collaborator','its author is not a collaborator.');
     if(pr.isDraft)return no('draft','it is a draft. Mark it ready on GitHub first.');
     if(pr.isCrossRepository!==false||!pr.headRefName)return no('fork','its branch is not in this repository.');
     if(pr.legacyPending)return no('review pending','a review of its issue is pending. Wait for it to end.');
@@ -668,6 +670,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       progress('Verifying PR revision');
       const fresh=await git.view(pr.number);
       if(!sameRevision(pr,fresh)||fresh.state!=='OPEN')throw Error('PR changed. Refresh before discussing it.');
+      if(fresh.outside)throw Error(OUTSIDE_PR);
       if(mode==='edit'&&(!editable(fresh)||fresh.headRefName!==pr.headRefName))throw Error('PR unavailable for editing. Refresh first.');
       const reports=Object.entries(s.reports.get(revision(pr))||{}).map(([role,entry])=>({
         role,provider:entry.provider,decision:entry.decision,published:!!entry.published,text:entry.text

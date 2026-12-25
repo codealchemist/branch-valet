@@ -248,7 +248,7 @@ test('the pull request list offers what its keys do, and keeps the screen',async
   const dir=folder(t),before=process.env.DISPATCH_STATE_DIR;process.env.DISPATCH_STATE_DIR=dir;
   t.after(()=>{if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;});
   const pr={number:31,title:'Secret title',state:'OPEN',isDraft:false,isCrossRepository:false,headRefOid:head,baseRefOid:'b'.repeat(40),headRefName:'agent/issue-12',baseRefName:'main',mergeable:'CONFLICTING',owners:['codex'],labels:[{name:'agent:codex'}],
-    reviews:[{state:'COMMENTED',commit:{oid:head},body:'x'}],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[]};
+    reviews:[{authorAssociation:'OWNER',state:'COMMENTED',commit:{oid:head},body:'x'}],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[]};
   const steps=[],app=createConsole({repo,git:{list:async()=>[pr],view:async()=>pr},paint(){},rework:async()=>'',manage:async()=>{},status:async()=>({agent:'running',proxy:'running',auth:true}),runProposal:async(_,p,step)=>{steps.push(step);throw Error('stop here');}});
   await app.refresh();await app.poll();
   const kinds=()=>app.remoteAll().filter(item=>item.number===31).map(item=>[item.action,item.agent].filter(Boolean).join(' '));

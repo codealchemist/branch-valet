@@ -16,7 +16,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {runTests} from './pr-workers.mjs';
 import {gh,issueTitle,publishPr,takeLabel} from './pr-github.mjs';
-import {feedbackText} from './issue-context.mjs';
+import {pullContext} from './issue-context.mjs';
 import {TEST,names,privacyPassed} from './pr-model.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
@@ -48,6 +48,8 @@ const checkout=()=>transport.checkout({kind:action,number:n,branch,expected,edit
 const run=async (file,args)=>(await exec(file,args,{timeout:220000,maxBuffer:8<<20})).stdout.trim();
 const git=(...args)=>run('docker',[...docker,'git','-c','core.hooksPath=/dev/null',...args]);
 const view=async()=>JSON.parse(await gh(['pr','view',n,'-R',repo,'--json','state,headRefName,headRefOid,baseRefOid,baseRefName,isCrossRepository,isDraft,closingIssuesReferences']));
+// A fork can have a branch with the same name, and its pull request is not ours.
+const pullNumber=async()=>pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number,isCrossRepository'])).find(item=>!item.isCrossRepository)?.number;
 const api=path=>gh(['api','repos/'+repo+'/'+path]);
 // base is what changes are compared with. prBase is the base GitHub reports for
 // the PR, which stays behind after the base branch is merged locally.
@@ -327,11 +329,10 @@ async function prepare(state,stage){
     delete state.candidate;
     instructions+=' Approved manifests and dependencies are installed. Include both manifest files in your commit.';
   }
-  const number=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
+  const number=await pullNumber();
   if(number&&!edit){
-    const {labels,...data}=JSON.parse(await gh(['pr','view',String(number),'-R',repo,'--json','body,reviews,comments,labels']));
-    const inline=await gh(['api','--paginate','repos/'+repo+'/pulls/'+number+'/comments']);
-    feedback=feedbackText(JSON.stringify(data),inline);
+    const {labels,body}=JSON.parse(await gh(['pr','view',String(number),'-R',repo,'--json','body,labels']));
+    feedback=await pullContext(repo,number,body,gh);
     // Send back took the label when it started. One that is there now is a new report.
     answersTest=!pr&&names({labels}).includes(TEST.changes);
   }
@@ -349,10 +350,9 @@ async function implement(repair,stage,state){
     }
   }
   const phase=repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
-  const message=(edit?prompt:repair||prompt.slice(0,45000)+feedback)+
+  const message=(edit?prompt:repair||prompt+feedback)+
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
-    'Use blender-job --check SCRIPT to validate Blender models or blender-job SCRIPT --pull art/out to export assets. '+
-    'Use browser-tool open for live UI tests, sync after edits, then logs, point X Y, click SELECTOR, webgl, text, eval or screenshot, and look at each screenshot. '+'Work locally without GitHub credentials. '+'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
+    'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
     (versionNote?versionNote+' ':'')+(edit||repair?'':finishingPass)+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
       '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. '+commentGuide+' If blocked, omit that file. Never push.')+
@@ -429,7 +429,7 @@ async function implement(repair,stage,state){
 // Every new piece of work ends with one review and one simplification.
 const finishingPass='When the implementation is complete, finish in this order. '+
   '1. Report "Self-review" and review your full diff against the base once, as a critical reviewer: correctness, regressions, missing tests, security. '+
-  '2. Fix the findings. 3. Report "Simplification" and simplify the changed code once without changing behavior: remove duplication, dead code and needless complexity. '+
+  '2. Fix the critical and major findings and at most three small local ones. Skip nits. If a major defect stays unsolved, stop and report it. 3. Report "Simplification" and simplify the changed code once without changing behavior: remove duplication, dead code and needless complexity. '+
   '4. Rerun the project checks, commit and submit. Do not start another review round. List anything left open in the summary. ';
 async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   progress('Checking PR revision');
@@ -444,7 +444,7 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
     cleared:Object.keys(store.read().acceptedPrivacy||{}),texts:[{place:'PR summary',scope:'github:pulls',text:summary}],onWait:reason=>progress('Waiting for resources · '+reason)});
   onPushed?.();
   progress('Posting the summary comment');
-  const existing=pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number']))[0]?.number;
+  const existing=await pullNumber();
   // The labels belong to the version that was tested.
   if(existing)for(const name of [TEST.passed,...(answersTest?[TEST.changes]:[])])await takeLabel(gh,repo,existing,name).catch(()=>{});
   await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body});

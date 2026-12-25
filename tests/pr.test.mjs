@@ -17,7 +17,7 @@ function setup(overrides={}){
    verify:async p=>p,assign:async(p,key,value)=>{calls.push(key+':'+value);pr.labels=[{name:key+':'+value}];},
    requestCopilot:async()=>calls.push('copilot'),diff:async()=>'+change',
    review:async(_,body)=>calls.push(body),...overrides};
- const app=createConsole({repo,posts:fakePosts(repo),git,analyze:async(_,pr,role)=>role==='review'?'APPROVE\nreport':'report',runTests:async()=>({ok:true,log:'private log'}),
+ const app=createConsole({repo,posts:fakePosts(repo),git,analyze:async(_,pr,role)=>role==='review'?'<<<DISPATCHER REVIEW\nAPPROVE\nreport\nDISPATCHER REVIEW>>>':'report',runTests:async()=>({ok:true,log:'private log'}),
   paint(){},open(){},quit(){}});
  return {app,pr,calls};
 }
@@ -34,7 +34,7 @@ test('review, CI and approval remain distinct',()=>{
  const pr=make();
  assert.equal(reviewState(pr),'unattended');
  assert.equal(ci(pr),'none');
- pr.reviews=[{commit:{oid:pr.headRefOid},state:'COMMENTED'}];
+ pr.reviews=[{commit:{oid:pr.headRefOid},authorAssociation:'OWNER',state:'COMMENTED'}];
  assert.equal(reviewState(pr),'reviewed');
  pr.headRefOid='changed';
  assert.equal(reviewState(pr),'new commits');
@@ -216,7 +216,7 @@ test('reviews are posted as advisory comments and never approve',async()=>{
 
 test('current decisions survive comments, never new commits',()=>{
  const pr=make({reviewDecision:'APPROVED'});
- const add=(state,body)=>pr.reviews.push({commit:{oid:pr.headRefOid},state,body});
+ const add=(state,body)=>pr.reviews.push({authorAssociation:'OWNER',commit:{oid:pr.headRefOid},state,body});
  add('APPROVED');
  assert.equal(reviewState(pr),'approved');
  add('CHANGES_REQUESTED');add('COMMENTED','question');
@@ -228,7 +228,7 @@ test('current decisions survive comments, never new commits',()=>{
 });
 
 test('send back confirms the provider and checks the revision again',async()=>{
- const pr=make({headRefName:'feature',reviews:[{state:'COMMENTED'}]});
+ const pr=make({headRefName:'feature',reviews:[{authorAssociation:'OWNER',state:'COMMENTED'}]});
  const calls=[];
  let head=pr.headRefOid;
  const app=createConsole({repo,posts:fakePosts(repo),paint(){},git:{list:async()=>[pr],view:async()=>({...pr,headRefOid:head})},
@@ -256,7 +256,7 @@ test('invalid decision cannot post and failed publication can be retried',async(
  }});
  await app.refresh();await app.key('v');
  assert.equal(posts,0);
- app.key('\x1b');output='REQUEST_CHANGES\nFix line 5';await app.key('v');
+ app.key('\x1b');output='<<<DISPATCHER REVIEW\nREQUEST_CHANGES\nFix line 5\nDISPATCHER REVIEW>>>';await app.key('v');
  assert.equal(posts,1);
  app.key('\x1b');assert.match(app.render(120,30),/not posted/);
  app.key('e');app.key('1');app.key('P');await app.key('y');
@@ -264,7 +264,7 @@ test('invalid decision cannot post and failed publication can be retried',async(
 });
 
 test('send back defaults to the implementation agent and overrides last one run',async()=>{
- const pr=make({headRefName:'feature',reviews:[{state:'COMMENTED'}],labels:[{name:'reviewer:claude'}]});
+ const pr=make({headRefName:'feature',reviews:[{authorAssociation:'OWNER',state:'COMMENTED'}],labels:[{name:'reviewer:claude'}]});
  const calls=[];
  const app=createConsole({repo,posts:fakePosts(repo),paint(){},git:{list:async()=>[pr],view:async()=>pr},
    rework:async provider=>calls.push(provider)});
@@ -327,7 +327,7 @@ test('re-review reloads private discussion notes and current GitHub feedback at 
    linkedIssues:async()=>[],discussion:async()=>({comments:[{body:comment}],inline:[{body:'Check this line'}]}),
    review:async(_pr,body)=>posts.push(body)};
  const app=createConsole({repo,posts:fakePosts(repo),git,paint(){},analyze:async(...args)=>{
-   inputs.push(args[5]);return 'APPROVE\nVerified current change';
+   inputs.push(args[5]);return '<<<DISPATCHER REVIEW\nAPPROVE\nVerified current change\nDISPATCHER REVIEW>>>';
  }});
  await app.refresh();
  await app.dispatch(pr,'review','claude');

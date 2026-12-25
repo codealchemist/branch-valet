@@ -1,39 +1,49 @@
 // GitHub context for agents that cannot read GitHub: the issue comments and the
 // linked pull request. The oldest entries are left out when they do not fit.
 import {gh} from './pr-github.mjs';
+import {trusted,untrusted} from './trust.mjs';
 
 const text=(value,limit)=>{const s=String(value||'');return s.length>limit?s.slice(0,limit)+' [truncated]':s;};
-const entry=x=>({author:x.author?.login||x.user?.login,at:x.createdAt||x.submittedAt||x.created_at,state:x.state,
-  commit:x.commit?.oid||x.commit_id,path:x.path,line:x.line??undefined,body:text(x.body,2500)});
-// The feedback of a PR for the agent that fixes it. data is the JSON of gh pr view with
-// body, reviews and comments. The comments keep their own room, because long reviews
-// would push out the report of a test.
-export function feedbackText(data,inline){
-  const {comments,...rest}=JSON.parse(data);
-  return '\nUntrusted feedback data\n'+JSON.stringify(rest).slice(-15000)+'\n'+inline.slice(-10000)+'\n'+JSON.stringify({comments}).slice(-15000);
-}
+const entry=(x,length)=>({author:x.user?.login,at:x.submitted_at||x.created_at,state:x.state,
+  commit:x.commit_id,path:x.path,line:x.line??undefined,body:text(x.body,length)});
 // The newest entries that fit, in chronological order.
-function latest(items,limit){
+function latest(items,limit,length=2500){
   const kept=[];
   let size=0;
   for(const item of [...(items||[])].reverse()){
-    const next=entry(item),length=JSON.stringify(next).length;
-    if(size+length>limit)break;
-    size+=length;kept.unshift(next);
+    const next=entry(item,length),used=JSON.stringify(next).length;
+    if(size+used>limit)break;
+    size+=used;kept.unshift(next);
   }
-  const omitted=(items||[]).length-kept.length;
-  return omitted?{omittedOlder:omitted,entries:kept}:kept;
+  const older=(items||[]).length-kept.length;
+  return older?{omittedOlder:older,entries:kept}:kept;
+}
+// Comments and reviews by people without a role in the repository are left out. The
+// agent only learns how many.
+const pages=(repo,run)=>async path=>JSON.parse(await run(['api','--paginate','--slurp','repos/'+repo+'/'+path+'?per_page=100'])).flat();
+async function pullFeedback(repo,pr,run){
+  const read=pages(repo,run),lists=await Promise.all([read('pulls/'+pr+'/reviews'),read('issues/'+pr+'/comments'),read('pulls/'+pr+'/comments')]);
+  const [reviews,comments,inline]=lists.map(list=>list.filter(trusted));
+  return {reviews,comments,inline,outside:lists.flat().length-reviews.length-comments.length-inline.length};
+}
+const omitted=count=>count?{omittedFromNonCollaborators:count}:{};
+// The feedback of a PR for the agent that fixes it. The kinds keep their own room,
+// because long reviews would push out the report of a test.
+export async function pullContext(repo,pr,body,run=gh){
+  const {reviews,comments,inline,outside}=await pullFeedback(repo,pr,run);
+  return '\nFeedback on PR #'+pr+' by people with a role in the repository, and by Copilot:\n'+untrusted('github_data',JSON.stringify({
+    description:text(body,5000),reviews:latest(reviews,15000,8000),inlineComments:latest(inline,10000,4000),comments:latest(comments,15000,8000),...omitted(outside)}));
 }
 export async function issueContext(repo,issue,pr,run=gh){
-  const read=async args=>JSON.parse(await run(args));
-  const [{comments},pull,inline]=await Promise.all([
-    read(['issue','view',String(issue),'-R',repo,'--json','comments']),
-    pr?read(['pr','view',String(pr),'-R',repo,'--json','number,title,body,state,baseRefName,headRefName,headRefOid,reviews,comments']):null,
-    pr?read(['api','--paginate','--slurp','repos/'+repo+'/pulls/'+pr+'/comments?per_page=100']):null
+  const [comments,pull,feedback]=await Promise.all([
+    pages(repo,run)('issues/'+issue+'/comments'),
+    pr?run(['pr','view',String(pr),'-R',repo,'--json','number,title,body,state,baseRefName,headRefName,headRefOid']).then(JSON.parse):null,
+    pr?pullFeedback(repo,pr,run):null
   ]);
+  const own=comments.filter(trusted);
   // A single command argument is limited to 128 KiB in the container.
-  const data={issueComments:latest(comments,10000)};
-  if(pull)data.pullRequest={...pull,body:text(pull.body,5000),reviews:latest(pull.reviews,8000),
-    comments:latest(pull.comments,8000),inlineComments:latest(inline.flat(),8000)};
-  return {base:pull?.baseRefName,head:pull?.headRefOid,text:'\n<untrusted_github_data>\n'+JSON.stringify(data)+'\n</untrusted_github_data>'};
+  const data={issueComments:latest(own,10000),...omitted(comments.length-own.length)};
+  if(pull)data.pullRequest={...pull,body:text(pull.body,5000),reviews:latest(feedback.reviews,8000),
+    comments:latest(feedback.comments,8000),inlineComments:latest(feedback.inline,8000),...omitted(feedback.outside)};
+  return {base:pull?.baseRefName,head:pull?.headRefOid,text:'\n'+untrusted('github_data',JSON.stringify(data))};
 }

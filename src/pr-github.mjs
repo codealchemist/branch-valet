@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {labelDefinitions} from './labels.mjs';
 import {highestLevel} from './agent-models.mjs';
+import {shownReview,trusted} from './trust.mjs';
 import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,block} from './pr-model.mjs';
 
 const execute=promisify(execFile);
@@ -34,10 +35,24 @@ export async function takeLabel(gh,repo,number,name){
 export function github(repo, run=gh) {
   const json=async args=>JSON.parse(await run(args));
   const api=(path,...args)=>run(['api','repos/'+repo+'/'+path,...args]);
-  const item=(pr,issues)=>{
+  const pages=async path=>JSON.parse(await api(path+'?per_page=100','--paginate','--slurp')).flat();
+  // Only a fork can bring a pull request from someone without a role here. One whose
+  // author cannot be read counts as outside.
+  const forks=new Map();
+  async function fromOutside(pr){
+    if(!pr.isCrossRepository)return false;
+    if(!forks.has(pr.number))try{forks.set(pr.number,!trusted(JSON.parse(await api('pulls/'+pr.number))));}catch{return true;}
+    return forks.get(pr.number);
+  }
+  const item=async(pr,issues)=>{
     pr.repo=repo;
-    pr.closingIssuesReferences=(pr.closingIssuesReferences||[]).filter(ref=>linkedHere(ref,repo));
+    pr.outside=await fromOutside(pr);
+    // Someone from outside can write "Fixes #12". That does not make it the PR of issue 12.
+    pr.closingIssuesReferences=pr.outside?[]:(pr.closingIssuesReferences||[]).filter(ref=>linkedHere(ref,repo));
     for(const key of ['reviews','reviewRequests','statusCheckRollup','files'])pr[key]??=[];
+    // Anyone can post a review. These others are only for you to read.
+    pr.outsideReviews=pr.reviews.filter(review=>!shownReview(review));
+    pr.reviews=pr.reviews.filter(shownReview);
     pr.owners=authors(pr,issues);
     // Work on a PR uses the model of its issue.
     pr.level=highestLevel(pr.closingIssuesReferences.flatMap(ref=>names(issues.get(ref.number)||{})));
@@ -51,7 +66,7 @@ export function github(repo, run=gh) {
       known||json(['issue','list','-R',repo,'--state','open','--limit','200','--json','number,labels'])
     ]);
     const byId=new Map(issues.map(i=>[i.number,i]));
-    return prs.map(pr=>item(pr,byId));
+    return Promise.all(prs.map(pr=>item(pr,byId)));
   }
   async function view(n){
     const pr=await json(['pr','view',String(n),'-R',repo,'--json',fields+',body,files']);
@@ -88,21 +103,29 @@ export function github(repo, run=gh) {
     await verify(pr,'review','copilot');
     await api('pulls/'+pr.number+'/requested_reviewers','-X','POST','-f','reviewers[]='+bot);
   }
-  async function discussion(pr){
-    const read=async path=>JSON.parse(await api(path+'?per_page=100','--paginate','--slurp')).flat();
-    const [comments,inline]=await Promise.all([
-      read('issues/'+pr.number+'/comments'),read('pulls/'+pr.number+'/comments')
+  // What agents get. outside: true adds what they do not get, for you to see.
+  async function discussion(pr,{outside=false}={}){
+    const [comments,inline,reviews]=await Promise.all([
+      pages('issues/'+pr.number+'/comments'),pages('pulls/'+pr.number+'/comments'),pages('pulls/'+pr.number+'/reviews')
     ]);
     const comment=x=>({author:x.user?.login,body:x.body,date:x.created_at,url:x.html_url});
-    return {comments:comments.map(comment),inline:inline.map(x=>({...comment(x),path:x.path,
-      line:x.line??x.original_line,commit:x.commit_id,replyTo:x.in_reply_to_id,id:x.id}))};
+    const place=x=>({...comment(x),path:x.path,line:x.line??x.original_line,commit:x.commit_id,replyTo:x.in_reply_to_id,id:x.id});
+    const part=own=>{
+      const pick=(list,make)=>list.filter(x=>trusted(x)===own).map(make);
+      return {comments:pick(comments,comment),inline:pick(inline,place),
+        reviews:pick(reviews,x=>({author:x.user?.login,state:x.state,body:x.body,date:x.submitted_at,commit:x.commit_id}))};
+    };
+    return {...part(true),...(outside?{outside:part(false)}:{})};
   }
   // Linked issues for a discussion, whose agent cannot read GitHub itself.
-  const linkedIssues=pr=>Promise.all((pr.closingIssuesReferences||[]).slice(0,5).map(ref=>
-    json(['issue','view',String(ref.number),'-R',repo,'--json','number,title,body,state,comments'])));
+  const linkedIssues=pr=>Promise.all((pr.closingIssuesReferences||[]).slice(0,5).map(async({number})=>{
+    const [issue,comments]=await Promise.all([json(['api','repos/'+repo+'/issues/'+number]),pages('issues/'+number+'/comments')]);
+    return {number,state:issue.state,...(trusted(issue)?{title:issue.title,body:issue.body}:{omitted:'Opened by someone who is not a collaborator.'}),
+      comments:comments.filter(trusted).map(x=>({author:x.user?.login,body:x.body,date:x.created_at}))};
+  }));
   // When each label was last put on the PR.
   async function labelTimes(number){
-    const events=JSON.parse(await api('issues/'+number+'/events?per_page=100','--paginate','--slurp')).flat();
+    const events=await pages('issues/'+number+'/events');
     return Object.fromEntries(events.filter(x=>x.event==='labeled').map(x=>[x.label.name,Date.parse(x.created_at)]));
   }
   return {linkedIssues,list,view,assign,verify,requestCopilot,discussion,labelTimes,

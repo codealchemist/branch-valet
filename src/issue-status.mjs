@@ -29,7 +29,8 @@ const firstLine=text=>line(String(text||'').replace(/^Workflow stopped: /,'').sp
 // labels are the ones of the issue, work comes from workState, pr is its open pull
 // request and next the next step of that one. prsRead is when the PRs were read.
 // cause is the line that failure.mjs found, auto says that Auto Send is on.
-export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFailed=false,cause='',auto=false}){
+export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFailed=false,cause='',auto=false,outside=''}){
+  if(outside)return {short:'Outside',text:'Opened by someone who is not a collaborator · agents do not work on it',tone:'35'};
   const has=name=>labels.includes('status:'+name),end=outcome(state),step=lastStep(state);
   if(end==='decision')return {short:pendingStatus(state),text:'! '+pendingText(state.pending)+' · U decides',tone:'35'};
   if(end==='resume'){

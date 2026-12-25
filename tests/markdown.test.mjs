@@ -28,7 +28,7 @@ test('tables reflow by terminal width, including wide characters',()=>{
 });
 test('PR review and report use Markdown without altering publication text or test output',async()=>{
  const pr={number:1,title:'Test',state:'OPEN',owners:['codex'],headRefOid:'1234',baseRefOid:'abcd',
-   labels:[{name:'tester:claude'}],reviews:[{body:'## Review',state:'COMMENTED'}],reviewRequests:[],
+   labels:[{name:'tester:claude'}],reviews:[{body:'## Review',authorAssociation:'OWNER',state:'COMMENTED'}],reviewRequests:[],
    statusCheckRollup:[],closingIssuesReferences:[],files:[],body:'- [x] description'};
  let posted;
  const git={list:async()=>[pr],view:async()=>pr,verify:async()=>pr,diff:async()=>'',review:async(_,body)=>{posted=body;}};

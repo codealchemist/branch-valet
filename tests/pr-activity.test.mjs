@@ -53,7 +53,7 @@ test('active review offers activity and independent testing, then reports and re
   app.key('\x1b');
   app.key('w');assert.match(screen(),/test · codex/);assert.doesNotMatch(screen(),/\[1\] review · claude/);
   app.key('\x1b');
-  finish.resolve('APPROVE\nDone');await work;
+  finish.resolve('<<<DISPATCHER REVIEW\nAPPROVE\nDone\nDISPATCHER REVIEW>>>');await work;
   assert.match(screen(),/\[e\] Reports/);
   assert.match(screen(),/\[v\] Re-review/);
   assert.doesNotMatch(screen(),/\[a\] Activity/);
@@ -154,7 +154,7 @@ for(const provider of ['claude','codex'])test(provider+' can review two distinct
   const holds=prs.map(pause),started=prs.map(pause);
   const {app}=await setup({
     git:{list:async()=>prs,view:async n=>prs.find(p=>p.number===n),verify:async p=>p,diff:async()=>'+change',review:async()=>{}},
-    analyze:async(_provider,p)=>{const i=p.number-7;started[i].resolve();await holds[i].promise;return 'APPROVE\nLooks good.';}
+    analyze:async(_provider,p)=>{const i=p.number-7;started[i].resolve();await holds[i].promise;return '<<<DISPATCHER REVIEW\nAPPROVE\nLooks good.\nDISPATCHER REVIEW>>>';}
   });
   const first=app.dispatch(prs[0],'review',provider);await started[0].promise;
   const second=app.dispatch(prs[1],'review',provider);await started[1].promise;

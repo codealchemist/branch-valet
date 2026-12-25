@@ -31,7 +31,7 @@ test('CI failure outranks a local pass, and logged test runs survive restarts',(
 });
 
 const at=minute=>new Date(Date.UTC(2026,11,22,10,minute)).toISOString(),ms=minute=>Date.parse(at(minute));
-const reviewed={...pr,reviews:[{state:'CHANGES_REQUESTED',submittedAt:at(0),commit:{oid:pr.headRefOid}}]};
+const reviewed={...pr,reviews:[{authorAssociation:'OWNER',state:'CHANGES_REQUESTED',submittedAt:at(0),commit:{oid:pr.headRefOid}}]};
 const event=(minute,role,message)=>at(minute)+' · claude · '+role+' · headsha123 · '+message;
 const feedback=input=>prSteps({pr:reviewed,now:ms(10),...input})[4].children?.[0];
 const begun=[event(3,'fix','Addressing reviews and comments'),event(2,'fix','Checking PR')];
@@ -39,7 +39,7 @@ const begun=[event(3,'fix','Addressing reviews and comments'),event(2,'fix','Che
 test('feedback appears below Review only when there is something to address',()=>{
   assert.equal(prSteps({pr})[4].children,undefined);
   assert.deepEqual([feedback({}).status,feedback({}).detail],['pending','Not started · R Send back']);
-  const approved={...reviewed,reviews:[...reviewed.reviews,{state:'APPROVED',submittedAt:at(5),commit:{oid:pr.headRefOid}}]};
+  const approved={...reviewed,reviews:[...reviewed.reviews,{authorAssociation:'OWNER',state:'APPROVED',submittedAt:at(5),commit:{oid:pr.headRefOid}}]};
   assert.equal(feedback({pr:approved,log:[event(4,'fix','New head headsha12345')]}),undefined);
 });
 test('addressing feedback shows the live agent step in both consoles',()=>{
@@ -61,7 +61,7 @@ test('the outcome of addressing feedback stays visible until the next review',()
   assert.deepEqual([failed.status,failed.detail],['failed','Claude · Agent exited 1']);
   assert.equal(after('Failed during x · y',{held:true,reason:'added 26 packages in 3m\nnpm notice\nFailed npm preparation: exited 124\ntar: EOF'}).detail,'Claude · Failed npm preparation: exited 124');
   assert.equal(after('Failed during x · y',{held:true,pending:{kind:'security',items:[1]}}).status,'held');
-  const again={...reviewed,reviews:[...reviewed.reviews,{state:'CHANGES_REQUESTED',submittedAt:at(8),commit:{oid:pr.headRefOid}}]};
+  const again={...reviewed,reviews:[...reviewed.reviews,{authorAssociation:'OWNER',state:'CHANGES_REQUESTED',submittedAt:at(8),commit:{oid:pr.headRefOid}}]};
   assert.equal(feedback({pr:again,log:[event(6,'fix','New head abc'),...begun]}).status,'pending');
 });
 test('fixes pushed from an edit discussion replace an earlier failed attempt',()=>{

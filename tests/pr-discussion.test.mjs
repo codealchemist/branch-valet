@@ -6,7 +6,7 @@ import {github} from '../src/pr-github.mjs';
 import {discuss} from '../src/pr-workers.mjs';
 
 const pr={number:30,state:'OPEN',repo:'org/project',labels:[{name:'reviewer:codex'}],owners:['claude'],
-  headRefOid:'head',baseRefOid:'base',reviews:[{state:'COMMENTED',body:'review'}],
+  headRefOid:'head',baseRefOid:'base',reviews:[{authorAssociation:'OWNER',state:'COMMENTED',body:'review'}],
   reviewRequests:[],closingIssuesReferences:[],statusCheckRollup:[],files:[]};
 
 test('discussion selects reviewer by default, permits override and returns to the PR',async()=>{
@@ -36,7 +36,7 @@ test('discussion fetches conversation and inline pages without writing',async()=
   const git=github(pr.repo,async args=>{
     assert.ok(args.includes('--paginate')&&args.includes('--slurp'));
     assert.ok(!args.includes('POST'));
-    return JSON.stringify([[{body:'one'}],[{body:'two',path:'a.js',line:2}]]);
+    return JSON.stringify([[{author_association:'OWNER',body:'one'}],[{author_association:'MEMBER',body:'two',path:'a.js',line:2}]]);
   });
   const result=await git.discussion(pr);
   assert.equal(result.comments.length,2);
@@ -325,7 +325,7 @@ test('live test serves the checked commit and Esc stops it',async t=>{
   assert.doesNotMatch(text(app.render(100,24)),/Serving/);
 });
 
-const reviewed=[{state:'CHANGES_REQUESTED',body:'fix',commit:{oid:'0ldreview'}}];
+const reviewed=[{authorAssociation:'OWNER',state:'CHANGES_REQUESTED',body:'fix',commit:{oid:'0ldreview'}}];
 const consoleFor=current=>({git:{list:async()=>[current],view:async()=>current},talk(){},rework(){},log:{read:()=>[],record(){}},liveTest:async()=>assert.fail()});
 
 test('commits pushed after the last review explain the next step and show every action',async t=>{

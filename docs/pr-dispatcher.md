@@ -97,7 +97,7 @@ For an open, non-draft PR from this repository with no pending review request, p
 
 ## Review and follow-up
 
-**v** asks Claude or Codex for a review that the console posts as an advisory comment under your GitHub account. Its first line carries the recommendation, and the row shows **advisory OK** or **advisory fixes**. The console never approves or merges: you approve and merge every PR yourself. If the text contains [private data](../README.md#privacy-check), it is not posted: the row shows **Privacy [U]** until you decide. Rejected values are replaced with `[removed]` and the rest is posted. Test reports work the same way. Copilot controls its own reviews.
+**v** asks Claude or Codex for a review that the console posts as an advisory comment under your GitHub account. Its first line carries the recommendation, and the row shows **advisory OK** or **advisory fixes**. The console never approves or merges: you approve and merge every PR yourself. If the text contains [private data](../README.md#privacy-check), it is not posted: the row shows **Privacy [U]** until you decide. Rejected values are replaced with `[removed]` and the rest is posted. Test reports work the same way. Copilot controls its own reviews. A PR by [someone who is not a collaborator](security-architecture.md#who-can-take-part) gets no agent review or test.
 
 ### Read the result and send work back
 

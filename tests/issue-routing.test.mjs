@@ -13,7 +13,7 @@ import {report} from '../src/routing-report.mjs';
 import {providerArgs} from '../src/pr-workers.mjs';
 import {github} from '../src/pr-github.mjs';
 import {turnWatch} from '../src/turn-watch.mjs';
-import {choiceLine,choosing,dashboard as s,duetActions,linkedPrs,menuRows,poll,rowStatus,useAnalysis} from '../src/dispatcher.mjs';
+import {choiceLine,choosing,dashboard as s,duetActions,key,linkedPrs,menuRows,poll,rowStatus,statusFor,useAnalysis} from '../src/dispatcher.mjs';
 
 const claude='agent:claude',codex='agent:codex',ready='status:ready';
 const config=JSON.parse(fs.readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8'));
@@ -33,7 +33,7 @@ test('every turn names its model and effort, and an unknown level is standard',(
 test('the container starts the tools with the model of the turn, also for a saved session',t=>{
   const dir=fs.mkdtempSync(join(tmpdir(),'entry-')),bin=join(dir,'bin'),home=join(dir,'home'),work=join(dir,'work');t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   for(const path of [bin,home,join(work,'key/issue-7-work/.git'),join(work,'key/issue-7-review/.git'),join(home,'.claude/projects'),join(home,'.branch-valet/key'),join(dir,'guides')])fs.mkdirSync(path,{recursive:true});
-  for(const name of ['CLAUDE.md','CODEX.md'])fs.writeFileSync(join(dir,'guides',name),'guide');
+  for(const name of ['GUIDE.md'])fs.writeFileSync(join(dir,'guides',name),'guide');
   for(const tool of ['claude','codex'])fs.writeFileSync(join(bin,tool),'#!/bin/sh\nprintf "%s|" '+tool+' "$@" | tr "\\n" " " >> "'+dir+'/calls"\necho >> "'+dir+'/calls"\necho \'{"type":"thread.started","thread_id":"t1"}\'\n',{mode:0o755});
   const script=fs.readFileSync(new URL('../tools/agent-sandbox/container/agent-entrypoint.sh',import.meta.url),'utf8')
     .replaceAll('/home/agent',home).replaceAll('/workspace',work).replaceAll('/exchange',join(dir,'exchange')).replaceAll('/opt/agent-guides',join(dir,'guides'));
@@ -63,7 +63,7 @@ test('the container starts the tools with the model of the turn, also for a save
 test('a discussion gets the terminal, also the first one of an issue',t=>{
   const dir=fs.mkdtempSync(join(tmpdir(),'talk-')),bin=join(dir,'bin'),home=join(dir,'home'),work=join(dir,'work');t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   for(const path of [bin,join(work,'key/issue-7-work/.git'),join(home,'.claude/projects'),join(home,'.branch-valet/key'),join(dir,'guides')])fs.mkdirSync(path,{recursive:true});
-  for(const name of ['CLAUDE.md','CODEX.md'])fs.writeFileSync(join(dir,'guides',name),'guide');
+  for(const name of ['GUIDE.md'])fs.writeFileSync(join(dir,'guides',name),'guide');
   // Like the real Codex: a turn with exec needs no terminal, its screen does.
   for(const tool of ['claude','codex'])fs.writeFileSync(join(bin,tool),`#!/bin/sh
 case " $* " in *" exec "*) echo '{"type":"thread.started","thread_id":"t1"}'; exit;; esac
@@ -168,6 +168,9 @@ else if(a==='issue'&&b==='view')console.log(JSON.stringify(read(n)));
 else if(a==='issue'&&b==='edit'){const issue=read(n),of=flag=>rest.includes(flag)?rest[rest.indexOf(flag)+1].split(','):[];
  issue.labels=[...issue.labels.filter(x=>!of('--remove-label').includes(x.name)&&!of('--add-label').includes(x.name)),...of('--add-label').map(name=>({name}))];fs.writeFileSync(dir+'issue-'+n,JSON.stringify(issue));}
 else if(a==='pr'&&b==='list')console.log('[]');
+// Issue 66 is from someone without a role in the repository.
+else if(a==='api'){const by=number=>JSON.stringify({number,author_association:number===66?'NONE':'OWNER',user:{login:number===66?'mallory':'bert',type:'User'}});
+ const one=/issues\\/(\\d+)$/.exec(b);console.log(one?by(Number(one[1])):all().map(x=>by(x.number)).join('\\n'));}
 else process.exit(1);
 `);
   script('docker','case "$1" in info) echo 17179869184; exit;; esac\ncase "$1 $2" in "exec -w"*) exit 1;; "container inspect") case "$*" in *State.Status*) echo running;; *.Mounts*) case "$*" in *codex*) echo branch-valet-codex-auth;; *) echo branch-valet-claude-auth;; esac;; esac;; "image inspect") echo same;; "volume inspect") case "$3" in issue-dispatcher-*) exit 1;; esac;; esac');
@@ -203,6 +206,22 @@ test('without an answer an issue with an agent starts as standard, and one witho
   assert.equal(asked,4,'twice for each');
   assert.deepEqual(run.labels(7),[ready]);
   assert.deepEqual(run.started().map(line=>line.split(' ').at(-1)),['standard']);
+});
+
+test('nobody else can start work: an issue from outside is neither analyzed, started nor discussed',async t=>{
+  const asked=[],run=setup(t,[[7,ready,codex,'model:light'],[66,ready,codex,'model:light'],[67,ready]],async(repo,{number})=>{asked.push(number);return found;});
+  await run.round();
+  const outside=s.issues.find(q=>q.number===66);
+  assert.equal(outside.outside,'mallory');assert.deepEqual(run.labels(66),[ready,codex,'model:light'],'its labels stay');
+  assert.deepEqual(asked,[67]);assert.ok(run.started().every(line=>!line.startsWith('66')));
+  s.autoDispatch=false;
+  const started=run.started().length;
+  assert.match(statusFor(outside,codex).reason,/@mallory, who is not a collaborator/);
+  // Also when the list does not know it yet.
+  delete outside.outside;s.sel=s.issues.indexOf(outside);
+  await key('w');await run.quiet();
+  assert.equal(run.started().length,started);assert.equal(outside.outside,'mallory');assert.match(s.msg,/not a collaborator/);
+  assert.equal(rowStatus(outside,{}).short,'Outside');
 });
 
 test('a usage limit of Claude does not hold up the issues of Codex',async t=>{

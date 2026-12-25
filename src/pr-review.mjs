@@ -31,5 +31,12 @@ export function reviewMarkdown(pr,comments){
     out.push('## Conversation');
     for(const item of comments.comments)out.push('### @'+line(item.author||'?')+when(item.date),clean(item.body).trim());
   }
+  // Agents never get these, so you decide what to do with them.
+  const outside=[...(pr.outsideReviews||[]).map(review=>({author:review.author?.login,date:review.submittedAt,body:review.body,what:' · review'})),
+    ...(comments?.outside?.inline||[]).map(item=>({...item,what:' · '+line(item.path)+(item.line?':'+item.line:'')})),...(comments?.outside?.comments||[])].filter(item=>item.body?.trim());
+  if(outside.length){
+    out.push('## From people who are not collaborators','Agents do not get this. To act on something here, write it in a comment of your own.');
+    for(const item of outside)out.push('### @'+line(item.author||'?')+(item.what||'')+when(item.date),clean(item.body).trim());
+  }
   return out.filter(Boolean).join('\n\n')+'\n';
 }

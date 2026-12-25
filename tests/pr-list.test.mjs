@@ -25,7 +25,7 @@ function fixture(t,prs){
     diff:async()=>'+x',linkedIssues:async()=>[],discussion:async()=>({inline:[],comments:[]}),review:async()=>{calls.push('posted');return 'COMMENT';},requestCopilot:async pr=>{calls.push('copilot '+pr.number);}};
   const open=(embed={},options={})=>{
     const app=createConsole({repo:'org/project',work,posts,git,paint(){},quit(){calls.push('quit');},open(){},talk:async()=>{calls.push('talk');},
-      rework:async()=>{calls.push('rework');},analyze:async()=>{calls.push('analyze');return 'APPROVE\nFine';},
+      rework:async()=>{calls.push('rework');},analyze:async()=>{calls.push('analyze');return '<<<DISPATCHER REVIEW\nAPPROVE\nFine\nDISPATCHER REVIEW>>>';},
       runProposal:async(_pr,_p,action)=>{calls.push(action);return 'ok';},...options,
       embed:{list:true,close(){calls.push('close');},reviewRequest:()=>null,pushed(pr){calls.push('pushed '+pr.number);},...embed}});
     return Object.assign(app,{frame:()=>plain(app.render(150,45))});
@@ -76,7 +76,7 @@ test('Copilot can review the PR of an issue in review',async t=>{
 });
 
 test('no PR work starts while an issue agent has the PR',async t=>{
-  const reviews=[{state:'COMMENTED',body:'x',commit:{oid:'head31'}}];
+  const reviews=[{authorAssociation:'OWNER',state:'COMMENTED',body:'x',commit:{oid:'head31'}}];
   const {work,calls,open}=fixture(t,[make(31,{headRefName:'agent/issue-7',reviews})]);
   workflow('org/project',31,true).save({proposal:{sha:'edit1234',provider:'codex',branch:'agent/issue-7',expected:'head31'}});
   let reason='Issue #7 has an active agent.';
@@ -98,7 +98,7 @@ test('two views share their work, so neither starts what the other runs',async t
   const pr=make(31,{headRefName:'agent/issue-7',closingIssuesReferences:[{number:8}]});
   const {work,calls,open}=fixture(t,[pr,make(32)]);
   let finish;
-  const list=open({},{analyze:()=>new Promise(resolve=>{finish=()=>resolve('APPROVE\nFine');})});
+  const list=open({},{analyze:()=>new Promise(resolve=>{finish=()=>resolve('<<<DISPATCHER REVIEW\nAPPROVE\nFine\nDISPATCHER REVIEW>>>');})});
   const review=open({list:false,heading:'Issue #7 · PR #31'});
   await list.refresh();await review.refresh();
   list.key('v');const running=list.key('1');await settle();
@@ -130,13 +130,13 @@ test('the request of its issue can be decided from the PR',async t=>{
 });
 
 test('the columns say who reviewed, how the tests went and that there is no CI',async t=>{
-  const review=(who,number,changes={})=>({author:{login:'bert'},state:'COMMENTED',body:'**'+who+' review · APPROVE** · head'+number+'\n\nFine',commit:{oid:'head'+number},...changes});
+  const review=(who,number,changes={})=>({author:{login:'bert'},authorAssociation:'OWNER',state:'COMMENTED',body:'**'+who+' review · APPROVE** · head'+number+'\n\nFine',commit:{oid:'head'+number},...changes});
   const prs=[
     make(31,{headRefName:'agent/issue-7',closingIssuesReferences:[{number:7}],reviews:[review('Claude',31)]}),
     make(32,{reviews:[review('Codex',32,{commit:{oid:'older'}})],statusCheckRollup:[{name:'build',conclusion:'SUCCESS'}]}),
     make(33,{labels:[{name:'reviewer:codex'},{name:'tester:claude'}],reviews:[review('Claude',33)]}),
-    make(34,{reviews:[{author:{login:'bert'},state:'COMMENTED',body:'A note',commit:{oid:'head34'}}]}),
-    make(35,{reviews:[{author:{login:'someone-with-a-long-name'},state:'APPROVED',body:'',commit:{oid:'head35'}}]}),
+    make(34,{reviews:[{author:{login:'bert'},authorAssociation:'OWNER',state:'COMMENTED',body:'A note',commit:{oid:'head34'}}]}),
+    make(35,{reviews:[{author:{login:'someone-with-a-long-name'},authorAssociation:'OWNER',state:'APPROVED',body:'',commit:{oid:'head35'}}]}),
     make(36,{reviewRequests:[{login:'Copilot'}],closingIssuesReferences:[{number:8}]})
   ];
   const {open}=fixture(t,prs);

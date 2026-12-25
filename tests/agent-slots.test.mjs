@@ -33,7 +33,7 @@ function setup(t,issues,prs=[]){
   for(const item of list)fs.writeFileSync(join(dir,'issue-'+item.number),JSON.stringify(item));
   fs.writeFileSync(join(dir,'list'),JSON.stringify(list));
   fs.writeFileSync(join(dir,'prs'),JSON.stringify(prs.map(([number,issue])=>({number,url:'u',headRefName:'agent/issue-'+issue,headRefOid:head,labels:[],reviews:[],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[]}))));
-  script('gh','cd "'+dir+'"\ncase "$1 $2" in "issue list") cat list;; "issue view") cat "issue-$3";; "issue edit") ;; "pr list") cat prs;; "pr view") echo "{\\"baseRefName\\":\\"main\\",\\"headRefOid\\":\\"'+head+'\\",\\"comments\\":[],\\"reviews\\":[]}";; api*) echo "[]";; *) echo "no $*" >&2; exit 1;; esac');
+  script('gh','cd "'+dir+'"\ncase "$1 $2" in "issue list") cat list;; "issue view") cat "issue-$3";; "issue edit") ;; "pr list") cat prs;; "pr view") echo "{\\"baseRefName\\":\\"main\\",\\"headRefOid\\":\\"'+head+'\\",\\"comments\\":[],\\"reviews\\":[]}";; api*issues/*) echo "{\\"author_association\\":\\"OWNER\\"}";; api*) echo "[]";; *) echo "no $*" >&2; exit 1;; esac');
   script('docker','case "$1 $2" in "container inspect") case "$*" in *State.Status*) echo running;; *.Mounts*) case "$*" in *codex*) echo branch-valet-codex-auth;; esac;; esac;; "image inspect") echo same;; "volume inspect") case "$3" in issue-dispatcher-*) exit 1;; esac;; esac');
   script('node','case "$1" in *implementation.mjs|*scheduled-agent.mjs) while [ ! -e "'+dir+'/finish" ]; do sleep 0.05; done; exit 1;; esac\nexec "'+process.execPath+'" "$@"');
   Object.assign(process.env,{PATH:dir+':'+saved.PATH,DISPATCH_STATE_DIR:dir});
@@ -59,7 +59,7 @@ test('a review by an agent never holds up its issues, and Auto Send fills both k
 
 test('work on issues and on PRs shares the slots, and two updates of one agent run side by side',async()=>{
   const make=number=>({number,title:'T',state:'OPEN',isDraft:false,isCrossRepository:false,headRefOid:head,baseRefOid:'b'.repeat(40),headRefName:'topic-'+number,baseRefName:'main',owners:['codex'],labels:[{name:'agent:codex'}],
-    reviews:[{state:'COMMENTED',commit:{oid:head},body:'x'}],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[]});
+    reviews:[{authorAssociation:'OWNER',state:'COMMENTED',commit:{oid:head},body:'x'}],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[]});
   const prs=[31,32,33].map(make),ends=[];let issues=[];
   const app=createConsole({repo:'o/slots',posts:fakePosts('o/slots'),paint(){},git:{list:async()=>prs,view:async number=>prs.find(pr=>pr.number===number)},
     rework:()=>new Promise(resolve=>ends.push(resolve)),embed:{list:true,busy:()=>'',reviewRequest:()=>null,agentJobs:provider=>provider==='codex'?issues:[],pushed(){}}});

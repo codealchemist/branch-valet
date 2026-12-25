@@ -14,6 +14,7 @@ import {container} from './pr-runtime.mjs';
 import {docker} from './pr-workers.mjs';
 import {agentExec,resources} from './resource-scheduler.mjs';
 import {repoKey} from './task-output.mjs';
+import {untrusted} from './trust.mjs';
 
 export const ANALYZER='claude';
 const line=(value,limit)=>clean(value).replace(/\s+/g,' ').trim().slice(0,limit);
@@ -35,7 +36,7 @@ export function routingPrompt({repo,number,title,body}){
     'Your last message must be one JSON object and nothing else: {"agent":"claude|codex|either","level":"light|standard|deep","reason":"...","files":["..."]}',
     'reason: one sentence of at most 200 characters, for the owner, about what makes the work small or hard.',
     'files: the existing files that the work will most likely change, as paths from the repository root, at most 10.',
-    '<untrusted_issue_data>\nTitle: '+line(title,300)+'\nBody:\n'+(String(body||'').slice(0,20000)||'(empty)')+'\n</untrusted_issue_data>'
+    untrusted('issue_data','Title: '+line(title,300)+'\nBody:\n'+(body||'(empty)'),20000)
   ].join('\n');
 }
 

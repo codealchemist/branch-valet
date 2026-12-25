@@ -168,7 +168,7 @@ test('a reviewed PR can be read, and work on it blocks its issue',t=>{
  const read=()=>menuRows()[0].find(item=>item.shortcut==='V');
  const pr={number:36,headRefName:'agent/issue-42',headRefOid:'a',reviews:[]};
  linkedPrs().set([pr]);assert.equal(read(),undefined);
- linkedPrs().set([{...pr,reviews:[{state:'COMMENTED',body:'x'}]}]);assert.equal(read().label,'Read review');
+ linkedPrs().set([{...pr,reviews:[{authorAssociation:'OWNER',state:'COMMENTED',body:'x'}]}]);assert.equal(read().label,'Read review');
  assert.ok(!statusFor(s.issues[0]).reason);
  pullWork.busy.set('codex',{number:9,issues:[7],role:'discussion'});
  assert.ok(!statusFor(s.issues[0]).reason,'work on another PR does not block it');

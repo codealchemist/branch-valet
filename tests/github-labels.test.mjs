@@ -11,7 +11,7 @@ import {VALET,clearLabels,labelFiles,labelSync,labelWriter,labelsFor} from '../s
 import {prSteps} from '../src/pr-flow.mjs';
 
 const T0=Date.parse('2026-12-24T10:00:00Z'),head='a'.repeat(40);
-const verdict=decision=>({state:'COMMENTED',commit:{oid:head},submittedAt:'2026-12-22T10:00:00Z',body:'**Claude review · '+decision+'** · x'});
+const verdict=decision=>({authorAssociation:'OWNER',state:'COMMENTED',commit:{oid:head},submittedAt:'2026-12-22T10:00:00Z',body:'**Claude review · '+decision+'** · x'});
 const pull=(extra={},{jobs,...more}={})=>{
   const pr={number:31,headRefOid:head,baseRefOid:'b'.repeat(40),headRefName:'agent/issue-7',owners:['codex'],reviews:[],reviewRequests:[],statusCheckRollup:[],closingIssuesReferences:[{number:7}],...extra},state=more.state||{};
   return {pr,state,steps:prSteps({pr,state,jobs}),issue:7,...more};

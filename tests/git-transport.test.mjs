@@ -135,9 +135,9 @@ test('CI files already in the PR or merged from the base are not asked about aga
 });
 
 test('agents without GitHub access get the issue and PR context, newest comments first to stay',async()=>{
-  const comments=Array.from({length:20},(_,i)=>({author:{login:'u'},createdAt:'d'+i,body:i+' '+'x'.repeat(3000)}));
-  const run=async args=>JSON.stringify(args[0]==='issue'?{comments}:args[0]==='pr'?
-    {number:9,title:'T',body:'B',baseRefName:'main',reviews:[],comments:[]}:[[{user:{login:'r'},path:'a.txt',line:3,body:'here'}]]);
+  const comments=Array.from({length:20},(_,i)=>({author_association:'OWNER',user:{login:'u'},created_at:'d'+i,body:i+' '+'x'.repeat(3000)}));
+  const run=async args=>JSON.stringify(/issues\/7\/comments/.test(args.at(-1))?[comments]:args[0]==='pr'?
+    {number:9,title:'T',body:'B',baseRefName:'main'}:!/pulls\/9\/comments/.test(args.at(-1))?[[]]:[[{author_association:'COLLABORATOR',user:{login:'r'},path:'a.txt',line:3,body:'here'}]]);
   const {base,text}=await issueContext('o/r',7,9,run),data=JSON.parse(text.split('\n')[2]);
   assert.equal(base,'main');
   assert.equal(data.issueComments.entries.at(-1).at,'d19');

@@ -8,7 +8,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {fakePosts} from './fake-check.mjs';
 import {consolePart,describeAll,howTo} from '../src/bridge-state.mjs';
 import {dashboard as s,linkedPrs,poll,progress,pullWork} from '../src/dispatcher.mjs';
-import {feedbackText} from '../src/issue-context.mjs';
+import {pullContext} from '../src/issue-context.mjs';
 import {nextForIssue} from '../src/issue-prs.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {prSteps} from '../src/pr-flow.mjs';
@@ -98,7 +98,8 @@ test('GitHub says who took the label',async()=>{
 });
 
 test('long reviews do not push out the report, and a push summary is not one',async()=>{
-  const text=feedbackText(JSON.stringify({body:'b',comments:[{body:'The door does not open'}],reviews:[{body:'x'.repeat(50000)}]}),'[]');
+  const by=body=>({author_association:'OWNER',user:{login:'bert'},body});
+  const text=await pullContext('o/r',3,'b',async args=>JSON.stringify([/reviews/.test(args.at(-1))?[by('x'.repeat(50000))]:/issues/.test(args.at(-1))?[by('The door does not open')]:[]]));
   assert.match(text,/The door does not open/);assert.ok(text.length<41000);
   const pr=make(),comments=[{body:'Done.\n\nDispatcher verification passed for '+A+'.'}];
   assert.equal(await hasReport(pr,hub(pr,{comments})),false);
@@ -161,7 +162,8 @@ else if(/^issue list/.test(all))out([read('issue')]);
 else if(/^issue view/.test(all))out(read('issue'));
 else if(/^pr list/.test(all))out(/merged/.test(all)?[]:[pr]);
 else if(/^pr view/.test(all))out(pr);
-else if(/issues.64.comments/.test(all))out([read('comments')]);
+else if(/issues.64.comments/.test(all))out([read('comments').map(x=>({author_association:'OWNER',...x}))]);
+else if(/^api repos.o.r.issues.\\d+ /.test(all))out({author_association:'OWNER'});
 else if(/^api/.test(all))out([]);
 `);
   script('docker','#!/bin/sh\ncase "$1" in info) echo 17179869184; exit;; esac\ncase "$1 $2" in "container inspect") case "$*" in *State.Status*) echo running;; *.Mounts*) case "$*" in *codex*) echo branch-valet-codex-auth;; *) echo branch-valet-claude-auth;; esac;; esac;; "image inspect") echo same;; "volume inspect") case "$3" in issue-dispatcher-*) exit 1;; esac;; esac\n');

@@ -45,6 +45,7 @@ Revoke or replace any key, password or token first. Editing an issue is not enou
 
 The Issues console lists up to 100 open issues and polls every minute by default. Press **r** to see a new one right away.
 
+- **The author must be a collaborator.** Agents do not work on an issue that [someone else](security-architecture.md#who-can-take-part) opened, whatever its labels say.
 - **Labels start the work.** An issue needs `status:ready` and one agent label, `agent:claude` or `agent:codex`. Press **l** in the Issues console, or add them in Duet or on GitHub. The [standard labels](labels.md) exist once the Issues console has started on that repository.
 - **Auto Send acts on them.** With Auto Send on, an issue with both labels starts on the next poll. Leave out `status:ready` until you have checked the issue. With Auto Send off, press **w** to start it.
 - **Put the requirements in the description.** The implementing agent receives the title and description, not the issue comments. Discussions and reviews receive the comments too.

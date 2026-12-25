@@ -64,13 +64,13 @@ if [ "$action" = cleanup ]; then
     fi
     rm -f "$session_file"
   done
-  rm -f "$state/issue-$issue_number-"*.active
+  rm -f "$state/issue-$issue_number-"*.active "$state/issue-$issue_number-"*.guide
   rm -rf "$root/issue-$issue_number-work" "$root/issue-$issue_number-review"
   exit 0
 fi
 
-if [ "$agent_name" = claude ]; then guide=/opt/agent-guides/CLAUDE.md; else guide=/opt/agent-guides/CODEX.md; fi
-prompt=$(cat "$guide"; printf '\n\n--- Dispatcher task instructions ---\n%s\n' "$prompt")
+guide=/opt/agent-guides/GUIDE.md
+[ -r "$guide" ] || { echo "Cannot read $guide" >&2; exit 1; }
 
 if [ "$action" = review ]; then
   [ -n "$pr_number" ] || { echo "PR number is required for review" >&2; exit 2; }
@@ -110,6 +110,19 @@ fi
 if [ "$had_active_marker" = false ]; then touch "$active_file"; fi
 
 if [ -f "$session_file" ]; then session_id=$(cat "$session_file"); else session_id=; fi
+# A saved session already has the guide, unless it changed since then.
+guide_file="$state/issue-$issue_number-$kind.guide"
+guide_version=$(cksum < "$guide")
+resumable=$session_id
+if [ "$agent_name" = claude ] && [ -n "$session_id" ] &&
+  [ -z "$(find /home/agent/.claude/projects -type f -name "$session_id.jsonl" -print -quit 2>/dev/null)" ]; then resumable=; fi
+if [ -n "$resumable" ] && [ -f "$guide_file" ] && [ "$(cat "$guide_file")" = "$guide_version" ]; then
+  intro="The operating guide from the start of this session still applies. Read $guide again if you no longer have it."
+else
+  intro=$(cat "$guide")
+  printf '%s' "$guide_version" > "$guide_file"
+fi
+prompt=$(printf '%s\n\n--- Dispatcher task instructions ---\n%s\n' "$intro" "$prompt")
 active_pid_file=/home/agent/.branch-valet/active.pid
 run_agent() {
   "$@" &

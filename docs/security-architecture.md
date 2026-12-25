@@ -39,7 +39,7 @@ The [runtime launcher](../tools/agent-sandbox/bin/agent-runtime.sh) sets proxy e
 | PR review and test analysis | The host sends the model a description, diff and optional test output. Reviews also get recent comments and saved discussion notes, and can open the PR head in a sandboxed live browser and run its `package.json` scripts in the same offline container, which holds no credentials. The command gets no GitHub token. Model access uses the provider’s shared sign-in. |
 | Security review summary | Opening a paused security review sends the flagged files' names, reasons and diffs to one agent, preferably not the author's provider. Private data, keys and credentials were decided before that, and keys, credentials and values you accepted are masked in what it gets. It gets no tools and no GitHub token. Its text is shown as an untrusted opinion and never accepts or rejects anything. The result is saved with the request, so reopening it does not run again. |
 | PR **D** discussion | The host copies review context and the diff to a temporary directory. Claude gets Read or Codex runs read-only. The CLI gets no GitHub token. The snapshot is removed on exit. Provider history can persist. |
-| PR **R** follow-up | The dispatcher provides a separate persistent checkout and handles publication after verification. With Auto Send on, the label `test:changes-needed` starts it without a key. GitHub decides [who can set that label](labels.md#test-result-labels). Comments by anyone reach the agent as untrusted data. |
+| PR **R** follow-up | The dispatcher provides a separate persistent checkout and handles publication after verification. With Auto Send on, the label `test:changes-needed` starts it without a key. GitHub decides [who can set that label](labels.md#test-result-labels). Only comments and reviews by [people with a role in the repository](#who-can-take-part), and by Copilot, reach the agent, as untrusted data. |
 | PR **D → e** edit discussion | Uses the persistent PR checkout. The CLI gets no GitHub token; the review context includes linked issues. Its commits go through the Review update pipeline: privacy and security checks, isolated tests, then the host pushes and comments. |
 | Live test (**b**) | The app runs from the checked commit in a container with the sandbox limits (read-only root, no capabilities, 1 GB memory) on an internal network with no internet access. A host relay on `127.0.0.1` forwards one random port through `docker exec`; Docker publishes no port. The app's pages run in a throwaway Chromium-family profile, isolated from your normal browser session. A PR head only gets its base dependencies, installed without lifecycle scripts. |
 | Review publication | The host posts reviews as comments with your token. It never submits an approval or change request. The owner approves and merges. |
@@ -63,6 +63,23 @@ Squid allows HTTPS CONNECT tunnels on port 443 to these destinations and denies 
 | Codex only | `api.openai.com`, `auth.openai.com`, `chatgpt.com` |
 
 The npm registry is outside this runtime allowlist. Image builds and temporary npm installers use separate network access. To change policy, review the launcher and Squid rules together, then rebuild and restart the affected provider through the dispatcher. Avoid granting the agent Docker access to fix a connection problem.
+
+## Who can take part
+
+On a public repository, anyone can open issues and pull requests, comment and post reviews. BranchValet only acts on what comes from **people with a role in the repository**: GitHub reports the author as `OWNER`, `MEMBER` or `COLLABORATOR`. The Copilot apps of GitHub also count, so that their reviews can be addressed. Other apps, and people who only contributed before, do not. The rules are in [`trust.mjs`](../src/trust.mjs).
+
+| From someone else | What happens |
+| --- | --- |
+| Issue | Agents do not analyze, start, review or discuss it, whatever its labels say. Its author could change the text after you label it. The list shows **Outside**. To take it, open an issue of your own. |
+| Comment or review | Left out of what agents get. They only learn how many were left out. **V** shows them to you in a section of their own. |
+| Verdict in a review | Does not count, also when it copies the first line of a BranchValet review. |
+| Pull request from a fork | No agent reviews, tests, discusses or edits it. It does not count as the PR of an issue, even with "Fixes #12" in its text or a branch named `agent/issue-12`. |
+
+The author is checked again right before an agent starts. If GitHub does not say who the author is, the answer is no.
+
+**What this does not cover.** In an organization, `MEMBER` includes people without write access to this repository. A collaborator can still paste text that someone else wrote. When Claude or Codex drafts new issues, it gets the titles of existing ones by anyone, to find duplicates; it can only read, and you confirm each draft. Whoever has write access can change code, labels and workflows.
+
+**Limit GitHub too.** BranchValet decides what its agents get, not who can write on GitHub. In the repository's **Settings**, set **Pull requests** to [collaborators only](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/disabling-pull-requests). [Interaction limits](https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository) also block issues and comments, for up to six months at a time.
 
 ## Prompt injection and remaining risks
 

@@ -112,7 +112,7 @@ BranchValet keeps the labels true to the version on GitHub:
 
 Auto Send leaves the PR to you if it is a draft, comes from a fork, has no single Claude or Codex author, has an unpushed update or waits for a decision. If its issue has `status:ready` or `status:in-progress`, the work on the issue reads the same comments instead.
 
-**Who can start work this way.** GitHub lets only people with at least the triage role, and apps or workflows with write access, set labels. On a public repository anyone can comment, and the agent reads all the comments as untrusted data. It is told to take the report from people with access to the repository, but that is an instruction, not a guarantee. The usual checks run before every push, and you merge.
+**Who can start work this way.** GitHub lets only people with at least the triage role, and apps or workflows with write access, set labels. Anyone can comment on a public repository, but the agent only gets comments by [people with a role in it](security-architecture.md#who-can-take-part). The usual checks run before every push, and you merge.
 
 ## State labels for Claude Duet
 

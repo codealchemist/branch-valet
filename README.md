@@ -260,6 +260,8 @@ The [launcher configuration](tools/agent-sandbox/dispatcher.config.json) control
 
 **Models.** Every turn runs with a fixed model and effort, in three levels: light, standard and deep. With Auto Send on, Claude Opus reads each new ready issue and chooses its agent and level, unless you set those labels. See [model levels](docs/labels.md#model-levels). `npm run routing -- <project-folder>` shows what it chose and how the work went.
 
+**Who can take part.** On a public repository, agents only work on issues, comments, reviews and pull requests by [collaborators](docs/security-architecture.md#who-can-take-part), and on Copilot's reviews.
+
 **GitHub access.** You approve and merge every PR yourself. The consoles use your GitHub CLI token (`GH_TOKEN`, `GITHUB_TOKEN` or the saved `gh` token) on the host for every read and write: fetches, pushes, PRs, labels and comments. Pushes and comments appear under your account. **Agents get no GitHub token.** The host prepares their checkout and supplies the issue, PR, comments and diff. Prefer a fine-grained token limited to the target repositories with **Contents**, **Issues** and **Pull requests → Read and write**, without **Workflows**. The consoles need no change when you replace the token. A broader token also accepts CI file changes, so the dispatcher stops for a separate confirmation before pushing any. Protect the default branch with a ruleset that requires a reviewed PR and allows no bypass. See [security architecture](docs/security-architecture.md).
 
 ## CPU and RAM

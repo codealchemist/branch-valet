@@ -23,7 +23,7 @@ function setup(t,issues){
   const list=issues.map(([number,...labels])=>({number,title:'T'+number,url:'u',updatedAt:'1',body:'',state:'OPEN',assignees:[],labels:labels.map(name=>({name}))}));
   for(const item of list)fs.writeFileSync(join(dir,'issue-'+item.number),JSON.stringify(item));
   fs.writeFileSync(join(dir,'list'),JSON.stringify(list));
-  script('gh','cd "'+dir+'"\necho "$*" >> gh.log\ncase "$1 $2" in "issue list") cat list;; "issue view") cat "issue-$3";; "issue edit") ;; "pr list") cat prs 2>/dev/null || echo "[]";; "pr view") echo "{\\"baseRefName\\":\\"main\\",\\"headRefOid\\":\\"h\\",\\"comments\\":[],\\"reviews\\":[]}";; api*) echo "[]";; *) echo "no $*" >&2; exit 1;; esac');
+  script('gh','cd "'+dir+'"\necho "$*" >> gh.log\ncase "$1 $2" in "issue list") cat list;; "issue view") cat "issue-$3";; "issue edit") ;; "pr list") cat prs 2>/dev/null || echo "[]";; "pr view") echo "{\\"baseRefName\\":\\"main\\",\\"headRefOid\\":\\"h\\",\\"comments\\":[],\\"reviews\\":[]}";; api*issues/*) echo "{\\"author_association\\":\\"OWNER\\"}";; api*) echo "[]";; *) echo "no $*" >&2; exit 1;; esac');
   script('docker','case "$1" in info) echo 17179869184; exit;; esac\ncase "$1 $2" in "exec -w"*) echo "no docker" >&2; exit 1;; "container inspect") case "$*" in *State.Status*) echo running;; *.Mounts*) case "$*" in *codex*) echo branch-valet-codex-auth;; *) echo branch-valet-claude-auth;; esac;; esac;; "image inspect") echo same;; "volume inspect") case "$3" in issue-dispatcher-*) exit 1;; esac;; esac');
   Object.assign(process.env,{PATH:dir+':'+saved.PATH,DISPATCH_STATE_DIR:dir});
   Object.assign(s,{repo:'o/r',sel:0,autoDispatch:true,paused:false,launching:false,approval:null,recovered:true,issues:[]});
