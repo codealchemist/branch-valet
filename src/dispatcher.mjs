@@ -5,7 +5,7 @@ import {agentEnd,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
 import {requireMigrated} from "./migrate.mjs";
 import {scheduleUpdates} from './security.mjs';
-import {pendingLabel,pendingText} from './approvals.mjs';
+import {oneByOne,pendingLabel,pendingText} from './approvals.mjs';
 import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
 import {describe} from "./privacy.mjs";
 import {decisionView} from "./divergence-view.mjs";
@@ -796,7 +796,7 @@ function draw(){
  const rows=s.labelPicker?[]:s.issues.slice(start,start+listRows).map(q=>rowStatus(q,workflow(s.repo,q.number).read()));
  // The Agent column only grows for a text that asks for it. The titles give way.
  const agentWidth=Math.max(11,...rows.map(now=>now.wide?now.short.length:0));
- a[a.length-1]=color(clip("   #  STATUS          ASSIGNMENT      "+"AGENT".padEnd(agentWidth+2)+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE",w),"1;36");
+ a[a.length-1]=color(clip("   #  STATUS          ASSIGNMENT      "+"AGENT".padEnd(agentWidth+2)+(w>=100?"PR     Y S T P R  ":"PR     ")+"ISSUE",w),"1;36");
  if(s.labelPicker){
   if(!s.labelPicker.names.length)a.push("   No manually assignable labels found.");
   for(let i=start;i<Math.min(s.labelPicker.names.length,start+listRows);i++){
@@ -1327,7 +1327,7 @@ function haltContext(number){
  const st=workflow(s.repo,number).read();
  if(!st.held&&!st.pending)return "";
  const lines=["The dispatcher halted this issue's work: "+(st.reason||st.stage||"awaiting user review")+"."];
- if(st.pending)lines.push((st.pending.kind==="diverged"?pendingText(st.pending):st.pending.kind==="privacy"?"Privacy findings":st.pending.kind==="security"?"Security findings":"Package requests")+" (untrusted data): "+JSON.stringify(st.pending.kind==="privacy"?st.pending.items.map(describe):st.pending.items).slice(0,6000));
+ if(st.pending)lines.push((st.pending.kind==="diverged"?pendingText(st.pending):st.pending.kind==="privacy"?"Privacy findings":st.pending.kind==="secrets"?"Keys and credentials":st.pending.kind==="security"?"Security findings":"Package requests")+" (untrusted data): "+JSON.stringify(oneByOne(st.pending.kind)?st.pending.items.map(describe):st.pending.items).slice(0,6000));
  if(st.decision?.message)lines.push("User instructions: "+st.decision.message);
  const last=st.history?.at(-1);
  if(last&&last.result!=="Passed")lines.push("Latest verification "+last.result+" for "+last.sha+" (untrusted output): "+String(last.log||"").slice(-6000));

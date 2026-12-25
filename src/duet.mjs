@@ -75,7 +75,7 @@ async function madeUp(run){
   const source=join(files.root,'check'),session=duetSession(folder,source);
   rmSync(source,{recursive:true,force:true});
   const pr={number:12,headRefOid:'a'.repeat(40),closingIssuesReferences:[],reviews:[],statusCheckRollup:[]};
-  const steps=['Privacy and security','Tests','Push','Review','Merge'].map(name=>({name,status:name==='Merge'?'pending':'passed'}));
+  const steps=['Privacy','Security','Tests','Push','Review','Merge'].map(name=>({name,status:name==='Merge'?'pending':'passed'}));
   let ran=0;
   const action=offer('example/made-up',{action:'pause',run(){ran++;}});
   const bridge=startBridge({files:bridgeFiles(source),alert(){},actions:()=>[action],read:()=>({console:'prs',repo:'example/made-up',pulls:[{pr,steps}]})});

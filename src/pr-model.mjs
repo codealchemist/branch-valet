@@ -5,6 +5,9 @@ export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,
 // Your own test of a PR: see test-labels.mjs.
 export const TEST = {changes:'test:changes-needed',passed:'test:passed'};
 export const testResult = pr => assignments.test.find(value=>names(pr).includes('test:'+value));
+// Whether the privacy check passed for a local update. Records of earlier versions
+// have one result for both checks, under security.
+export const privacyPassed = proposal => Boolean(proposal?.privacy??proposal?.security);
 export const roleKey = role => role==='review'?'reviewer':'tester';
 export const bot = 'copilot-pull-request-reviewer[bot]';
 export const names = item => (item.labels || []).map(label=>label.name);

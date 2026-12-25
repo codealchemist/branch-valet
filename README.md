@@ -20,7 +20,7 @@ flowchart TB
   subgraph Host["Your computer · uses your gh token"]
     Issues["<b>Issues console</b><br/>queue and assign"]
     PRs["<b>PR Dispatcher</b><br/>review, test, push"]
-    Gate["<b>Privacy and security gate</b><br/>private data check of commits,<br/>issues and reviews, OSV scan<br/>and isolated tests"]
+    Gate["<b>Privacy, Security and Tests</b><br/>private data check of commits,<br/>issues and reviews, then keys,<br/>scripts and packages, then<br/>isolated tests"]
     Scheduler["<b>Shared resource scheduler</b><br/>memory and job slots"]
     Issues ~~~ Gate
     PRs ~~~ Scheduler
@@ -108,13 +108,13 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 
 **With Auto Send on, labels drive the work until a PR waits for you.** An issue with `status:ready` is first [read by Claude Opus](docs/labels.md#who-chooses-the-agent-and-the-level), which chooses its agent and model level, and then starts. If you set those labels, it starts on the next poll with your choice. When the work passes the checks, the host opens the PR and the other local agent reviews it, so both need to be signed in. Requested changes go back to the author, and after two of those rounds the work waits for you. If your own test finds problems, write them in a comment on the PR and add the label [`test:changes-needed`](docs/labels.md#test-result-labels): the PR goes back to its author. Auto Send is off by default.
 
-**When the work stops, the console says why.** The issue shows a state such as Privacy, Risk, Deps or Held, **f** shows the reason and the next step, and **U** opens the decision. Both consoles show what waits for you at the top, with a sound and a [notification](docs/duet-connection.md#alerts) when something new comes up.
+**When the work stops, the console says why.** The issue shows a state such as Privacy, Keys, Risk, Deps or Held, **f** shows the reason and the next step, and **U** opens the decision. Both consoles show what waits for you at the top, with a sound and a [notification](docs/duet-connection.md#alerts) when something new comes up.
 
 1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready`. You can also set the route, `agent:claude` or `agent:codex`, and the model level. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the privacy and security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`.
 3. Choose the review path below. In the PR list (**p** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a read-only discussion by default. Choose **D → e → 1/2** for an edit discussion: the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
-5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **S T P R** steps as PR Dispatcher (Security, which includes privacy, Tests, Push, Review). The column before it says how the work stands: `✓ PR opened`, `✓ Ready` to merge, `Interrupted`, `✗ Failed` or a decision for you. The selected issue shows the whole sentence, such as `✓ PR #61 opened · review next`, with the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
+5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **Y S T P R** steps as PR Dispatcher (Privacy, Security, Tests, Push, Review). The column before it says how the work stands: `✓ PR opened`, `✓ Ready` to merge, `Interrupted`, `✗ Failed` or a decision for you. The selected issue shows the whole sentence, such as `✓ PR #61 opened · review next`, with the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
 ### After a usage limit
 
@@ -293,6 +293,7 @@ Both work launchers pause on findings. Select the task and press **U**, or [deci
 | Status | Controls |
 | --- | --- |
 | Privacy [U] | One row per private value that a push, a new issue or a review would publish. See [privacy check](#privacy-check). |
+| Keys [U] | One row per key or credential that a push would publish. It belongs to the Security step, before its other findings. |
 | Risk [U] | An agent's short summary of the whole run, then one flagged file per row with your decision, the reason and the agent's verdict. The selected file's rules and diff are below, with ⚑ on matching lines. **a** accepts the file, **x** rejects it, **A** accepts the rest and **s** submits. **Tab** moves the arrows into the diff, **v** opens it full screen and **o** opens it in Sublime Text. **i** asks Claude or Codex about one file or repeats the summary. Rejected files go back to the author with your instructions. Accepted files stay accepted in the next review while their content is unchanged. **D** declines and opens an edit discussion with the author to fix the problem in place. A decision is saved only by pressing **y** on the confirmation. |
 | Deps [U] | One package per row with its reason below. **A** approves all. Use the arrows and **Space** to select individual packages, then **Enter** and **y** to confirm. Selecting none declines all. **D** declines and opens an edit discussion instead. |
 | ✗ Failed | An error stopped the work, such as failed verification or an agent that could not start. The line under the list says at which step and why, for example which test failed. **f** shows the exact step, the failed tests with their errors, or the findings. **D** in the issue menu opens a discussion with the author's provider that starts from the reason and the last verification output. Resume with **w** afterwards. |
@@ -308,7 +309,7 @@ Run `APPROVAL_TEST=1 sh tools/agent-sandbox/tests/gate-smoke.sh` to include a sc
 
 ## Privacy check
 
-Before the security review, and again right before every push, BranchValet looks for private data in what the push would publish. It also checks every text it posts on GitHub: [new issues](docs/new-issues.md), agent reviews and test reports. It pauses as **Privacy [U]** and you decide. It works the same in every repository.
+Before the security review, and again right before every push, BranchValet looks for private data in what the push would publish. A push has two steps for it: **Privacy** asks about personal data and files that cannot be read, as **Privacy [U]**. **Security** then asks about keys and credentials, as **Keys [U]**, before it looks at scripts, packages and CI files. It also checks every text it posts on GitHub: [new issues](docs/new-issues.md), agent reviews and test reports. There, everything it finds pauses as **Privacy [U]**. It works the same in every repository.
 
 **It checks every commit that is not on GitHub yet**, not only the final result. A key that one commit adds and the next one deletes would still be published. Commit messages, commit authors and the PR summary are checked too.
 

@@ -7,8 +7,8 @@ import {resources,agentExec} from './resource-scheduler.mjs';
 import {watched} from './turn-watch.mjs';
 import {modelEnv,turnModel,withModel} from './agent-models.mjs';
 import {createHash} from 'node:crypto';
-import {approved,requests,validateChange,alerts,pause} from './approvals.mjs';
-import {acceptedHashes,describe,redact,summary as privacySummary} from './privacy.mjs';
+import {approved,oneByOne,requests,validateChange,alerts,pause} from './approvals.mjs';
+import {acceptedHashes,describe,isSecret,redact,summary as privacySummary} from './privacy.mjs';
 import {checkSecurity} from './security.mjs';
 import {resolvePackages} from './dependency-tool.mjs';
 import {execFile,spawn} from 'node:child_process';
@@ -17,7 +17,7 @@ import {fileURLToPath} from 'node:url';
 import {runTests} from './pr-workers.mjs';
 import {gh,issueTitle,publishPr,takeLabel} from './pr-github.mjs';
 import {feedbackText} from './issue-context.mjs';
-import {TEST,names} from './pr-model.mjs';
+import {TEST,names,privacyPassed} from './pr-model.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
 import {reconcile} from './divergence.mjs';
@@ -103,14 +103,22 @@ async function trustedPair(state,original){
   const before=await readPair(authorized.base).catch(()=>null);
   return before&&before.every((text,i)=>text===original[i])?authorized.pair:original;
 }
+// Two checks, one after the other: what a push would publish, then what the change
+// could run. Security comes last because its review sends the flagged diffs to
+// another agent, so nothing private may be left undecided by then.
 async function inspect(sha,state,stage,submission){
-  const context={sha,base,prBase,expected,branch,submission};
+  await checkPrivacy(sha,state,stage,submission);
+  await checkChange(sha,state,stage,submission);
+}
+const contextOf=(sha,submission)=>({sha,base,prBase,expected,branch,submission});
+async function checkChange(sha,state,stage,submission){
+  const context=contextOf(sha,submission);
+  // Also first here, for the same reason.
+  await checkSecrets(sha,state,stage,submission);
   stage('Checking package manifests');
   const original=await readPair(base);
   manifests=await readPair(sha);
   validateChange(await trustedPair(state,original),manifests);
-  // Before the security review, which sends the flagged diffs to another agent.
-  await checkPrivacy(sha,state,stage,context);
   stage('Security scan · inspecting changes and Git hooks');
   const findings=await scanRange(base,sha,original,manifests,acceptedHashes(state));
   const scan=fingerprint([base,findings]);
@@ -127,18 +135,36 @@ const publication=async(state,ready)=>{
   const text=proposalStep?withoutOldOutput(state.proposal?.summary||''):ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
   return text?[{place:'PR summary',scope:'github:pulls',text}]:[];
 };
-async function checkPrivacy(sha,state,stage,context){
-  stage('Privacy scan · checking every unpublished commit');
-  const {findings,problems}=await transport.privacy({sha,base,expected:pr?expected:undefined,texts:await publication(state,context.submission?.ready),onWait});
-  for(const problem of problems)console.error('Privacy policy ignored in part: '+problem);
+// Both checks read the same scan of every unpublished commit and the texts. It runs
+// whole each time, so that every finding is masked in the context of the others.
+let scanned;
+async function scanPublished(sha,state,submission){
+  const texts=await publication(state,submission?.ready),key=fingerprint([sha,base,texts]);
+  if(scanned?.key!==key){
+    const result=await transport.privacy({sha,base,expected:pr?expected:undefined,texts,onWait});
+    for(const problem of result.problems)console.error('Privacy policy ignored in part: '+problem);
+    scanned={key,findings:result.findings};
+  }
+  return scanned.findings;
+}
+// kind: privacy for personal data, secrets for keys and credentials.
+async function decideFindings(kind,name,findings,sha,state,submission){
   const open=findings.filter(item=>!Object.hasOwn(state.acceptedPrivacy||{},item.key));
-  state.privacy={sha,summary:findings.length?'Privacy · '+privacySummary(findings)+(open.length?' · '+open.length+' to decide':' · all accepted'):'Privacy · nothing found'};
-  if(open.length)pause('privacy',context,open);
+  state[kind]={sha,summary:name+' · '+(findings.length?privacySummary(findings)+(open.length?' · '+open.length+' to decide':' · all accepted'):'nothing found')};
+  if(open.length)pause(kind,contextOf(sha,submission),open);
+}
+async function checkPrivacy(sha,state,stage,submission){
+  stage('Privacy scan · checking every unpublished commit');
+  await decideFindings('privacy','Privacy',(await scanPublished(sha,state,submission)).filter(item=>!isSecret(item)),sha,state,submission);
+}
+async function checkSecrets(sha,state,stage,submission){
+  stage('Security scan · looking for keys and credentials in every unpublished commit');
+  await decideFindings('secrets','Keys and credentials',(await scanPublished(sha,state,submission)).filter(isSecret),sha,state,submission);
 }
 const ciFiles=async sha=>ciChanges(await git(...ciDiff(base,sha)),pr?await git(...ciDiff(expected,sha)):undefined);
 // Records what an accepted security review allows.
 function accept(state,pending,allowed=pending.items){
-  if(pending.kind==='privacy'){
+  if(oneByOne(pending.kind)){
     state.acceptedPrivacy={...state.acceptedPrivacy,...Object.fromEntries(allowed.map(item=>[item.key,item.hash]))};
     return;
   }
@@ -147,9 +173,9 @@ function accept(state,pending,allowed=pending.items){
   if(pending.ci)state.acceptedCi=pending.ci;
 }
 // What the agent gets after a rejection: where the data is, never the data.
-async function privacyInstructions(items,message){
+async function removalInstructions(kind,items,message){
   const keep=await remoteHead()||await git('merge-base',base,'HEAD');
-  return 'Privacy review: the owner rejected this private data. Remove it before testing or requesting packages: '+items.map(describe).join('; ').slice(0,4500)+
+  return (kind==='secrets'?'Security review: the owner rejected these keys or credentials':'Privacy review: the owner rejected this private data')+'. Remove it before testing or requesting packages: '+items.map(describe).join('; ').slice(0,4500)+
     '. A new commit that deletes it is not enough, because a push publishes every commit. Rebuild the commits after '+keep+' so that none of them contains it, in files, messages or author details. '+
     'Keep '+keep+' and everything before it unchanged, and redo merges of the base branch if you rebuild one. Then check with git log -p '+keep+'..HEAD. '+
     'Leave the data out of the PR summary, and never repeat its value in your output. If it is a key or a credential, say in the summary that it must be revoked. User instructions: '+message;
@@ -236,13 +262,13 @@ async function prepare(state,stage){
   }
   const sha=await git('rev-parse','HEAD');
   let write=false;
-  const privacy=pending?.kind==='privacy';
-  const rejected=privacy?!approved(state):pending?.kind==='security'&&!decision.allowed.length;
-  if(privacy){
+  const single=oneByOne(pending?.kind);
+  const rejected=single?!approved(state):pending?.kind==='security'&&!decision.allowed.length;
+  if(single){
     accept(state,pending,decision.allowed);
     if(rejected){
       const kept=new Set(decision.allowed.map(item=>item.key));
-      instructions=await privacyInstructions(pending.items.filter(item=>!kept.has(item.key)),decision.message);
+      instructions=await removalInstructions(pending.kind,pending.items.filter(item=>!kept.has(item.key)),decision.message);
       delete state.candidate;
     }
     delete state.pending;delete state.decision;
@@ -259,7 +285,7 @@ async function prepare(state,stage){
     manifests=await readPair(sha);
     validateChange(await trustedPair(state,await readPair(base)),manifests);
   }else{
-    await inspect(sha,state,stage,['privacy','security'].includes(pending?.kind)?pending.submission:null);
+    await inspect(sha,state,stage,single||pending?.kind==='security'?pending.submission:null);
   }
   if(pending?.kind==='dependencies'){
     const declined=pending.items.filter(x=>!decision.allowed.some(y=>x.name===y.name));
@@ -448,20 +474,29 @@ async function proposalAction(action){
   step('Checking PR revision and working tree');
   await guard();
   if(await git('rev-parse','HEAD')!==sha||await git('status','--porcelain'))throw Error('Checkout changed. Reopen edit mode.');
-  if(action==='security'){
-    delete proposal.security;
+  if(['privacy','security'].includes(action)){
+    // False, because a missing result means that an earlier version checked both at once.
+    if(action==='privacy')proposal.privacy=false;else delete proposal.security;
     store.save(state);
     if(state.pending){
       const {pending,decision}=state;
       if(pending.origin!=='proposal'||pending.sha!==sha||pending.base!==base||pending.expected!==expected||
          pending.branch!==branch||state.provider!==provider||pending.id!==decision?.id||!approved(state))
-        throw Error('Resolve the pending review before running security checks.');
+        throw Error('Resolve the pending review before running the checks.');
       accept(state,pending);
       delete state.pending;delete state.decision;state.held=false;state.reason='';
     }
     try{
-      await inspect(sha,state,step,{ready:true});proposal.security=true;state.stage='Proposal security passed';
-      console.log('No blocking security findings for '+sha.slice(0,8)+'.\n'+state.privacy.summary+(state.security?.summary?'\n'+state.security.summary:''));
+      const submission={ready:true};
+      // A console with an earlier version asks only for security.
+      if(action==='privacy'||!privacyPassed(proposal)){
+        await checkPrivacy(sha,state,step,submission);proposal.privacy=true;state.stage='Proposal privacy passed';
+        console.log('No open privacy findings for '+sha.slice(0,8)+'.\n'+state.privacy.summary);
+      }
+      if(action==='security'){
+        await checkChange(sha,state,step,submission);proposal.security=true;state.stage='Proposal security passed';
+        console.log('No blocking security findings for '+sha.slice(0,8)+'.\n'+state.secrets.summary+(state.security?.summary?'\n'+state.security.summary:''));
+      }
     }
     catch(error){if(error.pending){state.pending={...error.pending,origin:'proposal'};delete state.decision;state.provider=provider;state.held=true;state.stage=error.pending.kind==='privacy'?'Privacy review':'Security review';}throw error;}
     finally{store.save(state);}
@@ -476,7 +511,7 @@ async function proposalAction(action){
     toLog.silent=true;console.log(result.log);toLog.silent=false;
     if(!result.ok)throw Object.assign(Error('Tests failed'),{log:result.log,failed:true});
   }else if(action==='push'){
-    if(!proposal.security||!proposal.tests)throw Error('Run security checks and tests before pushing.');
+    if(!privacyPassed(proposal)||!proposal.security||!proposal.tests)throw Error('Run the privacy and security checks and the tests before pushing.');
     answersTest=!proposal.onlyMerge;
     await publish(sha,withoutOldOutput(proposal.summary),()=>{proposal.pushed=true;store.save(state);},step);
     console.log('Pushed '+sha+' to '+branch+' and posted the summary comment.');

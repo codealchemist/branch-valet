@@ -59,8 +59,11 @@ export function alerts(diff,before,after){
   return lines;
 }
 
+// Privacy findings, and the keys and credentials of the Security step. Both are
+// decided one by one, and a rejection has to take them out of every commit.
+export const oneByOne=kind=>['privacy','secrets'].includes(kind);
 export function pause(kind,context,items){
-  const error=Error({privacy:'Privacy review required',security:'Security review required',diverged:'This checkout and GitHub both have new commits'}[kind]||'Dependency approval required');
+  const error=Error({privacy:'Privacy review required',security:'Security review required',secrets:'Security review required',diverged:'This checkout and GitHub both have new commits'}[kind]||'Dependency approval required');
   error.pending={kind,id:randomUUID(),...context,items};
   throw error;
 }
@@ -85,18 +88,19 @@ export function choose(store,id,choice){
   state.reason='Decision saved. Resume with the original provider.';
   store.save(state);
 }
-// Whether the owner let the whole request through. Privacy findings are decided
-// one by one, so some can be accepted while others go back to the agent.
-export const approved=({pending,decision})=>Boolean(decision?.allowed.length)&&(pending?.kind!=='privacy'||decision.allowed.length===pending.items.length);
+// Whether the owner let the whole request through. Findings that are decided one
+// by one can be split, so some can be accepted while others go back to the agent.
+export const approved=({pending,decision})=>Boolean(decision?.allowed.length)&&(!oneByOne(pending?.kind)||decision.allowed.length===pending.items.length);
 // What a paused request is about, for menus and messages.
-export const pendingLabel=p=>p.kind==='diverged'?'Compare versions':['privacy','security'].includes(p.kind)?'Review findings':'Review packages';
+export const pendingLabel=p=>p.kind==='diverged'?'Compare versions':['privacy','secrets','security'].includes(p.kind)?'Review findings':'Review packages';
 export const pendingText=p=>{
   const n=p.items.length;
   if(p.kind==='privacy')return n+' privacy finding'+(n===1?'':'s')+' waiting for you';
+  if(p.kind==='secrets')return n+(n===1?' key or credential':' keys or credentials')+' waiting for you';
   return p.kind==='diverged'?'Versions diverged: choose which to keep':n+' '+(p.kind==='security'?'finding':'package request')+(n===1?'':'s')+' waiting for you';
 };
 export function status(state){
   if(state.decision)return 'Resume';
-  if(state.pending)return ({privacy:'Privacy [U]',security:'Risk [U]',diverged:'Sync [U]'}[state.pending.kind]||'Deps [U]');
+  if(state.pending)return ({privacy:'Privacy [U]',secrets:'Keys [U]',security:'Risk [U]',diverged:'Sync [U]'}[state.pending.kind]||'Deps [U]');
   return state.held?'User review':'';
 }

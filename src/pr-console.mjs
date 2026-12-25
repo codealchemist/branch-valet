@@ -12,7 +12,7 @@ import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,reviewState,reviewerOf,route,sameRevision,testResult} from './pr-model.mjs';
+import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,reviewerOf,route,sameRevision,testResult} from './pr-model.mjs';
 import {claimReport,hasReport,releaseReport} from './test-labels.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
@@ -21,7 +21,7 @@ import {issuesOf} from './issue-prs.mjs';
 import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {bucketOf,busyText,freeSlots} from './agent-capacity.mjs';
-import {STEPS,SYNC,runSteps} from './push-pipeline.mjs';
+import {CHECKS,STEPS,SYNC,runSteps} from './push-pipeline.mjs';
 import {jobFor,longStatus,turnText} from './turn-view.mjs';
 import {headerLines,holding,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
 import {wheelRows} from './wheel.mjs';
@@ -546,10 +546,10 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(state.pending?.origin==='proposal'&&approved(state)){
       const flow=state.proposal&&pipelineFor(pr,state.proposal);
       proposalMenu(pr);
-      return runPipeline(pr,state.proposal,flow?.actions||['security']);
+      return runPipeline(pr,state.proposal,flow?.actions||['privacy','security']);
     }
     if(state.pending?.origin==='sync'&&state.decision?.choice!=='discuss'){
-      return runPipeline(pr,{provider:state.provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},pipelines.get(pr.number)?.actions||['sync','security','tests']);
+      return runPipeline(pr,{provider:state.provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},pipelines.get(pr.number)?.actions||['sync',...CHECKS]);
     }
     if(['edit','proposal','sync'].includes(state.pending?.origin))
       return startDiscussion(pr,state.provider,'edit');
@@ -698,13 +698,13 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     catch(err){diff=diagnostic(err.stderr||err.message);}
     if(view===fileView()&&request===view.request){view.diff=diff;paint();}
   }
-  // Push pipeline for a reviewed local update: security checks, isolated
+  // Push pipeline for a reviewed local update: privacy and security checks, isolated
   // tests, then push and comment. Each step shows its status and current
   // activity. A problem halts the flow at that step with the reason.
   // The latest pipeline per PR. A new update replaces the previous run and its log.
   const pipelines=work.pipelines;
   const pipelineFor=(pr,p)=>{const flow=pipelines.get(pr.number);return flow?.p.sha===p.sha?flow:null;};
-  const passedBefore=(p,step)=>step.id==='sync'?Boolean(p.onto):p.pushed||p[step.id];
+  const passedBefore=(p,step)=>step.id==='sync'?Boolean(p.onto):p.pushed||(step.id==='privacy'?privacyPassed(p):p[step.id]);
   function pipelineSteps(pr,p){
     const flow=pipelineFor(pr,p);
     if(flow&&!flow.done)return flow.steps;
@@ -724,7 +724,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     }
     const steps=(actions.includes('sync')?[SYNC,...STEPS]:STEPS).map(step=>{
       // A multi-step run skips checks that already passed for this commit.
-      const passed=p.pushed||(step.id!=='push'&&actions.length>1&&passedBefore(p,step));
+      const passed=p.pushed||(step.id!=='push'&&(actions.length>1||!actions.includes(step.id))&&passedBefore(p,step));
       return {...step,status:passed?'passed':actions.includes(step.id)?'pending':'skipped',detail:passed?(step.id==='sync'?step.done:'Already passed for '+p.sha.slice(0,8)):undefined};
     });
     const flow={pr,p,steps,actions,log:'',halt:null,done:false};
@@ -747,6 +747,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     }finally{end();paint();}
     try{await afterPipeline(pr,p,actions,flow);}finally{run?.close();}
   }
+  // Security needs a passed privacy check of the same commit.
+  const checkSecurity=(pr,p)=>runPipeline(pr,p,privacyPassed(p)?['security']:['privacy','security']);
   async function afterPipeline(pr,p,actions,flow){
     const {steps}=flow;
     if(flow.done&&actions.includes('push'))await embed?.pushed(pr);
@@ -755,7 +757,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       // A single check returns to the update menu so the next one can start.
       s.overlay=null;
       proposalMenu(selected()?.number===pr.number?selected():pr);
-      const next=STEPS.find(step=>!workflow(repo,pr.number,true).read().proposal?.[step.id]);
+      const next=STEPS.find(step=>!passedBefore(workflow(repo,pr.number,true).read().proposal||{},step));
       show('✓ '+steps.filter(step=>actions.includes(step.id)).map(step=>step.name).join(' and ')+' passed for '+p.sha.slice(0,8)+
         (next?' · next: '+next.hint:'')+(actions.includes('tests')?' · b Live test':''));
     }else if(flow.done&&!actions.includes('push'))show('✓ Checks passed for '+p.sha.slice(0,8)+' · u to review the update');
@@ -786,8 +788,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
   // The last question before the work. The view you are in stays: the PR shows the
   // progress in its row and its flow, and u opens the steps.
   function pushChoice(pr,provider,start){
-    const checks=['sync','security','tests'];
-    return {title:providerName(provider)+' merges '+clean(pr.baseRefName||'the base branch')+' into #'+pr.number+', then security checks and tests run',items:[
+    const checks=['sync',...CHECKS];
+    return {title:providerName(provider)+' merges '+clean(pr.baseRefName||'the base branch')+' into #'+pr.number+', then the privacy and security checks and the tests run',items:[
       pick('P','Push when all pass',()=>start(provider,[...checks,'push'])),
       pick('h','Hold for my review before pushing',()=>start(provider,checks))
     ]};
@@ -930,7 +932,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     closeMenu();
     const title='Review update · #'+pr.number+' '+clean(pr.title)+' · '+p.sha.slice(0,8)+' · '+flowSummary(pipelineSteps(pr,p),{frame:'▶'});
     const act=async action=>{
-      if(['security','tests'].includes(action))return runPipeline(pr,p,[action]);
+      if(action==='security')return checkSecurity(pr,p);
+      if(['privacy','tests'].includes(action))return runPipeline(pr,p,[action]);
       if(action==='all')return runPipeline(pr,p,STEPS.map(step=>step.id));
       if(jobs(pr).length)return show('Wait for active work.');
       if(occupied(p.provider))return show(busyText(p.provider,'development',agentJobs(p.provider))+'.');
@@ -960,7 +963,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     // A pushed update stays testable here while it is still the PR head.
     if(!p.pushed||pr.headRefOid===p.sha)items.push(pick('b','Live test',()=>startLive(pr,{kind:'checkout',container:container(p.provider),dir:p.dir,sha:p.sha},p)));
     if(pr.headRefOid===p.sha||p.pushed)items.push(newReview(pr));
-    else items.push(pick('s','Security'+(p.security?' ✓':''),()=>act('security')),pick('t','Tests'+(p.tests?' ✓':''),()=>act('tests')),
+    else items.push(pick('y','Privacy'+(privacyPassed(p)?' ✓':''),()=>act('privacy')),pick('s','Security'+(p.security?' ✓':''),()=>act('security')),pick('t','Tests'+(p.tests?' ✓':''),()=>act('tests')),
       pick('P','Run checks and push',()=>act('all')));
     push(title,items);
   }
@@ -1185,12 +1188,12 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     });
     // The Review column only grows for a text that asks for it. The titles give way.
     const statusWidth=Math.max(16,...list.map(row=>row.wide?row.status.length+1:0));
-    if(!s.overlay)out.push(rule,color(shorten((compact?'   #    REVIEWER    S T P R  ':
-      '   #    AUTHOR    REVIEWER     TESTS     CI       S T P R  ')+'REVIEW'.padEnd(statusWidth)+'TITLE',width),'1;36'));
+    if(!s.overlay)out.push(rule,color(shorten((compact?'   #    REVIEWER    Y S T P R  ':
+      '   #    AUTHOR    REVIEWER     TESTS     CI       Y S T P R  ')+'REVIEW'.padEnd(statusWidth)+'TITLE',width),'1;36'));
     for(const {item,steps,reviewer,tests,status,working} of list){
       const columns=compact?field(shorten(reviewer,11),12):field(item.owners.join('/')||'?',10)+
         field(shorten(reviewer,12),13)+field(tests,10)+field(ci(item)==='none'?'no CI':ci(item),9);
-      const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(steps.slice(0,4)),9)+field(status,statusWidth)+item.title;
+      const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(steps.slice(0,5)),11)+field(status,statusWidth)+item.title;
       const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||['changes needed','advisory fixes','not posted [L]','test: fix'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(field(row,width),item===pr?'30;103':tone));
@@ -1316,9 +1319,10 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       saved:()=>talks&&request.kind!=='diverged'&&!approved(workflow(repo,pr.number,true).read())?show('Decision saved for #'+pr.number+'. Continue in the console with U.'):resumeDecision(pr)})));
     if(request)return !talks||approved(state)||state.decision?.choice&&state.decision.choice!=='discuss'?stay([give({action:'continue',run:()=>resumeDecision(pr)})]):[];
     const list=[],waits=awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid);
-    if(waits)list.push(give({action:'push',state:p.sha,blocked:heldBy(p.provider),run:()=>runPipeline(pr,p,STEPS.map(step=>step.id))}));
+    if(waits)for(const [action,run] of [['push',()=>runPipeline(pr,p,STEPS.map(step=>step.id))],['check-privacy',()=>runPipeline(pr,p,['privacy'])],['check-security',()=>checkSecurity(pr,p)]])
+      list.push(give({action,state:p.sha,blocked:heldBy(p.provider),run}));
     if(canFixConflicts(pr,state))for(const provider of local.filter(provider=>!awaitingUpdate(pr,p)||provider===p.provider))
-      for(const push of [true,false])list.push(give({action:'conflicts',agent:provider,push,blocked:heldBy(provider),run:()=>runPipeline(pr,{provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},['sync','security','tests',...(push?['push']:[])])}));
+      for(const push of [true,false])list.push(give({action:'conflicts',agent:provider,push,blocked:heldBy(provider),run:()=>runPipeline(pr,{provider,branch:pr.headRefName,expected:pr.headRefOid,base:pr.baseRefOid},['sync',...CHECKS,...(push?['push']:[])])}));
     if(rework&&!awaitingUpdate(pr,p)&&!pending(pr)&&!pr.isDraft&&!pr.isCrossRepository&&canSendBack(pr))
       for(const provider of local)list.push(give({action:'send-back',agent:provider,blocked:heldBy(provider),run:()=>fix(pr,provider)}));
     for(const role of ['review','test']){

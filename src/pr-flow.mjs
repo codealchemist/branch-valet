@@ -3,7 +3,7 @@
 // GitHub, so it survives console restarts.
 import {pendingText} from './approvals.mjs';
 import {color,fitWidth} from './dashboard.mjs';
-import {ci,clean,providerName,reviewState,testResult} from './pr-model.mjs';
+import {ci,clean,privacyPassed,providerName,reviewState,testResult} from './pr-model.mjs';
 
 const MISSING='No record for this commit';
 const short=sha=>String(sha||'').slice(0,8);
@@ -140,13 +140,20 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     return step&&['running','failed','held'].includes(step.status)?step:null;
   };
 
+  // The step that a request for you belongs to.
+  const asks=state.pending&&!state.decision?{privacy:'privacy',diverged:'push'}[state.pending.kind]||'security':'';
+  const held=()=>({status:'held',detail:pendingText(state.pending)+' · U'});
+  const missing=()=>local?{status:'pending'}:{status:'skipped',detail:MISSING};
+  function privacy(){
+    if(live('privacy'))return live('privacy');
+    if(asks==='privacy')return held();
+    // Security only starts once nothing private is left to decide.
+    return privacyPassed(proposal)||verified||asks==='security'?{status:'passed',detail:'No open findings'}:missing();
+  }
   function security(){
     if(live('security'))return live('security');
-    if(state.pending&&!state.decision){
-      return {status:'held',detail:pendingText(state.pending)+' · U'};
-    }
-    if(proposal?.security||verified)return {status:'passed',detail:'No blocking findings'};
-    return local?{status:'pending'}:{status:'skipped',detail:MISSING};
+    if(asks==='security')return held();
+    return proposal?.security||verified?{status:'passed',detail:'No blocking findings'}:missing();
   }
   function tests(){
     if(live('tests'))return live('tests');
@@ -166,7 +173,7 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     const running=job('review');
     return running?{status:'running',detail:providerName(running[0])+' · '+running[1].phase,started:running[1].started}:reviewStep(pr,local,reports);
   }
-  const push=live('push')||(local?{status:'pending',detail:'Local update '+short(sha)+' · u Review update'}:{status:'passed',detail:short(sha)+' is on GitHub'});
+  const push=live('push')||(asks==='push'?held():local?{status:'pending',detail:'Local update '+short(sha)+' · u Review update'}:{status:'passed',detail:short(sha)+' is on GitHub'});
   const sync=pipeline&&!pipeline.done&&pipeline.steps.find(step=>step.id==='sync'&&['running','failed','held'].includes(step.status));
   const merge=sync?{...sync,detail:'Fixing conflicts · '+(sync.detail||'Starting')}:
     local&&p.onto?{status:'pending',detail:'Conflicts are fixed in local update '+short(sha)+' · push it first'}:
@@ -174,13 +181,15 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     {status:'pending',detail:'You approve and merge on GitHub'};
   const feedback=feedbackStep({pr,state,issues,log,jobs,now});
   return [
-    {name:'Privacy and security',short:'Security',...pickStep(security())},
+    {name:'Privacy',short:'Privacy',...pickStep(privacy())},
+    {name:'Security',short:'Security',...pickStep(security())},
     {name:'Tests',short:'Tests',...pickStep(tests())},
     {name:'Push',short:'Push',...pickStep(push)},
     {name:'Review',short:'Review',...pickStep(review()),...(feedback?{children:[feedback]}:{})},
     {name:'Merge',short:'Merge',...pickStep(merge)}
   ];
 }
+export const stepOf=(steps,name)=>steps.find(step=>step.name===name);
 const pickStep=({status,detail,started,ended})=>({status,detail,started,ended});
 
 // Newest first: {time, who, text, tone}. issues: [{number, events, provider}].

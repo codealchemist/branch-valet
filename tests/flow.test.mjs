@@ -20,13 +20,13 @@ test('flow lines show each step with its status, activity and elapsed time',()=>
 
 test('workflow stages map onto the implementation pipeline, including holds',()=>{
   const status=state=>workflowSteps(state).map(s=>s.status).join(' ');
-  assert.equal(status({stage:'Security scan · inspecting changes and Git hooks'}),'running pending pending pending pending');
-  assert.equal(status({stage:'Self-review'}),'passed running pending pending pending');
-  assert.equal(status({stage:'Verification 2/3'}),'passed passed passed running pending');
-  assert.equal(status({stage:'Published'}),'passed passed passed passed passed');
-  assert.equal(status({stage:'Pushed by agent'}),'passed passed passed passed passed');
-  assert.equal(status({stage:'Security review',held:true,pending:{items:[]}}),'held pending pending pending pending');
-  assert.equal(status({stage:'Awaiting user review',held:true,events:[{name:'Implementation'},{name:'Self-review'}]}),'passed failed pending pending pending');
+  assert.equal(status({stage:'Security scan · inspecting changes and Git hooks'}),'running pending pending pending pending pending');
+  assert.equal(status({stage:'Self-review'}),'passed running pending pending pending pending');
+  assert.equal(status({stage:'Verification 2/3'}),'passed passed passed passed running pending');
+  assert.equal(status({stage:'Published'}),'passed passed passed passed passed passed');
+  assert.equal(status({stage:'Pushed by agent'}),'passed passed passed passed passed passed');
+  assert.equal(status({stage:'Security review',held:true,pending:{items:[]}}),'held pending pending pending pending pending');
+  assert.equal(status({stage:'Awaiting user review',held:true,events:[{name:'Implementation'},{name:'Self-review'}]}),'passed failed pending pending pending pending');
   assert.deepEqual(workflowSteps({}),[]);
 });
 
@@ -34,11 +34,25 @@ test('the same check belongs to Prepare before the agent works, and to its own s
   const failed=(names,more={})=>workflowSteps({stage:'Awaiting user review',held:true,events:names.map(name=>({name})),...more}).find(step=>['failed','held'].includes(step.status))?.name;
   const scan='Security scan · inspecting changes and Git hooks',earlier=['Dependencies','Implementation',scan,'Published'];
   assert.equal(failed(['Dependencies','Checking package manifests',scan]),'Prepare');
-  assert.equal(failed(['Dependencies','Implementation','Self-review','Checking package manifests',scan]),'Privacy and security');
+  assert.equal(failed(['Dependencies','Implementation','Self-review','Checking package manifests',scan]),'Security');
   assert.equal(failed([...earlier,'Dependencies',scan]),'Prepare','an earlier run does not count');
-  assert.equal(failed(['Dependencies','Implementation','Checking package manifests','Dependency approval'],{stage:'Dependency approval',pending:{kind:'dependencies',items:[]}}),'Privacy and security');
-  assert.equal(failed(['Dependencies','Privacy review'],{stage:'Privacy review',pending:{kind:'privacy',items:[],submission:{ready:true}}}),'Privacy and security','submitted work that was checked again');
+  assert.equal(failed(['Dependencies','Implementation','Checking package manifests','Dependency approval'],{stage:'Dependency approval',pending:{kind:'dependencies',items:[]}}),'Security');
+  assert.equal(failed(['Dependencies','Privacy review'],{stage:'Privacy review',pending:{kind:'privacy',items:[],submission:{ready:true}}}),'Privacy','submitted work that was checked again');
+  assert.equal(failed(['Dependencies','Implementation','Privacy scan · checking every unpublished commit']),'Privacy');
   assert.equal(failed(['Dependencies','Installing dependencies']),'Prepare');
+});
+
+test('accepting a finding of finished work continues at its check, with the time of each one',()=>{
+  const at=(time,name)=>({time,name}),privacy='Privacy scan · checking every unpublished commit',security='Security scan · inspecting changes and Git hooks';
+  const events=[at(1,'Dependencies'),at(2,'Implementation'),at(1000,privacy),at(5000,'Privacy review'),at(60000,'Dependencies')];
+  const steps=(stage,more=[],state={})=>workflowSteps({stage,submitted:true,events:[...events,...more],...state}).map(step=>[step.status,step.started,step.ended]);
+  assert.deepEqual(steps('Dependencies').map(([status])=>status).join(' '),'passed passed running pending pending pending');
+  const later=steps(security,[at(61000,privacy),at(64000,security)]);
+  assert.deepEqual(later.map(([status])=>status).join(' '),'passed passed passed running pending pending');
+  assert.deepEqual(later.slice(2,4),[['passed',61000,64000],['running',64000,undefined]]);
+  // The wait for your decision is not part of the check.
+  const held=workflowSteps({stage:'Privacy review',held:true,updated:9000,pending:{kind:'privacy',items:[],submission:{ready:true}},events:events.slice(0,4)})[2];
+  assert.deepEqual([held.status,held.started,held.ended],['held',1000,5000]);
 });
 
 test('the screen writer repaints only changed rows and redraws fully after a reset or resize',()=>{

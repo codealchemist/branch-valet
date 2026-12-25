@@ -23,7 +23,7 @@ test('a row shows the PR and the steps of its newest commit',()=>{
   const unset=issuePrs('o/r',{log:{read:()=>[]},store:()=>({})});
   assert.equal(unset.cell(7),'','not loaded yet');
   const list=links([pr(31,{closingIssuesReferences:[{number:7}],reviews:[verdict('REQUEST_CHANGES')]})]);
-  assert.equal(list.cell(7),'#31    ✓ ✓ ✓ ✗');
+  assert.equal(list.cell(7),'#31    ✓ ✓ ✓ ✓ ✗');
   assert.equal(list.cell(7,false),'#31');
   assert.equal(list.cell(8),'—');
   assert.equal(links([pr(31),pr(30)]).cell(7,false),'#31+1');

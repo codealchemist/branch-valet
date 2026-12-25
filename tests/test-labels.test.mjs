@@ -140,8 +140,8 @@ test('the console and Duet show both results',()=>{
   const next=returns=>nextForIssue(make(),{},prSteps({pr:make()}),'status:in-review',returns);
   assert.match(next(false),/p, then R/);assert.match(next(true),/Auto Send/);
   const failed='2026-12-24T10:00:00.000Z · claude · fix · '+A.slice(0,10)+' · Failed during x · y';
-  assert.equal(prSteps({pr:make(),log:[failed]})[3].children[0].status,'failed');
-  assert.equal(prSteps({pr:passed,log:[failed]})[3].children,undefined,'the label is gone, and so is the stop');
+  assert.equal(prSteps({pr:make(),log:[failed]})[4].children[0].status,'failed');
+  assert.equal(prSteps({pr:passed,log:[failed]})[4].children,undefined,'the label is gone, and so is the stop');
 });
 
 // The real Issues console with stand-ins for GitHub, Docker and the agent.

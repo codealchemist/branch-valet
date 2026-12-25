@@ -68,7 +68,7 @@ export function keyLine(reason){
   return cut((all.length>1&&all.find(line=>PROBLEM.test(line)&&!/^npm error code \d/.test(line))||all[0]||'').replace(/\.$/,''));
 }
 
-const FINDINGS=['privacy','security','dependencies','diverged'];
+const FINDINGS={privacy:'privacy',security:'security',secrets:'security',dependencies:'dependencies',diverged:'diverged'};
 const seen=new Map();
 // The log of a check never changes, and the consoles ask several times a second.
 function checked(run){
@@ -86,9 +86,9 @@ export function explain(state={},head){
   const end=outcome(state);
   if(!['failed','needs-you','interrupted','decision','resume'].includes(end))return null;
   const run=(state.history||[]).at(-1),reason=state.reason||'',pending=state.pending,step=check?.step||lastStep(state);
-  const cause=pending&&FINDINGS.includes(pending.kind)?pending.kind:end==='interrupted'?'interrupted':state.limit?'usage-limit':
+  const cause=pending&&FINDINGS[pending.kind]||(end==='interrupted'?'interrupted':state.limit?'usage-limit':
     /^Verification failed three times/.test(reason)?'tests':/^Agent stopped without submitting/.test(reason)?'no-submission':/^Agent exited/.test(reason)?'agent':
-    /^Two automatic review rework/.test(reason)?'limit':run?.result==='Infrastructure'&&/^Verification/.test(step)?'environment':'error';
+    /^Two automatic review rework/.test(reason)?'limit':run?.result==='Infrastructure'&&/^Verification/.test(step)?'environment':'error');
   // An agent that stopped during a repair still has the failed tests to fix.
   const failed=run?.result==='Failed'&&state.repair?{...checked(run),attempts:state.failures,commit:run.sha}:null;
   return {outcome:end,step,cause,reason:/^Decision saved/.test(reason)?'':reason,updated:state.updated,checks:failed,pending,limit:cause==='usage-limit'?state.limit:undefined};

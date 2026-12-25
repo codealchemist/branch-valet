@@ -106,7 +106,7 @@ cd '${dir}'
 unset GIT_DIR
 [ "$4" != open ] || set -- "$1" "$2" "$3" open '${dir}' "$6"
 if [ "$1" = /usr/local/bin/agent-entrypoint ]; then
-  case "$5" in *"Privacy review"*)
+  case "$5" in *"Privacy review"*|*"Security review"*)
     echo "$5" > '${root}/prompt'
     git reset -q --soft '${expected}'; git rm -qf --cached notes.md; rm notes.md
     git -c user.name=t -c user.email=t@example.invalid commit -qm clean; echo Clean > .git/dispatcher-ready; exit 0;;
@@ -140,6 +140,7 @@ test('the host runner saves the merge as a local update compared with the new ba
   // The same commit compared with the outdated base would be held for it.
   store.save({...store.read(),proposal:{...proposal,onto:undefined}});
   await assert.rejects(run('security',proposal.sha),/Security review required/);
+  assert.equal(store.read().pending.kind,'security');
   assert.match(store.read().pending.items.join(),/run\.sh/);
 
   const view=(command,args)=>exec('git',['-C',dir,...args.slice(args.indexOf('git')+1)]);
@@ -148,19 +149,20 @@ test('the host runner saves the merge as a local update compared with the new ba
   assert.match(await proposalAction({number:5},p,'diff',null,null,view),/-<<<<<<< [\s\S]*\+both/);
 });
 
-test('private data pauses an update until each value is decided, and never reaches the saved state',async t=>{
+test('Privacy asks about personal data, then Security about keys, and neither value reaches the saved state',async t=>{
   const {root,dir,git,remote,expected,run,store}=await hostRunner(t),token='ghp_'+'k3Y9'.repeat(9),address=['ana','acme-corp.io'].join('@');
   await run('sync');
   writeFileSync(join(dir,'notes.md'),'token '+token+'\nask '+address+'\n');
   await git('add','.');await git('commit','-qm','notes');
   const sha=await git('rev-parse','HEAD');
   store.save({...store.read(),proposal:{...store.read().proposal,sha,tests:true}});
+  // A console with an earlier version only asks for security. Privacy still goes first.
   await assert.rejects(run('security',sha),/Privacy review required/);
   const paused=store.read(),saved=()=>readFileSync(join(store.dir,'state.json'),'utf8');
-  assert.deepEqual([paused.stage,paused.held,paused.pending.origin,paused.pending.items.map(item=>item.type)],['Privacy review',true,'proposal',['credential','email']]);
+  assert.deepEqual([paused.stage,paused.held,paused.pending.origin,paused.pending.items.map(item=>item.type)],['Privacy review',true,'proposal',['email']]);
   assert.ok(!saved().includes(token)&&!saved().includes(address));
-  // A partial acceptance goes back to the agent. The checks do not continue with it.
-  decide(store,paused.pending.id,new Set([0]),'Remove it.');
+  // A rejection goes back to the agent. The checks do not continue with it.
+  decide(store,paused.pending.id,new Set(),'Remove it.');
   assert.equal(approved(store.read()),false);
   await assert.rejects(run('security',sha),/Resolve the pending review/);
   // The agent gets the place of what was rejected, rebuilds its commits, and
@@ -169,14 +171,23 @@ test('private data pauses an update until each value is decided, and never reach
   const prompt=readFileSync(join(root,'prompt'),'utf8'),fixed=store.read();
   assert.match(prompt,/Email address · notes\.md:2/);
   assert.match(prompt,new RegExp('Rebuild the commits after '+expected+'[\\s\\S]*User instructions: Remove it\\.'));
-  assert.ok(!/notes\.md:1\b/.test(prompt)&&!prompt.includes(address)&&!prompt.includes(token));
+  assert.ok(!prompt.includes(address)&&!prompt.includes(token));
   assert.equal(fixed.pending?.kind==='privacy',false);
   assert.match(fixed.privacy.summary,/nothing found/);
   assert.notEqual(fixed.privacy.sha,sha);
   await git('reset','-q','--hard',sha);
   store.save(paused);
-  decide(store,paused.pending.id,new Set([0,1]),'');
-  assert.match((await run('security',sha)).stdout,/Privacy · 1 × credential, 1 × email address · all accepted/);
+  decide(store,paused.pending.id,new Set([0]),'');
+  assert.match((await run('privacy',sha)).stdout,/Privacy · 1 × email address · all accepted/);
+  const {proposal}=store.read();
+  assert.deepEqual([proposal.privacy,proposal.security],[true,undefined]);
+  await assert.rejects(run('push',sha),/Run the privacy and security checks/);
+  await assert.rejects(run('security',sha),/Security review required/);
+  const keys=store.read();
+  assert.deepEqual([keys.stage,keys.pending.kind,keys.pending.items.map(item=>item.type),keys.proposal.privacy],['Security review','secrets',['credential'],true]);
+  assert.ok(!saved().includes(token));
+  decide(store,keys.pending.id,new Set([0]),'');
+  assert.match((await run('security',sha)).stdout,/Keys and credentials · 1 × credential · all accepted/);
   assert.equal(store.read().proposal.security,true);
   // The push scans again and needs the same acceptance.
   const cleared=store.read();
@@ -192,6 +203,25 @@ test('private data pauses an update until each value is decided, and never reach
   assert.deepEqual(removed().slice(1),['test:passed','test:changes-needed']);
   assert.equal((await exec('git',['-C',remote,'rev-parse','topic'])).stdout.trim(),sha);
   assert.ok(!saved().includes(token));
+});
+
+test('Security finds a key that a later commit deleted, before anything goes to another agent',async t=>{
+  const {root,dir,git,run,store}=await hostRunner(t),token='ghp_'+'k3Y9'.repeat(9);
+  await run('sync');
+  mkdirSync(join(dir,'scripts'));
+  writeFileSync(join(dir,'scripts','go.sh'),'curl -H "token: '+token+'" example.com\n');await git('add','.');await git('commit','-qm','script');
+  writeFileSync(join(dir,'scripts','go.sh'),'curl example.com\n');await git('add','.');await git('commit','-qm','shorter');
+  const sha=await git('rev-parse','HEAD');
+  store.save({...store.read(),proposal:{...store.read().proposal,sha}});
+  await run('privacy',sha);
+  await assert.rejects(run('security',sha),/Security review required/);
+  // The script is a finding too, but its review waits until the key is decided.
+  const {pending}=store.read();
+  assert.deepEqual([pending.kind,pending.items.map(item=>item.path)],['secrets',['scripts/go.sh']]);
+  decide(store,pending.id,new Set(),'Take it out.');
+  await assert.rejects(run('','',{DISPATCH_PR_EDIT:'',DISPATCH_MANUAL:'1'}));
+  const prompt=readFileSync(join(root,'prompt'),'utf8');
+  assert.match(prompt,/Security review: the owner rejected these keys or credentials[\s\S]*Rebuild the commits after/);assert.ok(!prompt.includes(token));
 });
 
 // PR 58: the tests ran inside a conflict fix, and the record said "security passed".

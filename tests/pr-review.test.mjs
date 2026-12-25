@@ -70,7 +70,7 @@ test('inside the Issues console an edit discussion is checked, pushed and return
   app.key('D');app.key('\x1b');app.key('\x1b');assert.equal(closed,1,'closes without a repaint in between');closed=0;
   app.key('D');app.key('e');await app.key('1');
   assert.deepEqual(talks,[['claude','edit',1]]);
-  assert.deepEqual([steps,pushed],[['security','tests','push'],[36]]);
+  assert.deepEqual([steps,pushed],[['privacy','security','tests','push'],[36]]);
   assert.match(frame(),/✓ Pushed edit1234[\s\S]*\[v\] Review again · claude/);
   app.key('\x1b');assert.match(frame(),/Review update/);
   app.key('\x1b');assert.match(frame(),/The grid is wrong/);

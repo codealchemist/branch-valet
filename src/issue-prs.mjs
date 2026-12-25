@@ -3,7 +3,7 @@
 import {color} from './dashboard.mjs';
 import {flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {prLog} from './pr-log.mjs';
-import {awaitingUpdate,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
+import {awaitingUpdate,stepOf,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
 import {clean,reviewState,testResult} from './pr-model.mjs';
 import {textLines} from './markdown.mjs';
 import {workflow} from './workflow.mjs';
@@ -25,7 +25,7 @@ const withoutKey=text=>text?.replace(/ · [a-zA-Z](?: [A-Z][\w ]*)?$/,'');
 // returns: Auto Send takes the problems of your test to the agent.
 export function nextForIssue(pr,state,steps,status,returns=false){
   const inPrs=(key,text)=>text+' · '+(pr.reviews?.length&&key!=='v'?'V':'p')+', then '+key;
-  const [,tests,,review,merge]=steps;
+  const [tests,review,merge]=['Tests','Review','Merge'].map(name=>stepOf(steps,name));
   if(state.pending&&!state.decision)return inPrs('U','Decide how the PR work continues');
   if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
   if(review.children?.some(step=>step.status==='running'))return '';
@@ -64,11 +64,11 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
     // The saved state and steps of every open PR, for the status file.
     details:()=>all.map(pr=>{const {state,steps}=info(pr);return {pr,state,steps};}),
     loaded:()=>Boolean(map),
-    // Table cell: "#31 ✓ ✓ ✓ ○", with "+1" when more PRs are open.
+    // Table cell: "#31 ✓ ✓ ✓ ✓ ○", with "+1" when more PRs are open.
     cell(number,icons=true){
       const [pr,...more]=of(number);
       if(!pr)return map?'—':'';
-      return ('#'+pr.number+(more.length?'+'+more.length:'')).padEnd(icons?7:0)+(icons?flowIcons(info(pr).steps.slice(0,4)):'');
+      return ('#'+pr.number+(more.length?'+'+more.length:'')).padEnd(icons?7:0)+(icons?flowIcons(info(pr).steps.slice(0,5)):'');
     },
     // An edit discussion left commits that still need the checks and the push.
     unpushed:number=>of(number).some(pr=>{const p=info(pr).state.proposal;return awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid);}),

@@ -91,7 +91,7 @@ test('no PR work starts while an issue agent has the PR',async t=>{
   assert.deepEqual([calls,work.busy.size],[[],0]);
   reason='';
   for(const key of 'uP')await app.key(key);
-  assert.deepEqual(calls,['security','tests','push','pushed 31']);
+  assert.deepEqual(calls,['privacy','security','tests','push','pushed 31']);
 });
 
 test('two views share their work, so neither starts what the other runs',async t=>{
@@ -146,8 +146,8 @@ test('the columns say who reviewed, how the tests went and that there is no CI',
   const app=open({issueWork:pr=>reviewing&&pr.number===34?{kind:'review',provider:'claude',text:'Issue #9 · claude · review'}:null});
   await app.refresh();await settle();
   const row=number=>app.frame().split('\n').find(line=>line.includes('PR '+number)&&/^[ >]/.test(line)&&!line.includes('#'+number));
-  assert.match(app.frame(),/AUTHOR +REVIEWER +TESTS +CI +S T P R/);
-  assert.match(row(31),/codex +claude +passed +no CI +✓ ✓/,'a review from the Issues console sets no label');
+  assert.match(app.frame(),/AUTHOR +REVIEWER +TESTS +CI +Y S T P R/);
+  assert.match(row(31),/codex +claude +passed +no CI +✓ ✓ ✓/,'a review from the Issues console sets no label');
   assert.match(row(32),/codex +codex +passed +passed/,'the last review still says who, and CI is apart');
   assert.match(row(33),/codex +codex +— +no CI/,'an assigned reviewer goes first');
   assert.match(row(34),/codex +— +— +no CI/,'a plain comment is not a review');
@@ -157,5 +157,5 @@ test('the columns say who reviewed, how the tests went and that there is no CI',
   reviewing=true;
   assert.match(row(34),/codex +claude +—/,'who is reviewing now');
   const narrow=plain(app.render(80,45));
-  assert.match(narrow,/REVIEWER +S T P R/);assert.match(narrow,/> +31 +claude +✓/);
+  assert.match(narrow,/REVIEWER +Y S T P R/);assert.match(narrow,/> +31 +claude +✓/);
 });

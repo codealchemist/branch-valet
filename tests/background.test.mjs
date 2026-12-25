@@ -153,10 +153,10 @@ test('the checks and the push of an update go on without the console',async t=>{
   const [job]=await adopt(),{app,pushed}=reopened();
   const ending=app.resume(job);
   const [shown]=pullJobs(app.s.busy);
-  assert.deepEqual([shown.number,shown.role,holding(app.s.busy).size],[36,'pipeline',0]);assert.match(shown.phase,/^(Privacy and security|Isolated tests)/);
+  assert.deepEqual([shown.number,shown.role,holding(app.s.busy).size],[36,'pipeline',0]);assert.match(shown.phase,/^(Privacy|Security|Isolated tests)/);
   assert.equal(app.s.overlay,null,'it does not cover what you look at');
   await ending;
-  assert.deepEqual(steps(),['security','tests','push']);assert.deepEqual(pushed,[36]);
+  assert.deepEqual(steps(),['privacy','security','tests','push']);assert.deepEqual(pushed,[36]);
   assert.match(app.s.message,/^Pushed bbbbbbbb/);assert.equal(app.s.busy.size,0);assert.deepEqual(files(dir),[]);
 });
 
@@ -168,7 +168,7 @@ test('an update whose process died halts at its step and does not push again',as
   process.kill(-JSON.parse(fs.readFileSync(join(dir,'background',files(dir)[0],'status.json'))).pid,'SIGKILL');await wait(50);
   const [job]=await adopt(),{app,pushed}=reopened();
   await app.resume(job);
-  assert.match(app.s.message,/^#\d+ · Pipeline halted at Privacy and security · The process of this step ended/);
+  assert.match(app.s.message,/^#\d+ · Pipeline halted at Privacy · The process of this step ended/);
   assert.deepEqual([pushed,files(dir)],[[],[]]);
   assert.match(workflow(repo,36,true).read().check.reason,/ended without a result/);
 });

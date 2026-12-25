@@ -122,7 +122,7 @@ test('the log says what changed and starts a new file when it is large',async t=
   await publish({issues:[issue(1,{stage:'Implementation'},{running:'work'})]},T0);
   await publish({issues:[{...issue(1,{stage:'Published'}),labels:['status:in-review','agent:codex']}]},T0+1);
   assert.deepEqual(files.readEvents().slice(1).map(item=>[item.event,item.step||item.status||item.work]),
-    [['status','in-review'],['ended','work'],['step','Implementation'],['step','Privacy and security'],['step','Verification'],['step','Publication']]);
+    [['status','in-review'],['ended','work'],['step','Implementation'],['step','Privacy'],['step','Security'],['step','Verification'],['step','Publication']]);
   appendFileSync(join(dir,'out/events.jsonl'),(JSON.stringify({event:'x',pad:'y'.repeat(1000)})+'\n').repeat(1100));
   await publish({issues:[issue(1,held('privacy'))]},T0+2);
   assert.ok(readdirSync(join(dir,'out')).includes('events.1.jsonl'));

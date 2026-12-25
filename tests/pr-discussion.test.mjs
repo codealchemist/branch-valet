@@ -189,17 +189,17 @@ test('run checks and push flows through every step and skips checks that already
   const calls=[];
   const {app}=await pipelineFixture(t,{tests:true},async(app,store,_pr,_proposal,action,_file,onStage)=>{
     calls.push(action);
-    onStage(action==='security'?'OSV offline scan · candidate':'Pushing proposal to topic');
+    onStage(action==='privacy'?'Privacy scan · checking':action==='security'?'OSV offline scan · candidate':'Pushing proposal to topic');
     const frame=text(app.render(100,30));
-    assert.match(frame,action==='security'?/OSV offline scan · candidate/:/Pushing proposal to topic/);
-    assert.match(frame,/Privacy and security/);assert.match(frame,/Isolated tests\s+Already passed/);
+    assert.match(frame,action==='privacy'?/Privacy scan · checking/:action==='security'?/OSV offline scan · candidate/:/Pushing proposal to topic/);
+    assert.match(frame,/Privacy[\s\S]*Security/);assert.match(frame,/Isolated tests\s+Already passed/);
     if(action==='push'){const state=store.read();state.proposal.pushed=true;store.save(state);}
     return action==='push'?'Pushed proposal1':'No blocking security findings';
   });
   await app.key('u');
-  assert.match(text(app.render(100,24)),/○ Security ─ ✓ Tests ─ ○ Push/);
+  assert.match(text(app.render(100,24)),/○ Privacy ─ ○ Security ─ ✓ Tests ─ ○ Push/);
   await app.key('P');
-  assert.deepEqual(calls,['security','push']);
+  assert.deepEqual(calls,['privacy','security','push']);
   const frame=text(app.render(100,30));
   assert.match(frame,/✓ Pushed proposal to topic and posted the summary comment/);
   assert.match(frame,/✓\s+Push and comment\s+Pushed and summary posted/);
@@ -220,9 +220,9 @@ test('a failing step halts the pipeline with its reason and can be retried',asyn
   assert.match(frame,/Halted at Isolated tests/);
   assert.match(frame,/not ok 3 - renders the board/);
   assert.match(frame,/Retry from Isolated tests/);
-  assert.deepEqual(calls,['security','tests']);
+  assert.deepEqual(calls,['privacy','security','tests']);
   await app.key('r');
-  assert.deepEqual(calls,['security','tests','security','tests','push']);
+  assert.deepEqual(calls,['privacy','security','tests','privacy','security','tests','push']);
 });
 
 test('a single check returns to the update menu with a completion message',async t=>{
@@ -232,8 +232,26 @@ test('a single check returns to the update menu with a completion message',async
   });
   await app.key('u');await app.key('s');
   const frame=text(app.render(100,24));
-  assert.match(frame,/✓ Privacy and security passed for proposal · next: t Tests/);
-  assert.match(frame,/\[s\] Security ✓/);
+  // Security needs the privacy check of the same commit, so it ran first.
+  assert.match(frame,/✓ Privacy and Security passed for proposal · next: t Tests/);
+  assert.match(frame,/\[y\] Privacy ✓[\s\S]*\[s\] Security ✓/);
+  assert.equal(store.read().proposal.security,true);
+});
+
+test('each check runs alone, and only what is missing',async t=>{
+  const calls=[];
+  const {app,store}=await pipelineFixture(t,{},async(_app,store,_pr,_proposal,action)=>{
+    calls.push(action);
+    if(action==='security'&&calls.length<3)throw Error('OSV database unavailable');
+    const state=store.read();state.proposal[action]=true;store.save(state);
+    return 'ok';
+  });
+  await app.key('u');await app.key('y');
+  assert.deepEqual(calls,['privacy']);assert.match(text(app.render(120,24)),/✓ Privacy passed for proposal · next: s Security/);
+  await app.key('s');
+  assert.match(text(app.render(120,30)),/✓\s+Privacy\s+Already passed[\s\S]*✗\s+Security\s+Stopped/);
+  await app.key('r');
+  assert.deepEqual(calls,['privacy','security','security'],'a retry does not repeat Privacy');
   assert.equal(store.read().proposal.security,true);
 });
 
@@ -341,9 +359,9 @@ test('the PR list and flow view show completed steps and history',async t=>{
   const {app}=await pipelineFixture(t,{pushed:true,security:true,tests:true},async()=>'ok',{...consoleFor(current),
     log:{read:()=>['2026-12-22T02:00:00.000Z · claude · pipeline · head · Isolated tests passed'],record(){}}});
   let frame=text(app.render(120,40));
-  assert.match(frame,/S T P R/);
+  assert.match(frame,/Y S T P R/);
   assert.match(frame,/> +30 .*✓ ✓ ✓ ○/);
-  assert.match(frame,/✓ Security ─ ✓ Tests ─ ✓ Push ─ ○ Review ─ ○ Merge/);
+  assert.match(frame,/✓ Privacy ─ ✓ Security ─ ✓ Tests ─ ✓ Push ─ ○ Review ─ ○ Merge/);
   await app.key('f');
   frame=text(app.render(120,40));
   assert.match(frame,/Needs re-review · last review covered 0ldrevie/);
@@ -375,7 +393,7 @@ test('the flow view fixes conflicts, reruns the checks and pushes the merged com
   await app.key('1');
   assert.equal(calls.length,0);
   await app.key('P');
-  assert.deepEqual(calls,[['sync','claude',undefined],['security','claude','merged12'],['tests','claude','merged12'],['push','claude','merged12']]);
+  assert.deepEqual(calls,[['sync','claude',undefined],['privacy','claude','merged12'],['security','claude','merged12'],['tests','claude','merged12'],['push','claude','merged12']]);
   assert.ok(app.s.overlay.flow,'the flow stays open');
   assert.match(app.s.message,/^Pushed merged12/);
 });
@@ -387,7 +405,7 @@ test('Start work asks for P or h outside this view, and keeps every check',async
   assert.match(menu.title,/Claude merges master into #30/);assert.deepEqual(menu.items.map(item=>item.key),['P','h']);
   assert.equal(app.s.menus.length,0);assert.equal(calls.length,0);
   await menu.items[0].action();
-  assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests','push']);
+  assert.deepEqual(calls.map(call=>call[0]),['sync','privacy','security','tests','push']);
   assert.equal(app.s.overlay,null);
 });
 
@@ -400,12 +418,12 @@ test('a held conflict fix waits in Review update with its checks passed',async t
   const calls=[];
   const {app}=await pipelineFixture(t,{sha:'head',pushed:true},mergingPipeline(calls),consoleFor(conflicting));
   await app.key('x');await app.key('2');await app.key('h');
-  assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests']);
+  assert.deepEqual(calls.map(call=>call[0]),['sync','privacy','security','tests']);
   assert.deepEqual([app.s.overlay,app.s.menus.length],[null,0],'the list stays');
   await app.key('u');
   const frame=text(app.render(120,40));
   assert.match(frame,/\[P\] Run checks and push/);
-  assert.match(frame,/✓ Security ─ ✓ Tests ─ ○ Push/);
+  assert.match(frame,/✓ Privacy ─ ✓ Security ─ ✓ Tests ─ ○ Push/);
   app.key('\x1b');
   assert.doesNotMatch(text(app.render(120,40)),/\[x\] Fix conflicts/);
 });
@@ -424,7 +442,7 @@ test('a merge that needs a decision halts, and retry starts with the merge',asyn
   assert.match(text(app.render(120,40)),/Fix conflicts · #30[\s\S]*Halted at Merge base branch\s+The merge is not finished\. Which tier wins\?/);
   assert.match(text(app.render(120,40)),/Fix in discussion/);
   await app.key('r');
-  assert.deepEqual(calls.map(call=>call[0]),['sync','security','tests','push']);
+  assert.deepEqual(calls.map(call=>call[0]),['sync','privacy','security','tests','push']);
 });
 
 test('diff and logs opened from the flow return to it',async t=>{

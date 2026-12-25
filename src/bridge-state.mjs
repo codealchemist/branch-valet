@@ -9,7 +9,7 @@ import {workflowSteps} from './flow.mjs';
 import {resumeAt,resumesItself} from './agent-end.mjs';
 import {outcome} from './issue-status.mjs';
 import {manualLabels} from './duet-actions.mjs';
-import {awaitingUpdate} from './pr-flow.mjs';
+import {awaitingUpdate,stepOf} from './pr-flow.mjs';
 
 export const STALE=60000;
 const CONSOLES={issues:'Issues console',prs:'PR Dispatcher'};
@@ -20,6 +20,7 @@ const count=(n,word)=>n+' '+word+(n===1?'':'s');
 export const KINDS={
   privacy:{type:'blocked',say:(on,n)=>'decide on '+count(n,'privacy finding')+' in '+on,resolve:'U, then resume'},
   security:{type:'blocked',say:(on,n)=>'decide on '+count(n,'security finding')+' in '+on,resolve:'U, then resume'},
+  secrets:{type:'blocked',say:(on,n)=>'decide on '+n+(n===1?' key or credential':' keys or credentials')+' in '+on,resolve:'U, then resume'},
   dependencies:{type:'blocked',say:(on,n)=>'decide on '+count(n,'package request')+' for '+on,resolve:'U, then resume'},
   diverged:{type:'blocked',say:on=>'choose which version of '+on+' to keep',resolve:'U, then resume'},
   'held-review':{type:'blocked',memory:true,say:on=>'decide on private data in the review of '+on,resolve:'U'},
@@ -35,9 +36,9 @@ export const KINDS={
   merge:{type:'approval',weak:true,where:'GitHub',say:on=>'approve and merge '+on,resolve:'merge'},
   'sign-in':{type:'blocked',say:on=>'sign in to '+on,resolve:'c or C, then 6'}
 };
-const PENDING=['privacy','security','dependencies','diverged'];
+const PENDING=['privacy','security','secrets','dependencies','diverged'];
 const AGENTS=['claude','codex','copilot'];
-const STEPS=['Prepare','Implementation','Verification','Publication','Privacy and security','Tests','Push','Review','Address feedback','Merge'];
+const STEPS=['Prepare','Implementation','Verification','Publication','Privacy','Security','Tests','Push','Review','Address feedback','Merge'];
 const STATUS=['pending','running','passed','failed','held','skipped'];
 // How the last work on an issue in progress ended. The cause stays on this computer.
 const OUTCOMES=['failed','interrupted','needs-you'];
@@ -46,7 +47,7 @@ const LATE=5*60000;
 const LABELS=['ready','in-progress','in-review','done','blocked'];
 // One word for the whole situation, which a request from Duet repeats. FITS in
 // duet-actions.mjs lists what each one allows.
-const WORDS={dependencies:'packages',stopped:'failed',resume:'decided',push:'update-ready',report:'report-ready',tests:'tests-failed','test-changes':'test-changes-needed',changes:'changes-requested',merge:'ready-to-merge'};
+const WORDS={secrets:'security',dependencies:'packages',stopped:'failed',resume:'decided',push:'update-ready',report:'report-ready',tests:'tests-failed','test-changes':'test-changes-needed',changes:'changes-requested',merge:'ready-to-merge'};
 const word=stop=>stop&&(WORDS[stop.kind]||stop.kind);
 const RUNNING={work:'working',review:'reviewing',discussion:'discussing'};
 const known=(list,value)=>list.includes(value)?value:undefined;
@@ -88,7 +89,7 @@ export function issueRecord(repo,{number:id,labels,state={},running,heldReview,a
 // problems of your test do.
 export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,running,auto,returns}){
   const id=pr.number,head=pr.headRefOid,find=(kind,saved,items)=>waiting(repo,'pr',id,kind,saved,{issue,items});
-  const [,tests,,review,merge]=all,p=state.proposal;
+  const [tests,review,merge]=['Tests','Review','Merge'].map(name=>stepOf(all,name)),p=state.proposal;
   function stop(){
     if(running)return;
     if(heldReview)return find('held-review',heldReview);

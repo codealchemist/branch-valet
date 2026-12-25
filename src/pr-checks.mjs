@@ -1,9 +1,10 @@
 // What the last step on a pull request's update did: merging the base branch, the
-// security checks, the tests and the push. It is saved while the step runs, so a
+// privacy and security checks, the tests and the push. It is saved while the step runs, so a
 // step that was cut off can be told from one that failed.
 import {errorText} from './workflow.mjs';
+import {privacyPassed} from './pr-model.mjs';
 
-export const STEPS={sync:'Merge base branch',security:'Privacy and security',tests:'Tests',push:'Push'};
+export const STEPS={sync:'Merge base branch',privacy:'Privacy',security:'Security',tests:'Tests',push:'Push'};
 const failed=(error,now)=>({result:error.log!==undefined&&error.failed?'failed':'error',updated:now,...(error.log===undefined?{}:{log:error.log}),...(error.limit?{limit:error.limit}:{}),reason:errorText(error)});
 
 // Wraps the record of a pull request. Every save keeps the current step, whoever
@@ -34,7 +35,7 @@ export function lastCheck(state,head){
   if(check&&check.updated>=(state.updated||0))return check.expected&&head&&check.expected!==head?{result:'passed'}:check;
   // Records of earlier versions kept only whether the tests passed.
   if(!p||state.held||state.pending||state.interrupted||!/^Proposal/.test(state.stage||''))return null;
-  if(p.pushed||p.security&&p.tests||p.expected&&head&&p.expected!==head)return {result:'passed'};
+  if(p.pushed||privacyPassed(p)&&p.security&&p.tests||p.expected&&head&&p.expected!==head)return {result:'passed'};
   if(p.tests===false)return {step:STEPS.tests,sha:p.sha,updated:state.updated,result:'failed'};
-  return {step:p.security?STEPS.tests:STEPS.security,sha:p.sha,updated:state.updated,result:'unknown'};
+  return {step:!privacyPassed(p)?STEPS.privacy:p.security?STEPS.tests:STEPS.security,sha:p.sha,updated:state.updated,result:'unknown'};
 }

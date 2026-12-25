@@ -1,8 +1,8 @@
-// Decision screen for private data that a push or a post would publish. One row per value.
+// Decision screen for private data, keys and credentials that a push or a post would publish. One row per value.
 // Each is accepted or rejected on its own. Values stay masked: the row says
 // where to look. Same layout and keys as the other decision screens.
 import stringWidth from 'string-width';
-import {decide} from './approvals.mjs';
+import {decide,oneByOne} from './approvals.mjs';
 import {color,fitWidth as fit,footerRow,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
 import {literalLines,textLines} from './markdown.mjs';
 import {clean,providerName} from './pr-model.mjs';
@@ -16,8 +16,8 @@ const place=item=>item.path+(item.line?':'+item.line:'');
 // screen says about a push: {accept, accepted, rejected, submit(rejected)}. key() returns 'saved', 'cancel' or 'discuss'.
 export function privacyView(store,tools={}){
   const {pending:p,decision,provider}=store.read();
-  if(p?.kind!=='privacy'||decision)throw Error('No undecided request.');
-  const items=p.items,target=tools.target||'this change',{outcome}=tools;
+  if(!oneByOne(p?.kind)||decision)throw Error('No undecided request.');
+  const items=p.items,name=p.kind==='secrets'?'Security review':'Privacy review',target=tools.target||'this change',{outcome}=tools;
   const marks=new Map(Object.entries(p.marks||{}).filter(([key])=>items.some(item=>item.key===key)));
   let index=0,column=0,scroll=0,mode='list',message='',notice='',page=8;
 
@@ -122,7 +122,7 @@ export function privacyView(store,tools={}){
       mode==='list'?'↑↓ finding   Wheel PgUp/PgDn details   ←→ move   Enter select   Esc decide later':'y confirm · Esc back';
     const status=mode==='note'?'Instructions › '+message.slice(-Math.max(1,cells-20))+'█':
       notice||marked('accepted').length+' accepted · '+marked('rejected').length+' rejected · '+open().length+' to decide';
-    return [menuDivider(cells,['Privacy review',...(mode==='list'?[]:['Confirm'])]),...wrapButtons(rendered,cells,stringWidth),hint,status]
+    return [menuDivider(cells,[name,...(mode==='list'?[]:['Confirm'])]),...wrapButtons(rendered,cells,stringWidth),hint,status]
       .map((line,i,lines)=>footerRow(fit(line,cells),cells,i===lines.length-1));
   }
   return {
@@ -130,7 +130,7 @@ export function privacyView(store,tools={}){
     running:()=>false,
     render(cells,height){
       cells=Math.max(20,cells);height=Math.max(8,height);
-      const out=[color(fit('Privacy review · '+target+(p.sha?' · '+p.sha.slice(0,10):'')+' · '+count(items.length,'finding'),cells),'1;36')],bottom=footer(cells);
+      const out=[color(fit(name+' · '+target+(p.sha?' · '+p.sha.slice(0,10):'')+' · '+count(items.length,'finding'),cells),'1;36')],bottom=footer(cells);
       const space=height-out.length-bottom.length,size=Math.max(1,Math.min(items.length,Math.floor((space-3)/2)));
       const widths=[12,Math.min(30,Math.max(12,Math.floor(cells*0.3)))];
       const row=(state,what,where)=>pad(state,widths[0])+pad(what,widths[1])+' '+where;

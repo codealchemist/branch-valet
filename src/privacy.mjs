@@ -10,10 +10,11 @@ import {scanSecrets} from './secret-scanner.mjs';
 
 export const POLICY='.branch-valet/privacy.json';
 // strict: accepted one by one, and a project policy cannot allow it.
+// secret: a push shows it in the Security step, and the rest in Privacy.
 export const TYPES={
-  'private-key':{label:'Private key',strict:true},
-  'public-key':{label:'Public key or certificate',strict:true},
-  credential:{label:'Credential',strict:true},
+  'private-key':{label:'Private key',strict:true,secret:true},
+  'public-key':{label:'Public key or certificate',strict:true,secret:true},
+  credential:{label:'Credential',strict:true,secret:true},
   email:{label:'Email address'},
   phone:{label:'Phone number'},
   id:{label:'Personal ID number'},
@@ -25,6 +26,7 @@ export const TYPES={
   file:{label:'File that cannot be read for private data'},
   policy:{label:'Privacy policy change',strict:true}
 };
+export const isSecret=item=>Boolean(TYPES[item.type]?.secret);
 // Text on GitHub has no path. A policy entry names it this way instead.
 export const SCOPES=['github:issues','github:pulls','github:reviews'];
 export const allowable=Object.keys(TYPES).filter(type=>!TYPES[type].strict);

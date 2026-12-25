@@ -6,33 +6,38 @@ const pr={number:1,headRefOid:'headsha12345',baseRefOid:'b',reviews:[],reviewReq
 const statuses=input=>prSteps({pr,...input}).map(step=>step.status);
 
 test('steps without a record are not reported as passed',()=>{
-  assert.deepEqual(statuses({}),['skipped','skipped','passed','pending','pending']);
+  assert.deepEqual(statuses({}),['skipped','skipped','skipped','passed','pending','pending']);
 });
 test('results of another commit do not count for the current head',()=>{
-  assert.deepEqual(statuses({state:{proposal:{sha:'other',pushed:true,security:true,tests:true},history:[{sha:'other',result:'Passed'}]}}).slice(0,2),['skipped','skipped']);
+  assert.deepEqual(statuses({state:{proposal:{sha:'other',pushed:true,security:true,tests:true},history:[{sha:'other',result:'Passed'}]}}).slice(0,3),['skipped','skipped','skipped']);
 });
 test('verification recorded by the linked issue counts for the same commit',()=>{
-  assert.deepEqual(statuses({issues:[{history:[{sha:pr.headRefOid,result:'Passed'}]}]}).slice(0,2),['passed','passed']);
+  assert.deepEqual(statuses({issues:[{history:[{sha:pr.headRefOid,result:'Passed'}]}]}).slice(0,3),['passed','passed','passed']);
 });
 test('an unpushed update, a failed test and a pending decision are visible',()=>{
   const proposal={sha:'local',expected:pr.headRefOid,security:true,tests:false};
-  assert.deepEqual(statuses({state:{proposal}}),['passed','failed','pending','pending','pending']);
-  assert.equal(statuses({state:{pending:{kind:'security',items:['x']}}})[0],'held');
+  assert.deepEqual(statuses({state:{proposal}}),['passed','passed','failed','pending','pending','pending']);
+  assert.deepEqual(statuses({state:{proposal:{...proposal,privacy:false}}}).slice(0,2),['pending','passed']);
+  // Each request belongs to one step. Security only starts after Privacy.
+  const asks=kind=>statuses({state:{proposal:{sha:'local',expected:pr.headRefOid},pending:{kind,items:['x']}}}).slice(0,4).join(' ');
+  assert.equal(asks('privacy'),'held pending pending pending');
+  for(const kind of ['secrets','security','dependencies'])assert.equal(asks(kind),'passed held pending pending',kind);
+  assert.equal(asks('diverged'),'pending pending pending held');
 });
 test('CI failure outranks a local pass, and logged test runs survive restarts',()=>{
   const log=['2026-12-22T00:00:00.000Z · codex · test · headsha123 · Tests exited 0'];
-  assert.equal(statuses({log})[1],'passed');
-  assert.equal(prSteps({pr:{...pr,statusCheckRollup:[{conclusion:'FAILURE'}]},log})[1].status,'failed');
+  assert.equal(statuses({log})[2],'passed');
+  assert.equal(prSteps({pr:{...pr,statusCheckRollup:[{conclusion:'FAILURE'}]},log})[2].status,'failed');
 });
 
 const at=minute=>new Date(Date.UTC(2026,11,22,10,minute)).toISOString(),ms=minute=>Date.parse(at(minute));
 const reviewed={...pr,reviews:[{state:'CHANGES_REQUESTED',submittedAt:at(0),commit:{oid:pr.headRefOid}}]};
 const event=(minute,role,message)=>at(minute)+' · claude · '+role+' · headsha123 · '+message;
-const feedback=input=>prSteps({pr:reviewed,now:ms(10),...input})[3].children?.[0];
+const feedback=input=>prSteps({pr:reviewed,now:ms(10),...input})[4].children?.[0];
 const begun=[event(3,'fix','Addressing reviews and comments'),event(2,'fix','Checking PR')];
 
 test('feedback appears below Review only when there is something to address',()=>{
-  assert.equal(prSteps({pr})[3].children,undefined);
+  assert.equal(prSteps({pr})[4].children,undefined);
   assert.deepEqual([feedback({}).status,feedback({}).detail],['pending','Not started · R Send back']);
   const approved={...reviewed,reviews:[...reviewed.reviews,{state:'APPROVED',submittedAt:at(5),commit:{oid:pr.headRefOid}}]};
   assert.equal(feedback({pr:approved,log:[event(4,'fix','New head headsha12345')]}),undefined);

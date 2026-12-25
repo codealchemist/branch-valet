@@ -46,11 +46,14 @@ export const flowIcons=steps=>steps.map(step=>step.status==='running'?'▶':ICON
 
 // The same checks run twice: before the agent starts, as part of Prepare, and on
 // what it submits. CHECK names the ones that can belong to either.
-const CHECK=/manifest|Privacy|Security|OSV|audit|Dependency approval/i,SUBMITTED=2;
+const CHECK=/manifest|Privacy|Security|OSV|audit|Dependency approval/i,PRIVACY=2,SECURITY=3,VERIFICATION=4;
+// These stages start a wait for you, not a check.
+const WAIT=/^(Privacy review|Security review|Dependency approval)$/;
 const PHASES=[
   {name:'Prepare',match:/Dependenc|manifest|Privacy|Security|OSV|audit|Installing|Resolving|Checking PR|version|Waiting for resources/i},
   {name:'Implementation',match:/Implementation|Development tests|Self-review|Simplification|Repair|Interactive|Discussion/i},
-  {name:'Privacy and security',match:/^$/},
+  {name:'Privacy',match:/^$/},
+  {name:'Security',match:/^$/},
   {name:'Verification',match:/Verification|isolated tests/i},
   {name:'Publication',match:/Publication|Published|Push/i}
 ];
@@ -59,21 +62,33 @@ const PHASES=[
 // says that no agent works on it, so an unfinished step was interrupted.
 export function workflowSteps(state,{live=true}={}){
   if(!state?.stage)return [];
-  const phaseOf=name=>/^Proposal/.test(name)?3:PHASES.findIndex(phase=>phase.match.test(name));
+  const phaseOf=name=>/^Proposal privacy/.test(name)?SECURITY:/^Proposal/.test(name)?VERIFICATION:PHASES.findIndex(phase=>phase.match.test(name));
   // A generic hold such as "Awaiting user review" belongs to the last recorded step.
   let index=phaseOf(state.stage);
   for(const event of [...(state.events||[])].reverse()){if(index>=0)break;index=phaseOf(event.name);}
   index=Math.max(0,index);
   // The events of this run say whether the agent had already worked.
+  // submitted says that it had finished in an earlier run and you accepted the findings.
+  const events=(state.events||[]).slice((state.events||[]).findLastIndex(event=>event.name==='Dependencies')+1);
   if(index===0){
-    const run=(state.events||[]).slice((state.events||[]).findLastIndex(event=>event.name==='Dependencies')+1).map(event=>event.name);
-    const last=[...run,state.stage].findLast(name=>phaseOf(name)===0)||'';
-    if(state.pending?.submission||CHECK.test(last)&&run.some(name=>phaseOf(name)===1))index=SUBMITTED;
+    const run=events.map(event=>event.name),last=[...run,state.stage].findLast(name=>phaseOf(name)===0)||'';
+    if(state.pending?.submission||state.submitted||CHECK.test(last)&&run.some(name=>phaseOf(name)===1)){
+      const check=[...run,state.stage].findLast(name=>CHECK.test(name))||'';
+      index=!check||/privacy/i.test(check)?PRIVACY:SECURITY;
+    }
+  }
+  // When each check of the submitted work started and ended.
+  const from=events.findLastIndex(event=>phaseOf(event.name)===1)+1,times=new Map();
+  if(from||state.submitted||state.pending?.submission)for(const [i,event] of events.slice(from).entries()){
+    const phase=!CHECK.test(event.name)?0:/privacy/i.test(event.name)?PRIVACY:SECURITY;
+    if(!phase||WAIT.test(event.name))continue;
+    times.set(phase,{started:times.get(phase)?.started??event.time,ended:events[from+i+1]?.time??(state.held||!live||state.interrupted?state.updated:undefined)});
   }
   const cut=!state.held&&(!live||state.interrupted);
   const done=state.stage==='Published'||/pushed by agent/i.test(state.stage);
   return PHASES.map((phase,i)=>({
     name:phase.name,
+    ...(done||i<=index?times.get(i):{}),
     status:done||i<index?'passed':i>index?'pending':
       state.held?(state.pending&&!state.decision?'held':'failed'):/^Nothing to fix|ended without/.test(state.stage)?'skipped':cut?'held':'running',
     detail:i===index&&!done?(state.interrupted||cut?'Interrupted during '+(lastStep(state)||state.stage):state.held&&state.stage==='Awaiting user review'&&lastStep(state)?'Stopped at '+lastStep(state):state.stage):undefined

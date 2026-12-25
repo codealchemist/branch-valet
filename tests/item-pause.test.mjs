@@ -112,7 +112,7 @@ test('w fixes the conflicts of the PR of an issue in review, after P or h',async
   const choices=()=>menuRows()[0].map(item=>item.shortcut+' '+item.label);
   key('w');
   assert.equal(s.review,null,'the issues stay on screen');
-  assert.match(s.confirm.title,/^Codex merges main into #36, then security checks and tests run$/);
+  assert.match(s.confirm.title,/^Codex merges main into #36, then the privacy and security checks and the tests run$/);
   assert.deepEqual(choices(),['Esc Back','P Push when all pass','h Hold for my review before pushing']);
   assert.equal(pullWork.busy.size,0,'nothing starts before P or h');
   key(esc);assert.equal(s.menuMode,'main');

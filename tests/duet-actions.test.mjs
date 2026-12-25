@@ -180,8 +180,8 @@ test('an issue has one state word, and the contract knows it',()=>{
   const work={held:true,stage:'Implementation',updated:1};
   const found=[now([]),now(['ready']),now(['in-progress'],{...work,reason:'npm test failed'}),now(['in-progress'],{...work,interrupted:{by:'you'}}),now(['in-progress'],{...work,reason:'Agent stopped without submitting'}),
     now(['in-progress'],{stage:'Published'}),now(['in-progress'],{...work,pending:{kind:'privacy',id:'p'},decision:{}}),now(['in-progress'],{},{running:'work'}),now(['in-review'],{},{heldReview:[1,2]}),
-    ...['privacy','security','dependencies','diverged'].map(kind=>now(['in-progress'],{...work,pending:{kind,id:'p',items:[]}}))];
-  assert.deepEqual(found,['new','ready','failed','interrupted','needs-you','in-progress','decided','working','held-review','privacy','security','packages','diverged']);
+    ...['privacy','security','secrets','dependencies','diverged'].map(kind=>now(['in-progress'],{...work,pending:{kind,id:'p',items:[]}}))];
+  assert.deepEqual(found,['new','ready','failed','interrupted','needs-you','in-progress','decided','working','held-review','privacy','security','security','packages','diverged']);
   assert.ok(found.every(word=>Array.isArray(FITS.issue[word])));
 });
 
@@ -189,7 +189,7 @@ test('a busy agent is the reason, also for a line that Duet already had',async t
   const root=folder(t),files=bridgeFiles(root);let busy=[];
   const line=(agent,blocked)=>offer(repo,{action:'conflicts',push:true,on:'pr',number:57,agent,state:1,blocked,run(){}});
   const pr={number:57,headRefOid:head,baseRefOid:'b'.repeat(40),mergeable:'CONFLICTING',closingIssuesReferences:[],reviews:[],statusCheckRollup:[]};
-  const steps=['Privacy and security','Tests','Push','Review','Merge'].map(name=>({name,status:name==='Merge'?'failed':'passed'}));
+  const steps=['Privacy','Security','Tests','Push','Review','Merge'].map(name=>({name,status:name==='Merge'?'failed':'passed'}));
   const items=()=>['claude','codex'].map(agent=>line(agent,busy.includes(agent)&&busyText(agent,'development',[{on:'issue',number:52,work:'work'},{on:'pr',number:agent==='codex'?62:58,work:'fix'}])));
   const bridge=startBridge({files,every:0,alert(){},actions:items,read:()=>({console:'prs',repo,pulls:[{pr,steps}],
     capacity:capacity([{agent:'codex',jobs:[{on:'pr',number:62,work:'pipeline'},{on:'pr',number:63,work:'review'}]},{agent:'claude',jobs:[{on:'issue',number:52,work:'work'},{on:'issue',number:53,work:'work'}]}],[])})});
@@ -214,6 +214,12 @@ test('the turns of all consoles, without their free text',()=>{
   assert.deepEqual(found,{limitPerAgent:{review:2,development:2},running:[{agent:'claude',kind:'development',on:'issue',number:52,repo}],waiting:[{agent:'claude',kind:'review',on:'pr',number:58,repo,reason:'its agent has all turns of this kind taken'},
     {agent:'codex',kind:'development',on:'issue',number:9,repo,reason:'not enough memory for Docker'},{agent:undefined,kind:'development',reason:undefined}]});
   assert.match(contract(),/up to 2 development jobs and 2 reviews at a time/);
+});
+
+test('keys of the Security step are accepted one at a time, with the button and without their value',()=>{
+  const key={...token,path:'src/a.js'},other={...token,key:'k-other',path:'src/b.js'},items=list(held('secrets',[key,other]));
+  assert.deepEqual(items.map(item=>item.action),['accept','accept','reject','reject','reject']);
+  assert.ok(items.slice(0,2).every(item=>item.button&&/value not shown[\s\S]*also in its history/.test(item.details)));
 });
 
 test('several findings need the exact line of each choice',async t=>{
@@ -259,10 +265,12 @@ test('the pull request list offers what its keys do, and keeps the screen',async
   assert.ok(waits.every(item=>!item.run)&&app.remote(pr).some(item=>item.agent==='claude'&&item.run));
   assert.deepEqual(app.agents().map(item=>[item.agent,item.jobs.length]),[['claude',0],['codex',2]]);app.s.busy.clear();
   store.save({provider:'codex',proposal:{provider:'codex',sha:'c'.repeat(40),expected:head,branch:'agent/issue-12'}});
+  assert.deepEqual(kinds().slice(0,3),['push','check-privacy','check-security']);
+  assert.ok(app.remote(pr).filter(item=>/^check-/.test(item.action)).every(item=>!item.button&&FITS.pr['update-ready'].includes(item.name)));
   const push=app.remote(pr).find(item=>item.action==='push');
   await app.key('m');const {menus}=app.s;
   await push.run();
-  assert.deepEqual(steps,['security']);assert.equal(app.s.overlay,null);assert.equal(app.s.menus,menus,'your menu stays');
+  assert.deepEqual(steps,['privacy']);assert.equal(app.s.overlay,null);assert.equal(app.s.menus,menus,'your menu stays');
   store.save({...store.read(),held:true,pending:{kind:'security',id:'s',origin:'proposal',sha:head,items:['CI file a/x b/x']}});
   assert.deepEqual(kinds(),['accept'],'a rejection continues in a discussion');
   store.save({...store.read(),pending:{...store.read().pending,origin:'edit'}});assert.deepEqual(kinds(),[]);

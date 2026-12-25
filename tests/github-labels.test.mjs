@@ -27,7 +27,7 @@ test('an issue has a label while it has no pull request',()=>{
   assert.equal(label({stage:'Implementation'},{running:'work'}),'working');
   assert.equal(label({stage:'Verification'},{running:'work'}),'checking');
   assert.equal(label({},{running:'discussion'}),'working');
-  for(const kind of ['privacy','security','dependencies','diverged'])assert.equal(label(held(kind)),'needs-you',kind);
+  for(const kind of ['privacy','security','secrets','dependencies','diverged'])assert.equal(label(held(kind)),'needs-you',kind);
   assert.equal(label({stage:'Awaiting user review',held:true}),'needs-you','stopped');
   assert.equal(label({...held('privacy'),decision:{}}),'needs-you','decided, not resumed');
   assert.equal(label({}),'idle','started, and nothing runs');

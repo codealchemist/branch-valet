@@ -6,7 +6,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,readdirSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {choose,decide} from './approvals.mjs';
+import {choose,decide,oneByOne} from './approvals.mjs';
 import {labelDefinitions} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {TYPES,detect,redact} from './privacy.mjs';
@@ -37,6 +37,8 @@ const ACTIONS={
   'post-report':{say:item=>'Post the '+item.role+' report on '+on(item)+' as a public comment'},
   'send-back':{say:item=>'Send '+on(item)+' to '+providerName(item.agent)+' to address its reviews and comments, and push the fixes'},
   push:{say:item=>'Check the unpushed update of '+on(item)+' and push it if everything passes'},
+  'check-privacy':{say:item=>'Run the privacy check on the unpushed update of '+on(item)+', without pushing it'},
+  'check-security':{say:item=>'Run the security check on the unpushed update of '+on(item)+', and the privacy check first if it has not passed, without pushing it'},
   conflicts:{say:item=>'Have '+providerName(item.agent)+' merge the base branch into '+on(item)+', check the result and '+(item.push?'push it if everything passes':'hold it for you before the push')},
   continue:{say:item=>'Continue '+on(item)+' with your saved decision'},
   accept:{sensitive:true,say:item=>'Accept '+item.what+' in '+on(item)+(item.last?item.after:'. Other findings still wait for your decision')},
@@ -63,7 +65,7 @@ export const FITS={
     working:['stop'],reviewing:['stop'],discussing:['stop'],privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],blocked:[],done:[]},
   pr:{open:['review','test','send-back'],draft:['conflicts-push','conflicts-hold'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'tests-failed':['send-back','review','test'],
     'test-changes-needed':['send-back','conflicts-push','conflicts-hold','review','test'],
-    conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
+    conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push','check-privacy','check-security'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
     privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]}
 };
 const LABELS='Any state: add or remove priority:NAME and model:light, model:standard or model:deep, add agent:NAME.';
@@ -86,7 +88,7 @@ ${rows(FITS.pr)}
 
 How much runs at the same time:
 - Each agent takes up to ${SLOTS.development} development jobs and ${SLOTS.review} reviews at a time. The two limits are separate, so a review never holds up development. Issues and PRs count together.
-- Development is start, resume, send-back, conflicts, push and any discussion that can edit. Reviews are review, test and read-only discussions.
+- Development is start, resume, send-back, conflicts, push, check-privacy, check-security and any discussion that can edit. Reviews are review, test and read-only discussions.
 - A request over a limit is refused, and the answer says what the agent is doing. Send it again when that ends.
 - Work can also wait in line by itself after it starts, when Docker has no memory for it yet.
 "capacity" in get_status shows who is busy with what, and what waits in line. Look at it before you ask for several things, and name the agent.
@@ -131,11 +133,12 @@ const privacyText=item=>{
   return [label,item.title===label?'':masked(item.title),masked(item.path)+(item.line?', line '+item.line:''),item.commit?'commit '+item.commit.slice(0,10):'',
     item.count>1?'found '+item.count+' times':'',strict?'value not shown':item.preview,item.published?'ALREADY PUBLISHED: revoke or replace it':''].filter(Boolean).join(' · ');
 };
-const itemText={privacy:privacyText,security:item=>cut(masked(item)),dependencies:item=>item.name+'@'+item.version+(item.dev?' (dev)':'')+' · '+cut(masked(item.reason))};
+const itemText={privacy:privacyText,secrets:privacyText,security:item=>cut(masked(item)),dependencies:item=>item.name+'@'+item.version+(item.dev?' (dev)':'')+' · '+cut(masked(item.reason))};
 export const findingText=(kind,item)=>itemText[kind](item);
-const WHAT={privacy:'privacy finding',security:'security finding',dependencies:'package'};
-const ITEM={privacy:item=>TYPES[item.type].label.toLowerCase(),dependencies:item=>item.name+'@'+item.version};
-const REFUSE={privacy:'Remove the rejected data.',security:'Fix these findings.',dependencies:'Continue without the declined packages.'};
+const WHAT={privacy:'privacy finding',secrets:'security finding',security:'security finding',dependencies:'package'};
+const kindOf=item=>TYPES[item.type].label.toLowerCase();
+const ITEM={privacy:kindOf,secrets:kindOf,dependencies:item=>item.name+'@'+item.version};
+const REFUSE={privacy:'Remove the rejected data.',secrets:'Remove the rejected data.',security:'Fix these findings.',dependencies:'Continue without the declined packages.'};
 
 // The decisions of paused work. store: see approvals.mjs. saved() continues the
 // work. posts is true for text that goes on GitHub instead of a push. reject is
@@ -147,11 +150,11 @@ export function decisions(repo,{on,number,store,saved,posts=false,reject=true}){
   if(p.kind==='diverged')return ['merge','theirs','ours'].map(choice=>give({action:choice,
     details:ACTIONS[choice].say({on,number,repo})+'.\nCheckout: commit '+String(p.ours).slice(0,10)+'\nGitHub: commit '+String(p.theirs).slice(0,10)+(choice==='theirs'?'\nA backup of the left out commits stays in the checkout until its cleanup after the merge.':choice==='ours'?'\nThe commits of GitHub stay in the history. Nothing is force-pushed.':''),
     run(){choose(store,p.id,choice);return saved();}}));
-  const {items}=p,list=items.map(itemText[p.kind]),strict=item=>p.kind==='privacy'&&TYPES[item.type].strict,key=(item,i)=>item.key||String(i);
+  const {items}=p,list=items.map(itemText[p.kind]),strict=item=>oneByOne(p.kind)&&TYPES[item.type].strict,key=(item,i)=>item.key||String(i);
   const marks=new Map(Object.entries(p.marks||{})),open=items.map((item,i)=>i).filter(i=>!marks.has(key(items[i],i)));
   const next=posts?'. The text is then posted on GitHub':'. '+agent+' then resumes, and pushes if the checks pass';
   const back=posts?'. The rest of the text is then posted on GitHub':'. '+agent+' then resumes to fix it';
-  const warning=p.kind==='privacy'?'\nAnyone who can read the repository will be able to read it, also in its history.':'';
+  const warning=oneByOne(p.kind)?'\nAnyone who can read the repository will be able to read it, also in its history.':'';
   function mark(which,value){
     const state=store.read();
     if(state.pending?.id!==p.id||state.decision)throw Error('Request changed.');

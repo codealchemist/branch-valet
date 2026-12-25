@@ -40,7 +40,7 @@ macOS shows the notification under **Script Editor**, and shows nothing, without
 
 ## What waits for you
 
-Privacy, security and package decisions, diverged versions, a review held for private data, stopped work, work with a decision that has not resumed, an update to push, a report to post, requested changes, a PR that needs changes after your test, conflicts, failing tests, a draft PR, a PR ready to merge, and an agent that needs a sign-in.
+Privacy, key, security and package decisions, diverged versions, a review held for private data, stopped work, work with a decision that has not resumed, an update to push, a report to post, requested changes, a PR that needs changes after your test, conflicts, failing tests, a draft PR, a PR ready to merge, and an agent that needs a sign-in.
 
 Requested changes and the problems of your test do not count while Auto Send returns them to the agent, and neither does work that it [resumes after a usage limit](../README.md#after-a-usage-limit). PRs that no agent works on do not count either, nor do issues you have not started.
 
@@ -106,7 +106,7 @@ Ask Duet, for example "why did issue 40 fail?". The session reads the answer wit
 
 The names and errors come from the project, so someone else may have written them. The session is told to treat them as data, and they cannot start an action, because an action needs its line in the message that you approve. Text in it that looks like a request is broken up.
 
-The steps of the status show where it stopped: **Prepare** covers the checkout, the checks before the agent starts and the installation. **Privacy and security** covers the checks of what the agent submits, and **Verification** the project's tests.
+The steps of the status show where it stopped: **Prepare** covers the checkout, the checks before the agent starts and the installation. **Privacy** and **Security** cover the checks of what the agent submits, and **Verification** the project's tests.
 
 ### Job logs
 
@@ -134,7 +134,7 @@ Do resume on issue 12 of owner/name, seen failed.
 | Let Claude Opus choose the agent and the model level of a ready issue | No |
 | Start, stop and restart the containers | No |
 | Reject findings or packages, merge both versions of a diverged branch, continue after a decision | No |
-| Accept anything the privacy check found: keys, credentials, personal data, policy changes, unreadable files | **Yes** |
+| Accept keys, credentials, personal data, policy changes, unreadable files | **Yes** |
 | Accept security findings, including CI files, scripts, hooks and vulnerable packages | **Yes** |
 | Accept new packages | **Yes** |
 | Keep only one side of a diverged branch | **Yes** |
@@ -142,7 +142,7 @@ Do resume on issue 12 of owner/name, seen failed.
 
 **One approval covers the push.** Work that you start pushes by itself when its checks pass, as in the consoles.
 
-Findings are accepted or rejected one by one or together. A key or a credential is always accepted on its own. Security findings go together, as in the console. An approval that is longer than 6,000 characters is not offered, so that you never accept what the button could not show.
+Findings are accepted or rejected one by one or together. A key or a credential is always accepted on its own. Keys and credentials of a push have the state `security` and are decided before the other security findings, which go together, as in the console. An approval that is longer than 6,000 characters is not offered, so that you never accept what the button could not show.
 
 Some things stay in the consoles: discussions, a shell and signing in, because they need the terminal; live tests, because they open a browser there; drafting issues, which Duet does on GitHub; force-stopping containers; the author, reviewer and tester labels of a PR; and reading diffs, logs and agent output. Work that an edit discussion paused also continues there. So does rejecting a finding in an unpushed update or a conflict fix, because the fix needs a discussion. BranchValet never merges.
 
@@ -169,7 +169,7 @@ The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` a
 | `changes-requested`, `tests-failed`, `failed` | `send-back`, `review`, `test` |
 | `test-changes-needed` | `send-back`, `review`, `test`, and `conflicts-push`, `conflicts-hold` if it has conflicts |
 | `conflicts` | `conflicts-push`, `conflicts-hold` (keeps the result for you before the push), `send-back`, `review`, `test` |
-| `update-ready` | `push` |
+| `update-ready` | `push`, or `check-privacy` and `check-security` to run one check without pushing |
 | `report-ready` | `post-test-report`, `send-back`, `review`, `test` |
 | `decided` | `continue` |
 | `privacy`, `security`, `packages`, `held-review`, `diverged` | As for an issue |

@@ -1,3 +1,4 @@
+import {approved} from './approvals.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {failureLines,runSummary} from './failure.mjs';
 import {flowLines,workflowSteps} from './flow.mjs';
@@ -38,6 +39,7 @@ export function graph(state,{timeline=true,diagram=true,head}={}){
     '',...(diagram?[...flowLines(workflowSteps(state),{styled:false,frame:'▶'}),'']:[]),
     'Verification failures  '+failures+'/3',...(state.held||state.interrupted||['failed','error'].includes(check?.result)?['',...failureLines(state,head),'']:[state.reason||''])];
   if(state.privacy)lines.push(state.privacy.summary);
+  if(state.secrets)lines.push(state.secrets.summary);
   if(state.security){
     lines.push(state.security.summary);
     for(const line of state.security.findings||[])lines.push('',line);
@@ -80,7 +82,9 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     if(state.events?.at(-1)?.name!==name)state.events=[...(state.events||[]),{time:state.updated,name}].slice(-100);
     store.save(state);
   };
-  stage('Dependencies',{held:false,reason:'',interrupted:undefined,limit:undefined});
+  // The agent had finished, so only the checks of its work are left.
+  const submitted=Boolean(state.pending?.submission?.ready&&approved(state));
+  stage('Dependencies',{submitted,held:false,reason:'',interrupted:undefined,limit:undefined});
   try{
     while(state.failures<3){
       const sha=await implement(state.repair,stage,state);
@@ -112,7 +116,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     }
   }catch(e){
     if(e.pending){state.pending=e.pending;delete state.decision;}
-    stage(e.pending?.kind==='privacy'?'Privacy review':e.pending?.kind==='security'?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:errorText(e),limit:e.limit});
+    stage(e.pending?.kind==='privacy'?'Privacy review':['security','secrets'].includes(e.pending?.kind)?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:errorText(e),limit:e.limit});
     throw e;
   }
 }
