@@ -1,6 +1,6 @@
 # BranchValet PR Dispatcher
 
-Open the PR list with **P** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. From the BranchValet checkout, install dependencies once and start the console.
+Open the PR list with **P** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which `npm start` opens. From the BranchValet checkout, install dependencies once and start the console.
 
 ```sh
 npm ci
@@ -15,7 +15,7 @@ Press **P** in the Issues console to switch from the issues to all open PRs, inc
 
 - **Issue work goes on.** Polling, Auto Send and running agents continue while the list is open, and PR work continues when you leave it. The header shows Auto Send and the number of active issue agents. Messages from the issues appear at the bottom, marked **Issues**.
 - **One task per PR.** While an agent works on an issue, its PRs show **issue work**, **issue review** or **issue discussion**, and no review, test, discussion, fix or push starts on them. While a PR is being worked on, no agent starts on its issues. This covers the PR list, the review view (**V** on an issue) and Auto Send. It does not cover PR Dispatcher in another terminal, so use one of the two for a PR.
-- **Reviews keep the issue's labels in step.** On the branch of an issue in review, **v** starts the review of the Issues console by the other provider, and a push returns the issue to review. Other PRs are reviewed as described here.
+- **Reviews keep the issue's labels in step.** On the branch of an issue in review, **v** offers the review of the Issues console by the other provider, or **3** for Copilot. A Copilot review leaves the issue's labels as they are. A push returns the issue to review. Other PRs are reviewed as described here.
 - **Decisions of the issue** show up as **U** on its PR. They open over the issue list.
 - **Containers** used by an issue agent or a draft cannot be stopped or restarted from here.
 
@@ -99,8 +99,10 @@ Select a PR and press **L** (uppercase). Use the wheel or PgUp/PgDn to scroll, *
 
 Logs are local to this user under `~/.branch-valet/pr-logs`. Each repository and PR retains up to 100 events across restarts. Error excerpts may contain sensitive project output. Common credentials are masked. Reports themselves stay in memory, so retry a failed publication before closing the console.
 
+To read the logs of a PR that is no longer in the list, such as a merged one, give its number:
+
 ```sh
-npm run prs -- ../horizon-shelter logs 30
+npm run logs -- ../horizon-shelter 30
 ```
 
 ## Live usage and available actions

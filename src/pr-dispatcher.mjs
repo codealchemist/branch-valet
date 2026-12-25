@@ -19,10 +19,11 @@ import {settleTests} from './test-labels.mjs';
 import {agentPull} from './bridge-state.mjs';
 import {startBridge,waitingLine} from './bridge.mjs';
 
+const LEAVING='npm run prs is going away. Use npm start, then P.';
 async function main(){
   const [folder,command,provider]=process.argv.slice(2);
   if(!folder||folder==='--help'){
-    console.log('npm run prs -- <project-folder> [login claude|codex|logs PR]');
+    console.log('npm run prs -- <project-folder> [login claude|codex|logs PR]\n'+LEAVING);
     return;
   }
   if(command!=='logs'&&(!process.stdin.isTTY||!process.stdout.isTTY))throw Error('Interactive terminal required.');
@@ -83,7 +84,7 @@ async function main(){
   let bridge;
   const work=consoleWork(),git=github(repo,gh);
   const list=async()=>{const asked=Date.now();return settleTests(repo,await git.list(),git,asked);};
-  const app=createConsole({repo,work,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:{...git,list},rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
+  const app=createConsole({repo,work,notice:LEAVING,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:{...git,list},rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
   const onInput=withWheel(app.key,app.wheel);
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);

@@ -29,15 +29,15 @@ const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
 const field=(value,width)=>shorten(clean(value).replaceAll('\n',' '),width).padEnd(width);
 const pick=(key,title,action)=>({key,title,action});
-// waiting returns the line about what waits for you.
+// waiting returns the line about what waits for you. notice shows while there is no message.
 // embed runs this console inside the Issues console: {close(), pushed(pr), busy(pr):
-// why an issue's agent keeps the PR locked, reviewRequest(pr): {title, reason, action}|null}.
+// why an issue's agent keeps the PR locked, reviewRequest(pr): {title, provider, reason, action}|null}.
 // For one PR its review is the home view, under embed.heading. With embed.list it shows
 // all open PRs, plus {jump(): goes to the next running job, status(): text, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
 // work is what consoles of one process share, so that none starts what another runs.
 // Its leaving is set when quitting had to wait for that work.
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
-export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{}}) {
+export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
@@ -442,10 +442,20 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       if(!entry.published&&entry.complete&&!locked(pr,role))s.overlay.publish=()=>publish(pr,role,entry);
     })));
   }
+  const canAskCopilot=pr=>!embed?.busy?.(pr)&&!locked(pr,'review')&&!hasJob(pr,'fix')&&route(pr,'reviewer').length<=1&&!block(pr,'review','copilot');
   const reviewBusyMessage='Review already running or requested. Press a for activity.';
   function reviewButton(pr,title,action){
     // Reviews of an issue's PR belong to the Issues console, which also moves its labels.
     const request=embed?.reviewRequest(pr);
+    // Copilot reviews on GitHub, without the issue's agents and labels.
+    if(!single&&request&&canAskCopilot(pr)){
+      const ask=()=>{const now=embed.reviewRequest(pr);return !now||now.reason?show(now?.reason||'The issue is not in review.'):now.action();};
+      const choice=(provider,run)=>pick(String(assignments.reviewer.indexOf(provider)+1),providerName(provider),()=>{closeMenu();return run();});
+      return pick('v',request.title.split(' · ')[0],()=>{
+        s.overlay=null;
+        push('Start review on #'+pr.number,[...(request.reason?[]:[choice(request.provider,ask)]),choice('copilot',()=>dispatch(pr,'review','copilot'))]);
+      });
+    }
     if(single||request){
       return {...pick('v',request?.title||title,()=>request.action()),disabled:()=>Boolean(!request||request.reason),
         reason:request?.reason||'The issue is not in review.'};
@@ -1068,7 +1078,7 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
     const files=fileView();
     const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.overlay?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   Esc back':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   PgUp/PgDn details',width),
       ...(work.leaving?[shorten(quitNotice(pullJobs(s.busy),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
-      field(s.message||(embed?'':'Manual dispatch · labels alone do not start jobs'),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
+      field(s.message||(embed?'':notice),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
     const out=[color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open'+(embed?.status?'  |  '+embed.status():''))+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
     const line=waiting();
@@ -1231,8 +1241,9 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       const chosen=route(pr,roleKey(role));
       if(locked(pr,role)||chosen.length>1||role==='review'&&single)continue;
       const elsewhere=role==='review'&&embed?.reviewRequest(pr)&&'Ask for this review on issue '+issueOf(pr)+', not on the PR';
+      // Copilot reviews the PR on GitHub, so its issue has no part in it.
       for(const provider of role==='review'&&chosen.length?chosen:assignments[roleKey(role)])
-        if(!block(pr,role,provider))list.push(give({action:role,agent:provider,blocked:elsewhere||heldBy(provider,role,pr),run:()=>dispatch(pr,role,provider)}));
+        if(!block(pr,role,provider))list.push(give({action:role,agent:provider,blocked:provider!=='copilot'&&elsewhere||heldBy(provider,role,pr),run:()=>dispatch(pr,role,provider)}));
     }
     const report=s.reports.get(revision(pr))?.test;
     if(report?.complete&&!report.published&&!report.posting)list.push(give({action:'post-report',role:'test',state:[revision(pr),report.text],run:()=>publish(pr,'test',report)}));

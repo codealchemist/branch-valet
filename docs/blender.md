@@ -5,7 +5,7 @@ The [Issues console](../README.md) hosts the FIFO queue shared by Claude and Cod
 ## Install and activate
 
 1. Verify the local image with `docker image inspect blender-mcp-sandbox:5.3.1-lab1.0.3`. If missing, build it in the trusted blender-mcp-sandbox checkout using `docker build -t blender-mcp-sandbox:5.3.1-lab1.0.3 .`. The dispatcher never pulls an image from a registry.
-2. When active sessions have finished, restart the Issues console with `npm run issues -- <project-folder>`. Use **Restart containers** (**r**) for each provider in the dispatcher to rebuild the sandbox image and refresh the containers. Workspace and home volumes persist. Allow up to ten seconds for the status poll to attach the relay. Run one Issues console per Docker daemon. The PR console can run alongside it.
+2. When active sessions have finished, restart the Issues console with `npm start -- <project-folder>`. Use **Restart containers** (**r**) for each provider in the dispatcher to rebuild the sandbox image and refresh the containers. Workspace and home volumes persist. Allow up to ten seconds for the status poll to attach the relay. Run one Issues console per Docker daemon. The PR console can run alongside it.
 3. From the project root inside either agent container, run a smoke check.
 
 ```sh

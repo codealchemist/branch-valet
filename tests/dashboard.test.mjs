@@ -220,7 +220,8 @@ test('P lists all PRs over the issues while issue work goes on',async t=>{
  const plain=text=>text.replace(/\x1b\[[0-9;]*m/g,''),app=()=>s.review.app,frame=()=>plain(app().render(150,40));
  await key('P');
  assert.match(frame(),/Pull requests {2}o\/r {2}\| {2}2 open {2}\| {2}auto OFF · issue agents 0[\s\S]*37[\s\S]*PR 37[\s\S]*> +36[\s\S]*PR 36/,'starts on the PR of the selected issue');
- assert.match(frame(),/\[v\] Review · claude/,'the review of the issue');
+ assert.match(frame(),/\[v\] Review /);
+ key('v');assert.match(frame(),/\[1\] Claude[\s\S]*\[3\] Copilot/,'the review of the issue, or Copilot');key(esc);
  const [one]=menuRows()[0].filter(item=>item.shortcut==='v');assert.equal(one.disabled,false);
 
  s.runners.set(1,{issue:42,agent:codex,kind:'work',status:'running',started:Date.now()});

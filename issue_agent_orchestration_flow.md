@@ -1,10 +1,10 @@
 # BranchValet architecture
 
-[BranchValet](README.md) runs two independent Node.js terminal processes against a GitHub repository. `npm start` is a launcher that opens one of them. The Issues console also contains the PR list of the other one, so it can do all the work alone. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
+[BranchValet](README.md) runs two independent Node.js terminal processes against a GitHub repository. `npm start` opens the Issues console. It also contains the PR list of the other one, PR Dispatcher, so it can do all the work alone. PR Dispatcher is going away. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
 
 ```mermaid
 flowchart TD
-  Issues["Issues console · npm run issues<br/>issue list and PR list"]
+  Issues["Issues console · npm start<br/>issue list and PR list"]
   PRs["PR Dispatcher · npm run prs"]
   GH["GitHub issues, labels, PRs and comments"]
   Local["Shared Claude and Codex containers"]
@@ -43,7 +43,7 @@ The dashed line is built but [off until you check it](docs/duet-connection.md#tu
 
 ## Scheduling and coordination
 
-The [Issues console](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) leaves Auto Send off. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work. After each poll it also reads the open PRs and links each to the issues it closes or to the issue its `agent/issue-N` branch names. Their [progress](src/issue-prs.mjs) comes from the same saved records and steps as the PR console. A review or test running inside a separate PR Dispatcher shows up once it is recorded or posted.
+The [Issues console](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) leaves Auto Send off. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work. Each open Issues console [records itself](src/open-consoles.mjs) in `~/.branch-valet/consoles`, and a second one for the same repository asks before it opens. After each poll it also reads the open PRs and links each to the issues it closes or to the issue its `agent/issue-N` branch names. Their [progress](src/issue-prs.mjs) comes from the same saved records and steps as the PR console. A review or test running inside a separate PR Dispatcher shows up once it is recorded or posted.
 
 [PR Dispatcher](src/pr-dispatcher.mjs) polls up to 100 open PRs and 200 open issues every minute. It refreshes linked issues when a PR is selected. Assigning a PR label alone never starts a job. The [console](src/pr-console.mjs) tracks active tasks, pending Copilot requests, menus and reports in memory. The [GitHub adapter](src/pr-github.mjs) handles reads, label changes, requests and publication.
 

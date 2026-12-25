@@ -4,8 +4,8 @@ BranchValet coordinates Claude, Codex and GitHub Copilot across GitHub issues an
 
 | Console | Launch from the BranchValet checkout | Use it for |
 | --- | --- | --- |
-| Issues console | `npm run issues -- ../horizon-shelter` | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **P** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console), with everything PR Dispatcher does. |
-| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | The PR list on its own. Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
+| Issues console | `npm start -- ../horizon-shelter` | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **P** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console), with everything PR Dispatcher does. |
+| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | **Going away**, because **P** in the Issues console opens the same list. The PR list on its own. Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
 
 The project was called Issue Dispatcher before. If you used it under that name, [migrate your saved data](docs/migration.md) before you start a console.
 
@@ -76,7 +76,9 @@ gh auth status
 npm start -- ../horizon-shelter
 ```
 
-`npm start` asks which console to open: **i** for Issues or **p** for Pull requests, then **Enter**. `npm run issues` and `npm run prs` open one directly. You can do all the work from the Issues console: **P** opens the PR list and **i** returns to the issues.
+`npm start` opens the Issues console, the same as `npm run issues`. All the work happens there: **P** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
+
+If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
 In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Press **r** there to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **5** in the PR list or **6** in the issue list to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
 
@@ -86,11 +88,7 @@ After starting a provider for the first time, run `npm run security:setup` from 
 
 **The Issues console creates missing standard labels on startup. Auto Send defaults to off** in the [included configuration](tools/agent-sandbox/dispatcher.config.json). Start work with **w**, or press **a**, then **y**, to turn Auto Send on. The console first shows which issues are waiting to start. Eligible work can then start on the next poll. A saved value in `.dispatcher-state.json` overrides the configuration across repositories using this checkout.
 
-```sh
-npm run issues -- ../horizon-shelter
-```
-
-Both consoles can run in separate terminals. They poll GitHub every minute by default and share provider containers, but each schedules its own jobs. Avoid dispatching the same work from both. Stopping or restarting a provider affects both consoles.
+PR Dispatcher and the Issues console can run in separate terminals. They poll GitHub every minute by default and share provider containers, but each schedules its own jobs. Avoid dispatching the same work from both. Stopping or restarting a provider affects both consoles.
 
 ### Connect Claude Duet
 
@@ -157,9 +155,9 @@ In the Issues console, a push from this view or from the PR list returns the iss
 | --- | --- | --- |
 | Issues console **v**, or Auto Send on | The other provider inspects the issue branch in a separate checkout without GitHub access and ends with a verdict. The dispatcher posts it as an advisory review of that commit, which PR Dispatcher shows like its own. | Requested changes return the issue to `status:ready`. Press **w** to send it back, or let Auto Send do it. `review:complete` records a posted review, not a GitHub approval. |
 | **v** in the PR list or PR Dispatcher, with Claude or Codex | The provider analyzes the description and diff. The host immediately posts its `APPROVE` or `REQUEST_CHANGES` recommendation as an advisory comment under your GitHub account. | You choose whether to discuss, send back or merge. The recommendation alone does not requeue the issue. |
-| **v** in the PR list or PR Dispatcher, with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. |
+| **v** in the PR list or PR Dispatcher, with Copilot | The host requests a GitHub-hosted review. | Copilot publishes its own findings. The labels of the issue stay as they are. |
 
-In the PR list of the Issues console, **v** on the PR of an issue in review starts the first path, so the issue's labels move with it.
+In the PR list of the Issues console, **v** on the PR of an issue in review offers the other local agent, which starts the first path so the issue's labels move with it, or Copilot.
 
 For manual control over review and revision, turn off Auto Send before the issue enters review. PR Dispatcher blocks a new review while a linked issue has `review:pending`. See the [architecture and session lifecycle](issue_agent_orchestration_flow.md).
 

@@ -22,7 +22,7 @@ function fixture(t,prs){
   });
   const work=consoleWork(),posts=fakePosts('org/project'),calls=[];
   const git={list:async()=>prs,view:async number=>prs.find(pr=>pr.number===number),verify:async pr=>pr,assign:async(pr,key,value)=>{pr.labels.push({name:key+':'+value});},
-    diff:async()=>'+x',linkedIssues:async()=>[],discussion:async()=>({inline:[],comments:[]}),review:async()=>{calls.push('posted');return 'COMMENT';}};
+    diff:async()=>'+x',linkedIssues:async()=>[],discussion:async()=>({inline:[],comments:[]}),review:async()=>{calls.push('posted');return 'COMMENT';},requestCopilot:async pr=>{calls.push('copilot '+pr.number);}};
   const open=(embed={},options={})=>{
     const app=createConsole({repo:'org/project',work,posts,git,paint(){},quit(){calls.push('quit');},open(){},talk:async()=>{calls.push('talk');},
       rework:async()=>{calls.push('rework');},analyze:async()=>{calls.push('analyze');return 'APPROVE\nFine';},
@@ -48,12 +48,31 @@ test('the list shows every open PR with the actions of PR Dispatcher and returns
 
 test('the review of an issue in review stays with the Issues console',async t=>{
   const {calls,open}=fixture(t,[make(31,{headRefName:'agent/issue-7',labels:[{name:'reviewer:claude'}]}),make(32,{labels:[{name:'reviewer:claude'}]})]);
-  const app=open({reviewRequest:pr=>pr.number===31?{title:'Review · claude',reason:'',action:()=>calls.push('issue review')}:null});
+  let reason='';
+  const app=open({reviewRequest:pr=>pr.number===31?{title:'Review · claude',provider:'claude',reason,action:()=>calls.push('issue review')}:null});
   await app.refresh();
   assert.doesNotMatch(app.frame(),/\[w\] Assigned/,'assigned work does not go around it');
-  await app.key('v');assert.deepEqual(calls,['issue review']);
+  await app.key('v');assert.deepEqual(calls,[]);
+  await app.key('1');assert.deepEqual(calls,['issue review']);
+  app.key('v');reason='claude is busy.';await app.key('1');
+  assert.deepEqual(calls,['issue review'],'it became busy meanwhile');assert.equal(app.s.message,'claude is busy.');
+  app.key('v');assert.doesNotMatch(app.frame(),/\[1\] Claude/);assert.match(app.frame(),/\[3\] Copilot/,'Copilot does not wait for a local agent');app.key('\x1b');
   app.key('j');await settle();
   assert.match(app.frame(),/\[w\] Assigned/);
+});
+
+test('Copilot can review the PR of an issue in review',async t=>{
+  const {calls,open}=fixture(t,[make(31,{headRefName:'agent/issue-7'})]);
+  let busy='';
+  const app=open({busy:()=>busy,reviewRequest:()=>({title:'Review again · claude',provider:'claude',reason:'',action:()=>calls.push('issue review')})});
+  await app.refresh();
+  assert.deepEqual(app.remote(app.s.prs[0]).filter(item=>item.action==='review').map(item=>[item.agent,Boolean(item.blocked)]),[['claude',true],['copilot',false]],'Duet can ask for it too');
+  busy='Issue #7 has an active agent.';
+  assert.match(app.frame(),/\[v\] Review again · claude/,'no choice while an agent has the PR');
+  busy='';app.key('v');await app.key('3');
+  assert.deepEqual(calls,['copilot 31'],'only GitHub is asked');
+  assert.doesNotMatch(app.frame(),/\[3\] Copilot/);
+  await app.key('v');assert.deepEqual(calls,['copilot 31','issue review'],'not asked twice');
 });
 
 test('no PR work starts while an issue agent has the PR',async t=>{

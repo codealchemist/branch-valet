@@ -18,6 +18,7 @@ import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-o
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
 import {loadingAnimation, loadingFrame, containerLabel, workState, fitButtons, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
 import {withWheel,wheelRows} from "./wheel.mjs";
+import {nextKey,openConsole,openWarning} from "./open-consoles.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
 import {busyText,capacity} from "./agent-capacity.mjs";
@@ -176,7 +177,7 @@ function reviewView(issue,pr){
    close(){s.review=null;draw();},
    reviewRequest(){
     const button=reviewButtonFor(s.issues.find(q=>q.number===issue));
-    return button&&{title:button.label,reason:button.reason,action:()=>{s.review=null;return button.action();}};
+    return button&&{title:button.label,provider:button.provider,reason:button.reason,action:()=>{s.review=null;return button.action();}};
    },
    pushed:()=>reviewAgain(issue)}});
  reviews.set(pr.number,view);
@@ -215,7 +216,7 @@ function pullsView(){
    },
    reviewRequest(pr){
     const button=reviewButtonFor(ownIssue(pr));
-    return button&&{title:button.label,reason:button.reason,action:async()=>{await button.action();return view.app.refresh();}};
+    return button&&{title:button.label,provider:button.provider,reason:button.reason,action:async()=>{await button.action();return view.app.refresh();}};
    },
    async pushed(pr){if(ownIssue(pr))await reviewAgain(branchIssue(pr));}}});
  return pullList=view;
@@ -490,7 +491,7 @@ function reviewButtonFor(q){
  const reason=["running","stopping","discussing","reviewing"].includes(latestRunner(q.number)?.status)?"This issue already has an active agent.":
   reviewHeld(q.number)?"A review waits for your privacy decision. Press U.":
   prWork(q.number)?prWork(q.number):s.paused?"Dispatch paused. Press p to resume.":s.launching?"Preparing another launch.":activeRunner(agent)?agent+" is busy.":"";
- return {label:(labels(q).includes("review:complete")?"Review again":"Review")+" · "+runtimeProvider(agent),shortcut:"v",disabled:!!reason,reason,action:()=>reviewIssue(q,agent)};
+ return {label:(labels(q).includes("review:complete")?"Review again":"Review")+" · "+runtimeProvider(agent),shortcut:"v",provider:runtimeProvider(agent),disabled:!!reason,reason,action:()=>reviewIssue(q,agent)};
 }
 async function reviewIssue(q,agent){
  s.launching=true;msg("Looking up the pull request of issue #"+q.number+"…");
@@ -1426,6 +1427,11 @@ if(interactive){
 requireMigrated();
 try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
 if(!process.stdin.isTTY||!process.stdout.isTTY){console.error("Interactive TTY required.");process.exit(2);}
+try{
+ const {others,close}=await openConsole({repo:s.repo,folder:project});
+ process.once("exit",close);
+ if(others.length){process.stdout.write(openWarning(others));if(await nextKey()!=="y")process.exit(0);}
+}catch(e){msg("Could not check for other open consoles: "+e.message,15000);}
 try{await ensureStandardLabels();}catch(e){console.error("Could not create or list standard issue labels. Ensure the GitHub credentials can write repository labels.\n"+(e.stderr||e.message));process.exit(1);}
 const handleShutdown=()=>{if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)return;cleanup();process.exit(0);};
 process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);
