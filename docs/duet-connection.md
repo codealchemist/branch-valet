@@ -193,6 +193,19 @@ A refusal says why, for example "Codex is busy with issue 54 and PR 62, and it t
 
 Duet can look before it asks: `capacity` in `status.json` has the development jobs and the reviews of each agent, how many more of each it can take, when its [usage limit](../README.md#after-a-usage-limit) resets, and which turns run or wait. Each console knows only the PR work that it started.
 
+Each running turn there also says [how long it takes](../README.md#how-long-agents-take), in numbers and fixed words only:
+
+| Field | Meaning |
+| --- | --- |
+| `type` | `development`, `fix` or `review` |
+| `activeMinutes`, `normalMinutes` | How long it has worked, and the normal duration for that work and agent |
+| `stage` | `normal`, `long` from 1.2 times the normal duration, `overdue` from 2 times |
+| `activity` | `active`, `stuck` or `unknown` |
+| `minutesSinceActivity` | Left out while the activity is unknown |
+| `likelyCause` | Only for a stuck turn: `command`, `lost-command`, `model`, `left-running` or `unknown` |
+
+The command itself never leaves the computer. Discussions, and reviews started from the PR list, have only the fields they had before.
+
 ### Exact lines
 
 The session can also list what is possible now, for example when you ask Duet "what can I do with issue 12?". Each of those lines has a code:

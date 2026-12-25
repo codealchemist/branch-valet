@@ -23,6 +23,7 @@ import {nextKey,openConsole,openWarning} from "./open-consoles.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
 import {busyText,capacity,freeSlots} from "./agent-capacity.mjs";
+import {jobFor,longStatus,turnText} from "./turn-view.mjs";
 import {resourceStats} from "./resource-stats.mjs";
 import {usage,ready,rework,control,status as runtimeStatus} from "./pr-runtime.mjs";
 import {createConsole,consoleWork} from "./pr-console.mjs";
@@ -264,7 +265,7 @@ function pullsView(){
    header:()=>({auto:s.autoDispatch,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error}),
    issueWork(pr){
     const r=issuesOf(pr).map(latestRunner).find(r=>ACTIVE.includes(r?.status));
-    return r?{kind:r.kind,provider:runtimeProvider(r.agent),text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
+    return r?{issue:r.issue,kind:r.kind,provider:runtimeProvider(r.agent),text:"Issue #"+r.issue+" · "+runtimeProvider(r.agent)+" · "+r.kind+" · "+duration(Date.now()-(r.started||Date.now()))}:null;
    },
    decision(pr){
     const number=issuesOf(pr).find(n=>s.issues.some(q=>q.number===n)&&(reviewHeld(n)||(state=>state.pending&&!state.decision)(issueState(n))));
@@ -432,6 +433,8 @@ const pullRuns=q=>prJobs(q.number).length>0&&!undecided(issueState(q.number));
 function rowStatus(q,state,work=statusFor(q)){
  const runner=latestRunner(q.number),[job]=prJobs(q.number);
  if(reviewHeld(q.number))return {short:"Privacy [U]",tone:"35"};
+ const long=runner?.status==="running"?longStatus(jobFor(s.repo,"issue",q.number)):job&&!ACTIVE.includes(runner?.status)&&!undecided(state)&&longStatus(jobFor(s.repo,"pr",job.number));
+ if(long)return long;
  if(ACTIVE.includes(runner?.status))return {short:runner.status==="running"&&state.stage?state.stage:work.state,tone:"33"};
  if(!undecided(state)){
   if(job)return pullStatus(job);
@@ -681,13 +684,15 @@ function draw(){
  // Keep active work for the selected issue visible above its details, whole, and
  // leave some rows for these.
  const state=(parts,tone="1;33")=>a.push(...stateLines(parts,w-2,wrapText,h-a.length-bottomLines-4).map(line=>color("  "+line,tone)));
+ const turnState=(on,number)=>{const job=jobFor(s.repo,on,number),text=turnText(job);if(text)state({before:"  ",phase:text,after:""},longStatus(job)?"1;33":"33");};
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
   if(r.issue!==selected.number||!["running","stopping","reviewing"].includes(r.status))continue;
   const stage=r.kind==="work"?issueState(r.issue).stage:r.kind==="review"?"Independent review of PR #"+r.pr:"";
   state({before:loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · ":""),phase:String(stage||"").replace(/\s+/g," "),after:" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output"});
+  turnState("issue",r.issue);
  }
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)
-  for(const job of prJobs(selected.number))state(jobState(job,loadingFrame()));
+  for(const job of prJobs(selected.number)){state(jobState(job,loadingFrame()));turnState("pr",job.number);}
  if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:")),runner=latestRunner(selected.number);
   if(!ACTIVE.includes(runner?.status)&&!reviewHeld(selected.number)&&!pullRuns(selected)){const now=shownStatus(selected,issueState(selected.number));if(now.text)state({before:"",phase:now.text,after:""},"1;"+now.tone);}

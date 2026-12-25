@@ -22,6 +22,7 @@ import {container,proposalAction} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {bucketOf,busyText,freeSlots} from './agent-capacity.mjs';
 import {STEPS,SYNC,runSteps} from './push-pipeline.mjs';
+import {jobFor,longStatus,turnText} from './turn-view.mjs';
 import {headerLines,holding,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
 import {wheelRows} from './wheel.mjs';
 
@@ -1116,7 +1117,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       const state=reviewState(item),review=reports?.review;
       const saved=workflow(repo,item.number,true).read(),held=approvalStatus(saved);
       const elsewhere=embed?.issueWork?.(item);
-      const status=held|| (heldRole(item)?'Privacy [U]':both?'review + test':
+      const long=running&&longStatus(jobFor(repo,'pr',item.number))||elsewhere&&longStatus(jobFor(repo,'issue',elsewhere.issue));
+      const status=held|| (long&&!heldRole(item)?long.short+' · '+(running?running[0]:'issue '+elsewhere.kind):heldRole(item)?'Privacy [U]':both?'review + test':
         running?(['pipeline','proposal'].includes(running[1].role)?pullStatus(running[1]).short:running[1].role+' · '+running[0]):
         elsewhere?'issue '+elsewhere.kind:
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
@@ -1129,7 +1131,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       const steps=stepsFor(item,saved),tests=steps.find(step=>step.short==='Tests').status;
       const reviewing=active.find(([,job])=>job.role==='review')?.[0]||(elsewhere?.kind==='review'?elsewhere.provider:'');
       return {item,steps,reviewer:reviewing||reviewerOf(item)||'—',tests:{pending:'waiting',skipped:'—'}[tests]||tests,status:status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,working:Boolean(running||elsewhere),
-        wide:!held&&!heldRole(item)&&!both&&running&&pullStatus(running[1]).wide};
+        wide:!held&&!long&&!heldRole(item)&&!both&&running&&pullStatus(running[1]).wide};
     });
     // The Review column only grows for a text that asks for it. The titles give way.
     const statusWidth=Math.max(16,...list.map(row=>row.wide?row.status.length+1:0));
@@ -1153,9 +1155,11 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
       // Whole, on more rows when one is too short, but the details keep some rows.
       for(const [provider,job] of jobs(pr))out.push(...stateLines({before:loadingFrame()+' '+providerName(provider)+' '+job.role+' · ',phase:clean(job.phase||'Starting').replace(/\s+/g,' '),after:' · '+elapsed(job)+'   a Activity'},
         width-2,textLines,height-out.length-footer.length-4).map(line=>color('  '+line,'1;33')));
+      const turn=(on,number)=>{const text=turnText(jobFor(repo,on,number));if(text)out.push(...stateLines({before:'  ',phase:text,after:''},width-2,textLines,height-out.length-footer.length-4).map(line=>color('  '+line,'33')));};
+      if(jobs(pr).length)turn('pr',pr.number);
       if(pending(pr)&&!jobs(pr).length)out.push(color(shorten('  '+loadingFrame()+' '+(pr.legacyPending?'Issue review pending':'Copilot review requested · waiting for GitHub'),width),'1;33'));
       const elsewhere=embed?.issueWork?.(pr);
-      if(elsewhere)out.push(color(shorten('  '+loadingFrame()+' '+elsewhere.text,width),'1;33'));
+      if(elsewhere){out.push(color(shorten('  '+loadingFrame()+' '+elsewhere.text,width),'1;33'));turn('issue',elsewhere.issue);}
       const paused=!elsewhere&&embed?.paused?.(pr);
       if(paused)out.push(color(shorten('  Paused · Space resumes it',width),'1;35'));
       const next=!paused&&!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,new Set(rows.flat().map(item=>item.key)));

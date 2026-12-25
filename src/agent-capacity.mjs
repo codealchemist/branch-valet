@@ -5,6 +5,7 @@
 import {providerName} from './pr-model.mjs';
 import {bucketOf as turnBucket,defaults} from './resource-policy.mjs';
 import {registry} from './resource-registry.mjs';
+import {jobTarget,turnFigures} from './turn-view.mjs';
 
 const {review,development}=defaults.workers.agent;
 export const SLOTS={review,development};
@@ -34,9 +35,8 @@ const REASONS=[[/^(review|development) limit$/,'its agent has all turns of this 
 // The turns of every console on this computer, from the shared scheduler.
 export function turns(jobs){
   const found=jobs.filter(job=>job.kind==='agent').map(job=>{
-    const [,repo,pr,id]=/^([\w.-]+\/[\w.-]+) (?:(PR )|issue )?#(\d+)/.exec(job.label)||[];
     const agent=AGENTS.find(name=>job.container==='branch-valet-agent-'+name);
-    return {running:Boolean(job.running),agent,kind:turnBucket(job),...(id?{on:pr?'pr':'issue',number:Number(id),repo}:{}),...(job.running?{}:{reason:REASONS.find(([rule])=>rule.test(job.reason||''))?.[1]})};
+    return {running:Boolean(job.running),agent,kind:turnBucket(job),...jobTarget(job),...turnFigures(job),...(job.running?{}:{reason:REASONS.find(([rule])=>rule.test(job.reason||''))?.[1]})};
   });
   const list=running=>found.filter(item=>item.running===running).map(({running,...item})=>item);
   return {limitPerAgent:SLOTS,running:list(true),waiting:list(false)};

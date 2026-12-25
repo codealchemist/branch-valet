@@ -4,6 +4,7 @@ import {gitTransport} from './git-transport.mjs';
 // Host launcher for BranchValet review and interactive discussion.
 import {spawn} from 'node:child_process';
 import {resources,agentExec} from './resource-scheduler.mjs';
+import {watched} from './turn-watch.mjs';
 import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-viewer.mjs';
 
 const [provider,repo,issue,...args]=process.argv.slice(2);
@@ -12,9 +13,10 @@ const index=args.indexOf('/usr/local/bin/agent-entrypoint');
 const label=repo+' #'+issue+' '+args[index+1];
 const onWait=reason=>console.error('Waiting for resources: '+reason);
 const turn=args[index+1]==='review'?{bucket:'review',reviewTarget:repo+'#'+args[index+5]}:{bucket:'development'};
-const launch=()=>resources.run('agent',{container,label,onWait,...turn},async job=>{
-  const dir='/workspace/'+args[index+2]+'/issue-'+issue+(args[index+1]==='review'?'-review':'-work');
-  const review=args[index+1]==='review';
+const review=args[index+1]==='review',dir='/workspace/'+args[index+2]+'/issue-'+issue+(review?'-review':'-work');
+// Only reviews are measured. You are in a discussion.
+const launch=()=>resources.run('agent',{container,label,onWait,...turn},job=>review?watched(job,{type:'review',agent:provider,dir},()=>session(job)):session(job));
+async function session(job){
   console.error('Preparing the checkout');
   const {diverged}=await gitTransport({repo,container,dir}).checkout({kind:args[index+1],number:review?args[index+5]:issue,expected:review?process.env.DISPATCH_REVIEW_HEAD||'':''});
   if(diverged){
@@ -40,7 +42,8 @@ const launch=()=>resources.run('agent',{container,label,onWait,...turn},async jo
   if(shortcuts)await shortcuts();
   if(discussion&&!process.exitCode)await collectNote(container,job.id,repo,issue,false,provider);
   }finally{await finishBrowser();if(viewer)await clearPreviews(container,job.id);}
-});
+  return !process.exitCode;
+}
 if(args[index+1]==='discuss'){
   const workspace='workspace:/workspace/'+args[index+2]+'/issue-'+issue+'-work';
   await resources.run('workspace',{label,container:workspace,provider,onWait},launch);

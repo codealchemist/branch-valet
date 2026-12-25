@@ -4,6 +4,7 @@ import {browserSession} from './browser-session.mjs';
 import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-viewer.mjs';
 import {describeFinding} from './advisories.mjs';
 import {resources,agentExec} from './resource-scheduler.mjs';
+import {watched} from './turn-watch.mjs';
 import {createHash} from 'node:crypto';
 import {approved,requests,validateChange,alerts,pause} from './approvals.mjs';
 import {acceptedHashes,describe,redact,summary as privacySummary} from './privacy.mjs';
@@ -174,14 +175,14 @@ async function checkAudit(state,stage,context){
 }
 // Asks an agent to resolve conflicted files. Returns its summary.
 const resolveConflicts=(baseName,onto,step)=>files=>
-  resources.run('agent',{label,container,onWait:reason=>step('Waiting for '+provider+' · '+reason)},async job=>{
+  resources.run('agent',{label,container,onWait:reason=>step('Waiting for '+provider+' · '+reason)},job=>watched(job,{type:'fix',agent:provider,dir},async()=>{
     step(provider+' is resolving '+(files.length?files.join(', '):'the merge'));
     const prompt=conflictPrompt({number:n,target:pr?undefined:'the work on issue #'+n,baseName,onto,branch,files});
     const task=exec('docker',agentExec(entry(prompt),job.id),{maxBuffer:64<<20});
     task.child.stdin.end();
     const {stdout}=await task.catch(error=>{const output=error.stdout+'\n'+error.stderr;throw agentEnd(provider,output).message?agentError(provider,error.code,output):error;});
     return readable(stdout).trim().slice(-6000);
-  });
+  }));
 const remoteHead=()=>pr?expected:git('rev-parse','-q','--verify','refs/remotes/origin/'+branch).catch(()=>'');
 let versionNote='';
 // Prepares the checkout. If it and GitHub both have new commits, applies your
@@ -313,7 +314,9 @@ async function implement(repair,stage,state){
     (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
   await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json']);
   instructions='';
-  await resources.run('agent',{label,container,onWait:reason=>stage('Waiting for '+provider+' · '+reason)},async job=>{
+  // You are in a discussion, so its duration says nothing.
+  const measured=edit?(job,run)=>run():(job,run)=>watched(job,{type:pr?'fix':'development',agent:provider,dir},run);
+  await resources.run('agent',{label,container,onWait:reason=>stage('Waiting for '+provider+' · '+reason)},job=>measured(job,async()=>{
     stage(phase);
     let args=entry(message);
     if(edit){
@@ -350,7 +353,7 @@ async function implement(repair,stage,state){
       clearInterval(timer);await finishBrowser();
       if(interactive)await clearPreviews(container,job.id);
     }
-  });
+  }));
   const ready=await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>'');
   const raw=await run('docker',[...docker,'sh','-ec','if test -f .git/dispatcher-dependencies.json; then cat .git/dispatcher-dependencies.json; fi']);
   if(edit){

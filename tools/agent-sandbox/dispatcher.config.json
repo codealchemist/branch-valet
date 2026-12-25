@@ -20,6 +20,15 @@
       "updater":   {"limit": 1, "mib": 800}
     }
   },
+  "turns": {
+    "normalMinutes": {"development": 45, "fix": 30, "review": 20},
+    "minimumMinutes": 15,
+    "maximumMinutes": 60,
+    "runsNeeded": 10,
+    "runsUsed": 50,
+    "long": 1.2,
+    "overdue": 2
+  },
   "agentCommands": {
     "agent:claude": {
       "command": "{tooling}/tools/agent-sandbox/bin/agent-runtime.sh",

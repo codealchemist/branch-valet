@@ -365,6 +365,27 @@ Both consoles share an owner-only registry at `~/.branch-valet/resources`. Setti
 
 Run `node tools/agent-sandbox/tests/scheduler-smoke.mjs` to test recovery using the local sandbox image. It starts a temporary offline container and leaves active provider sessions untouched.
 
+## How long agents take
+
+BranchValet measures each agent turn and shows when it takes longer than normal. **It only measures and shows. It does not stop, restart or alert about a long turn.**
+
+A turn goes from the moment the agent gets its slot until its process ends. Waiting for a slot does not count, and neither does the time that the computer sleeps. A repair after failed tests is a new turn. Work on issues, fixes and conflicts of a PR, and reviews of an issue's PR are measured. Discussions are not, and neither are drafts, tests and reviews started from the PR list, which have their own fixed limits.
+
+The **normal duration** is what 9 of every 10 turns stayed within, among the last 50 finished ones, separately for each type of work and agent. It stays between 15 and 60 minutes. Until there are 10 finished turns, it is 45 minutes for development, 30 for fixes and conflicts, and 20 for reviews. These three values are guesses.
+
+| You see | Meaning |
+| --- | --- |
+| `Long` in the row | From 1.2 times the normal duration |
+| `Overdue` in the row | From 2 times the normal duration |
+| `Agent turn 58 min · normal 45 min · Long · active 2 min ago` in the details | The agent is slow, but it works |
+| `no progress for 25 min · probably waiting on …` in the details | From 1.2 times, nothing moved for half the normal duration, at least 10 and at most 30 minutes, in two checks in a row |
+| `activity unknown` | Docker did not answer, the session file was not found, or nothing measures the turn now |
+| `Waiting for 34 min · development limit` | The work has waited for a slot for more than 30 minutes |
+
+Every 2 minutes BranchValet checks if the agent's session file grew or if its processes used at least 5 seconds of CPU. An agent that repeats the same failing step therefore looks active. The likely cause comes from the last step in the session file. Claude Code and Codex can change the format of that file, and then the cause is unknown.
+
+The last 200 turns of each type of work and agent are in `~/.branch-valet/durations/turns.json`, only on this computer, with their duration, how they ended and their longest time without progress. A turn that you stop is not recorded. The values are under `turns` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json). Restart the consoles after changing them.
+
 ## Offline dependency scanning
 
 Run `npm run security:setup` once after building the provider sandbox image. Both consoles use the same [OSV-Scanner](https://google.github.io/osv-scanner/) v2.8.0 image pinned by digest. Re-run setup after upgrading the scanner. No local scanner binary is needed.
