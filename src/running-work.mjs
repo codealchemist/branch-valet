@@ -8,13 +8,14 @@ const cut=(text,width)=>text.length<=width?text:text.slice(0,Math.max(0,width-1)
 
 // busy is the shared work of the PR consoles. A job without a number changes containers.
 export const pullJobs=busy=>[...busy].map(([key,job])=>({on:'pr',provider:job.provider??key,number:job.number,issues:job.issues||[],
-  role:job.role,phase:oneLine(job.phase)||job.role,started:job.started}));
+  role:job.role,step:job.step,phase:oneLine(job.phase)||job.role,started:job.started}));
 export const issueJobs=(runners,stage=()=>'')=>runners.map(r=>({on:'issue',provider:r.agent.replace(/^agent:/,''),number:r.issue,
   phase:r.status==='stopping'?'stopping':r.kind==='work'&&oneLine(stage(r.issue))||r.kind,started:r.started}));
 
 // What a job on its PR means for the issue, short enough for the table.
 const DOING={fix:'feedback',review:'reviewing',test:'testing',discussion:'discussing',pipeline:'updating PR',proposal:'updating PR'};
-export const pullStatus=job=>({short:DOING[job.role]||'PR work',tone:'33'});
+// The table makes room for a wide one.
+export const pullStatus=job=>job.step==='sync'?{short:'Resolving conflicts',wide:true,tone:'33'}:{short:DOING[job.role]||'PR work',tone:'33'};
 
 const target=job=>job.number?(job.on==='pr'?'PR':'Issue')+' #'+job.number:'containers';
 // Only the phase gives way when the line is too long.
@@ -28,6 +29,21 @@ export function jobLines(jobs,width,{frame='',limit=3}={}){
   if(jobs.length>shown.length&&limit>0)lines.push(cut('  +'+(jobs.length-shown.length)+' more running'+(shown.length?'':'   [g] Go to them'),width));
   return lines;
 }
+
+// The state of an agent above the details of its issue. When one row is too short,
+// the first keeps the agent, the step and the time, and the whole description follows.
+export function stateLines({before,phase,after},width,wrap,limit=Infinity){
+  const all=before+phase+after;
+  if(all.length<=width)return [all];
+  const step=phase.split(' · ')[0],fits=(before+step+after).length<=width;
+  const first=fits?before+step+after:cut(before.replace(/ · $/,'')+after,width);
+  const rows=wrap(fits&&step!==phase?phase.slice(step.length+3):phase,Math.max(8,width-2)).filter(Boolean).map(row=>'  '+row);
+  const shown=rows.slice(0,Math.max(1,limit-1));
+  if(shown.length&&shown.length<rows.length)shown.push(cut(shown.pop()+' …',width));
+  return [first,...shown];
+}
+export const jobState=(job,frame)=>({before:frame+' '+providerName(job.provider)+' · '+target(job)+' · ',phase:job.phase,
+  after:(job.started?' · '+duration(Date.now()-job.started):'')+'   [g] Go to it'});
 
 // The start of a list row. The animation takes a free cell, so the row never moves.
 export function rowStart(number,selected,frame,{width,right=false}){

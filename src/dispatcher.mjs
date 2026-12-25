@@ -12,7 +12,7 @@ import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
-import {issueJobs,jobLines,nextJob,pullStatus,rowStart,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
+import {issueJobs,jobLines,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,quitNotice} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
 import {capture,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
@@ -564,7 +564,7 @@ function draw(){
  animate(running);
  const a=[color((running?loadingFrame()+" ":"")+"Issues console  "+(s.repo||"loading")+"  |  "+project,s.autoDispatch?"97;105":"1;36"),
  "Poll "+s.last+(s.polling?" (running)":"")+" / "+cfg.pollIntervalSeconds+"s  |  "+(s.autoDispatch?color(" 🚀 AUTO ON ","97;105"):" auto OFF ")+"  |  dispatch "+(s.paused?"PAUSED":"enabled")+"  |  U approvals · J jobs  |  agents "+jobs.filter(job=>job.number).length+(s.error?"  |  "+clip(s.error,50):""),
- color("─".repeat(Math.min(w,160)),"90"),color("   #  STATUS          ASSIGNMENT      AGENT        "+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE","1;36")];
+ color("─".repeat(Math.min(w,160)),"90"),""];
  const footer=footerLines(),bottomLines=footer.length+1;
  a.splice(2,0,...jobLines(jobs,w,{frame:loadingFrame(),limit:h<24?1:3}).map(line=>color(line,"1;33")));
  const wait=waitingLine(bridge?.waiting()||[]);if(wait)a.splice(1,0,color(clip(wait,w),"1;93"));
@@ -585,6 +585,10 @@ function draw(){
  ]:["Issue details unavailable."]):["Select an issue to see its details."];
  const listRows=Math.min(Math.max(0,available-2),Math.max(1,Math.ceil(available/3)),s.labelPicker?s.labelPicker.names.length||1:s.issues.length||1);
  const listLength=s.labelPicker?s.labelPicker.names.length:s.issues.length,listIndex=s.labelPicker?s.labelPicker.index:s.sel,start=Math.max(0,Math.min(listIndex-Math.floor(listRows/2),listLength-listRows));
+ const rows=s.labelPicker?[]:s.issues.slice(start,start+listRows).map(q=>rowStatus(q,workflow(s.repo,q.number).read()));
+ // The Agent column only grows for a text that asks for it. The titles give way.
+ const agentWidth=Math.max(11,...rows.map(now=>now.wide?now.short.length:0));
+ a[a.length-1]=color(clip("   #  STATUS          ASSIGNMENT      "+"AGENT".padEnd(agentWidth+2)+(w>=100?"PR     S T P R    ":"PR     ")+"ISSUE",w),"1;36");
  if(s.labelPicker){
   if(!s.labelPicker.names.length)a.push("   No manually assignable labels found.");
   for(let i=start;i<Math.min(s.labelPicker.names.length,start+listRows);i++){
@@ -595,27 +599,28 @@ function draw(){
   if(!s.issues.length)a.push("   No open issues. Press n to create some.",color(clip("   From Claude Duet or GitHub, check the text for private data before you create one.",w),"90"));
   for(let i=start;i<Math.min(s.issues.length,start+listRows);i++){
    const q=s.issues[i],st=find(q,"status:");
-   const progress=workflow(s.repo,q.number).read();
-   const now=rowStatus(q,progress);
-   const start=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,11).padEnd(11)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+clip(q.title,Math.max(8,w-(w>=100?70:59)));
+   const now=rows[i-start];
+   const head=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,agentWidth).padEnd(agentWidth)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+clip(q.title,Math.max(8,w-(w>=100?59:48)-agentWidth));
    const statusColor=st==="status:ready"?"32":st==="status:in-progress"?"33":st==="status:in-review"?"36":st==="status:done"?"90":"37";
    const [before,state,after]=row.split("\0");
-   a.push(i===s.sel?color((start+before+state+after).padEnd(w),"30;103"):color(start,issueWorking(q.number)?"1;33":statusColor)+color(before,statusColor)+color(state,now.tone||statusColor)+color(after,statusColor));
+   a.push(i===s.sel?color((head+before+state+after).padEnd(w),"30;103"):color(head,issueWorking(q.number)?"1;33":statusColor)+color(before,statusColor)+color(state,now.tone||statusColor)+color(after,statusColor));
   }
  }
  const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow?" Flow · f to return ":s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
  const captionAt=a.length;a.push(color(rule.slice(0,ruleStart)+caption+rule.slice(ruleStart+caption.length),"90"));
- // Keep active work for the selected issue visible above its details.
+ // Keep active work for the selected issue visible above its details, whole, and
+ // leave some rows for these.
+ const state=(parts,tone="1;33")=>a.push(...stateLines(parts,w-2,wrapText,h-a.length-bottomLines-4).map(line=>color("  "+line,tone)));
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
   if(r.issue!==selected.number||!["running","stopping","reviewing"].includes(r.status))continue;
   const stage=r.kind==="work"?issueState(r.issue).stage:r.kind==="review"?"Independent review of PR #"+r.pr:"";
-  a.push(color(clip("  "+loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · "+stage:"")+" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output",w),"1;33"));
+  state({before:loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · ":""),phase:String(stage||"").replace(/\s+/g," "),after:" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output"});
  }
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)
-  for(const line of jobLines(prJobs(selected.number),w-2,{frame:loadingFrame()}))a.push(color("  "+line,"1;33"));
+  for(const job of prJobs(selected.number))state(jobState(job,loadingFrame()));
  if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:")),runner=latestRunner(selected.number);
-  if(!ACTIVE.includes(runner?.status)&&!reviewHeld(selected.number)&&!pullRuns(selected)){const now=shownStatus(selected,issueState(selected.number));if(now.text)a.push(color(clip("  "+now.text,w),"1;"+now.tone));}
+  if(!ACTIVE.includes(runner?.status)&&!reviewHeld(selected.number)&&!pullRuns(selected)){const now=shownStatus(selected,issueState(selected.number));if(now.text)state({before:"",phase:now.text,after:""},"1;"+now.tone);}
   if(link){a.push(clip("  "+link.flow+"   f Flow",w));if(link.next&&!pullRuns(selected))a.push(color(clip("  Next: "+link.next,w),"1;36"));}
  }
  const detailAvailable=Math.max(1,h-a.length-bottomLines),maxScroll=Math.max(0,detailLines.length-detailAvailable);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {dashboard as s,key,linkedPrs,pullWork,rowStatus} from '../src/dispatcher.mjs';
-import {issueJobs,jobLines,nextJob,pullJobs,quitNotice,rowStart} from '../src/running-work.mjs';
+import {issueJobs,jobLines,jobState,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from '../src/running-work.mjs';
 import {consoleWork,createConsole} from '../src/pr-console.mjs';
 
 const job=(number,provider='claude',extra={})=>({on:'pr',number,provider,phase:'Isolated tests',started:Date.now()-65000,...extra});
@@ -125,4 +125,37 @@ test('the Agent column shows the work on the PR of an issue, not how the last wo
   assert.equal(short({stage:'Self-review'}),'Self-review');
   s.runners.clear();pullWork.busy.set('claude',{number:9,issues:[7],role:'fix'});assert.equal(short(),'✓ PR opened','work on another PR does not count');
   pullWork.busy.clear();assert.equal(short(),'✓ PR opened');
+});
+
+test('only the merge step of a conflict job says that conflicts are being resolved',()=>{
+  const of=step=>pullStatus(pullJobs(new Map([['claude',{number:59,role:'pipeline',step}]]))[0]);
+  assert.deepEqual(of('sync'),{short:'Resolving conflicts',wide:true,tone:'33'});
+  assert.equal(of('tests').short,'updating PR');assert.equal(of().short,'updating PR');
+});
+
+test('the state of an agent takes more rows when one is too short, and loses nothing',()=>{
+  const wrap=(text,width)=>{const out=[''];for(const word of text.split(' ')){const next=(out.at(-1)+' '+word).trim();if(next.length>width)out.push(word);else out[out.length-1]=next;}return out;};
+  const files='codex is resolving src/world/shelter.ts, src/world/weather.ts, tests/weather.test.ts';
+  const parts=jobState({on:'pr',provider:'codex',number:59,phase:'Merge base branch · '+files,started:Date.now()-65000},'*');
+  assert.deepEqual(stateLines(parts,200,wrap),['* Codex · PR #59 · Merge base branch · '+files+' · 1:05   [g] Go to it']);
+  assert.deepEqual(stateLines(parts,90,wrap),['* Codex · PR #59 · Merge base branch · 1:05   [g] Go to it','  '+files]);
+  const narrow=stateLines(parts,50,wrap);
+  assert.equal(narrow[0],'* Codex · PR #59 · 1:05   [g] Go to it');
+  assert.equal(narrow.slice(1).map(line=>line.trim()).join(' '),'Merge base branch · '+files);
+  assert.ok(narrow.every(line=>line.length<=50));
+  assert.match(stateLines(parts,50,wrap,2)[1],/…$/,'the rest of the screen keeps its rows');
+  assert.equal(stateLines(parts,50,wrap,2).length,2);
+  assert.deepEqual(stateLines({before:'* codex · work',phase:'',after:' · 1:05   e Output'},12,wrap).length,1);
+});
+
+test('a conflict job started from the PR list tells its issue, with the whole description',async t=>{
+  const dir=fs.mkdtempSync(join(tmpdir(),'running-')),before=process.env.DISPATCH_STATE_DIR;process.env.DISPATCH_STATE_DIR=dir;
+  t.after(()=>{if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;fs.rmSync(dir,{recursive:true,force:true});});
+  const work=consoleWork(),seen=[],conflicted={...pr(59),mergeable:'CONFLICTING',headRefName:'agent/issue-40'},long='codex is resolving '+'src/file.ts, '.repeat(40).trim();
+  const app=createConsole({repo:'o/r',work,paint(){},quit(){},open(){},ready:async()=>{},talk:async()=>{},
+    runProposal:async(_pr,_p,step,_file,say)=>{say(long);const [job]=pullJobs(work.busy);seen.push([step,job.issues[0],pullStatus(job).short,job.phase.endsWith(long)]);throw Error('stop here');},
+    git:{list:async()=>[conflicted],view:async()=>conflicted}});
+  await app.refresh();app.key('x');app.key('2');app.key('h');
+  for(let i=0;i<100&&!seen.length;i++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.deepEqual(seen,[['sync',40,'Resolving conflicts',true]]);
 });

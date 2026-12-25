@@ -698,12 +698,13 @@ export function createConsole({repo,talk,cleanMerged,log,git,analyze,runTests,re
       for(const step of steps){
         if(step.status!=='pending')continue;
         Object.assign(step,{status:'running',started:Date.now(),ended:undefined,detail:'Starting'});
-        flow.log='';job.phase=step.name;record(pr,p.provider,'pipeline',step.name+' started');
+        flow.log='';job.phase=step.name;job.step=step.id;record(pr,p.provider,'pipeline',step.name+' started');
         show('Push pipeline · '+step.name+' running for #'+pr.number+'…');
         try{
           if(step.id==='sync'&&ready)await ready(p.provider);
           flow.log=clean(await runProposal(pr,p,step.id,null,line=>{
-            step.detail=clean(line).replace(/\s+/g,' ').slice(0,200);job.phase=step.name+' · '+step.detail;paint();
+            const detail=clean(line).replace(/\s+/g,' ').slice(0,2000);
+            step.detail=detail.slice(0,200);job.phase=step.name+' · '+detail;paint();
           }));
           Object.assign(step,{status:'passed',ended:Date.now(),detail:step.done});
           if(step.id==='sync'){
