@@ -7,6 +7,7 @@ import {lastStep,outcome} from './issue-status.mjs';
 import {lastCheck,STEPS} from './pr-checks.mjs';
 import {pendingText} from './approvals.mjs';
 import {diagnostic} from './pr-log.mjs';
+import {systemText} from './system-failure.mjs';
 
 const LIMIT={tests:10,output:12,findings:20,line:240};
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
@@ -94,11 +95,11 @@ export function explain(state={},head){
     /^Two automatic review rework/.test(reason)?'limit':run?.result==='Infrastructure'&&/^Verification/.test(step)?'environment':'error');
   // An agent that stopped during a repair still has the failed tests to fix.
   const failed=run?.result==='Failed'&&state.repair?{...checked(run),attempts:state.failures,commit:run.sha}:null;
-  return {outcome:end,step,cause,reason:/^Decision saved/.test(reason)?'':reason,updated:state.updated,checks:failed,pending,limit:cause==='usage-limit'?state.limit:undefined};
+  return {outcome:end,step,cause,reason:/^Decision saved/.test(reason)?'':reason,updated:state.updated,checks:failed,pending,limit:cause==='usage-limit'?state.limit:undefined,system:pending?undefined:state.system};
 }
 const RUNS='Running tests';
 // A step of the update of a pull request.
-function explainCheck({step,sha,updated,result,phase,log,limit,reason=''}){
+function explainCheck({step,sha,updated,result,phase,log,limit,system,reason=''}){
   const tests=step===STEPS.tests,ran=phase===RUNS,at=phase?' Its last activity was "'+phase+'".':'';
   const checks=tests&&log!==undefined?{...testFailures(log),commit:sha}:null;
   const say=result==='failed'?checks?'':'The tests failed, but this run did not save which ones. Run the checks again to see them.':
@@ -106,7 +107,7 @@ function explainCheck({step,sha,updated,result,phase,log,limit,reason=''}){
     result==='running'?(tests?ran?'The tests started, but were cut off before they ended.':'The tests never started.'+at:'This step was cut off.'+at)+' The console closed or its process stopped.':
     (tests?ran?'The tests started, but did not finish. ':'The tests never started. ':'')+(checks?lines(reason)[0]||'':reason);
   return {outcome:limit?'needs-you':['running','unknown'].includes(result)?'interrupted':'failed',step,
-    cause:limit?'usage-limit':result==='failed'?'tests':result==='error'?tests?'environment':'error':'interrupted',reason:say,updated,checks,limit};
+    cause:limit?'usage-limit':result==='failed'?'tests':result==='error'?tests?'environment':'error':'interrupted',reason:say,updated,checks,limit,system};
 }
 const testLine=({failed,script,attempts,guard})=>(guard?count(failed,'change')+' to the existing tests without a reason':failed?count(failed,script&&/type|lint|tsc/.test(script)?'problem':'test')+' failed':'The checks failed')+(script?' in npm run '+script:'')+(attempts>1?', after '+attempts+' attempts':'');
 
@@ -114,6 +115,7 @@ const testLine=({failed,script,attempts,guard})=>(guard?count(failed,'change')+'
 export function causeLine(state){
   const why=explain(state);
   if(!why)return '';
+  if(why.system)return systemText(why.system);
   return why.cause==='tests'&&why.checks?[testLine(why.checks),why.checks.tests[0]||why.checks.output[0]].filter(Boolean).map(text=>diagnostic(text)).join(' · '):keyLine(why.reason);
 }
 // The section of the flow. It stays on your screen, so only keys and passwords are
@@ -123,6 +125,7 @@ export function failureLines(state,head){
   if(!why)return [];
   const {checks,pending}=why,open=pending&&!state.decision,all=lines(why.reason);
   return ['Stopped at  '+(why.step||'the start'),
+    ...(why.system?[systemText(why.system),...(why.system.skipped?['  '+why.system.skipped+', so it does not count.']:[])]:[]),
     ...(open?[pendingText(pending)+' · press U.']:[]),
     ...(why.limit?['Cause  '+limitText(why.limit)+' · '+resetText(why.limit),'  The account is shared with your other '+(why.limit.provider==='codex'?'Codex':'Claude')+' sessions. The work is kept.']:why.cause==='tests'&&checks?[]:all.slice(0,8).map(line=>'Cause  '+line).map((line,i)=>i?line.replace('Cause','     '):line)),
     ...(checks?[(why.cause==='tests'?'Cause  ':why.cause==='environment'?'Output  ':'Still to fix  ')+(why.cause==='environment'&&!checks.failed?'':testLine(checks)),...checks.tests.map(name=>'  ✗ '+name),...(checks.failed>checks.tests.length?['  … and '+(checks.failed-checks.tests.length)+' more']:[]),...checks.output.map(line=>'    '+line)]:[])].map(line=>diagnostic(line));

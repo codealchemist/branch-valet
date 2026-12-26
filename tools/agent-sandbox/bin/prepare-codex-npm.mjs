@@ -26,7 +26,7 @@ async function prepare(){
   receiver.stdout.on('data',data=>{dir+=data;});
   const done=child=>new Promise((resolve,reject)=>{
     child.once('error',reject);
-    child.once('close',code=>code===0?resolve():reject(Error(code===124?'Installing the dependencies took more than '+INSTALL_SECONDS/60+' minutes':'dependency transfer exited '+code)));
+    child.once('close',code=>code===0?resolve():reject(Object.assign(Error(code===124?'Installing the dependencies took more than '+INSTALL_SECONDS/60+' minutes':'dependency transfer exited '+code),{code})));
   });
   builder.stdin.on('error',()=>{});
   builder.stdin.end(source);
@@ -35,4 +35,6 @@ async function prepare(){
   console.log(dir.trim());
 }
 
-prepare().catch(error=>{console.error('Failed npm preparation:',error.message.slice(0,220));process.exitCode=1;});
+prepare().catch(error=>{console.error('Failed npm preparation:',error.message.slice(0,220));
+  // A timeout, and a container that did not start or was killed, are told apart by their code.
+  process.exitCode=[124,125,137].includes(error.code)?error.code:1;});

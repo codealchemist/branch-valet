@@ -10,7 +10,7 @@ const fields='number,title,url,author,state,isDraft,isCrossRepository,headRefOid
 export async function gh(args) {
   try {
     return (await execute('gh',args,{timeout:45000,maxBuffer:16<<20})).stdout;
-  } catch(e) { throw Error([e.stderr,e.stdout].filter(Boolean).join(' ').trim() || 'GitHub CLI request failed.'); }
+  } catch(e) { throw Error([e.stderr,e.stdout].filter(Boolean).join(' ').trim() || 'GitHub CLI request failed.',{cause:e}); }
 }
 
 export async function issueTitle(gh,repo,issue){

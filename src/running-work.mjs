@@ -36,9 +36,10 @@ export function jobLines(jobs,width,{frame='',limit=3}={}){
 
 // The top of both lists: what is open, what waits for you, how dispatch stands and
 // one line per job. updated is when GitHub was last read, every so many seconds.
-export function headerLines({title,running,auto,paused,awake,wait,updated,polling,seconds,jobs,error,frame,limit},width){
+export function headerLines({title,running,auto,paused,awake,wait,system,updated,polling,seconds,jobs,error,frame,limit},width){
   return [color(cut((running?frame+' ':'')+title,width),auto?'97;105':'1;36'),
     ...(wait?[color(cut(wait,width),'1;93')]:[]),
+    ...(system?[color(cut(system,width),'1;31')]:[]),
     'Poll '+updated+(polling?' (running)':'')+' / '+seconds+'s  |  '+(auto?color(' 🚀 AUTO ON ','97;105'):' auto OFF ')+'  |  dispatch '+(paused?'PAUSED':'enabled')+(awake?'  |  awake':'')+
       '  |  U approvals · J jobs  |  agents '+jobs.filter(job=>job.number).length+(error?'  |  '+cut(oneLine(error),50):''),
     ...jobLines(jobs,width,{frame,limit}).map(line=>color(line,'1;33'))];

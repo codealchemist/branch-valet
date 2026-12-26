@@ -23,6 +23,7 @@
     }
   },
   "buildCache": {"enabled": true, "keepGB": 4, "keepDays": 3},
+  "system": {"enabled": true, "macDiskGB": 10, "dockerDiskGB": 5, "swapMiBPerMinute": 50, "dockerMemoryPercent": 70, "loadPerCore": 2, "settleMinutes": 2},
   "turns": {
     "normalMinutes": {"development": 45, "fix": 30, "review": 20},
     "minimumMinutes": 15,

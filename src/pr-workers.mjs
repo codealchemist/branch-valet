@@ -43,7 +43,7 @@ export async function docker(args,input='',timeout=620000) {
   task.child.stdin.on('error',()=>{});
   task.child.stdin.end(input);
   try { return (await task).stdout; }
-  catch(e){throw Error(clean(e.stderr||e.stdout||'Docker command failed').slice(-2000));}
+  catch(e){throw Error(clean(e.stderr||e.stdout||'Docker command failed').slice(-2000),{cause:e});}
 }
 
 export async function discuss(provider,pr,context,mode='read-only',run=docker,launch=interactive,schedule=resources.run,edit=editDiscussion){
@@ -181,12 +181,16 @@ export async function runTests(repo,pr,onStage=()=>{},localArchive,approvedManif
       worker.stdout.on('data',append);worker.stderr.on('data',append);
       worker.stdin.on('error',()=>archive.kill());
       archive.stdout.pipe(worker.stdin);
-      const [source,code]=await done;
-      if(source!==0)throw Error('Could not stream PR archive. '+clean(log).slice(-500));
+      const started=Date.now(),[source,code]=await done;
+      // For system-failure.mjs. A run of 5 minutes ended because of the tests. Without a
+      // code, Docker did not even stop it in time.
+      const container=code===null?{system:{kind:'docker'}}:{cmd:'docker run',code:code===137&&Date.now()-started>=300000?124:code};
+      if(source!==0)throw Error('Could not stream PR archive. '+clean(log).slice(-500),{cause:[null,125,137].includes(code)?container:{cmd:localArchive?.[0]||'gh',code:source}});
       if(localArchive&&code!==0&&code!==42){
         const e=Error((code===124?'The checks took more than 5 minutes and were stopped. ':'Verification environment failed ('+code+'). ')+clean(log).slice(-700));
         e.log=clean(log);
         e.permanent=code===124||/PR changes npm manifests|Missing check or test script/.test(log);
+        if(!e.permanent)e.cause=container;
         throw e;
       }
       if(security)log=[security.summary,...(security.warnings||[]),log].join('\n');

@@ -3,9 +3,10 @@
 // step that was cut off can be told from one that failed.
 import {errorText} from './workflow.mjs';
 import {privacyPassed} from './pr-model.mjs';
+import {systemPart} from './system-failure.mjs';
 
 export const STEPS={sync:'Merge base branch',privacy:'Privacy',security:'Security',tests:'Tests',push:'Push'};
-const failed=(error,now)=>({result:error.log!==undefined&&error.failed?'failed':'error',updated:now,...(error.log===undefined?{}:{log:error.log}),...(error.limit?{limit:error.limit}:{}),reason:errorText(error)});
+const failed=(error,now)=>({result:error.log!==undefined&&error.failed?'failed':'error',updated:now,...(error.log===undefined?{}:{log:error.log}),...(error.limit?{limit:error.limit}:{}),...systemPart(error),reason:errorText(error)});
 
 // Wraps the record of a pull request. Every save keeps the current step, whoever
 // holds the rest of the record.

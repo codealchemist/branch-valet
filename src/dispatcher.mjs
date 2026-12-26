@@ -3,6 +3,7 @@ import {issueFlowLines} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
 import {agentEnd,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
+import {systemLine} from './system-failure.mjs';
 import {requireMigrated} from "./migrate.mjs";
 import {scheduleUpdates} from './security.mjs';
 import {oneByOne,pendingLabel,pendingText} from './approvals.mjs';
@@ -820,7 +821,7 @@ function draw(){
  const jobs=runningWork();
  const running=Boolean(pendingCommands||drafts?.running()||jobs.length||claims.size||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
- const a=[...headerLines({title:"Issues console  "+(s.repo||"loading")+"  |  "+project,running,auto:s.autoDispatch,awake:s.awake,paused:s.paused,wait:waitingLine(bridge?.waiting()||[]),
+ const a=[...headerLines({title:"Issues console  "+(s.repo||"loading")+"  |  "+project,running,auto:s.autoDispatch,awake:s.awake,paused:s.paused,wait:waitingLine(bridge?.waiting()||[]),system:systemLine(s.repo),
   updated:s.last,polling:s.polling,seconds:cfg.pollIntervalSeconds,jobs,error:s.error,frame:loadingFrame(),limit:h<24?1:3},w),
  color("─".repeat(Math.min(w,160)),"90"),""];
  const footer=footerLines(),bottomLines=footer.length+1;

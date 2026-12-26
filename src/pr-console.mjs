@@ -28,6 +28,7 @@ import {CHECKS,STEPS,SYNC,runSteps} from './push-pipeline.mjs';
 import {jobFor,longStatus,turnText} from './turn-view.mjs';
 import {headerLines,holding,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
 import {wheelRows} from './wheel.mjs';
+import {systemLine,systemText} from './system-failure.mjs';
 import {reviewNote} from './test-guard.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
@@ -407,10 +408,11 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         show('Report ready for #'+pr.number+' · e to inspect');
       }
     }catch(err){
-      record(pr,provider,role,'Failed during '+job.phase+' · '+err.message);
-      keep('Failed during '+job.phase+'\n'+err.message);exit=exit||1;
-      show('#'+pr.number+' · '+diagnostic(err.message));
-      if(selected()?.number===pr.number)modal('Dispatch error',diagnostic(err.message));
+      const cause=err.system?.system?systemText(err.system):'';
+      record(pr,provider,role,'Failed during '+job.phase+' · '+(cause&&cause+' · ')+err.message);
+      keep('Failed during '+job.phase+'\n'+(cause&&cause+'\n')+err.message);exit=exit||1;
+      show('#'+pr.number+' · '+(cause||diagnostic(err.message)));
+      if(selected()?.number===pr.number)modal('Dispatch error',(cause&&cause+'\n\n')+diagnostic(err.message));
     }finally{
       if(output)try{saveOutput(repo,'pr'+pr.number,role,provider,output,exit);}catch{}
       end();paint();await refresh();
@@ -1197,7 +1199,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const compact=width<85;
     const top=embed?.header?.(),name=(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open';
     // The Issues console shows the same header over both lists.
-    const out=top?headerLines({...top,title:name,running:running(),wait:waiting(),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width):
+    const out=top?headerLines({...top,title:name,running:running(),wait:waiting(),system:systemLine(repo),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width):
       [color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:name)+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
     const line=!top&&waiting();
     if(line)out.push(color(shorten(line,width),'1;93'));

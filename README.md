@@ -298,6 +298,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Dashboard export](docs/dashboard-export.md) covers the JSON file with the issues, PRs and runs of each repository.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Test guard](docs/test-guard.md) covers how BranchValet notices deleted, skipped or loosened tests, and what an agent has to explain.
+- [System failures](docs/system-failures.md) covers how BranchValet tells failures of the computer from those of the work.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.
 - [Agent sandbox](tools/agent-sandbox/README.md) covers persistent volumes, sign-in, runtime policies and screenshots.
@@ -435,6 +436,10 @@ Run `npm run cleanup` to clean up at once, or `npm run cleanup -- --list` to see
 At most two test browsers run at once, for all agents and consoles. An agent that needs another one waits up to 90 seconds and is then told to try later. Change `browser` in the [resource settings](tools/agent-sandbox/dispatcher.config.json) for another limit.
 
 When Docker is slow to answer the check before a job, BranchValet asks again twice, with more time, for up to 60 seconds in total. Installing dependencies has a limit of 6 minutes.
+
+## System failures
+
+When a job fails because of Docker, the disk, memory, the processor or the connection, BranchValet looks for the cause and shows it on the issue and at the top of both lists. It only records and shows: nothing is paused, cleaned or stopped. Run `npm run system` to see how the computer is now and the last failures. See [System failures](docs/system-failures.md) for what counts, the limits and what is kept.
 
 ## How long agents take
 

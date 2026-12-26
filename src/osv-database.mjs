@@ -21,7 +21,7 @@ export async function download(path,worker){
     task.stderr.on('data',data=>{err=(err+data).slice(-600);});
     await new Promise((resolve,reject)=>{
       task.once('error',reject);
-      task.once('close',code=>code===0?resolve():reject(Error('OSV database download failed. '+err)));
+      task.once('close',code=>code===0?resolve():reject(Error('OSV database download failed. '+err,{cause:{cmd:'docker run',code}})));
     });
   }finally{closeSync(fd);}
 }

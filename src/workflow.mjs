@@ -2,6 +2,7 @@ import {approved} from './approvals.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {failureLines,runSummary} from './failure.mjs';
 import {flowLines,workflowSteps} from './flow.mjs';
+import {noteFailure,systemPart} from './system-failure.mjs';
 import {lastCheck} from './pr-checks.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
@@ -21,7 +22,7 @@ export function workflow(repo,number,pr=false,root=process.env.DISPATCH_STATE_DI
     writeFileSync(tmp,JSON.stringify(state),{mode:0o600});
     renameSync(tmp,file);
   }
-  return {read,save,dir};
+  return {read,save,dir,label:repo+(pr?' PR #':' #')+Number(number)};
 }
 // The end of what a failed command printed, from a whole line on. A command that
 // said nothing gives its exit code, not its text, which can be a long script.
@@ -86,7 +87,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
   const submitted=Boolean(state.pending?.submission?.ready&&approved(state));
   // How many times the base branch moved while the checks of this run were running.
   let moves=0;
-  stage('Dependencies',{submitted,held:false,reason:'',interrupted:undefined,limit:undefined});
+  stage('Dependencies',{submitted,held:false,reason:'',interrupted:undefined,limit:undefined,system:undefined});
   try{
     while(state.failures<3){
       const sha=await implement(state.repair,stage,state);
@@ -124,8 +125,10 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
       stage('Repair '+state.failures+'/2');
     }
   }catch(e){
+    // Most were noted by the job that failed. This has the ones between two jobs.
+    await noteFailure(e,{label:store.label,work:state.stage,container:'branch-valet-agent-'+provider});
     if(e.pending){state.pending=e.pending;delete state.decision;}
-    stage(e.pending?.kind==='privacy'?'Privacy review':['security','secrets'].includes(e.pending?.kind)?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:errorText(e),limit:e.limit});
+    stage(e.pending?.kind==='privacy'?'Privacy review':['security','secrets'].includes(e.pending?.kind)?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:errorText(e),limit:e.limit,...systemPart(e)});
     throw e;
   }
 }

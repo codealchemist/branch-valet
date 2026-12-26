@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {accounting,defaults,memoryMiB,plan} from './resource-policy.mjs';
 import {registry,alive} from './resource-registry.mjs';
+import {noteFailure,noteStart} from './system-failure.mjs';
 import {begin} from './usage.mjs';
 
 const exec=promisify(execFile);
@@ -15,7 +16,7 @@ export async function patient(args,{run=exec,timeouts=[10000,20000,30000]}={}){
     try{return (await run('docker',args,{timeout,maxBuffer:2<<20})).stdout.trim();}
     catch(error){if(!error.killed||error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER')throw error;}
   }
-  throw Error('Docker did not answer "docker '+args[0]+'" after '+timeouts.length+' tries, '+timeouts.reduce((a,b)=>a+b)/1000+' seconds in total. The computer may be overloaded');
+  throw Object.assign(Error('Docker did not answer "docker '+args[0]+'" after '+timeouts.length+' tries, '+timeouts.reduce((a,b)=>a+b)/1000+' seconds in total. The computer may be overloaded'),{system:{kind:'docker'}});
 }
 const docker=args=>patient(args);
 export async function measure(run=docker){
@@ -74,7 +75,7 @@ async function orphanActive(job,sample){
 }
 
 export function scheduler({store=registry(),config=defaults,probe=measure,live=alive,
-  orphan=orphanActive,pollMs=750,maxAge=4000,usage}={}){
+  orphan=orphanActive,pollMs=750,maxAge=4000,usage,started,failed}={}){
   let refreshing;
   async function refresh(){
     const prev=store.read();
@@ -106,11 +107,17 @@ export function scheduler({store=registry(),config=defaults,probe=measure,live=a
     refreshing??=refresh().finally(()=>{refreshing=null;});
     return refreshing;
   }
-  async function run(kind,{label,container,signal,onWait,timeoutMs,provider,reviewTarget,work,level,bucket=kind==='agent'?'development':undefined},execute){
+  // The place in the queue is free before the readings of a failure are taken.
+  async function run(kind,options,execute){
+    try{return await hold(kind,options,execute);}
+    catch(error){await failed?.(error,{label:options.label,work:kind,container:options.container});throw error;}
+  }
+  async function hold(kind,{label,container,signal,onWait,timeoutMs,provider,reviewTarget,work,level,bucket=kind==='agent'?'development':undefined},execute){
     signal?.throwIfAborted();
     const id=randomUUID(),created=Date.now();
     const job={id,pid:process.pid,kind,created,provider,reviewTarget,bucket,work,level,label:String(label).replace(/[^a-zA-Z0-9._# /:-]/g,'').slice(0,95),
       container:container||'dispatch-'+kind+'-'+id,mib:kind==='workspace'?0:config.workers[kind].mib};
+    const readings=new AbortController();
     let measured,ok=false;
     await store.update(state=>{state.jobs.push(job);});
     try{
@@ -127,6 +134,7 @@ export function scheduler({store=registry(),config=defaults,probe=measure,live=a
         if(!current)throw Error('Resource reservation lost');
         if(current.running){
           measured=usage?.(current);
+          void started?.({signal:readings.signal});
           const result=await execute(current);
           ok=result!==false;
           return result;
@@ -137,6 +145,7 @@ export function scheduler({store=registry(),config=defaults,probe=measure,live=a
         await wait(pollMs,undefined,{signal});
       }
     }finally{
+      readings.abort();
       await store.update(state=>{
         state.jobs=state.jobs.filter(j=>j.id!==id);
         if(state.sample){
@@ -149,4 +158,4 @@ export function scheduler({store=registry(),config=defaults,probe=measure,live=a
   }
   return {run,snapshot};
 }
-export const resources=scheduler({usage:begin});
+export const resources=scheduler({usage:begin,started:noteStart,failed:noteFailure});

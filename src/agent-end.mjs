@@ -56,7 +56,7 @@ export function agentEnd(provider,output,now=Date.now()){
 }
 export function agentError(provider,code,output){
   const {message,limit}=agentEnd(provider,output);
-  return Object.assign(Error((limit?'':'Agent exited '+code+(message?'. ':''))+message),{limit});
+  return Object.assign(Error((limit?'':'Agent exited '+code+(message?'. ':''))+message),{limit,agent:true,code});
 }
 
 // Waits for an agent process. Its output still goes to the log, and the end of it
