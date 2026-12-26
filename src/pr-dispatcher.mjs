@@ -86,7 +86,7 @@ async function main(){
   let bridge,sweepDocker;
   const work=consoleWork(),git=github(repo,gh);
   const list=async()=>{const asked=Date.now();return settleTests(repo,await git.list(),git,asked);};
-  const app=createConsole({repo,work,notice:LEAVING,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>{void sweepDocker?.();return cleanupText(await cleanMergedPrs(repo));},log,usage,status,ready,manage,git:{...git,list},rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
+  const app=createConsole({repo,work,notice:LEAVING,talk,inTerminal,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>{void sweepDocker?.();return cleanupText(await cleanMergedPrs(repo));},log,usage,status,ready,manage,git:{...git,list},rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
   const onInput=withWheel(app.key,app.wheel);
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);

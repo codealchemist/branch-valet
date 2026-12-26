@@ -72,3 +72,49 @@ test('every action stays visible on a small terminal',()=>{
   assert.equal(lines.length,16);
   for(const label of ['Accept','Reject','Submit','Decide later'])assert.ok(lines.join('\n').includes(label));
 });
+
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const patch=value=>['diff --git a/src/m.js b/src/m.js','--- a/src/m.js','+++ b/src/m.js','@@ -1,3 +1,30 @@',' first',
+  ...Array.from({length:27},(_,i)=>i===16?'+owner '+value:'+line '+(i+2)),' last',' end'].join('\n');
+test('a finding shows the lines around it, and v opens the whole diff there',async()=>{
+  const asked=[],email=finding('m','email',{line:18});
+  const {screen,keys,view}=fixture([email],{loadFinding:async(item,options)=>{asked.push([item.key,options]);return patch(options.reveal?'ana@acme.dev':'[masked]');}});
+  assert.match(screen(),/Loading diff/);assert.equal(view.running(),true);
+  await settle();
+  const near=screen();
+  assert.equal(view.running(),false);
+  assert.match(near,/18⚑\+ owner \[masked\]/);
+  assert.match(near,/line 14/);assert.doesNotMatch(near,/\+ line 12\b|git show/);
+  keys('v');
+  assert.match(plain(view.render(100,16)),/Privacy review › Diff[\s\S]*Esc/);
+  assert.match(plain(view.render(100,16)),/18⚑\+ owner/);
+  view.key('\x1b[H');
+  assert.match(plain(view.render(100,16)),/first/);
+  view.key('\x1b');
+  assert.match(screen(),/○ decide +Email address/);
+  assert.deepEqual(asked,[['m',{reveal:false}]]);
+});
+test('e shows personal data until the finding changes, and never a key',async()=>{
+  const items=[finding('k','private-key'),finding('m','email',{line:18}),finding('n','email',{line:18})],asked=[];
+  const {store,screen,keys}=fixture(items,{loadFinding:async(item,{reveal})=>{asked.push([item.key,reveal]);return patch(reveal?'ana@acme.dev':'[masked]');}});
+  assert.doesNotMatch(screen(),/Show value/);
+  keys('e');screen();await settle();
+  keys('j');screen();await settle();
+  assert.match(screen(),/Show value/);assert.doesNotMatch(screen(),/ana@acme/);
+  keys('e');screen();await settle();
+  assert.match(screen(),/personal data is visible[\s\S]*ana@acme\.dev/);assert.match(screen(),/Hide value/);
+  keys('jk');
+  assert.doesNotMatch(screen(),/ana@acme/);
+  assert.deepEqual(asked.filter(([,reveal])=>reveal),[['m',true]]);
+  assert.doesNotMatch(JSON.stringify(store.read()),/ana@acme/);
+});
+test('an image opens among the images of the push, and a failure is explained',async()=>{
+  const file=(key,path)=>finding(key,'file',{path,line:undefined,context:undefined,preview:''}),opened=[];
+  const {screen,keys}=fixture([file('a','one.png'),file('b','data.zip'),file('c','two.jpg')],{loadFinding:assert.fail,
+    showImages:async(items,start)=>{opened.push([items.map(item=>item.path),start]);throw Error('Terminal already in use.');}});
+  assert.match(screen(),/View image/);
+  keys('j');assert.doesNotMatch(screen(),/View image|View diff/);assert.match(screen(),/git show/);
+  keys('j');assert.equal(keys('v'),undefined);await settle();
+  assert.deepEqual(opened,[[['one.png','two.jpg'],1]]);
+  assert.match(screen(),/Could not open the image\. Terminal already in use/);
+});

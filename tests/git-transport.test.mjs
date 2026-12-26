@@ -6,7 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {gitTransport,ciChanges,textPrivacy} from '../src/git-transport.mjs';
+import {findingReader,gitTransport,ciChanges,textPrivacy} from '../src/git-transport.mjs';
+import {maskDiff,valueHash} from '../src/privacy.mjs';
 import {scanSecrets} from '../src/secret-scanner.mjs';
 import {issueContext} from '../src/issue-context.mjs';
 
@@ -239,4 +240,36 @@ test('text for a repository without commits is still checked, and a failed read 
   await assert.rejects(texts()(text));
   await exec('git',['init','-q','--bare',remote]);
   assert.equal((await texts({root:join(root,'other')})(text)).items.length,1);
+});
+
+test('a finding is read on the host from its own commit, masked, whatever the checkout says',async t=>{
+  const {root,dir,git,commit,base,transport}=await setup(t);
+  const run=(file,args,options)=>file==='git'?exec(file,args,options):assert.fail('The container is not needed');
+  const reader=findingReader({repo:'o/r',run,root:join(root,'state')});
+  await transport.checkout({kind:'work',number:7});
+  const token='password = "Zx9-kk2-Qw81"',mail='ana.lopez@acme-corp.dev';
+  const added=await commit(dir,{'team.txt':'intro\nowner '+mail+'\n'+token+'\nend\n','.env':'API=abcdef12345\n','pic.png':'not really'},'add');
+  const sha=await commit(dir,{'team.txt':'intro\n'},'remove');
+  // The agent can make its own Git show another commit.
+  await git(dir,'replace',added,base);
+  const {findings}=await transport.privacy({sha,base});
+  const find=(type,path='team.txt')=>findings.find(item=>item.type===type&&item.path===path);
+  const state={pending:{sha,base,items:findings.filter(item=>!['credential','private-key'].includes(item.type)),secrets:findings.filter(item=>item.type==='credential').map(item=>item.hash)}};
+  const shown=await reader.diff(find('email'),state);
+  assert.match(shown,/\+owner \[masked\]/);assert.match(shown,/\+end/);
+  assert.doesNotMatch(shown,/ana\.lopez|Zx9/);
+  const open=await reader.diff(find('email'),state,{reveal:true});
+  assert.match(open,/\+owner ana\.lopez@acme-corp\.dev/);assert.doesNotMatch(open,/Zx9/);
+  await assert.rejects(reader.diff(find('credential','.env'),{pending:{...state.pending,items:findings}}),/contents are not shown/);
+  await assert.rejects(reader.diff({...find('email'),path:'.env'},state),/contents are not shown/);
+  assert.equal(String(await reader.image(find('file','pic.png'))),'not really');
+  await assert.rejects(reader.diff({...find('email'),commit:'a'.repeat(40)},state),/no longer on this computer/);
+});
+test('a value that no rule finds again hides its whole line',()=>{
+  const diff='@@ -1 +1,3 @@\n same\n+odd value here\n+plain';
+  assert.equal(maskDiff(diff,{text:'same\nodd value here\nplain',places:[{line:2,context:'odd •••'}]}),'@@ -1 +1,3 @@\n same\n+odd •••\n+plain');
+});
+test('a name is masked wherever the diff has it',()=>{
+  const text='by Ana Lopez\nAna  Lopez wrote it';
+  assert.doesNotMatch(maskDiff('@@ -0,0 +1,2 @@\n+'+text.replace('\n','\n+'),{text,people:['Ana Lopez'],hidden:[valueHash('Ana Lopez')]}),/Lopez/);
 });

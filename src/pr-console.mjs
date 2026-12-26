@@ -2,6 +2,8 @@ import {handoffContext,prNoteSources} from './handoff.mjs';
 import {approved,pendingLabel,pendingText,status as approvalStatus} from './approvals.mjs';
 import {decisionView} from './divergence-view.mjs';
 import {outbox} from './outbox.mjs';
+import {imageSource,isImage} from './clean-image.mjs';
+import {viewImages} from './image-viewer.mjs';
 import {openInSublime,reviewTools as defaultReviewTools} from './review-tools.mjs';
 import {reviewMarkdown} from './pr-review.mjs';
 import {startLiveTest} from './live-test.mjs';
@@ -43,7 +45,7 @@ const pick=(key,title,action)=>({key,title,action});
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
 // background runs updates and fixes so that they outlive the console, see
 // background-work.mjs. Without it they run in this process.
-export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
+export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reading:false,reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
@@ -550,7 +552,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     const state=store.read();
     if(!state.pending||state.decision||s.approval)return false;
     s.overlay=null;
-    s.approval=decisionView(store,{...reviewTools({repo,number:pr.number,pr:true,store,paint}),discuss:Boolean(talk)});
+    s.approval=decisionView(store,{...reviewTools({repo,number:pr.number,pr:true,store,paint,inTerminal}),discuss:Boolean(talk)});
     s.approval.pr=pr;
     // Another view of this process may have decided meanwhile.
     s.approval.over=()=>{const now=store.read();return now.pending?.id!==state.pending.id||Boolean(now.decision);};
@@ -733,6 +735,15 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     try{diff=diffText(await view.load(view.paths[index]))||'No textual diff.';}
     catch(err){diff=diagnostic(err.stderr||err.message);}
     if(view===fileView()&&request===view.request){view.diff=diff;paint();}
+  }
+  // A changed image, before and after. One of the two can be missing.
+  async function openImage(pr,p,path){
+    try{
+      const {before,after}=await runProposal(pr,p,'image',path);
+      const images=[[before,'before'],[after,'after']].filter(([bytes])=>bytes).map(([bytes,name])=>({name:name+' · '+path,load:()=>bytes}));
+      await inTerminal(()=>showImages({source:imageSource('Changed image',images,{start:images.length-1})}));
+    }catch(error){show('Could not open the image. '+clean(error.stderr||error.message));}
+    paint();
   }
   // Push pipeline for a reviewed local update: privacy and security checks, isolated
   // tests, then push and comment. Each step shows its status and current
@@ -980,7 +991,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
         const result=await runProposal(pr,p,action);
         if(action==='files'){
           if(parent!==s.menus.at(-1))return;
-          const files={paths:result,index:0,request:0,diff:'',load:path=>runProposal(pr,p,'diff',path)};
+          const files={paths:result,index:0,request:0,diff:'',load:path=>runProposal(pr,p,'diff',path),
+            ...(inTerminal?{image:path=>openImage(pr,p,path)}:{})};
           s.menus.push({title:'Changed files · #'+pr.number,parent:'Files',files});
           s.column=s.row=s.scroll=0;s.message='';
           if(result.length)await selectFile(files,0);
@@ -1087,6 +1099,7 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
     if(view){
       const step=(key,title,delta)=>view.paths[view.index+delta]?[pick(key,title,()=>selectFile(view,view.index+delta))]:[];
       return [[...(view.paths.length?[pick('Tab',view.reading?'Choose file':'Read diff',()=>readDiff(!view.reading))]:[]),
+        ...(view.image&&isImage(view.paths[view.index]||'')?[pick('v','View image',()=>view.image(view.paths[view.index]))]:[]),
         ...step('n','Next file',1),...step('p','Previous file',-1),pick('Esc','Back',back)]];
     }
     if(s.menus.length)return [s.menus.at(-1).items,[pick('Esc','Back',back)]];

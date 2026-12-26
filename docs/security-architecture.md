@@ -130,6 +130,10 @@ Each [worker](../src/blender-worker.py) starts from a local image with networkin
 
 **What is kept.** The saved request holds the rule, file, line, commit, a masked preview, the masked line and a hash. The hash uses a random key in `~/.branch-valet/privacy.key`, so it cannot be reversed by trying likely values. The value itself is not saved with the request or sent to an agent. The agent's own checkout still contains it, and a rejected PR summary stays in the local record until the agent writes a new one. A held issue, review or report stays in the memory of the console, never in the workflow record. An issue draft and the output log of a review are stored locally with their full text.
 
+**What the review shows.** The host reads the diff of a finding from its private bare repository, not from the agent's checkout, so the agent cannot change it. Values are masked again for display. If a value cannot be found again in the diff, its whole line is replaced with the masked line of the finding. The request also keeps the hashes of the keys found in the same scan, so that Privacy masks a key that Security has not asked about yet.
+
+**Images.** An image of a pull request never goes to the terminal as it is, because terminals have had flaws that a crafted file can use. A throwaway container decodes it and writes a new PNG without metadata. The container has no network, mounts or credentials, a read-only root, no capabilities and a 25-second limit. SVG files are only shown as text.
+
 **After a rejection.** The agent is told to rebuild its unpushed commits. Commits already on GitHub are never rewritten. The next check reads the commits again, so a deletion on top of them is not enough.
 
 **Limits.** The agent's provider may have seen the data while the agent worked. The check controls publication on GitHub, not what an agent reads. Text written directly on GitHub or by other tools, and the contents of images, documents and archives are not checked. Turn on GitHub's [push protection](https://docs.github.com/en/code-security/secret-scanning/push-protection-for-users) as a second layer for secrets, also for manual pushes.

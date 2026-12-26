@@ -168,7 +168,7 @@ function openHeldReview(number){
 function openIssueApproval(number){
  const store=workflow(s.repo,number),state=store.read();
  if(s.approval||s.drafting||s.review||!state.pending||state.decision)return false;
- s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw}),discuss:canDiscuss(state.provider)});s.approval.issue=number;
+ s.approval=decisionView(store,{...reviewTools({repo:s.repo,number,store,paint:draw,inTerminal}),discuss:canDiscuss(state.provider)});s.approval.issue=number;
  // Duet may have decided meanwhile.
  s.approval.over=()=>{const now=store.read();return now.pending?.id!==state.pending.id||Boolean(now.decision);};
  draw();return true;
@@ -275,7 +275,7 @@ function prConsole(view,prefix,options){
   view.said=text;draw();
  };
  return view.app=createConsole({repo:s.repo,background:consoleJobs(s.repo),work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),saveOutput:saveLog,paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready,
-  open:item=>openUrl(item.url),talk:(...args)=>inTerminal(()=>discussPr(...args)),...options});
+  open:item=>openUrl(item.url),talk:(...args)=>inTerminal(()=>discussPr(...args)),inTerminal,...options});
 }
 function reviewView(issue,pr){
  if(reviews.has(pr.number))return reviews.get(pr.number);

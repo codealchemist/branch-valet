@@ -171,7 +171,8 @@ async function scanPublished(sha,state,submission){
 async function decideFindings(kind,name,findings,sha,state,submission){
   const open=findings.filter(item=>!Object.hasOwn(state.acceptedPrivacy||{},item.key));
   state[kind]={sha,summary:name+' · '+(findings.length?privacySummary(findings)+(open.length?' · '+open.length+' to decide':' · all accepted'):'nothing found')};
-  if(open.length)pause(kind,contextOf(sha,submission),open);
+  // The diff of a finding masks every key in the file, also those of the other step.
+  if(open.length)pause(kind,{...contextOf(sha,submission),secrets:(await scanPublished(sha,state,submission)).filter(isSecret).map(item=>item.hash)},open);
 }
 async function checkPrivacy(sha,state,stage,submission){
   stage('Privacy scan · checking every unpublished commit');

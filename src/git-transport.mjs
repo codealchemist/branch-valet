@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {POLICY,describe,inspectFiles,parsePolicy} from './privacy.mjs';
+import {POLICY,acceptedHashes,describe,inspectFiles,isSecret,maskDiff,parsePolicy,readText,valueHash} from './privacy.mjs';
 
 const exec=promisify(execFile);
 const hash=text=>createHash('sha256').update(text).digest('hex');
@@ -237,6 +237,37 @@ export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
     await host('push','-q',url,sha+':refs/heads/'+branch);
   }
   return {sync,checkout,privacy,push};
+}
+
+// Reads what a finding of a paused push is about from the bare repository, which the
+// privacy check filled. The agent cannot change what this shows, and its container
+// does not have to run.
+const DIFF_LIMIT=2<<20,EMPTY_TREE='4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+export function findingReader({repo,run=exec,root=state()}){
+  const {host,feed,exists,collaborators}=bareRepository({repo,run,root});
+  const file=(commit,path)=>feed(['cat-file','blob',commit+':'+path],'',{encoding:'buffer'});
+  async function check(item){
+    if(!SHA.test(item.commit||''))throw Error('This finding is not in a file of a commit.');
+    if(!await exists(item.commit))throw Error('The commit is no longer on this computer. Run the privacy check again.');
+  }
+  // reveal shows personal data. Keys and credentials always stay masked.
+  async function diff(item,state,{reveal=false}={}){
+    await check(item);
+    const {pending}=state,{commit,path}=item,buffer=await file(commit,path),{text}=readText(buffer);
+    const near=pending.items.filter(other=>other.commit===commit&&other.path===path);
+    const hidden=[...(pending.secrets||[]),...acceptedHashes(state),...pending.items.filter(other=>!reveal||isSecret(other)).map(other=>other.hash)];
+    // The whole file is the secret, such as an .env file.
+    if(path!==POLICY&&(near.some(other=>isSecret(other)&&!other.line)||[text,buffer.toString('base64')].some(value=>hidden.includes(valueHash(value)))))
+      throw Error('The whole file is a key or a credential, so its contents are not shown.');
+    const parent=await host('rev-parse','--verify','-q',commit+'^1').then(out=>out.trim(),()=>EMPTY_TREE);
+    const raw=await host('--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames',parent,commit,'--',path);
+    if(raw.length>DIFF_LIMIT)throw Error('This diff is over 2 MB, too large to show here.');
+    const tips=[];
+    for(const id of new Set([pending.base,pending.expected].filter(id=>SHA.test(id||''))))if(await exists(id))tips.push(id);
+    return maskDiff(raw,{text,...await collaborators(tips),hidden,places:near.filter(other=>other.line&&other.context!==undefined&&(!reveal||isSecret(other)))});
+  }
+  async function image(item){await check(item);return file(item.commit,item.path);}
+  return {diff,image};
 }
 
 // Checks text before the host posts it on GitHub: issues, reviews and reports.

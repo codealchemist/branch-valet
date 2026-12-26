@@ -132,7 +132,7 @@ export async function rework(provider,pr,options){
 const withoutStages=text=>String(text||'').split('\n').filter(line=>!line.startsWith('::stage ')).join('\n').trim();
 export async function proposalAction(pr,p,action,file,onStage,run=exec){
   const name=container(p.provider);
-  if(['files','diff','sublime'].includes(action)){
+  if(['files','diff','sublime','image'].includes(action)){
     // After a base merge, compare with Git's automatic merge: that shows how
     // conflicts were resolved, without the commits already in the base branch.
     let from=p.expected;
@@ -141,6 +141,14 @@ export async function proposalAction(pr,p,action,file,onStage,run=exec){
         .catch(error=>{if(error.code===1)return error;throw error;});
       from=String(stdout).split('\n')[0];
       if(!/^[0-9a-f]{40,64}$/.test(from))throw Error('Could not reproduce the automatic merge.');
+    }
+    if(action==='image'){
+      const read=async commit=>{
+        const {stdout}=await run('docker',['exec','-w',p.dir,name,'git','--no-replace-objects','--literal-pathspecs','ls-tree','-z',commit,'--',file]);
+        const [,id]=/^100\d{3} blob ([0-9a-f]{40,64})\t/.exec(stdout)||[];
+        return id?(await run('docker',['exec','-w',p.dir,name,'git','--no-replace-objects','cat-file','blob',id],{encoding:'buffer',maxBuffer:32<<20})).stdout:null;
+      };
+      return {before:await read(from),after:await read(p.sha)};
     }
     const args=['exec','-w',p.dir,name,'git','--literal-pathspecs','diff','--no-ext-diff','--no-textconv',...(action==='files'?['--name-only','-z']:[]),from,p.sha,'--',...(file?[file]:[])];
     const {stdout}=await run('docker',args,{maxBuffer:32<<20});

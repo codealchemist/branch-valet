@@ -314,4 +314,25 @@ export function redact(value,accepted=[]){
   }
   return text;
 }
+// Masks the diff of one file version before the owner sees it. text is that version.
+// hidden: hashes of the values to mask. places: [{line, context}], the lines of
+// findings to mask and their masked form, for a value that cannot be found again.
+export function maskDiff(diff,{text,people=[],hidden=[],places=[]}){
+  const raw=String(diff),hashes=new Set(hidden);
+  const values=detect(text,{people}).map(item=>item.value).filter(value=>hashes.has(valueHash(value)));
+  let masked=raw;
+  for(const part of new Set(values.flatMap(value=>value.split(/\r?\n/)).filter(part=>part.trim().length>2).sort((a,b)=>b.length-a.length)))
+    masked=masked.replaceAll(part,'[masked]');
+  masked=redact(masked,hidden);
+  const contexts=new Map(places.map(({line,context})=>[line,context])),before=raw.split('\n');
+  let number=0;
+  // Masking never adds or removes a line, so both texts match line by line.
+  return masked.split('\n').map((line,i)=>{
+    const hunk=/^@@ -\d+(?:,\d+)? \+(\d+)/.exec(line);
+    if(hunk){number=Number(hunk[1]);return line;}
+    if(!number||!/^[+ ]/.test(line))return line;
+    const context=contexts.get(number++);
+    return context!==undefined&&line===before[i]?line[0]+context:line;
+  }).join('\n');
+}
 export const acceptedHashes=state=>Object.values(state.acceptedPrivacy||{});

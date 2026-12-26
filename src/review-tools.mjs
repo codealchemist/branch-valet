@@ -7,6 +7,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {consult} from './pr-workers.mjs';
 import {container as providerContainer} from './pr-runtime.mjs';
+import {findingReader} from './git-transport.mjs';
+import {imageSource} from './clean-image.mjs';
+import {viewImages} from './image-viewer.mjs';
 import {acceptedHashes,redact} from './privacy.mjs';
 import {repoKey} from './task-output.mjs';
 
@@ -21,11 +24,12 @@ export async function openInSublime(name,text,type='.diff'){
   return 'Opened '+file+' in Sublime Text.';
 }
 
-export function reviewTools({repo,number,pr=false,store,paint,run=exec,ask=consult}){
-  const {pending,provider}=store.read();
+// inTerminal(run) hands the terminal over while run() draws on it.
+export function reviewTools({repo,number,pr=false,store,paint,inTerminal,run=exec,ask=consult,findings=findingReader({repo})}){
+  const {pending,provider}=store.read(),target=(pr?'PR #':'Issue #')+number;
   const container=providerContainer(provider),dir=workspace(repo,number,pr);
   return {
-    target:(pr?'PR #':'Issue #')+number,
+    target,
     paint,
     // Read-only comparisons in the paused checkout.
     git:async(...args)=>(await run('docker',['exec','-w',dir,container,'git','-c','core.hooksPath=/dev/null',...args],{maxBuffer:32<<20,timeout:30000})).stdout,
@@ -36,6 +40,10 @@ export function reviewTools({repo,number,pr=false,store,paint,run=exec,ask=consu
       // Shown on screen and sent to the reviewing agent.
       return redact(stdout,acceptedHashes(store.read()));
     },
+    // The diff of the commit that has a privacy finding, masked. See findingReader.
+    loadFinding:(item,options)=>findings.diff(item,store.read(),options),
+    ...(inTerminal?{showImages:(items,start)=>inTerminal(()=>viewImages({source:imageSource('Images of '+target,
+      items.map(item=>({name:item.path,load:()=>findings.image(item)})),{start})}))}:{}),
     analyze:(name,prompt)=>ask(name,prompt,repo+(pr?' PR #':' #')+number+' security analysis'),
     openText:openInSublime
   };

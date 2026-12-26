@@ -354,6 +354,10 @@ Before the security review, and again right before every push, BranchValet looks
 
 **Decide with U.** Each row shows what was found, the file and line, and a masked preview. **a** accepts, **x** rejects, **A** accepts the rest except keys and credentials, **s** submits and **D** opens a discussion. An accepted value is allowed in that file. A new value, or the same one in another file, asks again. Rejected data goes back to the agent, which gets the place but not the value and has to rebuild its unpushed commits without it.
 
+**See it before you decide.** Below a finding is the diff around it, with ⚑ on its line. It comes from the commit that has the data, so it also shows what a later commit deleted. **v** opens the whole diff. Every key, credential and personal value that was found stays masked. **e** shows the personal data of the selected finding until you move to another one. It never shows keys or credentials, and the value is not saved or sent to an agent. A file that is a secret as a whole, such as `.env`, is not shown.
+
+**v** on a new image opens it in the terminal, with **←/→** for the other new images of the push. It needs Docker and the agent image, not a running agent. PNG, JPEG, WebP, GIF, BMP and TIFF can be shown. For an animation you see only the first frame, and the top line says so. It also says when the file records where a photo was taken.
+
 **Issues, reviews and test reports** use the same screen, right before they are posted:
 
 - A rejected value is replaced with `[removed]`. In a new issue you then read the draft and accept it again. A review or report is checked once more and posted.

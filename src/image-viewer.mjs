@@ -81,33 +81,43 @@ function terminalOutput(){
   catch{return process.stdout;}
 }
 
-// Shows shared images until the user presses Esc, q, Enter or Ctrl+\.
-export async function viewImages({container,lease,run=docker,input=process.stdin,output=terminalOutput(),env=process.env}){
+// The images that an agent shared in a discussion.
+const sharedImages=({container,lease,run})=>({
+  title:'Shared images',empty:'No shared images yet. Ask the agent to run image-preview --share FILE.',
+  list:()=>listPreviews(container,lease,run),
+  read:name=>readPreview(container,lease,name,run),
+  blocks:async(name,png,box)=>String(await run(['exec','-e','COLUMNS='+box.columns,'-e','LINES='+(box.rows+3),container,
+    'image-preview','--color','--',previewDir(lease)+'/'+name],{encoding:'utf8'}))
+});
+
+// source: {title, empty, start, list(), read(name), blocks(name, png, box)}. read() returns
+// {png, size, note}. Only a PNG that a container of ours wrote may get here.
+// Shows the images until the user presses Esc, q, Enter or Ctrl+\.
+export async function viewImages({container,lease,run=docker,source=sharedImages({container,lease,run}),input=process.stdin,output=terminalOutput(),env=process.env}){
   const protocol=imageProtocol(env),cache=new Map(),rendered=new Map();
   let names=[],index=0,closing=false,drawing=Promise.resolve();
   const size=()=>({columns:output.columns||80,rows:output.rows||24});
   const load=async()=>{
-    names=await listPreviews(container,lease,run);
-    index=Math.max(0,names.length-1);
+    names=await source.list();
+    index=Math.min(source.start??Infinity,Math.max(0,names.length-1));
   };
   const draw=async()=>{
     const {columns,rows}=size(),name=names[index];
     let body='',status='';
-    if(!name)body='\r\n No shared images yet. Ask the agent to run image-preview --share FILE.';
+    if(!name)body='\r\n '+source.empty;
     else try{
-      if(!cache.has(name))cache.set(name,await readPreview(container,lease,name,run));
-      const {png,size:pixels}=cache.get(name);
-      status=(index+1)+'/'+names.length+' · '+name+' · '+pixels.width+'×'+pixels.height;
+      if(!cache.has(name))cache.set(name,await source.read(name));
+      const {png,size:pixels,note}=cache.get(name);
+      status=(index+1)+'/'+names.length+' · '+name+' · '+pixels.width+'×'+pixels.height+(note?' · '+note:'');
       const box={columns,rows:Math.max(1,rows-3)},id=name+' '+box.columns+'x'+box.rows;
       // Browsing back to an image at the same size reuses its rendering.
       if(!rendered.has(id))rendered.set(id,protocol==='blocks'?
-        String(await run(['exec','-e','COLUMNS='+box.columns,'-e','LINES='+(box.rows+3),container,
-          'image-preview','--color','--',previewDir(lease)+'/'+name],{encoding:'utf8'})).replace(/\r?\n/g,'\r\n'):
+        (await source.blocks(name,png,box)).replace(/\r?\n/g,'\r\n'):
         encodeImage(png,protocol,box));
       body=rendered.get(id);
-    }catch(error){status=name;body='\r\n Cannot display this image: '+error.message.replace(/[\p{Cc}\p{Cf}]/gu,' ');}
+    }catch(error){status=(index+1)+'/'+names.length+' · '+name;body='\r\n Cannot display this image: '+error.message.replace(/[\p{Cc}\p{Cf}]/gu,' ');}
     if(closing)return;
-    output.write((protocol==='kitty'?'\x1b_Ga=d,q=2\x1b\\':'')+'\x1b[H\x1b[2J\x1b[1m Shared images\x1b[0m  '+status.slice(0,columns-17)+
+    output.write((protocol==='kitty'?'\x1b_Ga=d,q=2\x1b\\':'')+'\x1b[H\x1b[2J\x1b[1m '+source.title+'\x1b[0m  '+status.slice(0,Math.max(0,columns-source.title.length-4))+
       '\x1b[2;1H'+body+'\x1b['+size().rows+';1H\x1b[2m ←/→ browse · r reload · Esc return\x1b[0m');
   };
   const redraw=()=>{drawing=drawing.then(draw);return drawing;};

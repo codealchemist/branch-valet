@@ -185,6 +185,40 @@ test('review update browses long file lists with an inline diff and ignores stal
   assert.match(app.render(100,24),/Review update/);
 });
 
+test('v in the changed files shows an image before and after',async t=>{
+  const {mkdtempSync,rmSync}=await import('node:fs');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {workflow}=await import('../src/workflow.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'pr-images-'));
+  const previous=process.env.DISPATCH_STATE_DIR;
+  process.env.DISPATCH_STATE_DIR=dir;
+  t.after(()=>{if(previous===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=previous;rmSync(dir,{recursive:true,force:true});});
+  workflow(pr.repo,pr.number,true).save({proposal:{sha:'proposal',provider:'codex'}});
+  const shown=[],terminal=[];
+  const app=createConsole({repo:pr.repo,posts:fakePosts(pr.repo),paint(){},git:{list:async()=>[pr],view:async()=>pr},
+    inTerminal:async run=>{terminal.push('in');await run();terminal.push('out');},
+    showImages:async({source})=>shown.push([await source.list(),source.start]),
+    runProposal:async(_pr,_proposal,action,file)=>action==='files'?['a.js','art.png']:action==='image'?{before:Buffer.from('1'),after:file==='art.png'&&Buffer.from('2')}:'patch'});
+  await app.refresh();await app.key('u');await app.key('f');
+  assert.doesNotMatch(app.render(100,24),/View image/);
+  await app.key('n');
+  assert.match(app.render(100,24),/View image/);
+  await app.key('v');
+  assert.deepEqual(shown,[[['before · art.png','after · art.png'],1]]);
+  assert.deepEqual(terminal,['in','out']);
+});
+test('both versions of an image come from the commits, not from what the checkout pretends',async()=>{
+  const {proposalAction}=await import('../src/pr-runtime.mjs'),id='b'.repeat(40);
+  const run=async(file,args,options)=>{
+    assert.ok(args.includes('--no-replace-objects'));
+    if(args.includes('cat-file'))return {stdout:Buffer.from(options.encoding)};
+    return {stdout:args.includes('old')?'':'100644 blob '+id+'\tart.png\0'};
+  };
+  const result=await proposalAction({number:5},{provider:'codex',dir:'/w',expected:'old',sha:'new'},'image','art.png',undefined,run);
+  assert.equal(result.before,null);assert.equal(String(result.after),'buffer');
+});
+
 function pipelineFixture(t,proposal,runProposal,options={}){
   return (async()=>{
     const {mkdtempSync,rmSync}=await import('node:fs');

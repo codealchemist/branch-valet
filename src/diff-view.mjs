@@ -109,8 +109,21 @@ function noteLines(notes,width){
   return lines;
 }
 
-function build(text,width,header,flagged){
-  const files=parseDiff(text),out=[];
+// Only the rows near a line of the new version, or everything if it is not there.
+function near(files,{line,rows}){
+  for(const file of files)for(const hunk of file.hunks){
+    const at=hunk.rows.findIndex(row=>row.sign!=='-'&&row.number===line);
+    if(at<0)continue;
+    const from=Math.max(0,at-rows),kept=hunk.rows.slice(from,at+rows+1);
+    return [{...file,hunks:[{...hunk,line:from?kept.find(row=>row.sign!=='-').number:hunk.line,rows:kept}]}];
+  }
+  return files;
+}
+
+function build(text,width,header,flagged,focus){
+  let files=parseDiff(text),at=0;
+  const out=[];
+  if(focus?.rows)files=near(files,focus);
   for(const file of files){
     if(header&&file.path){
       if(out.length)out.push('');
@@ -123,22 +136,27 @@ function build(text,width,header,flagged){
       out.push(color(title+'┄'.repeat(Math.max(0,width-stringWidth(title))),'36'));
       emphasize(hunk.rows);
       if(flagged)for(const row of hunk.rows)row.flagged=row.sign==='+'&&flagged.has(row.text.replace(/\s+/g,' ').trim());
-      for(const row of hunk.rows)
+      if(focus)for(const row of hunk.rows)row.flagged=row.sign==='+'&&row.number===focus.line;
+      for(const row of hunk.rows){
+        if(row.flagged&&focus)at=out.length;
         out.push(...(row.sign==='\\'?literalLines(row.text,width).map(line=>color(line,'90')):contentLines(row,digits,width)));
+      }
     }
   }
-  return {lines:out,added:files.reduce((n,f)=>n+f.added,0),removed:files.reduce((n,f)=>n+f.removed,0)};
+  return {lines:out,at,added:files.reduce((n,f)=>n+f.added,0),removed:files.reduce((n,f)=>n+f.removed,0)};
 }
 
 // The dashboards repaint often, so the latest diffs stay formatted.
 const cache=new Map();
-// flagged: added lines to mark with ⚑, with whitespace collapsed.
-export function prettyDiff(text,width,{header=true,flagged}={}){
+// flagged: added lines to mark with ⚑, with whitespace collapsed. focus: {line, rows},
+// the one added line to mark, by its number, and how many rows to keep around it. The
+// result says where it is in `at`.
+export function prettyDiff(text,width,{header=true,flagged,focus}={}){
   width=Math.max(1,width);
   const hit=cache.get(text);
-  if(hit?.width===width&&hit.header===header&&hit.flagged===flagged)return hit.view;
-  const view=build(text,width,header,flagged);
-  cache.delete(text);cache.set(text,{width,header,flagged,view});
+  if(hit?.width===width&&hit.header===header&&hit.flagged===flagged&&hit.focus?.line===focus?.line&&hit.focus?.rows===focus?.rows)return hit.view;
+  const view=build(text,width,header,flagged,focus);
+  cache.delete(text);cache.set(text,{width,header,flagged,focus,view});
   if(cache.size>8)cache.delete(cache.keys().next().value);
   return view;
 }
