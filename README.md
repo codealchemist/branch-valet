@@ -395,6 +395,7 @@ The default admission budget is the smaller of 6144 MiB and Docker's reported RA
 | Package resolution and installation | 1 | 640 |
 | Privacy scan, OSV scan or npm audit | 1 | 1024 |
 | Verification and PR tests | 2 | 1024 |
+| Test browser with its app | 2 | 768 |
 | Blender | 1 | 2304 |
 | OSV database updater | 1 | 800 |
 
@@ -407,6 +408,29 @@ Eligible requests run in arrival order within a class. A waiting provider or job
 Both consoles share an owner-only registry at `~/.branch-valet/resources`. Setting `DISPATCH_STATE_DIR` changes the parent directory. Docker readings can be reused for four seconds. After a process exits unexpectedly, the scheduler checks named workers and marked provider processes before reclaiming their reservations. Unrelated interactive shells and manually started tools do not request slots. Their Docker RAM still counts.
 
 Run `node tools/agent-sandbox/tests/scheduler-smoke.mjs` to test recovery using the local sandbox image. It starts a temporary offline container and leaves active provider sessions untouched.
+
+## Docker cleanup
+
+BranchValet removes the Docker resources it no longer needs. It is plain code that runs by itself while a console is open. No agent takes part.
+
+| When | What goes away |
+| --- | --- |
+| A task ends, or you stop it | Its test browser, app, network and test volume |
+| A test browser is not used for 10 minutes | The browser, its app and its network. The agent can open a new one |
+| A PR is merged or closed | The agents' checkouts of the PR, and the sessions of its issue. After a PR that was closed without merging, the sessions go only if the issue is closed too |
+| A console opens, and every 10 minutes | Temporary resources whose task has ended, for example because Docker did not answer when they were being closed. Also old images |
+
+**What is never removed:** checkouts with work that was not pushed, sign-ins, downloaded dependencies, current images, and anything that BranchValet did not create. It recognizes its temporary resources by a label with its own state folder, and checks that no running task uses them. Resources created before this version have no label, so they stay.
+
+**Old images** are earlier versions of the agent, proxy and test browser images, after a new build left them without a name. For OSV-Scanner and Gitleaks, BranchValet records what `npm run security:setup` downloads, and removes a replaced version after two days. An image that was already there is not recorded, because another project may have downloaded it, and it stays. BranchValet does not build or download the Blender image, so its old versions stay too. Docker itself refuses to remove an image that a container uses.
+
+**The Docker build cache** is trimmed once a day, and only while no BranchValet job runs. Above 4 GB, it deletes what no build has used for 3 days, oldest first. Docker shares this cache between all your projects and does not say which part is whose, so your other projects can lose old cache too. The only effect is that a later build takes longer and downloads its packages again, which for the agent image can bring newer versions of Claude Code and Codex. Change `buildCache` in the [resource settings](tools/agent-sandbox/dispatcher.config.json) for other values, or set `enabled` to `false`.
+
+Run `npm run cleanup` to clean up at once, or `npm run cleanup -- --list` to see the containers, networks and volumes that it would remove. It also trims the build cache without waiting for the daily turn.
+
+At most two test browsers run at once, for all agents and consoles. An agent that needs another one waits up to 90 seconds and is then told to try later. Change `browser` in the [resource settings](tools/agent-sandbox/dispatcher.config.json) for another limit.
+
+When Docker is slow to answer the check before a job, BranchValet asks again twice, with more time, for up to 60 seconds in total. Installing dependencies has a limit of 6 minutes.
 
 ## How long agents take
 

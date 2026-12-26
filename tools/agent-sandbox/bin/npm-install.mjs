@@ -13,4 +13,6 @@ for(const [name,entry] of Object.entries(lock.packages)){
 fs.writeFileSync('package.json',manifest);
 fs.writeFileSync('package-lock.json',lockfile);
 `;
+// A busy computer needs longer than the minute this usually takes.
+export const INSTALL_SECONDS=360;
 export const npmCi='npm ci --include=dev --ignore-scripts --no-audit --no-fund';

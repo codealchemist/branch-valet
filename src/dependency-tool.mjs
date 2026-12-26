@@ -2,7 +2,7 @@ import {npmAdvisories} from './advisories.mjs';
 import {resources} from './resource-scheduler.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {install} from '../tools/agent-sandbox/bin/npm-install.mjs';
+import {INSTALL_SECONDS,install} from '../tools/agent-sandbox/bin/npm-install.mjs';
 import {requests} from './approvals.mjs';
 const exec=promisify(execFile);
 
@@ -15,8 +15,8 @@ async function execute(image,pair,command,worker){
   const task=exec('docker',['run','--name',worker,'--rm','--pull=never','-i','--read-only','--cap-drop','ALL',
     '--security-opt','no-new-privileges','--memory','2g','--cpus','2','--pids-limit','128',
     '--tmpfs','/tmp:rw,nosuid,nodev,size=1g','--workdir','/tmp','--env','HOME=/tmp',
-    '--entrypoint','/usr/bin/timeout',image,'-k','5','180','sh','-ec','node -e "$1"; '+command,'sh',install],
-    {timeout:200000,maxBuffer:16<<20});
+    '--entrypoint','/usr/bin/timeout',image,'-k','5',String(INSTALL_SECONDS),'sh','-ec','node -e "$1"; '+command,'sh',install],
+    {timeout:(INSTALL_SECONDS+20)*1000,maxBuffer:16<<20});
   task.child.stdin.on('error',()=>{});
   task.child.stdin.end(JSON.stringify(pair));
   return (await task).stdout;

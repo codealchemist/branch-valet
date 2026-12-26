@@ -8,6 +8,7 @@ import {spawn} from 'node:child_process';
 import {prLog} from './pr-log.mjs';
 import {consoleWork,createConsole} from './pr-console.mjs';
 import {gh,github} from './pr-github.mjs';
+import {keepClean} from './docker-cleanup.mjs';
 import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
 import {jobSummaries,saveLog} from './job-logs.mjs';
 import {login,status,ready,control,usage,rework} from './pr-runtime.mjs';
@@ -82,10 +83,10 @@ async function main(){
     }
   }
   const talk=(...args)=>inTerminal(()=>discuss(...args));
-  let bridge;
+  let bridge,sweepDocker;
   const work=consoleWork(),git=github(repo,gh);
   const list=async()=>{const asked=Date.now();return settleTests(repo,await git.list(),git,asked);};
-  const app=createConsole({repo,work,notice:LEAVING,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>cleanupText(await cleanMergedPrs(repo)),log,usage,status,ready,manage,git:{...git,list},rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
+  const app=createConsole({repo,work,notice:LEAVING,talk,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>{void sweepDocker?.();return cleanupText(await cleanMergedPrs(repo));},log,usage,status,ready,manage,git:{...git,list},rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
   const onInput=withWheel(app.key,app.wheel);
   const poll=setInterval(app.poll,15000);
   const metrics=setInterval(app.sample,2000);
@@ -100,6 +101,7 @@ async function main(){
   process.stdin.setRawMode(true);process.stdin.setEncoding('utf8');
   process.stdin.on('data',onInput);process.stdin.resume();
   process.stdout.write('\x1b[?1049h\x1b[?25l');
+  sweepDocker=keepClean(message=>{app.s.message=message;paint();});
   scheduleUpdates(message=>{app.s.message=message;paint();});
   // Only after the first list, so that an empty screen does not end what waits.
   bridge=startBridge({logs:jobSummaries({repo}),changed:paint,actions:app.remoteAll,say:message=>{app.s.message=message;paint();},

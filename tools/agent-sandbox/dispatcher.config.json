@@ -17,10 +17,12 @@
       "installer": {"limit": 1, "mib": 640},
       "scanner":   {"limit": 1, "mib": 1024},
       "test":      {"limit": 2, "mib": 1024},
+      "browser":   {"limit": 2, "mib": 768},
       "blender":   {"limit": 1, "mib": 2304},
       "updater":   {"limit": 1, "mib": 800}
     }
   },
+  "buildCache": {"enabled": true, "keepGB": 4, "keepDays": 3},
   "turns": {
     "normalMinutes": {"development": 45, "fix": 30, "review": 20},
     "minimumMinutes": 15,

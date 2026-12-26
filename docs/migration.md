@@ -46,4 +46,4 @@ Until you migrate, the consoles stop at startup and ask for it, so they never st
 
 To go back, stop the new containers, check out the version from before the rename and start its console. It uses the old volumes and folder, which still have the state from the moment of the migration.
 
-The old data takes up disk space. Once you have worked with BranchValet for a while and are sure nothing is missing, you can delete the old containers, volumes, networks and images, and `~/.issue-dispatcher`. **This cannot be undone.** The migration never does it for you.
+The old data takes up disk space. Once you have worked with BranchValet for a while and are sure nothing is missing, you can delete the old containers, volumes, networks and images, and `~/.issue-dispatcher`. **This cannot be undone.** The migration never does it for you. The [Docker cleanup](../README.md#docker-cleanup) only removes old images that have no name.

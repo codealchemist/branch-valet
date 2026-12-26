@@ -2,11 +2,17 @@ import {execFile,fork,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+import {BROWSER_IMAGE,finish,hold} from './docker-cleanup.mjs';
+import {resources} from './resource-scheduler.mjs';
+import {INSTALL_SECONDS} from '../tools/agent-sandbox/bin/npm-install.mjs';
 import {workflow} from './workflow.mjs';
 const exec=promisify(execFile);
 const docker=async args=>(await exec('docker',args,{timeout:180000,maxBuffer:32<<20})).stdout;
 const commands=['open','reload','sync','click','point','key','text','logs','screenshot','webgl','wait','fill','size','eval','run'];
 const RUN_SECONDS=300;
+// How long an agent waits for one of the test browsers, less than its own tool allows,
+// and how long one stays open without use.
+const WAIT_MS=90000,IDLE_MS=600000;
 const limits=['--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','1g','--cpus','2','--pids-limit','256','--tmpfs','/tmp:rw,exec,nosuid,size=1g'];
 const client="const s=require('net').connect('/tmp/browser.sock',()=>s.write(process.argv[1]+'\\n'));s.pipe(process.stdout)";
 const closed=p=>new Promise((resolve,reject)=>{p.once('error',reject);p.once('close',c=>c===0?resolve():reject(Error('Snapshot transfer failed')));});
@@ -31,11 +37,12 @@ export async function trustedManifests(found,{repo,pr,base,head,branch},{api,sta
 const github=async(path,raw)=>(await exec('gh',['api',path,...(raw?['-H','Accept: application/vnd.github.raw+json']:[])],{timeout:30000,maxBuffer:8<<20})).stdout;
 
 // Each agent turn has its own lease, app and browser. Workers are created on first use.
-export function browserSession(container,dir,id,options={}){
+export function browserSession(container,dir,id,options={},{schedule=resources.run,idleMs=IDLE_MS}={}){
   const prefix='live-'+id,app=prefix+'-app',browser=prefix+'-browser';
   const relay=spawn('docker',['exec','-i','-e','DISPATCH_LEASE='+id,container,'browser-tool','--relay'],{stdio:['pipe','pipe','ignore']});
   relay.stdin.on('error',()=>{});
-  let active=false,starting=false,stopped=false,watchdog;
+  let active=false,stopped=false,idled=false,watchdog,slot,idle,closing;
+  const abort=new AbortController();
   let previous=new Map();
   async function snapshot(includeDependencies){
     const inventory=`
@@ -71,17 +78,35 @@ print(json.dumps(rows))
     }
     previous=files;
   }
+  // A place among the test browsers of all consoles, kept until the browser closes.
+  async function reserve(){
+    let leave;
+    const left=new Promise(resolve=>{leave=resolve;});
+    await new Promise((resolve,reject)=>{
+      const place=schedule('browser',{label:container.replace(/^branch-valet-agent-/,'')+' test browser',container:browser,timeoutMs:WAIT_MS,signal:abort.signal},()=>{resolve();return left;});
+      slot={leave:()=>{leave();return place.catch(()=>{});}};
+      place.catch(reject);
+    }).catch(error=>{
+      slot=undefined;
+      throw /^Resource wait expired/.test(error.message)?Error('No test browser is free now. Other agents are using them. Go on with other work and try again in a few minutes.'):error;
+    });
+  }
   async function cleanup(){
-    await docker(['rm','-f',app,browser]).catch(()=>{});
-    await docker(['network','rm',prefix]).catch(()=>{});
+    clearTimeout(idle);active=false;
+    if(!slot)return;
+    await finish(prefix,{containers:[app,browser],networks:[prefix]});
+    await slot.leave();slot=undefined;
   }
   async function start(){
+    await reserve();
+    const labels=hold(prefix);
     previous=new Map();
-    watchdog??=fork(fileURLToPath(new URL('./browser-cleanup.mjs',import.meta.url)),[id],{stdio:['ignore','ignore','ignore','ipc']});
+    // Its own session: stopping an agent signals the whole group of its process.
+    watchdog??=fork(fileURLToPath(new URL('./browser-cleanup.mjs',import.meta.url)),[id],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
     const context=fileURLToPath(new URL('../tools/agent-sandbox/',import.meta.url));
-    await docker(['build','-q','-f',context+'browser.Dockerfile','-t','dispatcher-live-browser',context]);
-    await docker(['network','create','--internal',prefix]);
-    await docker(['run','-d',...limits,'--network',prefix,'--network-alias','app','--name',app,
+    await docker(['build','-q','-f',context+'browser.Dockerfile','-t','dispatcher-live-browser','--label',BROWSER_IMAGE+'=1',context]);
+    await docker(['network','create',...labels,'--internal',prefix]);
+    await docker(['run','-d',...labels,...limits,'--network',prefix,'--network-alias','app','--name',app,
       '--entrypoint','sleep',process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local','infinity']);
     await docker(['exec',app,'mkdir','/tmp/app']);
     if(options.sha){
@@ -97,7 +122,7 @@ print(json.dumps(rows))
       const builder=context+'bin/prepare-codex-npm.mjs';
       const found=JSON.parse(await docker(['exec','-w','/tmp/app',app,'node','-e',"process.stdout.write(JSON.stringify(['package.json','package-lock.json'].map(f=>require('fs').readFileSync(f,'utf8'))))"]));
       const pair=await trustedManifests(found,{repo:options.repo,pr:options.pr,base:info.baseRefOid,head,branch:info.headRefName},{api:github});
-      const task=exec(process.execPath,[builder,options.repo,app,'-',process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local'],{timeout:200000});
+      const task=exec(process.execPath,[builder,options.repo,app,'-',process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local'],{timeout:(INSTALL_SECONDS+20)*1000});
       task.child.stdin.on('error',()=>{});task.child.stdin.end(JSON.stringify(pair));
       const deps=(await task).stdout.trim();
       if(!/^\/tmp\/tmp\.[a-zA-Z0-9]+$/.test(deps))throw Error('Unexpected dependency directory');
@@ -106,7 +131,7 @@ print(json.dumps(rows))
     await docker(['exec','-d','-w','/tmp/app',app,'sh','-c','npm run dev -- --host 0.0.0.0 --port 4173 >/tmp/server.log 2>&1']);
     const ip=(await docker(['inspect','--format','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',app])).trim();
     if(!/^\d+\.\d+\.\d+\.\d+$/.test(ip))throw Error('Missing session app address');
-    await docker(['run','-d',...limits,'-e','APP_ORIGIN=http://'+ip+':4173','--security-opt','seccomp='+context+'browser-seccomp.json','--network',prefix,'--name',browser,'-e','HOME=/tmp','dispatcher-live-browser']);
+    await docker(['run','-d',...labels,...limits,'-e','APP_ORIGIN=http://'+ip+':4173','--security-opt','seccomp='+context+'browser-seccomp.json','--network',prefix,'--name',browser,'-e','HOME=/tmp','dispatcher-live-browser']);
     for(let i=0;i<120;i++){
       try{await docker(['exec',browser,'test','-S','/tmp/browser.sock']);await docker(['exec',app,'curl','-fsS','-o','/dev/null','http://localhost:4173']);return;}catch{}
       await new Promise(r=>setTimeout(r,500));
@@ -132,13 +157,16 @@ print(json.dumps(rows))
       try{
         const args=JSON.parse(line);
         if(!Array.isArray(args)||!commands.includes(args[0]))throw Error('Unknown browser command');
-        if(!active){starting=true;await start();active=true;}
+        clearTimeout(idle);await closing;
+        if(idled&&!['open','run','sync'].includes(args[0]))throw Error('The browser was closed after '+idleMs/60000+' minutes without use. Run open first.');
+        if(!active){await start();active=true;idled=false;}
         if(args[0]==='sync'){if(options.review)throw Error('Review session uses the selected commit');await snapshot(false);result={synced:true};}
         else if(args[0]==='run')result=await script(args.slice(1));
         else result=JSON.parse(await docker(['exec',browser,'node','-e',client,JSON.stringify(args)]));
-      }catch(e){result={error:e.message.slice(-2400)};if(starting&&!active)await cleanup();}
+      }catch(e){result={error:e.message.slice(-2400)};if(!active)await cleanup();}
+      if(active&&!stopped)idle=setTimeout(()=>{idled=true;closing=cleanup();},idleMs);
       if(!stopped)relay.stdin.write(JSON.stringify(result)+'\n');
     }
   })();
-  return async()=>{stopped=true;relay.stdin.end();relay.kill();await requests;if(starting)await cleanup();watchdog?.disconnect();};
+  return async()=>{stopped=true;abort.abort();relay.stdin.end();relay.kill();await requests;await closing;await cleanup();watchdog?.disconnect();};
 }

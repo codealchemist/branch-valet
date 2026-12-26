@@ -7,14 +7,15 @@ import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,join} from 'node:path';
 import {promisify} from 'node:util';
+import {finish,hold,release} from './docker-cleanup.mjs';
+import {secretImage} from './tool-images.mjs';
 import {resources} from './resource-scheduler.mjs';
 
 const exec=promisify(execFile);
-// Official ghcr.io/gitleaks/gitleaks v8.30.1 multi-platform manifest.
-export const secretImage='ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f';
+export {secretImage};
 const FOUND=9;
-export function secretArgs(name,dir,image=secretImage){
-  return ['run','--name',name,'--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL',
+export function secretArgs(name,dir,image=secretImage,labels=[]){
+  return ['run',...labels,'--name',name,'--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL',
     '--security-opt','no-new-privileges','--pids-limit','128','--cpus','2','--memory','1g',
     '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=32m','--user',process.getuid()+':'+process.getgid(),
     '--mount','type=bind,src='+dir+',dst=/input,readonly',
@@ -36,14 +37,14 @@ function canary(){
 export async function scanSecrets(files,{image=secretImage,run=exec,schedule=resources.run,...options}={}){
   if(!files.length)return [];
   return schedule('scanner',{label:'Privacy scan',...options},async job=>{
-    const dir=mkdtempSync(join(tmpdir(),'dispatcher-privacy-')),probe=canary();
+    const dir=mkdtempSync(join(tmpdir(),'dispatcher-privacy-')),probe=canary(),labels=hold(job.container);
     try{
       writeFileSync(join(dir,'canary'),'token = "'+probe+'"\n',{mode:0o600});
       files.forEach((file,i)=>writeFileSync(join(dir,i+extension(file.path)),file.text,{mode:0o600}));
       let output;
-      try{output=await run('docker',secretArgs(job.container,dir,image),{timeout:240000,maxBuffer:64<<20});}
+      try{output=await run('docker',secretArgs(job.container,dir,image,labels),{timeout:240000,maxBuffer:64<<20});}
       catch(e){
-        if(e.killed)await run('docker',['stop','--time','1',job.container],{timeout:10000}).catch(()=>{});
+        if(e.killed)await finish(job.container,{containers:[job.container]});
         if(e.code===125)throw Error('Privacy scanner unavailable. Check Docker and run npm run security:setup. '+String(e.stderr||'').slice(-300));
         // The output can hold secrets, so only the error stream is reported.
         if(e.code!==FOUND)throw Error('Privacy scanner failed ('+e.code+'). '+String(e.stderr||'').slice(-500));
@@ -62,6 +63,6 @@ export async function scanSecrets(files,{image=secretImage,run=exec,schedule=res
       }
       if(!working)throw Error('Privacy scanner did not confirm that it works.');
       return found;
-    }finally{rmSync(dir,{recursive:true,force:true});}
+    }finally{release(job.container);rmSync(dir,{recursive:true,force:true});}
   });
 }

@@ -72,7 +72,7 @@ When you merge a PR, GitHub checks the other open PRs again and has no answer fo
 
 **Diverged versions.** If the agent's PR checkout and GitHub both have new commits, the work stops before the agent starts. Press **U** to compare them and accept theirs, accept ours, merge both or discuss. See [when versions diverge](../README.md#when-versions-diverge).
 
-**After the merge.** The console removes the agents' checkouts of merged PRs at startup and when a PR leaves the list. A checkout with unsaved or unpublished work is kept, and the console says so.
+**After the merge.** The console removes the agents' checkouts of merged and closed PRs at startup and when a PR leaves the list. A checkout with unsaved or unpublished work is kept, and the console says so.
 
 **Send back is not a review.** **R** asks an agent to fix review feedback. If there is nothing to fix, the console shows the agent's explanation, and the status stays **needs re-review** until **v** runs a new review.
 

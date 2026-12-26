@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 export function policy(config){
   for(const value of [config.budgetMiB,config.headroomMiB])
     if(!Number.isSafeInteger(value)||value<0)throw Error('Invalid scheduler memory budget');
-  for(const kind of ['agent','draft','installer','scanner','test','blender','updater']){
+  for(const kind of ['agent','draft','installer','scanner','test','browser','blender','updater']){
     const entry=config.workers[kind];
     // Agent turns have one limit for reviews and one for development, per agent.
     const limits=kind==='agent'?[entry?.review,entry?.development]:[entry?.limit];

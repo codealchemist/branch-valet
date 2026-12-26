@@ -6,6 +6,8 @@
 // one `docker exec` stream per connection, so nothing is published by Docker
 // and the network stays internal. Only the web page reaches the local browser,
 // in a fresh profile without cookies, extensions or sign-ins.
+import {finish,hold} from './docker-cleanup.mjs';
+import {INSTALL_SECONDS} from '../tools/agent-sandbox/bin/npm-install.mjs';
 import {execFile,fork,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -55,22 +57,22 @@ export async function openIsolated(url,profile,{platform=process.platform,run=ex
 // heads that change package manifests.
 export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,docker=args=>exec('docker',args,{timeout:180000,maxBuffer:8<<20}).then(r=>r.stdout)}={}){
   const id=randomUUID(),prefix='live-'+id,app=prefix+'-app';
-  const watchdog=fork(fileURLToPath(new URL('./browser-cleanup.mjs',import.meta.url)),[id],{stdio:['ignore','ignore','ignore','ipc']});
+  const watchdog=fork(fileURLToPath(new URL('./browser-cleanup.mjs',import.meta.url)),[id],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
   let server,profile,stopped=false;
   const sockets=new Set();
   async function stop(){
     if(stopped)return;stopped=true;
     for(const socket of sockets)socket.destroy();
     await new Promise(resolve=>server?server.close(()=>resolve()):resolve());
-    await docker(['rm','-f',app]).catch(()=>{});
-    await docker(['network','rm',prefix]).catch(()=>{});
+    await finish(prefix,{containers:[app],networks:[prefix]},{run:docker});
     watchdog.disconnect();
     if(profile)await rm(profile,{recursive:true,force:true}).catch(()=>{});
   }
   try{
     onStage('Creating the sandboxed app container');
-    await docker(['network','create','--internal',prefix]);
-    await docker(['run','-d',...limits,'--network',prefix,'--name',app,'--entrypoint','sleep',image(),'infinity']);
+    const labels=hold(prefix);
+    await docker(['network','create',...labels,'--internal',prefix]);
+    await docker(['run','-d',...labels,...limits,'--network',prefix,'--name',app,'--entrypoint','sleep',image(),'infinity']);
     await docker(['exec',app,'mkdir','/tmp/app']);
     const into=['docker','exec','-i','-w','/tmp/app',app];
     if(source.kind==='checkout'){
@@ -84,7 +86,7 @@ export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,doc
       await pipe(['gh','api','repos/'+source.repo+'/tarball/'+source.sha],[...into,'tar','--strip-components=1','-xzf','-']);
       onStage('Installing base dependencies without lifecycle scripts');
       const builder=fileURLToPath(new URL('../tools/agent-sandbox/bin/prepare-codex-npm.mjs',import.meta.url));
-      const {stdout}=await exec(process.execPath,[builder,source.repo,app,source.base,image()],{timeout:200000});
+      const {stdout}=await exec(process.execPath,[builder,source.repo,app,source.base,image()],{timeout:(INSTALL_SECONDS+20)*1000});
       const deps=stdout.trim();
       if(!/^\/tmp\/tmp\.[a-zA-Z0-9]+$/.test(deps))throw Error('Unexpected dependency directory');
       try{await docker(['exec','-w','/tmp/app',app,'sh','-ec','cmp -s package.json "$1/package.json"; cmp -s package-lock.json "$1/package-lock.json"; mv "$1/node_modules" .','sh',deps]);}

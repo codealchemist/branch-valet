@@ -3,16 +3,17 @@ import {promisify} from 'node:util';
 import {writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {finish,hold,release} from './docker-cleanup.mjs';
+import {scannerImage} from './tool-images.mjs';
 import {resources} from './resource-scheduler.mjs';
 
 const exec=promisify(execFile);
-// Official ghcr.io/google/osv-scanner v2.8.0 multi-platform manifest.
-export const scannerImage='ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e';
+export {scannerImage};
 export const canary=JSON.stringify({name:'fixture',version:'1.0.0',lockfileVersion:3,packages:{
   '':{dependencies:{lodash:'4.17.11'}},'node_modules/lodash':{version:'4.17.11',resolved:'https://registry.npmjs.org/lodash/-/lodash-4.17.11.tgz'}
 }});
-export function scanArgs(name,path,lock){
-  return ['run','--name',name,'--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL',
+export function scanArgs(name,path,lock,labels=[]){
+  return ['run',...labels,'--name',name,'--rm','--pull=never','--network','none','--read-only','--cap-drop','ALL',
     '--security-opt','no-new-privileges','--pids-limit','128','--cpus','2','--memory','1536m',
     '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=32m','--user',process.getuid()+':'+process.getgid(),
     '--env','OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/db','--env','GOMEMLIMIT=950MiB',
@@ -23,14 +24,14 @@ export function scanArgs(name,path,lock){
 export async function scanLock(lock,path,options={}){
   return resources.run('scanner',{label:'OSV offline',...options},async job=>{
     const dir=mkdtempSync(join(tmpdir(),'dispatcher-osv-'));
-    const file=join(dir,'package-lock.json');
+    const file=join(dir,'package-lock.json'),labels=hold(job.container);
     try{
       writeFileSync(file,lock,{mode:0o600});
       let output;
       try{
-        output=await exec('docker',scanArgs(job.container,path,file),{timeout:240000,maxBuffer:32<<20});
+        output=await exec('docker',scanArgs(job.container,path,file,labels),{timeout:240000,maxBuffer:32<<20});
       }catch(e){
-        if(e.killed)await exec('docker',['stop','--time','1',job.container],{timeout:10000}).catch(()=>{});
+        if(e.killed)await finish(job.container,{containers:[job.container]});
         if(e.code===125)throw Error('OSV container unavailable. Check Docker and run npm run security:setup. '+String(e.stderr||'').slice(-300));
         if(e.code!==1)throw Error('OSV scanner failed ('+e.code+'). '+String(e.stderr||e.message).slice(-800));
         output=e;
@@ -39,7 +40,7 @@ export async function scanLock(lock,path,options={}){
       try{report=JSON.parse(output.stdout);}
       catch{throw Error('OSV scanner returned invalid JSON. '+output.stderr.slice(-500));}
       return {report,code:output.code||0,stderr:output.stderr};
-    }finally{rmSync(dir,{recursive:true,force:true});}
+    }finally{release(job.container);rmSync(dir,{recursive:true,force:true});}
   });
 }
 

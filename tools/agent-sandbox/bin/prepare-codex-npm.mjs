@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {install,npmCi} from './npm-install.mjs';
+import {INSTALL_SECONDS,install,npmCi} from './npm-install.mjs';
 // Host orchestration only. No project scripts, package lifecycle hooks or agent
 // credentials run in the temporary dependency builder.
 import {execFile,spawn} from 'node:child_process';
@@ -16,7 +16,7 @@ async function prepare(){
   const builder=spawn('docker',['run',...(worker?['--name',worker]:[]),'--rm','--pull=never','-i','--read-only','--cap-drop','ALL',
     '--security-opt','no-new-privileges','--memory','2g','--cpus','2','--pids-limit','128',
     '--tmpfs','/tmp:rw,nosuid,nodev,size=1g','--workdir','/tmp','--env','HOME=/tmp',
-    '--entrypoint','/usr/bin/timeout',image,'-k','5','180','sh','-ec',
+    '--entrypoint','/usr/bin/timeout',image,'-k','5',String(INSTALL_SECONDS),'sh','-ec',
     `node -e "$1"; ${npmCi} >&2; mkdir -p node_modules; tar -czf - package.json package-lock.json node_modules`,'sh',install],
     {stdio:['pipe','pipe','inherit']});
   const receiver=spawn('docker',['exec','-i',container,'sh','-ec',
@@ -26,7 +26,7 @@ async function prepare(){
   receiver.stdout.on('data',data=>{dir+=data;});
   const done=child=>new Promise((resolve,reject)=>{
     child.once('error',reject);
-    child.once('close',code=>code===0?resolve():reject(Error('dependency transfer exited '+code)));
+    child.once('close',code=>code===0?resolve():reject(Error(code===124?'Installing the dependencies took more than '+INSTALL_SECONDS/60+' minutes':'dependency transfer exited '+code)));
   });
   builder.stdin.on('error',()=>{});
   builder.stdin.end(source);

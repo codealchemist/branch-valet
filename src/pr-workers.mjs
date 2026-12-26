@@ -1,8 +1,9 @@
 import {reviewEvidenceGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
+import {finish,hold} from './docker-cleanup.mjs';
 import {checkSecurity} from './security.mjs';
 import {resources,agentExec} from './resource-scheduler.mjs';
-import {install,npmCi} from '../tools/agent-sandbox/bin/npm-install.mjs';
+import {INSTALL_SECONDS,install,npmCi} from '../tools/agent-sandbox/bin/npm-install.mjs';
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
@@ -159,12 +160,12 @@ export async function runTests(repo,pr,onStage=()=>{},localArchive,approvedManif
   const security=localArchive?null:await checkSecurity(manifests,{baseline:manifests,image,label,onWait,stage:onStage});
   if(security?.findings.length)
     throw Error('Dependency security review required before manual testing.\n'+security.findings.join('\n'));
-  await docker(['volume','create',id]);
   try {
+    await docker(['volume','create',...hold(id),id]);
     await resources.run('installer',{container:id+'-deps',label,onWait},async()=>{
       onStage('Installing dependencies',id+'-deps');
       await docker(['run',...limits,'--tmpfs','/tmp:rw,nosuid,nodev,size=1g','-i','--name',id+'-deps','--mount',volume(id),'--workdir','/home/agent',
-        '--entrypoint','/usr/bin/timeout',image,'-k','5','240','sh','-ec',
+        '--entrypoint','/usr/bin/timeout',image,'-k','5',String(INSTALL_SECONDS),'sh','-ec',
         `node -e "$1" && ${npmCi}`,'sh',install],JSON.stringify(manifests));
     });
     return await resources.run('test',{container:id,label,onWait},async()=>{
@@ -192,6 +193,6 @@ export async function runTests(repo,pr,onStage=()=>{},localArchive,approvedManif
       return {ok:code===0,log:clean(log),code};
     });
   } finally {
-    await docker(['volume','rm',id],'',20000);
+    await finish(id,{containers:[id,id+'-deps'],volumes:[id]});
   }
 }

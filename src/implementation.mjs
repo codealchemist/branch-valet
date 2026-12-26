@@ -11,6 +11,7 @@ import {approved,oneByOne,requests,validateChange,alerts,pause} from './approval
 import {acceptedHashes,describe,isSecret,redact,summary as privacySummary} from './privacy.mjs';
 import {checkSecurity} from './security.mjs';
 import {resolvePackages} from './dependency-tool.mjs';
+import {INSTALL_SECONDS} from '../tools/agent-sandbox/bin/npm-install.mjs';
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
@@ -81,7 +82,7 @@ let manifests,instructions='';
 const readPair=sha=>Promise.all(['package.json','package-lock.json'].map(name=>git('show',sha+':'+name)));
 async function provision(pair,write,worker){
   const builder=fileURLToPath(new URL('../tools/agent-sandbox/bin/prepare-codex-npm.mjs',import.meta.url));
-  const task=exec(process.execPath,[builder,repo,container,'-',image,worker],{timeout:220000,maxBuffer:8<<20});
+  const task=exec(process.execPath,[builder,repo,container,'-',image,worker],{timeout:(INSTALL_SECONDS+40)*1000,maxBuffer:8<<20});
   task.child.stdin.on('error',()=>{});
   task.child.stdin.end(JSON.stringify(pair));
   const deps=(await task).stdout.trim();

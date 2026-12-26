@@ -27,6 +27,12 @@ test('Docker measurements include unrelated containers and normalize units',asyn
   assert.throws(()=>memoryMiB('--'));
   assert.throws(()=>policy({...defaults,headroomMiB:-1}));
 });
+test('a container without a reading does not stop the measurement and still exists',async()=>{
+  const {memory}=await measure(async args=>args[0]==='info'?String(8*2**30):'closing|-- / --\nagent|200MiB / 6GiB');
+  assert.deepEqual(memory,{closing:0,agent:200});
+  assert.equal(accounting(defaults,sample(memory),[{...job('test','closing')}]).reserved,1024);
+  await assert.rejects(measure(async args=>args[0]==='info'?String(8*2**30):'agent|strange / 6GiB'),/Unknown Docker memory unit/);
+});
 test('use lower of configured budget and VM less headroom, avoiding double-counting',()=>{
   const agent=job('agent','codex');
   assert.deepEqual(accounting(defaults,sample({codex:800,other:256},6000),[agent]),

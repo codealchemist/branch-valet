@@ -8,7 +8,16 @@ import {registry,alive} from './resource-registry.mjs';
 import {begin} from './usage.mjs';
 
 const exec=promisify(execFile);
-const docker=async args=>(await exec('docker',args,{timeout:10000,maxBuffer:2<<20})).stdout.trim();
+// A busy computer can keep Docker silent for a while. Only that is tried again, with
+// more time: any other error is an answer. All these commands can run twice.
+export async function patient(args,{run=exec,timeouts=[10000,20000,30000]}={}){
+  for(const timeout of timeouts){
+    try{return (await run('docker',args,{timeout,maxBuffer:2<<20})).stdout.trim();}
+    catch(error){if(!error.killed||error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER')throw error;}
+  }
+  throw Error('Docker did not answer "docker '+args[0]+'" after '+timeouts.length+' tries, '+timeouts.reduce((a,b)=>a+b)/1000+' seconds in total. The computer may be overloaded');
+}
+const docker=args=>patient(args);
 export async function measure(run=docker){
   const [capacity,stats]=await Promise.all([
     run(['info','--format','{{.MemTotal}}']),
@@ -19,7 +28,10 @@ export async function measure(run=docker){
   const memory={};
   for(const line of stats.split('\n').filter(Boolean)){
     const [name,usage]=line.split('|');
-    memory[name]=memoryMiB(usage.split('/')[0]);
+    const used=usage.split('/')[0].trim();
+    // Docker has no reading for a container that is starting or closing. It still
+    // exists, so it stays in the list, and its reservation counts in full.
+    memory[name]=used==='--'?0:memoryMiB(used);
   }
   return {total,memory,time:Date.now()};
 }

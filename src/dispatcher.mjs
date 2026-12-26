@@ -6,7 +6,8 @@ import {causeLine} from './failure.mjs';
 import {requireMigrated} from "./migrate.mjs";
 import {scheduleUpdates} from './security.mjs';
 import {oneByOne,pendingLabel,pendingText} from './approvals.mjs';
-import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
+import {cleanClosedIssue,cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
+import {keepClean} from './docker-cleanup.mjs';
 import {describe} from "./privacy.mjs";
 import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
@@ -1140,10 +1141,11 @@ async function loadRuntimeSessions(){
 // PR checkouts: at startup and after a merge.
 async function cleanPrCheckouts(){
  if(!s.cleanPrs)return;
- s.cleanPrs=false;
+ s.cleanPrs=false;void sweepDocker?.();
  try{const text=cleanupText(await cleanMergedPrs(s.repo));if(text)msg(text);}
  catch(e){s.error="PR checkout cleanup: "+clip(e.stderr||e.message,70);}
 }
+let sweepDocker;
 async function cleanMergedSessions(){
  for(const number of [...s.sessionIssues]){
   const branch="agent/issue-"+number;
@@ -1151,8 +1153,18 @@ async function cleanMergedSessions(){
    const issue=s.issues.find(x=>x.number===number),status=issue&&find(issue,"status:");
    if(status==="status:ready"||status==="status:in-progress")continue;
    if(await findOpenPullRequest(number))continue;
-   const out=await exec("gh",["pr","list","--repo",s.repo,"--state","merged","--head",branch,"--limit","10","--json","number,mergedAt,isCrossRepository"],{cwd:project,timeout:20000});
-   if(!JSON.parse(out.stdout).some(pr=>pr.mergedAt&&!pr.isCrossRepository))continue;
+   const out=await exec("gh",["pr","list","--repo",s.repo,"--state","all","--head",branch,"--limit","10","--json","number,state,mergedAt,isCrossRepository"],{cwd:project,timeout:20000});
+   const own=JSON.parse(out.stdout).filter(pr=>!pr.isCrossRepository);
+   if(!own.some(pr=>pr.mergedAt)){
+    // An open issue may go on with the same work.
+    if(!own.length||own.some(pr=>pr.state!=="CLOSED")||issue||[...s.runners.values()].some(r=>r.issue===number&&ACTIVE.includes(r.status)))continue;
+    if(JSON.parse((await exec("gh",["issue","view",String(number),"--repo",s.repo,"--json","state"],{cwd:project,timeout:20000})).stdout).state!=="CLOSED")continue;
+    const result=await cleanClosedIssue(s.repo,number,own[0].number);
+    if(result==="later")continue;
+    s.sessionIssues.delete(number);s.cleanPrs=true;
+    msg(result==="kept"?"Issue #"+number+" is closed, but its checkout has work that was never pushed, so it stays.":"Issue #"+number+" and its PR are closed; removed its agent sessions.");
+    continue;
+   }
    let cleanupComplete=true;
    for(const agent of Object.keys(cfg.agentCommands||{})){
     const state=s.containerStates[agent]||await refreshContainerStatus(agent);if(state.agent!=="running"||state.proxy!=="running"){cleanupComplete=false;continue;}
@@ -1811,4 +1823,5 @@ startExport({repo:s.repo,say:msg});
 poll();sample();
 keepAwake();setInterval(keepAwake,5000);
 scheduleUpdates(msg);
+sweepDocker=keepClean(msg);
 }
