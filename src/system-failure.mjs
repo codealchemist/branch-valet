@@ -69,8 +69,9 @@ const heaviest=list=>list.sort((a,b)=>b.mib-a.mib).slice(0,5);
 // Every reading is taken at the same time as the others and has its own limit, so one
 // that does not answer never hides the rest: its name ends up in missing.
 // full: also the connection and the heaviest programs, only after a failure.
+// only: the names of the readings to take, when not all of them are needed.
 // space: also what a cleanup of Docker could free. It is slow, so it is taken apart.
-export async function takeReadings({full=false,space=false,run=exec,platform=process.platform,request=fetch,home=os.homedir(),
+export async function takeReadings({full=false,space=false,only,run=exec,platform=process.platform,request=fetch,home=os.homedir(),
   machine=os,disk=statfs,gap=5*SECOND,limit=15*SECOND,signal,now=Date.now}={}){
   const found={at:now(),missing:[]};
   const stop=AbortSignal.any([AbortSignal.timeout(limit),...(signal?[signal]:[])]);
@@ -155,7 +156,7 @@ export async function takeReadings({full=false,space=false,run=exec,platform=pro
       return [type,{size,reclaimable:free.replace(/\s*\(.*$/,'')}];
     }))}:{})
   };
-  await Promise.all(Object.entries(reads).map(([name,read])=>give(name,read)));
+  await Promise.all(Object.entries(reads).filter(([name])=>!only||only.includes(name)).map(([name,read])=>give(name,read)));
   found.missing.sort();
   return found;
 }
@@ -217,6 +218,8 @@ function remember(value){
   renameSync(temp,file);
 }
 const last=()=>readJson(join(systemRoot(),'last.json'))||{};
+// The newest readings that a job left, with a failure or without one.
+export const lastReadings=()=>{const {readings,failure}=last();return [readings,failure].filter(Boolean).sort((a,b)=>b.at-a.at)[0];};
 
 // Called when a job starts. The job never waits for it, and signal ends it with the job.
 export async function noteStart({signal,take=takeReadings,now=Date.now}={}){

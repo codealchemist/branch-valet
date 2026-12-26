@@ -41,7 +41,7 @@ test('one key answers, and the terminal goes back to normal',async()=>{
 
 test('npm start opens the Issues console, and npm run logs reads a PR that is no longer listed',t=>{
   const {scripts}=JSON.parse(readFileSync(new URL('../package.json',import.meta.url)));
-  assert.equal(scripts.start,'node src/dispatcher.mjs');assert.equal(scripts.start,scripts.issues);
+  assert.equal(scripts.start,'node src/menu.mjs');assert.equal(scripts.issues,'node src/dispatcher.mjs');
   const dir=folder(t),events=join(dir,'.branch-valet','pr-logs',createHash('sha256').update('org/app').digest('hex'));
   mkdirSync(events,{recursive:true});writeFileSync(join(events,'30.json'),'["newest","oldest"]');
   writeFileSync(join(dir,'gh'),'#!/bin/sh\necho org/app\n',{mode:0o755});

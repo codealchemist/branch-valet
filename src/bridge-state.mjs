@@ -120,11 +120,12 @@ export const agentPull=({pr,state})=>Boolean(pr.owners?.some(owner=>AGENTS.inclu
 export const signIn=(repo,agent)=>waiting(repo,'agent',agent,'sign-in','',{agent});
 
 // The part of one console. input: {console, repo, auto, paused, issues, pulls,
-// signIn: [agents]}. auto and paused exist only in the Issues console.
-export function consolePart({console:name,repo,auto,paused,issues=[],pulls=[],signIn:agents=[]}){
+// signIn: [agents], readAt}. auto, paused and readAt, when GitHub was last read,
+// exist only in the Issues console.
+export function consolePart({console:name,repo,readAt,auto,paused,issues=[],pulls=[],signIn:agents=[]}){
   if(!CONSOLES[name]||!repoName(repo))throw Error('Unknown console or repository name.');
   const work=issues.map(item=>issueRecord(repo,{...item,auto:auto&&!paused&&!item.paused})),prs=pulls.map(item=>pullRecord(repo,item));
-  return screened({console:name,repo,...(name==='issues'?{autoSend:Boolean(auto),paused:Boolean(paused)}:{}),
+  return screened({console:name,repo,...(name==='issues'?{autoSend:Boolean(auto),paused:Boolean(paused),githubReadAt:readAt?date(readAt):undefined}:{}),
     issues:work.map(item=>item.record),pullRequests:prs.map(item=>item.record),
     waitingOnYou:[...work,...prs].map(item=>item.waiting).concat(agents.filter(agent=>AGENTS.includes(agent)).map(agent=>signIn(repo,agent))).filter(Boolean)});
 }
@@ -153,7 +154,7 @@ export function allWaiting(parts,now=Date.now()){
       if(item.on==='pr'){
         if(here(part,other=>other.pullRequests.some(pr=>pr.number===item.number&&pr.running)))continue;
         const issueBusy=other=>other.issues.some(issue=>issue.number===item.issue&&issue.running)||other.waitingOnYou.some(wait=>wait.on==='issue'&&wait.number===item.issue);
-        if(item.issue&&KINDS[item.kind].weak&&here(part,issueBusy))continue;
+        if(item.issue&&KINDS[item.kind]?.weak&&here(part,issueBusy))continue;
         // Only the Issues console knows whether Auto Send returns the work.
         if(item.kind==='changes'&&part.console==='prs'&&here(part,other=>other.console==='issues'&&other.issues.some(issue=>issue.number===item.issue)))continue;
       }
@@ -170,6 +171,8 @@ export function allWaiting(parts,now=Date.now()){
 export function describeWaiting(item,{many=false}={}){
   if(item.withheld)return 'look at an item in the '+CONSOLES[item.console]+' that was withheld for privacy';
   const rule=KINDS[item.kind],subject=item.on==='agent'?item.agent.replace(/^./,c=>c.toUpperCase()):(item.on==='pr'?'PR ':'issue ')+item.number+(many?' of '+item.repo:'');
+  // A console with newer code can report a kind that this process does not know.
+  if(!rule)return 'look at '+subject+' in the '+CONSOLES[item.console];
   const place=rule.where||CONSOLES[item.console];
   return rule.say(subject,item.count||1)+(rule.where?' on ':' in ')+(place===CONSOLES.issues?'the '+place:place);
 }

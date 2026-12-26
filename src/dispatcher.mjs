@@ -1758,7 +1758,7 @@ function progress(){
  });
  const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
  const agents=Object.keys(cfg.agentCommands||{}).map(agent=>({agent:runtimeProvider(agent),jobs:agentJobs(agent),until:limitedUntil(agent)}));
- return {console:"issues",repo:s.repo,auto:s.autoDispatch,paused:s.paused,issues,pulls,signIn,capacity:capacity(agents)};
+ return {console:"issues",repo:s.repo,readAt:issuesAsked,auto:s.autoDispatch,paused:s.paused,issues,pulls,signIn,capacity:capacity(agents)};
 }
 // Why work that fits an issue cannot start now.
 const whyNot=reason=>s.paused?"BranchValet is paused, so no work starts":s.launching?"BranchValet is preparing another launch. Try again in a moment":reason.replace(/\.$/,"");

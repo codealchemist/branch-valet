@@ -8,6 +8,8 @@ BranchValet writes what its agents did in each repository to one JSON file that 
 
 The file stays on this computer and only your user can read it. BranchValet sends it nowhere. It has issue titles, repository names and activity, so think about who can see a dashboard before you publish one, above all for private repositories.
 
+To see the present state in a terminal, use the [terminal dashboard](terminal-dashboard.md) instead.
+
 ## Update it
 
 - **An open Issues console** updates its own repository: the work every minute, and GitHub every five minutes or after a job ends. Other repositories in the file stay as they are.

@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname,join} from 'node:path';
+import stringWidth from 'string-width';
+import {bridgeFiles} from '../src/bridge.mjs';
+import {consolePart,describeWaiting,allWaiting} from '../src/bridge-state.mjs';
+import {gather,readComputer} from '../src/dashboard-data.mjs';
+import {frame} from '../src/live-dashboard.mjs';
+import {takeReadings} from '../src/system-failure.mjs';
+import {workflow} from '../src/workflow.mjs';
+
+const repo='o/game',MINUTE=60000,iso=at=>new Date(at).toISOString();
+// Noon, so that "today" never depends on when the tests run.
+const now=new Date().setHours(12,0,0,0);
+function state(t){
+  const dir=mkdtempSync(join(tmpdir(),'live-dashboard-')),old=process.env.DISPATCH_STATE_DIR;
+  process.env.DISPATCH_STATE_DIR=dir;
+  t.after(()=>{if(old===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=old;rmSync(dir,{recursive:true,force:true});});
+  return dir;
+}
+const save=(dir,file,data)=>{mkdirSync(dirname(join(dir,file)),{recursive:true});writeFileSync(join(dir,file),typeof data==='string'?data:JSON.stringify(data));};
+const pull=(number,merge,{review='passed',...extra}={})=>({pr:{number,headRefOid:'a'.repeat(40),baseRefOid:'b'.repeat(40),mergeable:'MERGEABLE',headRefName:'agent/issue-'+(number-20),closingIssuesReferences:[],reviews:[],statusCheckRollup:[]},
+  steps:['Tests','Review','Merge'].map(name=>({name,status:{Merge:merge,Review:review}[name]||'passed'})),...extra});
+const publish=(input={},at=now)=>bridgeFiles().publishStatus(consolePart({console:'issues',repo,auto:true,readAt:at-MINUTE/2,...input}),{startedAt:iso(at),now:at});
+const lines=(options={},width=100,height=40)=>frame(gather({now,...options}),width,height);
+const text=(...args)=>lines(...args).join('\n');
+const turn=(number,extra={})=>({id:'t'+number,pid:process.pid,kind:'agent',work:'development',bucket:'development',label:repo+' #'+number,container:'branch-valet-agent-codex',running:true,created:now-5*MINUTE,...extra});
+const background=(dir,name,job,status)=>{const folder='background/'+name.repeat(36)+'/';save(dir,folder+'job.json',{repo,on:'issue',kind:'work',provider:'codex',started:now-23*MINUTE,...job});save(dir,folder+'status.json',status);};
+const reading=(windows,at=now)=>({readAt:iso(at),windows});
+const window=(minutes,availablePercent,resets)=>({minutes,availablePercent,usedPercent:100-availablePercent,resetsAt:iso(resets)});
+
+test('shows what waits, with blocked work first and the titles of the export',async t=>{
+  const dir=state(t);
+  await publish({issues:[{number:40,labels:['agent:claude','status:in-progress'],state:{held:true,stage:'Privacy review',pending:{kind:'privacy',id:'p',items:[{},{}]}}}],pulls:[pull(61,'pending'),pull(62,'failed'),pull(63,'pending',{review:'pending'})]});
+  save(dir,'export/dashboard.json',{schemaVersion:1,projects:[{repo,updatedAt:iso(now),otherPullRequests:[],issues:[
+    {number:41,title:'Add a \x1b[31mlamp',pullRequests:[{number:61,mergedAt:null}],runs:[]},{number:40,title:null,pullRequests:[],runs:[]}]}]});
+  const screen=text(),order=['Decide on 2 privacy findings in issue 40','Fix the conflicts of PR 62','Approve and merge PR 61 on GitHub · Add a'].map(part=>screen.indexOf(part));
+  assert.ok(order[0]>0&&order[0]<order[1]&&order[1]<order[2],screen);
+  assert.doesNotMatch(screen,/\x1b/,'a title cannot move the cursor');
+  assert.match(screen,/PRs  3 open · ready 61 · conflicts 62 · 1 other/);
+  assert.match(screen,/Issues console open · Auto Send on · GitHub read 11:59/);
+});
+
+test('jobs come from their own files, also when the console is closed',async t=>{
+  const dir=state(t);
+  await publish({issues:[{number:43,labels:['agent:codex'],state:{},running:'work'},{number:45,labels:['agent:codex'],state:{},running:'work'}],pulls:[pull(63,'pending',{running:true}),pull(64,'pending',{running:true})]});
+  background(dir,'a',{number:43},{pid:process.pid});workflow(repo,43).save({stage:'Implementation',updated:now});
+  background(dir,'b',{number:63,on:'pr',kind:'pipeline'},{pid:process.pid,flow:{step:'tests'}});
+  save(dir,'resources/jobs.json',{jobs:[turn(43,{turn:{type:'development',at:Date.now(),active:23*MINUTE,normal:45*MINUTE,activity:'active',stage:'normal',quiet:0}}),
+    turn(64,{label:repo+' PR #64 review',work:'review',bucket:'review',container:'branch-valet-agent-claude',turn:{type:'review',at:Date.now(),active:50*MINUTE,normal:20*MINUTE,activity:'stuck',stage:'overdue',quiet:11*MINUTE}}),
+    turn(44,{running:false,reason:'development limit'})]});
+  // Issue 45 is only known to the console. Issues 43 and 44 and their PRs are not listed twice.
+  let screen=text();
+  assert.match(screen,/RUNNING \(5\)/);
+  assert.match(screen,/Codex   issue 43  Implementation · 23 min, normal 45/);
+  assert.match(screen,/Codex   PR 63     Isolated tests/);
+  assert.match(screen,/Claude  PR 64     ! Review · 50 min, normal 20 · no progress for 11 min/);
+  assert.match(screen,/issue 44  In line: its agent has all turns of this kind taken/);
+  // The console closed, and the job of issue 43 ended after that.
+  background(dir,'a',{number:43},{pid:process.pid,ended:now});save(dir,'resources/jobs.json',{jobs:[]});
+  screen=frame(gather({now:now+61000}),100,40).join('\n');
+  assert.match(screen,/Issues console closed · PRs and waiting items as of 12:00/);
+  assert.match(screen,/RUNNING \(1\)/);assert.doesNotMatch(screen,/issue 43|issue 45|working 6/);
+});
+
+test('a live console that lost GitHub does not look up to date',async t=>{
+  state(t);await publish({readAt:now-30*MINUTE});
+  assert.match(text(),/! Issues console open .* GitHub not read since 11:30/);
+});
+
+test('usage shows what is left, a reset that passed and a limit that a run hit',async t=>{
+  const dir=state(t);
+  save(dir,'usage/claude.json',reading([window(300,62,now+90*MINUTE),window(10080,71.5,now+3*1440*MINUTE)]));
+  save(dir,'usage/codex.json',reading([window(300,3,now-10*MINUTE)],now-60*MINUTE));
+  const screen=text();
+  assert.match(screen,/Claude  5 hours 62%, resets 13:30 +week 71.5%, resets \w{3} 12:00 +read 12:00/);
+  assert.match(screen,/Codex   5 hours reset at 11:50, not read yet +read 11:00/);
+  await bridgeFiles().publishStatus({...consolePart({console:'issues',repo}),capacity:{agents:[{agent:'codex',usageLimitUntil:iso(now+30*MINUTE)}]}},{startedAt:'a',now});
+  assert.match(text(),/Codex   ! limit reached until 12:30/);
+});
+
+test('the system shows present causes, dated Docker readings and only its own failures',t=>{
+  const dir=state(t),failure=(minutes,extra)=>JSON.stringify({at:now-minutes*MINUTE,repo,on:'issue',number:37,system:true,text:'Docker did not answer in time',...extra});
+  save(dir,'system/last.json',{readings:{at:now-20*MINUTE,docker:{state:'ok',memoryMiB:8000},containers:{usedMiB:2000}},failure:{at:now-30*MINUTE,docker:{state:'down'}}});
+  save(dir,'system/failures.jsonl',[failure(1500),failure(50),failure(40),failure(5,{system:false,text:'A test failed'}),failure(4,{skipped:'The Mac had just woken up'})].join('\n')+'\n{half');
+  const computer={at:now,diskFreeGB:3,load:[1,1,1],cores:8,pressure:1,missing:[]};
+  const screen=text({computer});
+  assert.match(screen,/SYSTEM  ! The Mac has 3.0 GB of disk left · disk 3 GB free · Docker memory 25% \(11:40\)/);
+  assert.match(screen,/! Last failure 11:20 \(2 in an hour\) · issue 37 · Docker did not answer in time/);
+  assert.match(text(),/SYSTEM  checking/);
+});
+
+test('a merge counts once and only today, and a run too',t=>{
+  const dir=state(t),pr={number:50,mergedAt:iso(now-60*MINUTE)},run={on:'pr',number:50,kind:'fix',started:iso(now-90*MINUTE),ended:iso(now-80*MINUTE)};
+  save(dir,'export/dashboard.json',{schemaVersion:1,projects:[{repo,updatedAt:iso(now-60*MINUTE),issues:[1,2].map(number=>({number,title:'x',pullRequests:[pr,{number:49,mergedAt:iso(now-1440*MINUTE)}],runs:[run]})),otherPullRequests:[]}]});
+  assert.match(text(),/TODAY  1 PR merged · 1 run finished \(as of 11:00\)/);
+});
+
+test('several projects say which one each line is about',async t=>{
+  state(t);await publish({pulls:[pull(61,'pending')]});await publish({repo:'o/tool',pulls:[pull(7,'failed')]});
+  const screen=text();
+  assert.match(screen,/2 projects/);assert.match(screen,/game: Approve and merge PR 61/);assert.match(screen,/tool: Fix the conflicts of PR 7/);
+  assert.match(screen,/ready game 61 · conflicts tool 7/);
+});
+
+test('it fits, and the most important lines stay',async t=>{
+  const dir=state(t);
+  await publish({pulls:Array.from({length:12},(_,i)=>pull(61+i,'pending'))});
+  save(dir,'resources/jobs.json',{jobs:[1,2,3,4].map(number=>turn(number))});
+  save(dir,'system/failures.jsonl',JSON.stringify({at:now,system:true,text:'x '.repeat(200)})+'\n');
+  save(dir,'usage/claude.json',reading([window(300,62,now+90*MINUTE)]));
+  for(const [width,height] of [[80,24],[60,11],[40,9],[200,60],[20,5]]){
+    const found=lines({},width,height);
+    assert.ok(found.length<=height,height+' rows');for(const line of found)assert.ok(stringWidth(line)<=width,line);
+  }
+  const small=text({},80,10);
+  assert.match(small,/WAITING ON YOU \(12\) · \d+ more/);assert.match(small,/Approve and merge/);assert.match(small,/Last failure/);assert.match(small,/RUNNING \(4\) · 3 more/);
+  assert.match(text({},80,40),/Approve and merge PR 72/);
+});
+
+test('nothing, damaged files and unknown kinds never stop it',async t=>{
+  const dir=state(t);
+  assert.match(text(),/No Issues console has been opened yet/);assert.match(text(),/No agent is working/);
+  await publish({pulls:[pull(61,'pending')]});
+  const file=join(dir,'bridge/out/status.json'),status=JSON.parse(readFileSync(file,'utf8'));
+  status.consoles[0].waitingOnYou=[{waitId:'1',kind:'of-next-year',on:'pr',number:61,issue:41}];writeFileSync(file,JSON.stringify(status));
+  assert.match(text(),/Look at PR 61 in the Issues console/);
+  assert.equal(describeWaiting(allWaiting(status.consoles,now)[0]),'look at PR 61 in the Issues console');
+  for(const name of ['bridge/out/status.json','resources/jobs.json','export/dashboard.json','system/last.json','usage/claude.json'])save(dir,name,'{bad');
+  const screen=text();
+  assert.match(screen,/WAITING ON YOU  could not be read/);assert.match(screen,/RUNNING  could not be read/);assert.match(screen,/Codex   no reading yet/);
+});
+
+test('it writes nothing',async t=>{
+  const dir=state(t);await publish({pulls:[pull(61,'pending')]});background(dir,'a',{number:43},{pid:process.pid});
+  const all=()=>readdirSync(dir,{recursive:true,withFileTypes:true}).map(item=>join(item.parentPath,item.name)+(item.isFile()?createHash('md5').update(readFileSync(join(item.parentPath,item.name))).digest('hex'):'')).sort();
+  const before=all();text();assert.deepEqual(all(),before);
+});
+
+test('the readings of the dashboard never run Docker',async()=>{
+  const ran=[],run=async(file)=>{ran.push(file);return {stdout:/vm_stat/.test(file)?'(page size of 16384 bytes)\nSwapouts: 5.':'1'};};
+  const found=await readComputer(options=>takeReadings({...options,run,gap:0,platform:'darwin'}));
+  assert.deepEqual([...new Set(ran)].sort(),['/usr/bin/vm_stat','/usr/sbin/sysctl']);
+  assert.equal(found.pressure,1);assert.ok(found.diskFreeGB>0);assert.deepEqual(found.missing,[]);
+});

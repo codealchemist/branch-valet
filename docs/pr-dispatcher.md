@@ -1,6 +1,6 @@
 # BranchValet PR Dispatcher
 
-Open the PR list with **p** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which `npm start` opens. From the BranchValet checkout, install dependencies once and start the console.
+Open the PR list with **p** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which is in the menu of `npm start`. From the BranchValet checkout, install dependencies once and start the console.
 
 ```sh
 npm ci

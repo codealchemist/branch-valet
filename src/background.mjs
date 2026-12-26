@@ -69,17 +69,19 @@ export function startJob(job,work,{cwd,env=process.env}={}){
 const folders=()=>{try{return readdirSync(root()).filter(name=>ID.test(name)).map(name=>join(root(),name));}catch(error){if(error.code==='ENOENT')return [];throw error;}};
 function saved(repo){
   return folders().flatMap(folder=>{
-    try{const job=readFile(folder,'job');return job?.repo===repo?[{folder,job,owner:readFile(folder,'owner')}]:[];}catch{return [];}
+    try{const job=readFile(folder,'job');return job&&(!repo||job.repo===repo)?[{folder,job,owner:readFile(folder,'owner')}]:[];}catch{return [];}
   });
 }
 // Jobs that this console does not follow: another one does, or nobody yet.
 export const otherJobs=repo=>saved(repo).filter(({owner})=>owner!==process.pid).map(({job})=>job);
 
 // Jobs that still run, whichever console follows them.
-export const activeJobs=repo=>saved(repo).filter(({folder,job})=>{
-  const now=readFile(folder,'status');
-  return now?!now.ended&&alive(now.pid):Date.now()-job.started<15000;
-}).map(({job})=>job);
+// Without a repository, those of all of them. status is what the job last reported.
+export const activeWork=repo=>saved(repo).flatMap(({folder,job})=>{
+  const status=readFile(folder,'status');
+  return (status?!status.ended&&alive(status.pid):Date.now()-job.started<15000)?[{job,status}]:[];
+});
+export const activeJobs=repo=>activeWork(repo).map(({job})=>job);
 
 // A process number can belong to another program after a restart.
 async function isHost(pid,folder){

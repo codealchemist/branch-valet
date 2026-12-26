@@ -4,8 +4,9 @@ BranchValet coordinates Claude, Codex and GitHub Copilot across GitHub issues an
 
 | Console | Launch from the BranchValet checkout | Use it for |
 | --- | --- | --- |
-| Issues console | `npm start -- ../horizon-shelter` | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **p** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console), with everything PR Dispatcher does. |
+| Issues console | `npm start -- ../horizon-shelter`, then **i** | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **p** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console), with everything PR Dispatcher does. |
 | [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | **Going away**, because **p** in the Issues console opens the same list. The PR list on its own. Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
+| [Dashboard](docs/terminal-dashboard.md) | `npm start`, then **d** | Read-only. Keep in view what waits for you, system failures, running jobs, usage left and PRs, in a second terminal. |
 
 The project was called Issue Dispatcher before. If you used it under that name, [migrate your saved data](docs/migration.md) before you start a console.
 
@@ -76,7 +77,9 @@ gh auth status
 npm start -- ../horizon-shelter
 ```
 
-`npm start` opens the Issues console, the same as `npm run issues`. All the work happens there: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
+`npm start` opens a menu with the Issues console, the [dashboard](docs/terminal-dashboard.md) and the [Duet connector](#connect-claude-duet). Nothing starts until you choose. Press Enter for the Issues console. To skip the menu, use `npm run issues -- ../horizon-shelter`, `npm run dashboard` or `npm run duet`. Each one uses its own terminal, and closing it returns to the shell.
+
+All the work happens in the Issues console: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
 
 If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
@@ -92,7 +95,7 @@ PR Dispatcher and the Issues console can run in separate terminals. They poll Gi
 
 ### Connect Claude Duet
 
-This is optional and needs [Claude Code with Remote Control](docs/duet-connection.md#turn-on-the-session). Keep a console open, and run this in another terminal:
+This is optional and needs [Claude Code with Remote Control](docs/duet-connection.md#turn-on-the-session). Keep a console open, and run this in another terminal, or choose **Duet connector** in the menu of `npm start`:
 
 ```sh
 npm run duet

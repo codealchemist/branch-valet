@@ -31,6 +31,17 @@ export async function openConsole({repo,folder,pid=process.pid,dir=root(),runnin
   return {others,close:()=>rmSync(own,{force:true})};
 }
 
+// Only looks, for the start menu: is an Issues console open for this project folder?
+export async function openFor(folder,{dir=root(),running=isConsole}={}){
+  let names=[];
+  try{names=readdirSync(dir);}catch(error){if(error.code!=='ENOENT')throw error;}
+  for(const name of names){
+    const id=Number(/^(\d+)\.json$/.exec(name)?.[1]);
+    try{if(id&&JSON.parse(readFileSync(join(dir,name),'utf8')).folder===folder&&await running(id))return true;}catch{}
+  }
+  return false;
+}
+
 export const openWarning=others=>others.map(({repo,folder,opened})=>'An Issues console is already open on '+repo+', for '+folder+', since '+new Date(opened).toLocaleString()+'.').join('\n')+
   '\nTwo of them can start the same issue. With Auto Send on, this one starts work as soon as it opens.\nPress y to open it anyway. Any other key quits.\n';
 
