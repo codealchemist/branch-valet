@@ -70,7 +70,8 @@ elif [ "$kind" = review ]; then
   else git switch -q --no-track -c "review/pr-$number" "refs/remotes/origin/pr-$number"; fi
   git reset -q --hard "refs/remotes/origin/pr-$number"
 elif git show-ref --verify --quiet "refs/heads/$branch"; then
-  git switch -q "$branch"
+  # Git refuses to switch during a merge, even to the same branch.
+  [ "$(git branch --show-current)" = "$branch" ] || git switch -q "$branch"
   if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then align "$(git rev-parse "refs/remotes/origin/$branch")"; fi
 elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then git switch -q --no-track -c "$branch" "refs/remotes/origin/$branch"
 else git switch -q --no-track -c "$branch" "refs/remotes/origin/$default"; fi

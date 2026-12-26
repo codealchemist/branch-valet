@@ -67,7 +67,8 @@ async function guard(){
   if(pr){
     const current=await view();
     if(current.state!=='OPEN'||current.isDraft||current.isCrossRepository||current.headRefOid!==expected||
-      current.headRefName!==branch||(edit&&current.baseRefOid!==edit)||(prBase&&current.baseRefOid!==prBase))throw Error('PR changed. Refresh before continuing.');
+      current.headRefName!==branch||(edit&&current.baseRefOid!==edit))throw Error('PR changed. Refresh before continuing.');
+    if(prBase&&current.baseRefOid!==prBase)throw Object.assign(Error('PR changed. Refresh before continuing.'),{baseMoved:true});
     noteSources=prNoteSources(repo,n,current.closingIssuesReferences);
     baseName=current.baseRefName;
     return current.baseRefOid;
@@ -272,6 +273,57 @@ async function enterCheckout(state,step){
   if(!edit||choice!=='discuss')diverged(ours,theirs,ours);
   versionNote='This checkout ('+ours+') and the PR on GitHub ('+theirs+') both have new commits. Compare them with the user first. The update needs a merge of '+theirs+' into this branch.';
 }
+// What changed in the checkout since the owner was asked. Nothing should touch it then.
+async function checkoutChange(pending){
+  if(pending.branch!==branch||await git('branch','--show-current')!==branch)return 'it is on another branch';
+  if(pending.expected!==expected)return 'the PR has new commits';
+  if(pending.sha!==await git('rev-parse','HEAD'))return 'it has new commits';
+  return await git('status','--porcelain')?'it has unsaved changes':'';
+}
+// A rejection is an instruction for the agent, not a permission, so it stays valid
+// when the base branch moves.
+const rejection=({kind,items},{allowed,rejected,message})=>{
+  if(oneByOne(kind)&&allowed.length<items.length){
+    const kept=new Set(allowed.map(item=>item.key));
+    return {kind,items:items.filter(item=>!kept.has(item.key)),message};
+  }
+  return kind==='security'&&!allowed.length?{kind,items:rejected||items,message}:undefined;
+};
+const rejectionText=({kind,items,message})=>oneByOne(kind)?removalInstructions(kind,items,message):
+  'Security changes declined. Fix these findings before testing or requesting packages: '+items.join(' ').slice(0,4500)+' User instructions: '+message;
+// The base branch moved while finished work waited for a decision or for its tests.
+// Merges it into the work, with the agent only for conflicts. Everything the owner
+// accepted was about the code before the merge, so all of it is asked again.
+// state.recovery stays saved until the work goes on, so a stopped run continues here.
+async function recover(state,stage){
+  const {recovery}=state,step=line=>stage('Updating from '+baseName+' · '+line);
+  state.submitted=false;
+  for(const name of ['acceptedPrivacy','acceptedScan','acceptedCi','acceptedRisks','candidate'])delete state[name];
+  step('Reading the latest version');
+  const merge=async onto=>{
+    if(await isAncestor(onto,'HEAD'))return;
+    recovery.onto=onto;
+    const {sha,files,summary}=await mergeBase({git,onto,expected:pr?expected:await git('rev-parse','HEAD'),branch,baseName,step,resolve:resolveConflicts(baseName,onto,step)});
+    if(!files.length)return;
+    const {note}=await restoreTests(sha,state,onto,step);
+    recovery.notes=[...(recovery.notes||[]),['Merged '+baseName+' '+onto.slice(0,8)+' and resolved conflicts in '+files.join(', ')+'.',summary,note].filter(Boolean).join('\n\n')];
+  };
+  // A merge that an earlier run left open is finished first, also if the base moved again.
+  if(await git('rev-parse','-q','--verify','MERGE_HEAD').catch(()=>'')){
+    await transport.sync();
+    if(recovery.onto)await merge(recovery.onto);
+  }
+  await enterCheckout(state,step);
+  await merge(base);
+  // You may have replaced this work with the version on GitHub meanwhile.
+  if(!await isAncestor(recovery.sha,'HEAD')){delete recovery.submission;delete recovery.rejected;}
+  if(recovery.submission?.ready&&recovery.notes){
+    await run('docker',[...docker,'sh','-ec','test ! -f .git/dispatcher-ready || printf "\\n\\n%s\\n" "$1" >> .git/dispatcher-ready','sh',recovery.notes.join('\n\n')]);
+    delete recovery.notes;
+  }
+  state.submitted=Boolean(recovery.submission?.ready&&!recovery.rejected);
+  step('Up to date');
+}
 // What a discussion left to do before its commits can be checked and pushed, or ''.
 async function unfinished(sha){
   if(!await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''))return 'write the PR summary';
@@ -280,21 +332,30 @@ async function unfinished(sha){
   return sha===base?'commit the work':'';
 }
 async function prepare(state,stage){
+  stage('Checking what changed on GitHub');
+  prBase=undefined;
   base=prBase=await guard();
   // The discussion answered the request. The checks below ask again about anything
   // that is still there.
   if(discussed&&state.pending&&state.pending.kind!=='diverged'){delete state.pending;delete state.decision;delete state.candidate;}
-  if(!state.pending||state.pending.kind==='diverged')await enterCheckout(state,stage);
-  const pending=state.pending,decision=state.decision;
+  if(discussed)delete state.recovery;
+  if(state.pending?.kind==='diverged'||!state.pending&&!state.recovery)await enterCheckout(state,stage);
   // A local update that merged a newer base is compared with that base.
   const onto=state.proposal?.onto;
   if(pr&&onto&&state.proposal.provider===provider&&await isAncestor(base,onto)&&await isAncestor(onto,'HEAD'))base=onto;
-  if(pending&&(pending.base!==base||pending.branch!==branch||pending.expected!==expected||
-    pending.sha!==await git('rev-parse','HEAD')||await git('status','--porcelain')||
-    await git('branch','--show-current')!==branch||decision.id!==pending.id)){
-    delete state.pending;delete state.decision;
-    throw Error('Checkout or base changed. Decision discarded. Resume for fresh inspection.');
+  if(state.pending){
+    const {pending,decision}=state,change=decision.id===pending.id?await checkoutChange(pending):'the request is another one',moved=pending.base!==base;
+    if(change||moved&&edit){
+      delete state.pending;delete state.decision;
+      throw Error((change?'The checkout changed after you were asked: '+change:baseName+' changed after you were asked')+'. Decision discarded. Resume for fresh inspection.');
+    }
+    if(moved){
+      state.recovery={sha:pending.sha,submission:pending.submission,rejected:rejection(pending,decision)};
+      delete state.pending;delete state.decision;
+    }
   }
+  if(state.recovery)await recover(state,stage);
+  const {pending,decision,recovery}=state,submission=recovery?recovery.submission:pending?.submission;
   if(pending){
     await transport.sync();
     const theirs=await remoteHead();
@@ -310,30 +371,18 @@ async function prepare(state,stage){
   if(missing)versionNote=(versionNote&&versionNote+' ')+'The user asked you in the discussion to publish this work. Before you submit it: '+missing+'.';
   let write=false;
   const single=oneByOne(pending?.kind);
-  const rejected=single?!approved(state):pending?.kind==='security'&&!decision.allowed.length;
-  if(single){
-    accept(state,pending,decision.allowed);
-    if(rejected){
-      const kept=new Set(decision.allowed.map(item=>item.key));
-      instructions=await removalInstructions(pending.kind,pending.items.filter(item=>!kept.has(item.key)),decision.message);
-      delete state.candidate;
-    }
-    delete state.pending;delete state.decision;
-  }
-  if(pending?.kind==='security'){
-    if(decision.allowed.length)accept(state,pending);
-    else{
-      instructions='Security changes declined. Fix these findings before testing or requesting packages: '+(decision.rejected||pending.items).join(' ').slice(0,4500)+' User instructions: '+decision.message;
-      delete state.candidate;
-    }
+  const rejected=recovery?recovery.rejected:pending&&rejection(pending,decision);
+  if(rejected){instructions=await rejectionText(rejected);delete state.candidate;}
+  if(single||pending?.kind==='security'){
+    if(single||!rejected)accept(state,pending,decision.allowed);
     delete state.pending;delete state.decision;
   }
   if(instructions){
     manifests=await readPair(sha);
     validateChange(await trustedPair(state,await readPair(base)),manifests);
   }else{
-    if(finished)await checkTests(sha,state);
-    await inspect(sha,state,stage,single||pending?.kind==='security'?pending.submission:finished?{ready:true}:null);
+    if(finished||recovery&&submission?.ready)await checkTests(sha,state);
+    await inspect(sha,state,stage,recovery||single||pending?.kind==='security'?submission:finished?{ready:true}:null);
   }
   if(pending?.kind==='dependencies'){
     const declined=pending.items.filter(x=>!decision.allowed.some(y=>x.name===y.name));
@@ -369,13 +418,15 @@ async function prepare(state,stage){
     answersTest=!pr&&names({labels}).includes(TEST.changes);
   }
   prepared=true;
-  if(!edit&&(pending?.submission?.ready||finished)&&!instructions)return sha;
+  if(!edit&&(submission?.ready||finished)&&!instructions)return sha;
 }
 async function implement(repair,stage,state){
-  if(!prepared){
+  if(!prepared||state.recovery){
     for(let attempt=1;;attempt++){
-      try{const ready=await prepare(state,stage);if(ready)return ready;break;}
+      try{const ready=await prepare(state,stage);delete state.recovery;if(ready)return ready;break;}
       catch(e){
+        // The request has the submission from here on. A choice between versions does not.
+        if(e.pending&&e.pending.kind!=='diverged')delete state.recovery;
         if(e.pending||attempt===3||!/timeout|timed out|network|connection|ECONN|EAI_AGAIN|HTTP 5/i.test(e.stderr||e.message))throw e;
         stage('Dependency retry '+attempt+'/2');
       }
@@ -468,7 +519,9 @@ const finishingPass='When the implementation is complete, finish in this order. 
   '4. Rerun the project checks, commit and submit. Do not start another review round. List anything left open in the summary. ';
 async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   progress('Checking PR revision');
-  if(await guard()!==prBase||await git('rev-parse','HEAD')!==sha)throw Error('Revision changed during verification.');
+  const current=await guard();
+  if(await git('rev-parse','HEAD')!==sha)throw Error('The checkout changed during verification.');
+  if(current!==prBase)throw Object.assign(Error(baseName+' changed during verification.'),{baseMoved:true});
   const summary=typeof savedSummary==='string'?savedSummary:await run('docker',[...docker,'cat','.git/dispatcher-ready']);
   const text=summary.slice(0,30000)+testChanges(sha,store.read());
   const body=text+'\n\nDispatcher verification passed for '+sha+'.';

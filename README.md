@@ -177,6 +177,18 @@ Issue work and PR work (**R**, **x**, **D → e**) use separate checkouts of the
 
 Choices need **y**. Every choice keeps GitHub's commits in the history, so nothing is force-pushed, and the privacy and security checks and tests still run. If either side moves after you decide, you are asked again.
 
+### When the base branch moves
+
+Another PR can be merged while finished work waits for your decision, or while its tests run. BranchValet then updates the work by itself:
+
+1. It merges the new base branch into the work. Git does it alone when nothing conflicts. Conflicts go to the agent that did the work, and its summary is added to the PR.
+2. Everything you had accepted in Privacy and Security was about the older code, so it no longer counts. Both checks run again on the merged code and ask you about what they find. A rejection stays valid: the agent gets it with your instructions.
+3. The isolated tests run on the merged code before the push.
+
+If the base branch moves three times while the tests of one run are running, the work pauses. **w** continues it without a new agent turn, unless there are conflicts. The same applies to a merge that the agent could not finish.
+
+This happens when work resumes or is about to be pushed. It does not watch the PRs that are already open: for those, use **x**. An edit discussion of a PR also stops instead of merging. So does a checkout that changed after you were asked, and the message says what changed.
+
 ### Read a review and act on it
 
 Once a PR has a review, press **V** on its issue or in the PR list. The view shows every review, newest first, with its commit, then the inline comments and the conversation.
@@ -319,7 +331,7 @@ Both work launchers pause on findings. Select the task and press **U**, or [deci
 | ! Needs you | Nothing broke, but the agent ended without submitting, for example to ask something, or a limit was reached. **e** shows the output. **D** and **w** work as above. |
 | Resume | A decision was saved. If the automatic launch was unavailable, use **w** for issue work or **R** with the same provider for PR fixes. |
 
-If any package is declined, type instructions and press **Enter**. For example, “Use String.padStart for alignment and omit the optional chart.” Press **y** to confirm and resume the original provider. A changed checkout or base invalidates the pending decision. Approval covers direct packages and their npm-resolved transitives. The isolated installer uses exact direct versions, ignores lifecycle scripts, and receives only manifests. New high or critical audit findings require separate review before installation. The agent receives the updated manifests and installed modules. Pauses consume no test repair attempts.
+If any package is declined, type instructions and press **Enter**. For example, “Use String.padStart for alignment and omit the optional chart.” Press **y** to confirm and resume the original provider. If the base branch moved while the request waited, the work is [updated and inspected again](#when-the-base-branch-moves). A checkout that something else changed discards the decision and stops, with what changed. Approval covers direct packages and their npm-resolved transitives. The isolated installer uses exact direct versions, ignores lifecycle scripts, and receives only manifests. New high or critical audit findings require separate review before installation. The agent receives the updated manifests and installed modules. Pauses consume no test repair attempts.
 
 Agents can use `npm uninstall --offline --ignore-scripts --no-audit --no-fund NAME` in an already provisioned checkout. If npm needs missing cached files, add `--package-lock-only` to update the manifests and rely on the clean verification install. The latter leaves local modules unchanged. The gate allows strict removals. It stops on unrelated changes to retained lock entries.
 

@@ -84,6 +84,8 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
   };
   // The agent had finished, so only the checks of its work are left.
   const submitted=Boolean(state.pending?.submission?.ready&&approved(state));
+  // How many times the base branch moved while the checks of this run were running.
+  let moves=0;
   stage('Dependencies',{submitted,held:false,reason:'',interrupted:undefined,limit:undefined});
   try{
     while(state.failures<3){
@@ -105,7 +107,14 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
       if(result.ok){
         delete state.repair;
         stage('Publication');
-        await publish(sha,result);
+        try{await publish(sha,result);}
+        catch(e){
+          // Nothing was pushed. The work is merged with the new base and checked again.
+          if(!e.baseMoved)throw e;
+          state.recovery={sha,submission:{ready:true}};
+          if(++moves>2)throw Error('The base branch changed three times during verification. Resume to update from it and check again.');
+          continue;
+        }
         stage('Published');
         return;
       }

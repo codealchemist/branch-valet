@@ -50,11 +50,11 @@ export const flowIcons=steps=>steps.map(step=>step.status==='running'?'▶':ICON
 
 // The same checks run twice: before the agent starts, as part of Prepare, and on
 // what it submits. CHECK names the ones that can belong to either.
-const CHECK=/manifest|Privacy|Security|OSV|audit|Dependency approval/i,PRIVACY=2,SECURITY=3,VERIFICATION=4;
+const CHECK=/^(?!Updating from ).*(?:manifest|Privacy|Security|OSV|audit|Dependency approval)/i,PRIVACY=2,SECURITY=3,VERIFICATION=4;
 // These stages start a wait for you, not a check.
 const WAIT=/^(Privacy review|Security review|Dependency approval)$/;
 const PHASES=[
-  {name:'Prepare',match:/Dependenc|manifest|Privacy|Security|OSV|audit|Installing|Resolving|Checking PR|version|Waiting for resources/i},
+  {name:'Prepare',match:/^Updating from |^Checking what|Dependenc|manifest|Privacy|Security|OSV|audit|Installing|Resolving|Checking PR|version|Waiting for resources/i},
   {name:'Implementation',match:/Implementation|Development tests|Self-review|Simplification|Repair|Interactive|Discussion/i},
   {name:'Privacy',match:/^$/},
   {name:'Security',match:/^$/},
@@ -82,7 +82,7 @@ export function workflowSteps(state,{live=true}={}){
     }
   }
   // When each check of the submitted work started and ended.
-  const from=events.findLastIndex(event=>phaseOf(event.name)===1)+1,times=new Map();
+  const from=events.findLastIndex(event=>phaseOf(event.name)===1||/^Updating from /.test(event.name))+1,times=new Map();
   if(from||state.submitted||state.pending?.submission)for(const [i,event] of events.slice(from).entries()){
     const phase=!CHECK.test(event.name)?0:/privacy/i.test(event.name)?PRIVACY:SECURITY;
     if(!phase||WAIT.test(event.name))continue;
