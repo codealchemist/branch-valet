@@ -75,6 +75,12 @@ function saved(repo){
 // Jobs that this console does not follow: another one does, or nobody yet.
 export const otherJobs=repo=>saved(repo).filter(({owner})=>owner!==process.pid).map(({job})=>job);
 
+// Jobs that still run, whichever console follows them.
+export const activeJobs=repo=>saved(repo).filter(({folder,job})=>{
+  const now=readFile(folder,'status');
+  return now?!now.ended&&alive(now.pid):Date.now()-job.started<15000;
+}).map(({job})=>job);
+
 // A process number can belong to another program after a restart.
 async function isHost(pid,folder){
   if(!pid||!alive(pid))return false;

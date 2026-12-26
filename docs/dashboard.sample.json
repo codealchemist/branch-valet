@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-26T11:30:00.000Z",
+  "projects": [
+    {
+      "repo": "owner/name",
+      "url": "https://github.com/owner/name",
+      "updatedAt": "2026-12-26T11:29:00.000Z",
+      "historyComplete": true,
+      "recordedSince": "2026-12-26T09:00:00.000Z",
+      "issues": [
+        {
+          "number": 12,
+          "title": "Add a lamp to the entrance",
+          "titleWithheld": false,
+          "url": "https://github.com/owner/name/issues/12",
+          "state": "merged",
+          "waitingFor": null,
+          "agents": [
+            "codex"
+          ],
+          "level": "standard",
+          "times": {
+            "created": "2026-12-24T09:00:00.000Z",
+            "started": "2026-12-24T10:00:00.000Z",
+            "prOpened": "2026-12-24T10:50:00.000Z",
+            "merged": "2026-12-25T08:00:00.000Z",
+            "closed": "2026-12-25T08:00:00.000Z"
+          },
+          "pullRequests": [
+            {
+              "number": 15,
+              "url": "https://github.com/owner/name/pull/15",
+              "state": "merged",
+              "draft": false,
+              "createdAt": "2026-12-24T10:50:00.000Z",
+              "mergedAt": "2026-12-25T08:00:00.000Z",
+              "closedAt": "2026-12-25T08:00:00.000Z",
+              "additions": 120,
+              "deletions": 14,
+              "changedFiles": 6,
+              "reviews": {
+                "total": 2,
+                "changesRequested": 1
+              }
+            }
+          ],
+          "runs": [
+            {
+              "kind": "work",
+              "agent": "codex",
+              "on": "issue",
+              "number": 12,
+              "started": "2026-12-24T10:00:00.000Z",
+              "ended": "2026-12-24T10:50:00.000Z",
+              "result": "published"
+            },
+            {
+              "kind": "review",
+              "agent": "claude",
+              "on": "issue",
+              "number": 12,
+              "started": "2026-12-24T10:55:00.000Z",
+              "ended": "2026-12-24T11:05:00.000Z",
+              "result": "finished"
+            },
+            {
+              "kind": "fix",
+              "agent": "codex",
+              "on": "pr",
+              "number": 15,
+              "started": "2026-12-24T11:10:00.000Z",
+              "ended": "2026-12-24T11:40:00.000Z",
+              "result": "finished"
+            }
+          ]
+        },
+        {
+          "number": 13,
+          "title": "Show the weather on the map",
+          "titleWithheld": false,
+          "url": "https://github.com/owner/name/issues/13",
+          "state": "waiting-for-you",
+          "waitingFor": "merge",
+          "agents": [
+            "claude"
+          ],
+          "level": "deep",
+          "times": {
+            "created": "2026-12-25T09:00:00.000Z",
+            "started": "2026-12-26T08:00:00.000Z",
+            "prOpened": "2026-12-26T09:00:00.000Z",
+            "merged": null,
+            "closed": null
+          },
+          "pullRequests": [
+            {
+              "number": 16,
+              "url": "https://github.com/owner/name/pull/16",
+              "state": "open",
+              "draft": false,
+              "createdAt": "2026-12-26T09:00:00.000Z",
+              "mergedAt": null,
+              "closedAt": null,
+              "additions": 120,
+              "deletions": 14,
+              "changedFiles": 6,
+              "reviews": {
+                "total": 1,
+                "changesRequested": 0
+              }
+            }
+          ],
+          "runs": [
+            {
+              "kind": "work",
+              "agent": "claude",
+              "on": "issue",
+              "number": 13,
+              "started": "2026-12-26T08:00:00.000Z",
+              "ended": "2026-12-26T09:00:00.000Z",
+              "result": "published"
+            }
+          ]
+        },
+        {
+          "number": 14,
+          "title": null,
+          "titleWithheld": true,
+          "url": "https://github.com/owner/name/issues/14",
+          "state": "failed",
+          "waitingFor": null,
+          "agents": [
+            "claude"
+          ],
+          "level": null,
+          "times": {
+            "created": "2026-12-26T09:00:00.000Z",
+            "started": "2026-12-26T10:00:00.000Z",
+            "prOpened": null,
+            "merged": null,
+            "closed": null
+          },
+          "pullRequests": [],
+          "runs": [
+            {
+              "kind": "work",
+              "agent": "claude",
+              "on": "issue",
+              "number": 14,
+              "started": "2026-12-26T10:00:00.000Z",
+              "ended": "2026-12-26T10:20:00.000Z",
+              "result": "failed"
+            }
+          ]
+        }
+      ],
+      "otherPullRequests": []
+    }
+  ]
+}

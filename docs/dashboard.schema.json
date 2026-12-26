@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BranchValet dashboard export, version 1",
+  "type": "object",
+  "required": ["schemaVersion", "generatedAt", "projects"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "generatedAt": {"$ref": "#/$defs/time"},
+    "projects": {"type": "array", "items": {"$ref": "#/$defs/project"}}
+  },
+  "$defs": {
+    "time": {"type": "string", "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$"},
+    "timeOrNull": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$"},
+    "number": {"type": "integer", "minimum": 1},
+    "count": {"type": "integer", "minimum": 0},
+    "agent": {"enum": ["claude", "codex", "copilot"]},
+    "project": {
+      "type": "object",
+      "required": ["repo", "url", "updatedAt", "historyComplete", "recordedSince", "issues", "otherPullRequests"],
+      "properties": {
+        "repo": {"type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$"},
+        "url": {"type": "string"},
+        "updatedAt": {"$ref": "#/$defs/time"},
+        "historyComplete": {"type": "boolean"},
+        "recordedSince": {"$ref": "#/$defs/time"},
+        "issues": {"type": "array", "items": {"$ref": "#/$defs/issue"}},
+        "otherPullRequests": {"type": "array", "items": {"$ref": "#/$defs/pullRequestWithRuns"}}
+      }
+    },
+    "issue": {
+      "type": "object",
+      "required": ["number", "title", "titleWithheld", "url", "state", "waitingFor", "agents", "level", "times", "pullRequests", "runs"],
+      "properties": {
+        "number": {"$ref": "#/$defs/number"},
+        "title": {"type": ["string", "null"]},
+        "titleWithheld": {"type": "boolean"},
+        "url": {"type": "string"},
+        "state": {"enum": ["working", "waiting-for-you", "interrupted", "failed", "in-review", "queued", "merged", "closed", "open"]},
+        "waitingFor": {"type": ["string", "null"]},
+        "agents": {"type": "array", "items": {"$ref": "#/$defs/agent"}},
+        "level": {"enum": ["light", "standard", "deep", null]},
+        "times": {
+          "type": "object",
+          "required": ["created", "started", "prOpened", "merged", "closed"],
+          "properties": {
+            "created": {"$ref": "#/$defs/time"},
+            "started": {"$ref": "#/$defs/timeOrNull"},
+            "prOpened": {"$ref": "#/$defs/timeOrNull"},
+            "merged": {"$ref": "#/$defs/timeOrNull"},
+            "closed": {"$ref": "#/$defs/timeOrNull"}
+          }
+        },
+        "pullRequests": {"type": "array", "items": {"$ref": "#/$defs/pullRequest"}},
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/run"}}
+      }
+    },
+    "pullRequest": {
+      "type": "object",
+      "required": ["number", "url", "state", "draft", "createdAt", "mergedAt", "closedAt", "additions", "deletions", "changedFiles", "reviews"],
+      "properties": {
+        "number": {"$ref": "#/$defs/number"},
+        "url": {"type": "string"},
+        "state": {"enum": ["open", "closed", "merged"]},
+        "draft": {"type": "boolean"},
+        "createdAt": {"$ref": "#/$defs/time"},
+        "mergedAt": {"$ref": "#/$defs/timeOrNull"},
+        "closedAt": {"$ref": "#/$defs/timeOrNull"},
+        "additions": {"$ref": "#/$defs/count"},
+        "deletions": {"$ref": "#/$defs/count"},
+        "changedFiles": {"$ref": "#/$defs/count"},
+        "reviews": {
+          "type": "object",
+          "required": ["total", "changesRequested"],
+          "properties": {"total": {"$ref": "#/$defs/count"}, "changesRequested": {"$ref": "#/$defs/count"}}
+        },
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/run"}}
+      }
+    },
+    "pullRequestWithRuns": {"allOf": [{"$ref": "#/$defs/pullRequest"}, {"type": "object", "required": ["runs"]}]},
+    "run": {
+      "type": "object",
+      "required": ["kind", "agent", "on", "number", "started", "ended", "result"],
+      "properties": {
+        "kind": {"enum": ["work", "review", "discussion", "fix"]},
+        "agent": {"enum": ["claude", "codex", null]},
+        "on": {"enum": ["issue", "pr"]},
+        "number": {"$ref": "#/$defs/number"},
+        "started": {"$ref": "#/$defs/time"},
+        "ended": {"$ref": "#/$defs/time"},
+        "result": {"enum": ["published", "finished", "needs-decision", "needs-you", "usage-limit", "stopped", "interrupted", "failed", null]}
+      }
+    }
+  }
+}

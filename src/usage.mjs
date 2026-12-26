@@ -117,7 +117,7 @@ export function weigh(agent,models){
   return total;
 }
 // Which work a job is about, from its label.
-function target(label){
+export function target(label){
   const [,repo,rest]=/^([\w.-]+\/[\w.-]+) (.*)$/.exec(label)||[],[,pr,id]=/(PR )?#(\d+)/.exec(rest||'')||[];
   return {repo,...(id?{on:pr?'pr':'issue',number:Number(id)}:{})};
 }

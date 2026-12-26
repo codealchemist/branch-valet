@@ -283,6 +283,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
 - [Creating issues](docs/new-issues.md) covers Claude Duet, GitHub and drafting from ideas, todo lists and notes in the Issues console.
 - [Connection to Claude Duet](docs/duet-connection.md) covers alerts, the status files, acting from Duet and waking it through GitHub labels.
+- [Dashboard export](docs/dashboard-export.md) covers the JSON file with the issues, PRs and runs of each repository.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.
@@ -432,6 +433,10 @@ The files are in `~/.branch-valet/usage`, readable only by your user. They hold 
 **Tokens** are measured per run. **The percentage of a run is an estimate**: the rise between two readings, shared between the runs that were active by their tokens, where cached ones weigh less. Accounts report whole percentages or tenths, sometimes a little late, so a short run can show nothing. Use while no run was active, such as your own chats, appears as outside BranchValet. Discussions run in the terminal and are recorded without tokens, so a rise during one is not given to any run. A run that was stopped can miss tokens and shows `≥`.
 
 The time between readings and the weights of the Codex models are under `usage` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json). Runs are measured by a program in the agent image, so restart both agent containers after an update. Until then runs are recorded without tokens. The formats were checked with Claude Code 2.1.358 and Codex 0.180.0.
+
+## Data for a dashboard
+
+BranchValet keeps a permanent history of the work on each repository and writes it, with the state of issues and PRs, to `~/.branch-valet/export/dashboard.json`. Another project can read that file to show it. The Issues console updates it while it is open, and `npm run export` rebuilds it at any time. It holds issue titles but no code, prompts or output, and stays on this computer. See the [format and its limits](docs/dashboard-export.md).
 
 ## Offline dependency scanning
 

@@ -42,6 +42,7 @@ import {agentPull,issueOf} from "./bridge-state.mjs";
 import {adoptJobs,otherJobs,startJob} from "./background.mjs";
 import {consoleJobs} from "./background-work.mjs";
 import {startBridge,waitingLine} from "./bridge.mjs";
+import {startExport} from "./export.mjs";
 import {queueHold,stayAwake} from "./stay-awake.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {labelDefinitions} from "./labels.mjs";
@@ -1805,6 +1806,7 @@ try{loadDrafts();}catch{}
 s.cleanPrs=true;await adoptWork();draw();pt=setInterval(poll,cfg.pollIntervalSeconds*1000);mt=setInterval(sampleAll,2000);ct=setInterval(refreshContainers,10000);
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
 bridge=startBridge({logs:jobSummaries({repo:s.repo}),read:progress,actions:duetActions,changed:draw,say:msg});
+startExport({repo:s.repo,say:msg});
 poll();sample();
 keepAwake();setInterval(keepAwake,5000);
 scheduleUpdates(msg);
