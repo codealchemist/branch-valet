@@ -48,7 +48,9 @@ const docker=['exec','-w',dir,container];
 const transport=gitTransport({repo,container,dir});
 const checkout=()=>transport.checkout({kind:action,number:n,branch,expected,edit:Boolean(edit)});
 const run=async (file,args)=>(await exec(file,args,{timeout:220000,maxBuffer:8<<20})).stdout.trim();
-const git=(...args)=>run('docker',[...docker,'git','-c','core.hooksPath=/dev/null',...args]);
+// The agent can leave Git replacements in its checkout, which show another commit than
+// the one that is pushed. No check may follow them.
+const git=(...args)=>run('docker',[...docker,'git','--no-replace-objects','-c','core.hooksPath=/dev/null',...args]);
 const view=async()=>JSON.parse(await gh(['pr','view',n,'-R',repo,'--json','state,headRefName,headRefOid,baseRefOid,baseRefName,isCrossRepository,isDraft,closingIssuesReferences']));
 // A fork can have a branch with the same name, and its pull request is not ours.
 const pullNumber=async()=>pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number,isCrossRepository'])).find(item=>!item.isCrossRepository)?.number;
@@ -631,7 +633,7 @@ async function runProposal(action){
   try{await proposalAction(action);store.passed();}
   catch(error){store.failed(error);throw error;}
 }
-const verify=(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],pair,toLog);
+const verify=(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,['docker',[...docker,'git','--no-replace-objects','archive','--format=tar.gz','--prefix=project/',sha]],pair,toLog);
 resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>proposalStep?runProposal(proposalStep):verifyLoop(store,{provider,resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
     try{return await implement(...args);}catch(error){if(edit&&error.pending)error.pending.origin='edit';throw error;}
   },publish,

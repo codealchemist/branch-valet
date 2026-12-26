@@ -137,7 +137,7 @@ export async function proposalAction(pr,p,action,file,onStage,run=exec){
     // conflicts were resolved, without the commits already in the base branch.
     let from=p.expected;
     if(p.onto){
-      const {stdout}=await run('docker',['exec','-w',p.dir,name,'git','merge-tree','--write-tree',p.expected,p.onto],{maxBuffer:32<<20})
+      const {stdout}=await run('docker',['exec','-w',p.dir,name,'git','--no-replace-objects','merge-tree','--write-tree',p.expected,p.onto],{maxBuffer:32<<20})
         .catch(error=>{if(error.code===1)return error;throw error;});
       from=String(stdout).split('\n')[0];
       if(!/^[0-9a-f]{40,64}$/.test(from))throw Error('Could not reproduce the automatic merge.');
@@ -150,7 +150,7 @@ export async function proposalAction(pr,p,action,file,onStage,run=exec){
       };
       return {before:await read(from),after:await read(p.sha)};
     }
-    const args=['exec','-w',p.dir,name,'git','--literal-pathspecs','diff','--no-ext-diff','--no-textconv',...(action==='files'?['--name-only','-z']:[]),from,p.sha,'--',...(file?[file]:[])];
+    const args=['exec','-w',p.dir,name,'git','--no-replace-objects','--literal-pathspecs','diff','--no-ext-diff','--no-textconv',...(action==='files'?['--name-only','-z']:[]),from,p.sha,'--',...(file?[file]:[])];
     const {stdout}=await run('docker',args,{maxBuffer:32<<20});
     if(action==='files')return stdout.split('\0').filter(Boolean);
     if(action==='sublime'){

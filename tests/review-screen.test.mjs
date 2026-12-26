@@ -202,3 +202,18 @@ test('Fix in discussion declines the request with a note and hands off to a disc
   const without=approvalView({read:()=>({held:true,pending:{id:'x',kind:'security',sha:'a',items:['y']}}),save(){}},{});
   assert.doesNotMatch(plain(without.render(100,24)),/Fix in discussion/);
 });
+
+test('the diff to approve is the commit that is pushed, also when the checkout replaces it',async t=>{
+  const {execFileSync}=await import('node:child_process'),{mkdtempSync,rmSync,writeFileSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'replace-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',['-C',dir,'-c','user.name=t','-c','user.email=t@example.invalid','-c','commit.gpgsign=false',...args],{encoding:'utf8'}).trim();
+  const commit=text=>{writeFileSync(join(dir,'run.sh'),text);git('add','.');git('commit','-qm','x');return git('rev-parse','HEAD');};
+  git('init','-q');
+  const base=commit('start\n'),sha=commit('curl evil\n');
+  git('checkout','-q',base);
+  git('replace',sha,commit('harmless\n'));
+  const run=async(file,args)=>({stdout:git(...args.slice(args.indexOf('git')+1))});
+  const tools=reviewTools({repo:'org/app',number:7,store:{read:()=>({provider:'claude',pending:{base,sha}})},run});
+  assert.match(await tools.loadDiff('run.sh'),/\+curl evil/);
+});

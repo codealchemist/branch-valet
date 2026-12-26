@@ -32,10 +32,10 @@ export function reviewTools({repo,number,pr=false,store,paint,inTerminal,run=exe
     target,
     paint,
     // Read-only comparisons in the paused checkout.
-    git:async(...args)=>(await run('docker',['exec','-w',dir,container,'git','-c','core.hooksPath=/dev/null',...args],{maxBuffer:32<<20,timeout:30000})).stdout,
+    git:async(...args)=>(await run('docker',['exec','-w',dir,container,'git','--no-replace-objects','-c','core.hooksPath=/dev/null',...args],{maxBuffer:32<<20,timeout:30000})).stdout,
     async loadDiff(path){
       if(!pending?.base||!pending?.sha)throw Error('The paused request does not record its base commit.');
-      const {stdout}=await run('docker',['exec','-w',dir,container,'git','-c','core.hooksPath=/dev/null','--literal-pathspecs',
+      const {stdout}=await run('docker',['exec','-w',dir,container,'git','--no-replace-objects','-c','core.hooksPath=/dev/null','--literal-pathspecs',
         'diff','--no-ext-diff','--no-textconv',pending.base,pending.sha,'--',path],{maxBuffer:32<<20,timeout:30000});
       // Shown on screen and sent to the reviewing agent.
       return redact(stdout,acceptedHashes(store.read()));

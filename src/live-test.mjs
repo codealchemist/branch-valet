@@ -78,7 +78,7 @@ export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,doc
     if(source.kind==='checkout'){
       if(!/^[0-9a-f]{40}$/.test(source.sha))throw Error('Invalid commit');
       onStage('Copying '+source.sha.slice(0,8)+' from the checked checkout');
-      await pipe(['docker','exec','-w',source.dir,source.container,'git','-c','core.hooksPath=/dev/null','archive','--format=tar',source.sha],[...into,'tar','-xf','-']);
+      await pipe(['docker','exec','-w',source.dir,source.container,'git','--no-replace-objects','-c','core.hooksPath=/dev/null','archive','--format=tar',source.sha],[...into,'tar','-xf','-']);
       const deps=(await docker(['exec','-w',source.dir,source.container,'sh','-c','test ! -d node_modules || echo yes'])).trim();
       if(deps){onStage('Copying the approved dependencies');await pipe(['docker','exec','-w',source.dir,source.container,'tar','-cf','-','node_modules'],[...into,'tar','-xf','-']);}
     }else{
