@@ -26,6 +26,7 @@ import {CHECKS,STEPS,SYNC,runSteps} from './push-pipeline.mjs';
 import {jobFor,longStatus,turnText} from './turn-view.mjs';
 import {headerLines,holding,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
 import {wheelRows} from './wheel.mjs';
+import {reviewNote} from './test-guard.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
@@ -382,7 +383,8 @@ export function createConsole({repo,background,talk,cleanMerged,log,git,analyze,
         }
         stage(role==='review'?'Reviewing diff':'Analyzing test results');
         show('Waiting for '+provider+' on #'+pr.number);
-        const text=await analyze(provider,fresh,role,diff,tests?'Exit status '+tests.code+'\n'+tests.log:'',discussion,stage);
+        const text=await analyze(provider,fresh,role,diff,tests?'Exit status '+tests.code+'\n'+tests.log:'',discussion,stage,
+          role==='review'?reviewNote(repo,fresh.headRefOid,fresh.number,/^agent\/issue-(\d+)$/.exec(fresh.headRefName)?.[1]):'');
         const entry={provider,tests,text,complete:true};
         keep(text);exit=tests?.code||0;
         save(pr,role,entry);

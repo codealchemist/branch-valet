@@ -16,7 +16,7 @@ const exec=promisify(execFile);
 const manifest={'package.json':'{"name":"x","version":"1.0.0"}','package-lock.json':'{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"x","version":"1.0.0"}}}'};
 
 // A PR branch and a base branch that moved on. conflict: both edit the same line.
-async function repository(t,conflict=true){
+async function repository(t,conflict=true,extra={}){
   const root=mkdtempSync(join(tmpdir(),'base-merge-')),dir=join(root,'work');
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   mkdirSync(dir);
@@ -26,7 +26,7 @@ async function repository(t,conflict=true){
     await git('add','.');await git('commit','-qm',message);return git('rev-parse','HEAD');
   };
   await git('init','-q','-b','master');
-  const base=await commit({...manifest,'a.txt':'one\n','b.txt':'b\n'},'base');
+  const base=await commit({...manifest,'a.txt':'one\n','b.txt':'b\n',...extra},'base');
   await git('switch','-qc','topic');
   const expected=await commit({'a.txt':'topic\n'},'topic');
   await git('switch','-q','master');
@@ -78,8 +78,8 @@ test('unsaved work, dropped PR commits and up to date branches are refused',asyn
 
 // Runs the real host runner with docker and gh replaced by local stand-ins.
 // Runs the real host runner with stand-ins for gh and Docker.
-async function hostRunner(t){
-  const {root,dir,git,base,expected,onto}=await repository(t);
+async function hostRunner(t,extra){
+  const {root,dir,git,base,expected,onto}=await repository(t,true,extra);
   const remote=join(root,'remote.git'),bin=join(root,'bin'),scanner=fileURLToPath(new URL('./fake-scanner.mjs',import.meta.url));
   await git('clone','-q','--bare',dir,remote);await exec('git',['-C',remote,'symbolic-ref','HEAD','refs/heads/master']);await git('remote','add','origin',remote);
   mkdirSync(bin);
@@ -110,8 +110,9 @@ if [ "$1" = /usr/local/bin/agent-entrypoint ]; then
     echo "$5" > '${root}/prompt'
     git reset -q --soft '${expected}'; git rm -qf --cached notes.md; rm notes.md
     git -c user.name=t -c user.email=t@example.invalid commit -qm clean; echo Clean > .git/dispatcher-ready; exit 0;;
+    *"without a reason"*) echo "$5" > '${root}/prompt'; . '${root}/restore.sh'; exit 0;;
   esac
-  echo both > a.txt; git add a.txt; git -c user.name=t -c user.email=t@example.invalid commit -q --no-edit; if [ -f '${root}/answer' ]; then cat '${root}/answer'; else echo "Kept both values."; fi; exit 0
+  echo both > a.txt; git add a.txt; if [ -f '${root}/merge.sh' ]; then . '${root}/merge.sh'; fi; git -c user.name=t -c user.email=t@example.invalid commit -q --no-edit; if [ -f '${root}/answer' ]; then cat '${root}/answer'; else echo "Kept both values."; fi; exit 0
 fi
 # The hook scan uses GNU find, which macOS lacks.
 case "$*" in *.git/hooks*) exit 0;; esac
@@ -283,4 +284,28 @@ test('the comment on a conflict fix has the closing message of Codex, and the jo
   assert.equal(await push(proposal.summary),title+'\n\nKept both values.\n\nAll checks passed.'+end);
   // An update that an earlier version saved with the output, still to push.
   assert.equal(await push(title+'\n\ncut off\n[completed] npm test\nRAW-OUTPUT\n\nDone.'),title+end);
+});
+
+test('a conflict fix that loses a test gets one turn to restore it, and the tests step refuses it without a reason',async t=>{
+  const door="test('door opens',()=>{assert.equal(door,1);});\n",{root,dir,git,run,store}=await hostRunner(t,{'door.test.js':door});
+  writeFileSync(join(root,'merge.sh'),': > door.test.js; git add door.test.js\n');
+  writeFileSync(join(root,'restore.sh'),'echo "I left it out."\n');
+  const {stdout}=await run('sync');
+  assert.match(stdout,/::stage claude is restoring tests that the merge weakened/);
+  assert.match(readFileSync(join(root,'prompt'),'utf8'),/✖ door\.test\.js · door opens · test deleted[\s\S]*Make a new commit on top of the merge/);
+  const {proposal}=store.read();
+  await assert.rejects(run('tests',proposal.sha),/changed without a reason/);
+  assert.equal(store.read().proposal.tests,false);
+  const record=failureRecord({on:'pr',number:5,state:store.read(),head:proposal.expected});
+  assert.deepEqual([record.cause,record.checks.testChanges,record.checks.tests],['tests',true,['door.test.js · door opens · test deleted']]);
+
+  // Again from the start, and now the agent restores it.
+  store.save({history:[],failures:0});await git('reset','-q','--hard',proposal.expected);
+  writeFileSync(join(root,'restore.sh'),'git show HEAD^1:door.test.js > door.test.js; git add door.test.js; git -c user.name=t -c user.email=t@example.invalid commit -qm restore; echo "Restored the door test."\n');
+  await run('sync');
+  const fixed=store.read();
+  assert.deepEqual([fixed.testChanges.sha,fixed.testChanges.changes],[fixed.proposal.sha,[]]);
+  assert.equal(fixed.proposal.sha,await git('rev-parse','HEAD'));
+  assert.equal(readFileSync(join(dir,'door.test.js'),'utf8'),door);
+  assert.match(fixed.proposal.summary,/Kept both values\.\n\nRestored the door test\./);
 });

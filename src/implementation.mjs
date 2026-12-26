@@ -25,6 +25,7 @@ import {awaitingUpdate} from './pr-flow.mjs';
 import {tracked} from './pr-checks.mjs';
 import {teeOutput} from './job-logs.mjs';
 import {commentGuide,finalMessage,readable,withoutOldOutput} from './task-output.mjs';
+import {REASONS,explained,guardLog,guardRequest,guardSummary,inspectTests,readReasons,reasonsGuide,unexplained} from './test-guard.mjs';
 import {gitTransport,ciDiff,ciChanges} from './git-transport.mjs';
 
 const exec=promisify(execFile);
@@ -134,16 +135,29 @@ async function checkChange(sha,state,stage,submission){
   if(ci.key&&ci.key!==state.acceptedCi)pause('security',{...context,scan:state.acceptedScan,ci:ci.key},
     ci.files.map(file=>'CI file a/'+file+' b/'+file));
 }
+// Compares the existing tests with the base branch, the pull request and what this
+// work had when the checks failed. A test that got weaker needs a reason.
+async function checkTests(sha,state,onto=base){
+  const history=state.history||[],last=history.findLastIndex(item=>item.result==='Passed');
+  const attempts=proposalStep||edit?[]:history.slice(last+1).filter(item=>item.result==='Failed').slice(-2).map(item=>item.sha);
+  const found=await inspectTests({git,sha,sides:[onto,await remoteHead()],attempts});
+  const raw=await run('docker',[...docker,'sh','-c','if test -f .git/'+REASONS+'; then head -c 200000 .git/'+REASONS+'; fi']);
+  state.testChanges=explained(sha,found,readReasons(raw),state.testChanges);
+  return {ok:!unexplained(state.testChanges).length,log:guardLog(state.testChanges),repair:guardRequest(sha,state.testChanges)};
+}
+// The part of the PR summary about weakened tests. Only for the commit it describes.
+const testChanges=(sha,state)=>state.testChanges?.sha===sha?guardSummary(state.testChanges):'';
 // The texts that publish() posts with the commits. The issue title is on GitHub already.
-const publication=async(state,ready)=>{
-  const text=proposalStep?withoutOldOutput(state.proposal?.summary||''):ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
+const publication=async(sha,state,ready)=>{
+  const summary=proposalStep?withoutOldOutput(state.proposal?.summary||''):ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
+  const text=summary+testChanges(sha,state);
   return text?[{place:'PR summary',scope:'github:pulls',text}]:[];
 };
 // Both checks read the same scan of every unpublished commit and the texts. It runs
 // whole each time, so that every finding is masked in the context of the others.
 let scanned;
 async function scanPublished(sha,state,submission){
-  const texts=await publication(state,submission?.ready),key=fingerprint([sha,base,texts]);
+  const texts=await publication(sha,state,submission?.ready),key=fingerprint([sha,base,texts]);
   if(scanned?.key!==key){
     const result=await transport.privacy({sha,base,expected:pr?expected:undefined,texts,onWait});
     for(const problem of result.problems)console.error('Privacy policy ignored in part: '+problem);
@@ -206,18 +220,33 @@ async function checkAudit(state,stage,context){
   if(pending.length)pause('security',{...context,audit:pending.map(v=>v.risk),scan:state.acceptedScan,
     comparison:result.summary},pending.map(describeFinding));
 }
-// Asks an agent to resolve conflicted files. Returns its summary, which is posted
+// Gives an agent one turn of a conflict fix. Returns its summary, which is posted
 // on the PR. The rest of its output is only for the log of the job.
-const resolveConflicts=(baseName,onto,step)=>files=>
+const mergeTurn=(step,activity,prompt)=>
   resources.run('agent',{label,container,work:'conflicts',onWait:reason=>step('Waiting for '+provider+' · '+reason)},job=>watched(job,{type:'fix',agent:provider,dir},async()=>{
-    step(provider+' is resolving '+(files.length?files.join(', '):'the merge'));
-    const prompt=conflictPrompt({number:n,target:pr?undefined:'the work on issue #'+n,baseName,onto,branch,files});
+    step(provider+' is '+activity);
     const task=exec('docker',agentExec(entry(prompt),job.id),{maxBuffer:64<<20});
     task.child.stdin.end();
     const {stdout}=await task.catch(error=>{const output=error.stdout+'\n'+error.stderr;throw agentEnd(provider,output).message?agentError(provider,error.code,output):error;});
     toLog(readable(stdout)+'\n');
     return finalMessage(provider,stdout);
   }));
+const resolveConflicts=(baseName,onto,step)=>files=>mergeTurn(step,'resolving '+(files.length?files.join(', '):'the merge'),
+  conflictPrompt({number:n,target:pr?undefined:'the work on issue #'+n,baseName,onto,branch,files}));
+// A merge can lose a test of either side. The agent gets one more turn to restore it
+// or give a reason. The tests step stops when one is still missing.
+async function restoreTests(sha,state,onto,step){
+  step('Comparing the existing tests');
+  const guard=await checkTests(sha,state,onto);
+  if(guard.ok)return {sha,note:''};
+  const note=await mergeTurn(step,'restoring tests that the merge weakened',guard.repair+'\nMake a new commit on top of the merge. Do not rebase, reset or push. '+
+    'End with a short summary of what you did. It is posted on the PR. '+commentGuide);
+  if(await git('branch','--show-current')!==branch||await git('status','--porcelain')||!await isAncestor(sha,'HEAD'))
+    throw Error('Expected a clean checkout of '+branch+' with the merge after restoring its tests.');
+  const fixed=await git('rev-parse','HEAD');
+  await checkTests(fixed,state,onto);
+  return {sha:fixed,note};
+}
 const remoteHead=()=>pr?expected:git('rev-parse','-q','--verify','refs/remotes/origin/'+branch).catch(()=>'');
 let versionNote='';
 // Prepares the checkout. If it and GitHub both have new commits, applies your
@@ -303,6 +332,7 @@ async function prepare(state,stage){
     manifests=await readPair(sha);
     validateChange(await trustedPair(state,await readPair(base)),manifests);
   }else{
+    if(finished)await checkTests(sha,state);
     await inspect(sha,state,stage,single||pending?.kind==='security'?pending.submission:finished?{ready:true}:null);
   }
   if(pending?.kind==='dependencies'){
@@ -356,10 +386,10 @@ async function implement(repair,stage,state){
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
-    (versionNote?versionNote+' ':'')+(edit||repair?'':finishingPass)+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
+    (versionNote?versionNote+' ':'')+(edit||repair?'':finishingPass)+reasonsGuide+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
       '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. '+commentGuide+' If blocked, omit that file. Never push.')+
     (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
-  await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json']);
+  await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json','.git/'+REASONS]);
   instructions='';
   // You are in a discussion, so its duration says nothing.
   const measured=edit?(job,run)=>run():(job,run)=>watched(job,{type:pr?'fix':'development',agent:provider,dir,ai},run);
@@ -423,8 +453,11 @@ async function implement(repair,stage,state){
     // If the session merged the base branch, compare with that tip from now on.
     const tip=await baseTip().catch(()=>null),onto=tip&&tip!==prBase&&await isAncestor(prBase,tip)&&await isAncestor(tip,sha)?tip:base===prBase?undefined:base;
     state.proposal={sha,base:prBase,onto,expected,branch,provider,dir,container,requested:Boolean(ready),summary:ready||await git('log','-1','--format=%s',sha)};
+    // Before the checks, because the reasons are part of what a push publishes.
+    await checkTests(sha,state,onto||base);
     return null;
   }
+  await checkTests(sha,state);
   await inspect(sha,state,stage,{ready:true});
   return sha;
 }
@@ -437,13 +470,14 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   progress('Checking PR revision');
   if(await guard()!==prBase||await git('rev-parse','HEAD')!==sha)throw Error('Revision changed during verification.');
   const summary=typeof savedSummary==='string'?savedSummary:await run('docker',[...docker,'cat','.git/dispatcher-ready']);
-  const body=summary.slice(0,30000)+'\n\nDispatcher verification passed for '+sha+'.';
+  const text=summary.slice(0,30000)+testChanges(sha,store.read());
+  const body=text+'\n\nDispatcher verification passed for '+sha+'.';
   // Read before the push, so a failed lookup leaves nothing half published.
   const issue=pr?/^agent\/issue-(\d+)$/.exec(branch)?.[1]:n;
   const title=issue&&await issueTitle(gh,repo,issue);
   progress('Privacy check, then pushing '+sha.slice(0,8)+' to '+branch);
   await transport.push({sha,branch,base,expected:pr?expected:undefined,approved:store.read().acceptedCi,
-    cleared:Object.keys(store.read().acceptedPrivacy||{}),texts:[{place:'PR summary',scope:'github:pulls',text:summary}],onWait:reason=>progress('Waiting for resources · '+reason)});
+    cleared:Object.keys(store.read().acceptedPrivacy||{}),texts:[{place:'PR summary',scope:'github:pulls',text}],onWait:reason=>progress('Waiting for resources · '+reason)});
   onPushed?.();
   progress('Posting the summary comment');
   const existing=await pullNumber();
@@ -473,13 +507,15 @@ async function updateFromBase(){
     }
     throw error;
   }
-  const {sha,files,summary}=await mergeBase({git,onto,expected,branch,baseName,step,resolve:resolveConflicts(baseName,onto,step)});
+  await run('docker',[...docker,'rm','-f','.git/'+REASONS]);
+  const {sha:merged,files,summary}=await mergeBase({git,onto,expected,branch,baseName,step,resolve:resolveConflicts(baseName,onto,step)});
+  const {sha,note}=await restoreTests(merged,state,onto,step);
   const title='Merged '+baseName+' '+onto.slice(0,8)+' into the PR'+(files.length?' and resolved conflicts in '+files.join(', '):'')+'.';
   Object.assign(state,{provider,held:false,reason:'',stage:'Proposal merged '+baseName,updated:Date.now(),proposal:{sha,base:prBase,onto,expected,branch,provider,dir,container,requested:false,onlyMerge:!local||Boolean(previous.onlyMerge),
-    summary:[...(local?[withoutOldOutput(previous.summary)]:[]),title,summary].filter(Boolean).join('\n\n')}});
+    summary:[...(local?[withoutOldOutput(previous.summary)]:[]),title,summary,note].filter(Boolean).join('\n\n')}});
   state.events=[...(state.events||[]),{time:state.updated,name:title}].slice(-100);
   store.save(state);
-  console.log([title,summary].filter(Boolean).join('\n\n'));
+  console.log([title,summary,note].filter(Boolean).join('\n\n'));
 }
 async function proposalAction(action){
   if(action==='sync')return updateFromBase();
@@ -521,11 +557,13 @@ async function proposalAction(action){
     step('Checking package manifests');
     const pair=await readPair(sha);
     validateChange(await trustedPair(state,await readPair(base)),pair);
-    const result=await verify(sha,pair,step);
+    step('Comparing the existing tests');
+    const guard=await checkTests(sha,state);store.save(state);
+    const result=guard.ok?await verify(sha,pair,step):guard;
     proposal.tests=result.ok;store.save(state);
     // The log already has it, from while the tests ran.
     toLog.silent=true;console.log(result.log);toLog.silent=false;
-    if(!result.ok)throw Object.assign(Error('Tests failed'),{log:result.log,failed:true});
+    if(!result.ok)throw Object.assign(Error(guard.ok?'Tests failed':'The existing tests changed without a reason'),{log:result.log,failed:true});
   }else if(action==='push'){
     if(!privacyPassed(proposal)||!proposal.security||!proposal.tests)throw Error('Run the privacy and security checks and the tests before pushing.');
     answersTest=!proposal.onlyMerge;
@@ -542,5 +580,8 @@ const verify=(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},p
 resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>proposalStep?runProposal(proposalStep):verifyLoop(store,{provider,resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
     try{return await implement(...args);}catch(error){if(edit&&error.pending)error.pending.origin='edit';throw error;}
   },publish,
-  verify:sha=>runTests(repo,{baseRefOid:base,label},()=>{},['docker',[...docker,'git','archive','--format=tar.gz','--prefix=project/',sha]],manifests)
+  verify:async(sha,state)=>{
+    const guard=await checkTests(sha,state);
+    return guard.ok?verify(sha,manifests):guard;
+  }
 })).catch(e=>{console.error('Workflow stopped:',e.stderr||e.message);process.exitCode=1;});

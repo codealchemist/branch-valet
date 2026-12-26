@@ -35,6 +35,9 @@ const NOISE=/^\s*(?:npm (?:notice|error (?:Lifecycle|code \d|path|workspace|loca
 // names of the failed tests and the lines with the errors. The rest stays out.
 // npm shows "> project@1.0.0 test" and then "> the command".
 export function testFailures(log){
+  // The comparison of the existing tests stopped the work before they ran.
+  const guard=/^Test guard: (\d+) /.exec(plain(log));
+  if(guard)return {failed:Number(guard[1]),guard:true,tests:unique(plain(log).split('\n').flatMap(line=>/^✖ (.+)/.exec(line)?.[1]||[]).map(line=>cut(line)),LIMIT.tests),output:[]};
   const lines=plain(log).split('\n'),scripts=lines.flatMap((line,i)=>!lines[i-1]?.startsWith('> ')&&/^> (?:\S+@\S+ )?([\w:.-]+)\s*$/.exec(line)?.[1]||[]);
   let file='';
   const named=lines.flatMap((line,i)=>{
@@ -105,7 +108,7 @@ function explainCheck({step,sha,updated,result,phase,log,limit,reason=''}){
   return {outcome:limit?'needs-you':['running','unknown'].includes(result)?'interrupted':'failed',step,
     cause:limit?'usage-limit':result==='failed'?'tests':result==='error'?tests?'environment':'error':'interrupted',reason:say,updated,checks,limit};
 }
-const testLine=({failed,script,attempts})=>(failed?count(failed,script&&/type|lint|tsc/.test(script)?'problem':'test')+' failed':'The checks failed')+(script?' in npm run '+script:'')+(attempts>1?', after '+attempts+' attempts':'');
+const testLine=({failed,script,attempts,guard})=>(guard?count(failed,'change')+' to the existing tests without a reason':failed?count(failed,script&&/type|lint|tsc/.test(script)?'problem':'test')+' failed':'The checks failed')+(script?' in npm run '+script:'')+(attempts>1?', after '+attempts+' attempts':'');
 
 // One line for the issue list.
 export function causeLine(state){
@@ -138,7 +141,7 @@ export function failureRecord({on,number,state,auto=false,head,tested}){
   return {on,number,outcome:why.outcome,step:outbound(why.step)||undefined,cause:why.cause,at:Number.isFinite(why.updated)?new Date(why.updated).toISOString():undefined,
     message:why.cause==='tests'&&checks?undefined:cut(outbound(lines(why.reason).slice(0,8).join(' / ')),600)||undefined,
     ...(why.limit?{limit:{agent:why.limit.provider,window:why.limit.window&&outbound(why.limit.window),resetsAt:why.limit.resetsAt?new Date(why.limit.resetsAt).toISOString():undefined,resumesByItself:resumesItself(state,auto)}}:{}),
-    ...(checks?{checks:{commit:/^[0-9a-f]{40}$/.test(checks.commit)?checks.commit.slice(0,10):undefined,attempts:checks.attempts,script:checks.script&&outbound(checks.script),failed:checks.failed||undefined,tests:checks.tests.map(outbound),output:checks.output.map(outbound)}}:{}),
+    ...(checks?{checks:{commit:/^[0-9a-f]{40}$/.test(checks.commit)?checks.commit.slice(0,10):undefined,attempts:checks.attempts,script:checks.script&&outbound(checks.script),failed:checks.failed||undefined,testChanges:checks.guard,tests:checks.tests.map(outbound),output:checks.output.map(outbound)}}:{}),
     ...(findings.length?{findings:findings.slice(0,LIMIT.findings).map(item=>{try{return outbound(findingText(pending.kind,item));}catch{return 'See the console.';}}),
       ...(findings.length>LIMIT.findings?{moreFindings:findings.length-LIMIT.findings}:{})}:{})};
 }
