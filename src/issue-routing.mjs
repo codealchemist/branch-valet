@@ -15,6 +15,7 @@ import {docker} from './pr-workers.mjs';
 import {agentExec,resources} from './resource-scheduler.mjs';
 import {repoKey} from './task-output.mjs';
 import {untrusted} from './trust.mjs';
+import {measured} from './usage.mjs';
 
 export const ANALYZER='claude';
 const line=(value,limit)=>clean(value).replace(/\s+/g,' ').trim().slice(0,limit);
@@ -51,7 +52,7 @@ export function parseChoice(text){
 // JSON with what it used, also when it ended with an error.
 export function analysisArgs(dir,{model,effort,maxMinutes,maxBudgetUsd}=analyzer){
   return ['exec','-i','-w',dir,container(ANALYZER),'sh','-c','"$@" || true','analysis','timeout','-k','5',String(maxMinutes*60),
-    'claude',...modelArgs(ANALYZER,{model,effort}),'-p','--output-format','json','--max-budget-usd',String(maxBudgetUsd),'--no-session-persistence','--tools','Read,Grep,Glob'];
+    ...measured(['claude',...modelArgs(ANALYZER,{model,effort}),'-p','--output-format','json','--max-budget-usd',String(maxBudgetUsd),'--no-session-persistence','--tools','Read,Grep,Glob'])];
 }
 export function readAnswer(text){
   let data;
@@ -68,7 +69,7 @@ export async function analyzeIssue(repo,issue,{run=docker,schedule=resources.run
   checkout=dir=>gitTransport({repo,container:container(ANALYZER),dir}).checkout({kind:'read',number:0})}={}){
   const dir='/workspace/'+repoKey(repo)+'-todo/routing';
   await checkout(dir);
-  return schedule('draft',{container:container(ANALYZER),label:repo+' choosing an agent for #'+issue.number,onWait},
+  return schedule('draft',{container:container(ANALYZER),label:repo+' choosing an agent for #'+issue.number,work:'choice',onWait},
     async job=>readAnswer(await run(agentExec(analysisArgs(dir),job.id),routingPrompt({repo,...issue}),analyzer.maxMinutes*60000+30000)));
 }
 

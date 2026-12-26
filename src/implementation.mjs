@@ -209,7 +209,7 @@ async function checkAudit(state,stage,context){
 // Asks an agent to resolve conflicted files. Returns its summary, which is posted
 // on the PR. The rest of its output is only for the log of the job.
 const resolveConflicts=(baseName,onto,step)=>files=>
-  resources.run('agent',{label,container,onWait:reason=>step('Waiting for '+provider+' · '+reason)},job=>watched(job,{type:'fix',agent:provider,dir},async()=>{
+  resources.run('agent',{label,container,work:'conflicts',onWait:reason=>step('Waiting for '+provider+' · '+reason)},job=>watched(job,{type:'fix',agent:provider,dir},async()=>{
     step(provider+' is resolving '+(files.length?files.join(', '):'the merge'));
     const prompt=conflictPrompt({number:n,target:pr?undefined:'the work on issue #'+n,baseName,onto,branch,files});
     const task=exec('docker',agentExec(entry(prompt),job.id),{maxBuffer:64<<20});
@@ -363,7 +363,7 @@ async function implement(repair,stage,state){
   instructions='';
   // You are in a discussion, so its duration says nothing.
   const measured=edit?(job,run)=>run():(job,run)=>watched(job,{type:pr?'fix':'development',agent:provider,dir,ai},run);
-  await resources.run('agent',{label,container,onWait:reason=>stage('Waiting for '+provider+' · '+reason)},job=>measured(job,async()=>{
+  await resources.run('agent',{label,container,work:edit?'discussion':pr?'fix':'development',level:ai.level,onWait:reason=>stage('Waiting for '+provider+' · '+reason)},job=>measured(job,async()=>{
     stage(phase);
     let args=entry(message);
     if(edit){

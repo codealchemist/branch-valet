@@ -52,6 +52,7 @@ import path from "node:path";
 import fs from "node:fs";
 import {spawn,execFile} from "node:child_process";
 import {promisify} from "node:util";
+import {refresh} from "./usage.mjs";
 import {fileURLToPath} from "node:url";
 const exec=promisify(execFile),dispatcherRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),".."),cfgPath=path.join(dispatcherRoot,"tools/agent-sandbox/dispatcher.config.json");
 const interactive=!!process.argv[1]&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url);
@@ -912,7 +913,7 @@ function manualPoll(){
 // Jobs of a closed console may have ended already, and what follows needs the issues.
 let issuesReady;
 const issuesRead=new Promise(resolve=>{issuesReady=resolve;});
-async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();const asked=Date.now();try{
+async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();readUsage();const asked=Date.now();try{
  const authors=readAuthors().catch(e=>{s.error="Issue authors: "+clip(e.stderr||e.message,70);return null;});
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
  const list=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number),known=await authors;
@@ -924,6 +925,8 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
  if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+// Keeps the usage of both accounts up to date, also of what is used outside BranchValet.
+function readUsage(){if(interactive)for(const agent of ["claude","codex"])void refresh(agent).catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
 function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.agent===agent)&&["running","stopping","discussing","reviewing"].includes(x.status));}
 // Agents only work on issues of people with a role in the repository. Anyone can open

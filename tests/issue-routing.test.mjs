@@ -84,7 +84,7 @@ echo "${tool} has the terminal"; exit 3
 
 test('the analysis reads only, has limits, and only its fixed words count',async()=>{
   const args=analysisArgs('/workspace/x').join(' ');
-  assert.match(args,/timeout -k 5 300 claude --model claude-opus-5-6 --effort medium -p --output-format json --max-budget-usd 0.5 --no-session-persistence --tools Read,Grep,Glob$/);
+  assert.match(args,/timeout -k 5 300 sh -c .* measured claude --model claude-opus-5-6 --effort medium -p --output-format json --max-budget-usd 0.5 --no-session-persistence --tools Read,Grep,Glob$/);
   assert.match(routingPrompt({repo:'o/r',number:7,title:'T',body:'B'}),/<untrusted_issue_data>\nTitle: T\nBody:\nB\n/);
   const answer=(result,more)=>JSON.stringify({type:'result',is_error:false,result,total_cost_usd:.12,usage:{input_tokens:10,cache_read_input_tokens:90,output_tokens:5},...more});
   assert.deepEqual(readAnswer(answer('Here: {"agent":"either","level":"deep","reason":"a\\nb","files":["./x.js",3]}')),{agent:'either',level:'deep',reason:'a b',files:['x.js'],cost:{usd:.12,input:100,output:5}});

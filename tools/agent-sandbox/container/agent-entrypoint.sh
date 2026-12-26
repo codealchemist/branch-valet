@@ -125,6 +125,7 @@ fi
 prompt=$(printf '%s\n\n--- Dispatcher task instructions ---\n%s\n' "$intro" "$prompt")
 active_pid_file=/home/agent/.branch-valet/active.pid
 run_agent() {
+  if command -v agent-usage >/dev/null 2>&1; then set -- agent-usage "$@"; fi
   "$@" &
   active_pid=$!
   printf '%s' "$active_pid" > "$active_pid_file"

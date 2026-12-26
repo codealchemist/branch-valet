@@ -415,6 +415,24 @@ Every 2 minutes BranchValet checks if the agent's session file grew or if its pr
 
 The last 200 turns of each type of work and agent are in `~/.branch-valet/durations/turns.json`, only on this computer, with their duration, how they ended and their longest time without progress. A turn that you stop is not recorded. The values are under `turns` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json). Restart the consoles after changing them.
 
+## Usage of the agents
+
+BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. `npm run usage` prints the last day, and `npm run usage -- 7` the last seven.
+
+The files are in `~/.branch-valet/usage`, readable only by your user. They hold numbers, model names and the repository and number of the issue or PR, but no titles, prompts or answers. Monthly files are removed after about 13 months.
+
+| File | What it has |
+|---|---|
+| `claude.json`, `codex.json` | The last reading of the account: percentage used and available in each usage window, and when it resets |
+| `readings-2026-12.jsonl` | Every reading of that month |
+| `runs-2026-12.jsonl` | One line per run: agent, model, level, type of work, issue or PR, start, end, result and tokens |
+
+**Readings** come from Claude Code and Codex themselves, before a run, from the run itself or right after it, and every 15 minutes while the Issues console is open. Asking uses no tokens. An account has the windows of its plan, so their number can differ. If a reading fails, the file keeps the last one with its time in `readAt`.
+
+**Tokens** are measured per run. **The percentage of a run is an estimate**: the rise between two readings, shared between the runs that were active by their tokens, where cached ones weigh less. Accounts report whole percentages or tenths, sometimes a little late, so a short run can show nothing. Use while no run was active, such as your own chats, appears as outside BranchValet. Discussions run in the terminal and are recorded without tokens, so a rise during one is not given to any run. A run that was stopped can miss tokens and shows `≥`.
+
+The time between readings and the weights of the Codex models are under `usage` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json). Runs are measured by a program in the agent image, so restart both agent containers after an update. Until then runs are recorded without tokens. The formats were checked with Claude Code 2.1.358 and Codex 0.180.0.
+
 ## Offline dependency scanning
 
 Run `npm run security:setup` once after building the provider sandbox image. Both consoles use the same [OSV-Scanner](https://google.github.io/osv-scanner/) v2.8.0 image pinned by digest. Re-run setup after upgrading the scanner. No local scanner binary is needed.

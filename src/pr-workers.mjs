@@ -31,6 +31,7 @@ set -eu
 dir=$(mktemp -d /tmp/pr-session.XXXXXXXX)
 trap 'rm -rf "$dir"' EXIT
 cd "$dir"
+if command -v agent-usage >/dev/null 2>&1; then set -- agent-usage "$@"; fi
 timeout -k 5 600 "$@"
 `;
   return ['exec','-i','--workdir','/tmp',container(provider),'sh','-c',session,'pr-session',...withModel(cmd,provider,level)];
@@ -71,7 +72,7 @@ export async function discuss(provider,pr,context,mode='read-only',run=docker,la
       return await edit(provider,pr,dir);
     }
     const args=['exec','-it','--workdir',dir,name,...withModel(cmd,provider)];
-    await schedule('agent',{container:name,bucket:'review',label:pr.repo+' PR #'+pr.number+' discussion',
+    await schedule('agent',{container:name,bucket:'review',work:'discussion',label:pr.repo+' PR #'+pr.number+' discussion',
       onWait:reason=>console.error('Waiting for resources: '+reason)},job=>launch('docker',agentExec(args,job.id)));
   }finally{
     await run(['exec',name,'rm','-rf','--',dir],'',10000);
@@ -97,7 +98,7 @@ export async function analyze(provider,pr,role,diff,logs='',discussion,onStage=(
     }:{})})
   ].join('\n');
   if(Buffer.byteLength(prompt)>350000)throw Error('Review input exceeds 350 KB. Split the PR or review manually.');
-  const report=await resources.run('agent',{container:container(provider),bucket:'review',reviewTarget:role==='review'?pr.repo+'#'+pr.number:undefined,label:pr.repo+' PR #'+pr.number+' '+role,
+  const report=await resources.run('agent',{container:container(provider),bucket:'review',work:role,reviewTarget:role==='review'?pr.repo+'#'+pr.number:undefined,label:pr.repo+' PR #'+pr.number+' '+role,
       onWait:reason=>onStage('Waiting for '+provider+' · '+reason)},
     async job=>{
       onStage(role==='review'?'Reviewing diff':'Analyzing test results');
@@ -113,7 +114,7 @@ export async function analyze(provider,pr,role,diff,logs='',discussion,onStage=(
 // One-shot question to a provider with no tools, used for security analysis.
 export async function consult(provider,prompt,label,{kind='agent',...options}={}){
   if(Buffer.byteLength(prompt)>350000)throw Error('Analysis input exceeds 350 KB.');
-  const report=await resources.run(kind,{container:container(provider),label,...(kind==='agent'?{bucket:'review'}:{}),...options},
+  const report=await resources.run(kind,{container:container(provider),label,work:kind==='draft'?'draft':'security',...(kind==='agent'?{bucket:'review'}:{}),...options},
     job=>docker(agentExec(providerArgs(provider),job.id),prompt));
   if(!report.trim())throw Error('Provider returned an empty report.');
   return clean(report.trim());

@@ -23,7 +23,7 @@ function inspect(lease,agent,dir,cause){
       // Its own time and that of the programs it waited for, in hundredths.
       result.cpu=(result.cpu||0)+fields.slice(11,15).reduce((sum,value)=>sum+Number(value),0)/100;
       const names=args.slice(0,2).map(arg=>path.basename(arg));
-      if(own.test(names[0])||/^node/.test(names[0])&&own.test(names[1])||args.some(arg=>/\/(agent-entrypoint|browser-tool|browser-mcp)$/.test(arg)))continue;
+      if(own.test(names[0])||/^node/.test(names[0])&&own.test(names[1])||args.some(arg=>/\/(agent-entrypoint|agent-usage|browser-tool|browser-mcp)$/.test(arg)))continue;
       if(result.others.length<3)result.others.push(names[0].slice(0,40));
     }catch{}
   }

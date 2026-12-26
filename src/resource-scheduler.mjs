@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {accounting,defaults,memoryMiB,plan} from './resource-policy.mjs';
 import {registry,alive} from './resource-registry.mjs';
+import {begin} from './usage.mjs';
 
 const exec=promisify(execFile);
 const docker=async args=>(await exec('docker',args,{timeout:10000,maxBuffer:2<<20})).stdout.trim();
@@ -61,7 +62,7 @@ async function orphanActive(job,sample){
 }
 
 export function scheduler({store=registry(),config=defaults,probe=measure,live=alive,
-  orphan=orphanActive,pollMs=750,maxAge=4000}={}){
+  orphan=orphanActive,pollMs=750,maxAge=4000,usage}={}){
   let refreshing;
   async function refresh(){
     const prev=store.read();
@@ -93,11 +94,12 @@ export function scheduler({store=registry(),config=defaults,probe=measure,live=a
     refreshing??=refresh().finally(()=>{refreshing=null;});
     return refreshing;
   }
-  async function run(kind,{label,container,signal,onWait,timeoutMs,provider,reviewTarget,bucket=kind==='agent'?'development':undefined},execute){
+  async function run(kind,{label,container,signal,onWait,timeoutMs,provider,reviewTarget,work,level,bucket=kind==='agent'?'development':undefined},execute){
     signal?.throwIfAborted();
     const id=randomUUID(),created=Date.now();
-    const job={id,pid:process.pid,kind,created,provider,reviewTarget,bucket,label:String(label).replace(/[^a-zA-Z0-9._# /:-]/g,'').slice(0,95),
+    const job={id,pid:process.pid,kind,created,provider,reviewTarget,bucket,work,level,label:String(label).replace(/[^a-zA-Z0-9._# /:-]/g,'').slice(0,95),
       container:container||'dispatch-'+kind+'-'+id,mib:kind==='workspace'?0:config.workers[kind].mib};
+    let measured,ok=false;
     await store.update(state=>{state.jobs.push(job);});
     try{
       let last;
@@ -111,7 +113,12 @@ export function scheduler({store=registry(),config=defaults,probe=measure,live=a
         });
         signal?.throwIfAborted();
         if(!current)throw Error('Resource reservation lost');
-        if(current.running)return await execute(current);
+        if(current.running){
+          measured=usage?.(current);
+          const result=await execute(current);
+          ok=result!==false;
+          return result;
+        }
         if(current.reason==='Exceeds Docker budget')throw Error(kind+' requires more than the configured Docker budget');
         if(timeoutMs&&Date.now()-created>=timeoutMs)throw Error('Resource wait expired: '+current.reason);
         if(last!==current.reason){last=current.reason;onWait?.(last);}
@@ -125,8 +132,9 @@ export function scheduler({store=registry(),config=defaults,probe=measure,live=a
           state.totals=accounting(config,state.sample,state.jobs.filter(j=>j.running));
         }
       });
+      await measured?.(ok);
     }
   }
   return {run,snapshot};
 }
-export const resources=scheduler();
+export const resources=scheduler({usage:begin});

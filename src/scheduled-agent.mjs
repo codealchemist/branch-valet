@@ -20,7 +20,7 @@ const onWait=reason=>console.error('Waiting for resources: '+reason);
 const turn=args[index+1]==='review'?{bucket:'review',reviewTarget:repo+'#'+args[index+5]}:{bucket:readOnly?'review':'development'};
 const review=args[index+1]==='review',dir='/workspace/'+args[index+2]+'/issue-'+issue+(review?'-review':'-work');
 // Only reviews are measured. You are in a discussion.
-const launch=()=>resources.run('agent',{container,label,onWait,...turn},job=>review?watched(job,{type:'review',agent:provider,dir,ai},()=>session(job)):session(job));
+const launch=()=>resources.run('agent',{container,label,onWait,work:review?'review':'discussion',level:ai.level,...turn},job=>review?watched(job,{type:'review',agent:provider,dir,ai},()=>session(job)):session(job));
 async function session(job){
   console.error('Preparing the checkout');
   const {diverged}=await gitTransport({repo,container,dir}).checkout({kind:args[index+1],number:review?args[index+5]:issue,expected:review?process.env.DISPATCH_REVIEW_HEAD||'':''});
