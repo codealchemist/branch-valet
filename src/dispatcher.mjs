@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {canCollapse,issueFlowLines} from './issue-flow.mjs';
+import {canCollapse,issueFlowLines,issueNow} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
 import {agentEnd,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
@@ -726,6 +726,12 @@ const stepsButton=()=>{
  if(!q||!linkedPrs().collapses(q.number)&&!canCollapse({state:workflow(s.repo,q.number).read(),changes:linkedPrs().changes(q.number),number:q.number}))return [];
  return [{label:s.allSteps?"Fewer steps":"All steps",shortcut:"E",active:Boolean(s.allSteps),action:()=>{s.allSteps=!s.allSteps;s.detailScroll=0;draw();}}];
 };
+// What happens now with an issue or its pull request, in one line, or null.
+function flowNow(q){
+ const r=latestRunner(q.number),prs=linkedPrs();
+ if(r?.status==="stopping")return null;
+ return (r?.status==="running"&&r.kind==="work"?issueNow({state:issueState(q.number),agent:r.agent,since:r.started,changes:prs.changes(q.number),number:q.number}):null)||prs.now(q.number);
+}
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
  return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),outside:q.outside?outsideText(q):"",state,paused:pausedIssue(q.number),auto:autoFor(q.number),
@@ -877,14 +883,18 @@ function draw(){
  // leave some rows for these.
  const state=(parts,tone="1;33")=>a.push(...stateLines(parts,w-2,wrapText,h-a.length-bottomLines-4).map(line=>color("  "+line,tone)));
  const turnState=(on,number)=>{const job=jobFor(s.repo,on,number),text=turnText(job);if(text)state({before:"  ",phase:text,after:""},longStatus(job)?"1;33":"33");};
+ // The flow says it in one line, with the step. The lines below stay for the rest.
+ const now=s.flow&&selected&&!s.jobsView&&!flowOver()?flowNow(selected):null;
+ if(now)state(now);
+ const alone=now&&[...s.runners.values()].filter(r=>r.issue===selected.number&&["running","stopping","reviewing"].includes(r.status)).length+prJobs(selected.number).length===1;
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
   if(r.issue!==selected.number||!["running","stopping","reviewing"].includes(r.status))continue;
   const stage=r.kind==="work"?issueState(r.issue).stage:r.kind==="review"?"Independent review of PR #"+r.pr:"";
-  state({before:loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · ":""),phase:String(stage||"").replace(/\s+/g," "),after:" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output"});
+  if(!alone)state({before:loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · ":""),phase:String(stage||"").replace(/\s+/g," "),after:" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output"});
   turnState("issue",r.issue);
  }
  if(selected&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)
-  for(const job of prJobs(selected.number)){state(jobState(job,loadingFrame()));turnState("pr",job.number);}
+  for(const job of prJobs(selected.number)){if(!alone)state(jobState(job,loadingFrame()));turnState("pr",job.number);}
  if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:")),runner=latestRunner(selected.number);
   if(!ACTIVE.includes(runner?.status)&&!reviewHeld(selected.number)&&!pullRuns(selected)){const now=shownStatus(selected,issueState(selected.number));if(now.text)state({before:"",phase:now.text,after:""},"1;"+now.tone);}

@@ -38,6 +38,21 @@ export function flowLines(steps,{width=80,now=Date.now(),styled=true,frame=loadi
   return lines;
 }
 
+// What happens now, for the fixed line above a flow: {before, phase, after}, or
+// null when nothing runs. An agent's own steps count before anything else.
+export function nowLine(steps,{frame=loadingFrame(),now=Date.now()}={}){
+  const active=steps.filter(step=>step.status==='running');
+  const step=active.find(step=>step.children)||active.find(step=>step.started)||active[0];
+  if(!step)return null;
+  const child=step.children?.find(item=>item.status==='running'),at=child||step;
+  // The detail of a step with children, and of a review, starts with who works on it.
+  const [first,...rest]=(step.detail||'').split(' · '),who=step.agent||(child||rest.length&&step.name==='Review'?first:'');
+  const detail=child?child.detail:who&&!step.agent?rest.join(' · '):step.detail;
+  const total=child?step.started:step.since;
+  return {before:frame+' Now  '+(who?who+' · ':''),phase:[at.name,detail===at.name?'':detail].filter(Boolean).join(' · ').replace(/\s+/g,' '),
+    after:(at.started?' · '+duration(now-at.started):'')+(total&&total!==at.started?' · total '+duration(now-total):'')};
+}
+
 // One-line summary such as "✓ Security ─ ⠋ Tests ─ ○ Push". Active children
 // follow their step in parentheses.
 export function flowSummary(steps,{frame=loadingFrame()}={}){

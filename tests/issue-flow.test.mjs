@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {stripVTControlCharacters as plain} from 'node:util';
-import {issueFlowLines,nextStep} from '../src/issue-flow.mjs';
+import {issueFlowLines,issueNow,nextStep} from '../src/issue-flow.mjs';
 import {workState} from '../src/dashboard.mjs';
 import {dashboard as s,key,menuRows} from '../src/dispatcher.mjs';
 
@@ -65,4 +65,12 @@ test('requested changes collapse the first version of an issue until E',()=>{
   assert.match(flow({...again,changes:{issue:32}}),/First version[\s\S]*PR #40 · Robot[\s\S]*Agent work/);
   assert.match(flow(again),/▶ +Implementation/,'work that is not about the changes stays visible');
   assert.match(flow({running:'codex · running',since:5,changes:{issue:32}}),/▶ +Prepare +running · Starting the agent/);
+});
+test('the line above the flow follows the agent of the issue',()=>{
+  const say=(state,changes)=>{const line=issueNow({state,agent:'agent:codex',since:1000,changes,number:32},{frame:'*',now:61000});return line&&line.before+line.phase+line.after;};
+  const state={provider:'codex',stage:'Self-review',history:[],updated:31000,events:[]};
+  assert.equal(say(state),'* Now  Codex · Implementation · Self-review · 0:30 · total 1:00');
+  assert.equal(say({...state,updated:900}),'* Now  Codex · Prepare · Starting the agent · total 1:00','the record is from an earlier run');
+  assert.equal(say(state,{issue:32,status:'running'}),null,'the pull request shows the steps of this work');
+  assert.match(say(state,{status:'pending'}),/Implementation/);
 });

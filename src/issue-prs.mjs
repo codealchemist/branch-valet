@@ -1,7 +1,7 @@
 // Open PRs of an issue and how far they are, for the Issues console. Uses the
 // same steps and history as the PR console.
 import {color} from './dashboard.mjs';
-import {flowIcons,flowLines,flowSummary} from './flow.mjs';
+import {flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {prLog} from './pr-log.mjs';
 import {awaitingUpdate,changesOf,compactSteps,stepOf,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
 import {clean,reviewState,testResult} from './pr-model.mjs';
@@ -84,6 +84,7 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
     },
     // The requested changes of the first pull request, once there are any.
     changes(number){const pr=of(number)[0];return pr&&changesOf(info(pr).steps);},
+    now(number,options){for(const pr of of(number)){const line=nowLine(info(pr).steps,options);if(line)return line;}return null;},
     // Whether lines() leaves out finished checks.
     collapses:number=>of(number).some(pr=>{const {steps}=info(pr);return compactSteps(steps)!==steps;}),
     lines(number,status,columns,all=false){

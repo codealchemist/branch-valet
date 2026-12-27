@@ -1,6 +1,6 @@
 // The whole path of one issue: ready, agent work, pull request, review, merge.
 import {color} from './dashboard.mjs';
-import {flowLines,workflowSteps} from './flow.mjs';
+import {flowLines,nowLine,workflowSteps} from './flow.mjs';
 import {textLines} from './markdown.mjs';
 import {resumesItself} from './agent-end.mjs';
 import {graph} from './workflow.mjs';
@@ -30,6 +30,15 @@ export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss
 
 // Whether the steps up to the pull request can take one line.
 export const canCollapse=({state,changes,number})=>Boolean(changes)&&(state.stage==='Published'||/pushed by agent/i.test(state.stage||'')||changes.issue===number);
+
+// What the agent of the issue does now. agent and since are those of its process.
+// Work on requested changes is a step of the pull request, which says it better.
+export function issueNow({state,agent,since,changes,number},options){
+  if(changes?.issue===number&&changes.status==='running')return null;
+  const recorded=Boolean(state.stage)&&state.updated>=since;
+  const step=recorded?workflowSteps(state).find(step=>step.status==='running'):{name:WORK[0],status:'running',detail:'Starting the agent'};
+  return step?nowLine([{...step,agent:name(agent),started:recorded?state.updated:undefined,since}],options):null;
+}
 
 export function issueFlowLines(input,columns){
   const {number,title,labels,work,state,running,prs,prsLoaded,prLines,status,chosen,since,reviewing,changes,allSteps}=input,hasPr=prs.length>0;

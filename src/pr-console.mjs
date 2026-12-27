@@ -10,7 +10,7 @@ import {startLiveTest} from './live-test.mjs';
 import {workflow,graph} from './workflow.mjs';
 import {markdown,literalLines,textLines} from './markdown.mjs';
 import {stripVTControlCharacters} from 'node:util';
-import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
+import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
@@ -1262,6 +1262,11 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const captionAt=out.length;
     out.push(color(('─'.repeat(left)+caption+'─'.repeat(width)).slice(0,width),'90'));
     // Keep active work for the selected PR visible above its details.
+    if(s.overlay?.flow){
+      const shown=s.prs.find(item=>item.number===s.overlay.flow.number)||s.overlay.flow,elsewhere=embed?.issueWork?.(shown),rows=height-out.length-footer.length-4;
+      const now=nowLine(stepsFor(shown))||(elsewhere?{before:loadingFrame()+' Now  ',phase:elsewhere.text,after:''}:null);
+      if(now)out.push(...stateLines(now,width-2,textLines,rows).map(line=>color('  '+line,'1;33')));
+    }
     if(pr&&!s.overlay&&!fileView()){
       if(!s.menus.length)out.push(shorten('  '+flowSummary(stepsFor(pr),{frame:'▶'})+'   f Flow',width));
       // Whole, on more rows when one is too short, but the details keep some rows.

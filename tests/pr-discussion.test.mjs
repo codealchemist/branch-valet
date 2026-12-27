@@ -438,6 +438,13 @@ test('E shows the finished checks that requested changes put in one line',async 
   await app.key('E');
   assert.doesNotMatch(frame(),/✓ +Checks/);assert.match(frame(),/✓ +Security +No blocking findings/);assert.match(frame(),/\[E\] Fewer steps/);
   await app.key('E');assert.match(frame(),/✓ +Checks/);
+  assert.doesNotMatch(frame(),/Now  /);
+  app.s.busy.set('claude',{number:30,role:'fix',started:Date.now()-65000,phase:'Addressing reviews and comments'});
+  assert.match(frame(),/Now  Claude · Prepare · Starting the agent · 1:05/);
+  // It stays when you scroll.
+  await app.key('f');for(let i=0;i<30;i++)await app.key('\x1b[6~');
+  assert.match(text(app.render(140,14)),/Now  Claude · Prepare/);assert.doesNotMatch(text(app.render(140,14)),/✓ +Checks/);
+  app.s.busy.clear();
 });
 
 const conflicting={...pr,title:'Topic',isCrossRepository:false,headRefName:'topic',baseRefName:'master',mergeable:'CONFLICTING',reviews:reviewed};

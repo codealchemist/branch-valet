@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {flowLines,flowSummary,workflowSteps,duration} from '../src/flow.mjs';
+import {nowLine,flowLines,flowSummary,workflowSteps,duration} from '../src/flow.mjs';
 import {screen} from '../src/dashboard.mjs';
 
 test('flow lines show each step with its status, activity and elapsed time',()=>{
@@ -78,4 +78,15 @@ test('children appear below their step, and in the summary while active',()=>{
     ' ○  Merge               waiting']);
   assert.ok(flowLines(steps,{styled:false,frame:'*',width:30}).every(line=>line.length<=30));
   assert.equal(flowSummary(steps,{frame:'*'}),'✗ Review (* Address feedback) ─ ○ Merge');
+});
+test('the line above the flow says who works, on which step and for how long',()=>{
+  const now=601000,say=steps=>{const line=nowLine(steps,{frame:'*',now});return line&&line.before+line.phase+line.after;};
+  const review={name:'Review',status:'failed',detail:'Changes requested'},tests={name:'Tests',status:'running',detail:'CI running'};
+  const changes=child=>({name:'Changes requested',status:'running',detail:'Claude',started:1000,children:[{name:'Prepare',status:'passed'},child]});
+  assert.equal(say([tests,review,changes({name:'Self-review',status:'running',started:481000})]),'* Now  Claude · Self-review · 2:00 · total 10:00');
+  assert.equal(say([changes({name:'Make the changes',status:'running',detail:'Repair 1/2',started:481000})]),'* Now  Claude · Make the changes · Repair 1/2 · 2:00 · total 10:00');
+  assert.equal(say([changes({name:'Prepare',status:'running',started:1000})]),'* Now  Claude · Prepare · 10:00','the same time is not said twice');
+  assert.equal(say([{name:'Review',status:'running',detail:'Codex · Independent review',started:1000}]),'* Now  Codex · Review · Independent review · 10:00');
+  assert.equal(say([tests]),'* Now  Tests · CI running');
+  assert.equal(say([review,{name:'Merge',status:'pending'}]),null);
 });
