@@ -3,7 +3,7 @@
 import {color} from './dashboard.mjs';
 import {flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {prLog} from './pr-log.mjs';
-import {awaitingUpdate,stepOf,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
+import {awaitingUpdate,changesOf,compactSteps,stepOf,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
 import {clean,reviewState,testResult} from './pr-model.mjs';
 import {textLines} from './markdown.mjs';
 import {workflow} from './workflow.mjs';
@@ -28,7 +28,7 @@ export function nextForIssue(pr,state,steps,status,returns=false){
   const [tests,review,merge]=['Tests','Review','Merge'].map(name=>stepOf(steps,name));
   if(state.pending&&!state.decision)return inPrs('U','Decide how the PR work continues');
   if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
-  if(review.children?.some(step=>step.status==='running'))return '';
+  if(changesOf(steps)?.status==='running')return '';
   if(pr.isDraft)return 'Mark the draft ready on GitHub';
   if(testResult(pr)==='changes-needed')return returns?'Your test found problems. Auto Send sends it back to its agent':'Your test found problems. Send it back to its agent · p, then R';
   if(merge.status==='failed')return 'Fix the conflicts · x';
@@ -82,12 +82,16 @@ export function issuePrs(repo,{log=prLog(repo),store=(number,pr)=>workflow(repo,
       const {steps,state}=info(pr);
       return {flow:'PR #'+pr.number+'  '+flowSummary(steps,{frame:'▶'}),next:nextForIssue(pr,state,steps,status,returns(pr,state))};
     },
-    lines(number,status,columns){
+    // The requested changes of the first pull request, once there are any.
+    changes(number){const pr=of(number)[0];return pr&&changesOf(info(pr).steps);},
+    // Whether lines() leaves out finished checks.
+    collapses:number=>of(number).some(pr=>{const {steps}=info(pr);return compactSteps(steps)!==steps;}),
+    lines(number,status,columns,all=false){
       return of(number).flatMap((pr,i)=>{
         const {steps,state,events}=info(pr),next=nextForIssue(pr,state,steps,status,returns(pr,state));
         return [...(i?['']:[]),color('PR #'+pr.number+' · '+clean(pr.title).replace(/\s+/g,' ').slice(0,columns-20),'1;36'),
           clean(pr.headRefName+' → '+pr.baseRefName+' · '+pr.changedFiles+' file'+(pr.changedFiles===1?'':'s')+' +'+pr.additions+' -'+pr.deletions),pr.url,'',
-          ...flowLines(steps,{width:columns}),'',
+          ...flowLines(all?steps:compactSteps(steps),{width:columns}),'',
           // The flow shows the next step of the first pull request at the top.
           ...(i&&next?[...textLines('Next: '+next.replace('f, then o','o'),columns).map(line=>color(line,'1;36')),'']:[]),
           color('History · newest first','1;36'),...timelineLines(events,columns)];

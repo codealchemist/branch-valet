@@ -3,6 +3,7 @@
 // GitHub, so it survives console restarts.
 import {pendingText} from './approvals.mjs';
 import {color,fitWidth} from './dashboard.mjs';
+import {workflowSteps} from './flow.mjs';
 import {ci,clean,privacyPassed,providerName,reviewState,testResult} from './pr-model.mjs';
 
 const MISSING='No record for this commit';
@@ -52,11 +53,46 @@ function reviewStep(pr,local,reports){
 }
 
 const QUIET=2*60*60*1000;
+const CHANGES='Changes requested',SELF_REVIEW=/^(Self-review|Simplification)$/;
+// A turn that only optimizes images continues the work, it does not start it again.
+const WORK_TURN=/^(Implementation$|Repair)/;
+
+// What the agent does with requested changes, step by step. run is the saved
+// workflow state of that work, since is when it was sent, review the review step
+// of the PR. cause is what stopped it.
+function changeSteps(run,{since,live,cause,review}){
+  const recorded=Boolean(run.stage)&&run.updated>=since;
+  const [prepare,work,privacy,security,tests,push]=recorded?workflowSteps(run,{live}):
+    ['running',...Array(5).fill('pending')].map((status,i)=>({status,...(i?{}:{detail:'Starting the agent',started:since})}));
+  // Resumed work starts again with Dependencies, and may only need the checks.
+  const all=run.events||[],events=recorded?all.slice(Math.max(0,all.findLastIndex(event=>event.name==='Dependencies'))):[];
+  // The last time that the steps from one event on ran.
+  const span=(from,to)=>!events[from]?{}:{started:events[from].time,ended:events.slice(from).find(to)?.time};
+  const begins=events.findIndex(event=>WORK_TURN.test(event.name)),turn=events.findLastIndex(event=>WORK_TURN.test(event.name));
+  const looked=events.findIndex((event,i)=>i>turn&&SELF_REVIEW.test(event.name)),before=events.some(event=>SELF_REVIEW.test(event.name));
+  const after=event=>/scan|manifest|OSV|audit|^Verification|^Publication|^Published|^Awaiting|^Nothing|review$|approval$|diverged$/i.test(event.name)&&!SELF_REVIEW.test(event.name);
+  const reviewing=looked>=0,doing=!['passed','pending'].includes(work.status);
+  // The agent reports its own review, so one that it did not mention is unknown.
+  const quiet=work.status==='passed'&&begins>=0?{status:'skipped',detail:'The agent did not report it'}:{status:work.status==='passed'?'passed':'pending'};
+  const why=step=>step.status==='failed'&&cause?{...step,detail:cause}:step.status==='held'&&run.pending&&!run.decision?{...step,detail:pendingText(run.pending)}:step;
+  const plain=(step,name)=>step.status!=='running'?step:{...step,detail:step.detail===name?undefined:step.detail?.replace(/^Implementation · /,'')};
+  const steps=[
+    ['Prepare',{...(recorded?span(0,event=>WORK_TURN.test(event.name)):{}),...prepare}],
+    ['Make the changes',{...span(turn,event=>SELF_REVIEW.test(event.name)||after(event)),...(doing&&reviewing?{status:'passed'}:plain(work,'Implementation'))}],
+    ['Self-review',reviewing?{...span(looked,after),...plain(work,'Self-review')}:before?{status:'passed'}:quiet],
+    ['Privacy',privacy],['Security',security],
+    ['Tests',{...span(events.findLastIndex(event=>/^Verification/.test(event.name)),event=>/^(Publication|Published|Repair|Awaiting)/.test(event.name)),...plain(tests,'Verification')}],
+    ['Push to the PR',{...span(events.findLastIndex(event=>event.name==='Publication'),event=>/^(Published|Awaiting)/.test(event.name)),...plain(push,'Publication')}],
+    // It belongs to the pushed fixes, not to the review that asked for them.
+    ['New review',push.status==='passed'&&review.status==='running'?review:{status:'pending'}]
+  ];
+  return steps.map(([name,step])=>({name,...pickStep(why(step))}));
+}
 
 // Work on review feedback, from either console: a fix or edit discussion of the
 // PR, or a new run of its issue. Returns null when there is nothing to address.
 // jobs lists the live jobs of this console; without it only the records tell.
-function feedbackStep({pr,state,issues,log,jobs,now}){
+function feedbackStep({pr,state,issues,log,jobs,review,now}){
   const tested=testResult(pr)==='changes-needed';
   const times=(pr.reviews||[]).filter(review=>review.state!=='PENDING').map(review=>Date.parse(review.submittedAt)).filter(Number.isFinite);
   // A report from your test can be the only feedback. Work on the issue then says nothing about it.
@@ -72,6 +108,14 @@ function feedbackStep({pr,state,issues,log,jobs,now}){
     {status:'held',detail:who+' · no update for '+Math.floor((now-updated)/3600000)+' h, it may have stopped'}:null;
   const stopped=(who,run,reason,key)=>run.pending&&!run.decision?{status:'held',detail:who+' · paused for your decision'+key}:
     {status:'failed',detail:who+' · '+(line(run.held&&run.reason)||reason)};
+  // Adds the steps of the agent. They name what it does or why it stopped, so the
+  // line above them only says who works on it.
+  function withSteps(step,run,who,since){
+    if(step.ended&&!(run.stage&&run.updated>=since))return step;
+    const children=changeSteps(run,{since,live:!step.ended,cause:line(run.reason).replace(/\.? Awaiting user review\.$/,''),review});
+    const at=children.find(child=>['failed','held'].includes(child.status));
+    return {...step,children,detail:step.status==='running'?who:step.status==='failed'&&at?who+' · stopped at '+at.name:step.detail};
+  }
 
   function fromPr(){
     const events=log.map(parseLog).filter(event=>['fix','discussion','pipeline'].includes(event.role));
@@ -98,22 +142,29 @@ function feedbackStep({pr,state,issues,log,jobs,now}){
       const result=ended==='New head'?{status:'passed',detail:who+' pushed fixes · '+short(fix.message.slice(9))}:
         ended==='Finished without'?{status:'passed',detail:who+' found nothing to change'}:
         stopped(who,state,line(fix.message),' · U');
-      return {...result,time:started,ended:true};
+      const outcome={...result,time:started,ended:true};
+      return talking||ended==='Finished without'?outcome:withSteps(outcome,state,who,started);
     }
-    if(!live&&jobs)return {status:'failed',detail:who+' · stopped before finishing',time:started,ended:true};
+    if(!live&&jobs){
+      const cut={status:'failed',detail:who+' · stopped before finishing',time:started,ended:true};
+      return talking?cut:withSteps(cut,state,who,started);
+    }
     const phase=live?.[1].role==='discussion'||talking?'edit discussion':
       state.updated>=started&&state.stage?state.stage:live?live[1].phase:fix.message;
-    return {...(!live&&quiet(who,started,Math.max(fix.time,state.updated||0))||{status:'running',detail:who+' · '+phase,started}),time:started};
+    const step={...(!live&&quiet(who,started,Math.max(fix.time,state.updated||0))||{status:'running',detail:who+' · '+phase,started}),time:started};
+    // You lead a discussion, so it has no steps of its own.
+    return phase==='edit discussion'?step:withSteps(step,state,who,started);
   }
   function fromIssue(run){
     const started=run.events?.findLast(event=>event.name==='Dependencies')?.time;
     if(!started||!run.stage)return null;
     const who=providerName(run.provider||'agent')+' on issue #'+run.number;
-    if(run.stage==='Published'||/pushed by agent/i.test(run.stage))return {status:'passed',detail:who+' pushed fixes',time:started,ended:true};
+    const step=item=>({...withSteps(item,run,who,started),issue:run.number});
+    if(run.stage==='Published'||/pushed by agent/i.test(run.stage))return step({status:'passed',detail:who+' pushed fixes',time:started,ended:true});
     if(/ended without/.test(run.stage))return null;
-    if(run.interrupted&&!run.pending)return {status:'failed',detail:who+' · interrupted',time:started,ended:true};
-    if(run.held)return {...stopped(who,run,run.stage,''),time:started,ended:true};
-    return {...(quiet(who,started,run.updated||started)||{status:'running',detail:who+' · '+run.stage,started}),time:started};
+    if(run.interrupted&&!run.pending)return step({status:'failed',detail:who+' · interrupted',time:started,ended:true});
+    if(run.held)return step({...stopped(who,run,run.stage,''),time:started,ended:true});
+    return step({...(quiet(who,started,run.updated||started)||{status:'running',detail:who+' · '+run.stage,started}),time:started});
   }
   // A finished attempt only answers the reviews that came before it.
   const attempt=[fromPr(),...(reviewed?issues.map(fromIssue):[])].filter(item=>item&&item.time>=(item.ended?latest:first))
@@ -121,9 +172,9 @@ function feedbackStep({pr,state,issues,log,jobs,now}){
   // Without the label nothing asks for more, whatever became of an earlier attempt.
   if(!reviewed&&!tested&&attempt?.ended)return null;
   // The label comes back when an attempt changed nothing, and with a new report.
-  if(attempt&&!(tested&&attempt.status==='passed'))return {name:'Address feedback',...pickStep(attempt),ended:undefined};
-  if(tested)return {name:'Address feedback',status:'pending',detail:'Your test found problems · R Send back'};
-  return ['changes','advisory fixes'].includes(reviewState(pr))?{name:'Address feedback',status:'pending',detail:'Not started · R Send back'}:null;
+  if(attempt&&!(tested&&attempt.status==='passed'))return {name:CHANGES,short:'Changes',...pickStep(attempt),ended:undefined,...(attempt.children?{children:attempt.children}:{}),...(attempt.issue?{issue:attempt.issue}:{})};
+  if(tested)return {name:CHANGES,short:'Changes',status:'pending',detail:'Your test found problems · R Send back'};
+  return ['changes','advisory fixes'].includes(reviewState(pr))?{name:CHANGES,short:'Changes',status:'pending',detail:'Not started · R Send back'}:null;
 }
 
 // jobs: [[provider,job]]. pipeline: the current push pipeline of this PR, if any.
@@ -140,8 +191,10 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     return step&&['running','failed','held'].includes(step.status)?step:null;
   };
 
-  // The step that a request for you belongs to.
-  const asks=state.pending&&!state.decision?{privacy:'privacy',diverged:'push'}[state.pending.kind]||'security':'';
+  const reviewed=review(),feedback=feedbackStep({pr,state,issues,log,jobs,review:reviewed,now});
+  // The step that a request for you belongs to. One about requested changes shows
+  // there: these steps are about the version that is on GitHub.
+  const asks=state.pending&&!state.decision&&!feedback?.children?.some(step=>step.status==='held')?{privacy:'privacy',diverged:'push'}[state.pending.kind]||'security':'';
   const held=()=>({status:'held',detail:pendingText(state.pending)+' · U'});
   const missing=()=>local?{status:'pending'}:{status:'skipped',detail:MISSING};
   function privacy(){
@@ -180,15 +233,26 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     pr.mergeable==='CONFLICTING'?{status:'failed',detail:'Conflicts with '+(pr.baseRefName||'the base branch')+(pr.mergeCheck?' · GitHub is checking again':'')+' · x Fix conflicts'}:
     pr.mergeable==='UNKNOWN'?{status:'pending',detail:pr.mergeCheck==='late'?'GitHub has not said whether it has conflicts':'GitHub is checking for conflicts'}:
     {status:'pending',detail:'You approve and merge on GitHub'};
-  const feedback=feedbackStep({pr,state,issues,log,jobs,now});
   return [
     {name:'Privacy',short:'Privacy',...pickStep(privacy())},
     {name:'Security',short:'Security',...pickStep(security())},
     {name:'Tests',short:'Tests',...pickStep(tests())},
     {name:'Push',short:'Push',...pickStep(push)},
-    {name:'Review',short:'Review',...pickStep(review()),...(feedback?{children:[feedback]}:{})},
+    {name:'Review',short:'Review',...pickStep(reviewed)},
+    ...(feedback?[feedback]:[]),
     {name:'Merge',short:'Merge',...pickStep(merge)}
   ];
+}
+export const changesOf=steps=>stepOf(steps,CHANGES);
+
+const listed=names=>names.join(', ').replace(/, ([^,]*)$/,' and $1');
+// Requested changes are what matters now, so the finished checks before the review
+// take one line. Nothing is hidden while a check waits, runs or failed.
+export function compactSteps(steps){
+  const checks=steps.slice(0,4),names=status=>checks.filter(step=>step.status===status).map(step=>step.name);
+  if(!changesOf(steps)||checks.some(step=>!['passed','skipped'].includes(step.status)))return steps;
+  const missing=names('skipped');
+  return [{name:'Checks',status:'passed',detail:listed(names('passed'))+' passed'+(missing.length?' · no record of '+listed(missing):'')+' · E shows them'},...steps.slice(4)];
 }
 export const stepOf=(steps,name)=>steps.find(step=>step.name===name);
 const pickStep=({status,detail,started,ended})=>({status,detail,started,ended});

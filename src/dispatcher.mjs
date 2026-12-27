@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {issueFlowLines} from './issue-flow.mjs';
+import {canCollapse,issueFlowLines} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
 import {agentEnd,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
@@ -704,7 +704,7 @@ function menuRows(){
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...conflictButton(),...pauseButton(),...readReviewButton(),...reviewButtons(),...chooseButton(),flowButton(),...agentItems,...fixed.slice(1,4)],
+  [...haltButtons(),workButton(),...conflictButton(),...pauseButton(),...readReviewButton(),...reviewButtons(),...chooseButton(),flowButton(),...stepsButton(),...agentItems,...fixed.slice(1,4)],
   [fixed[0],{label:"Pull requests",shortcut:"p",action:openPulls},...fixed.slice(4)],
   containerItems()
  ];
@@ -720,6 +720,12 @@ const pauseButton=()=>{
 // Only on an issue that lacks an agent or a level.
 const chooseButton=()=>{const q=currentIssue();return q&&(!choiceBlocked(q)||choosing.has(q.number))?[{label:"Let Opus choose",shortcut:"i",disabled:choosing.has(q.number),reason:choiceBlocked(q),action:()=>{mainMenu();return chooseAgent(q);}}]:[];};
 const flowButton=()=>({label:"Flow",shortcut:"f",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("f")});
+// Finished steps take one line while requested changes are addressed. E shows them all.
+const stepsButton=()=>{
+ const q=s.flow&&!flowOver()&&currentIssue();
+ if(!q||!linkedPrs().collapses(q.number)&&!canCollapse({state:workflow(s.repo,q.number).read(),changes:linkedPrs().changes(q.number),number:q.number}))return [];
+ return [{label:s.allSteps?"Fewer steps":"All steps",shortcut:"E",active:Boolean(s.allSteps),action:()=>{s.allSteps=!s.allSteps;s.detailScroll=0;draw();}}];
+};
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
  return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),outside:q.outside?outsideText(q):"",state,paused:pausedIssue(q.number),auto:autoFor(q.number),
@@ -727,7 +733,7 @@ function flowView(q,width){
   canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)||pullRuns(q)?null:shownStatus(q,state),
   running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
   since:busy&&runner.kind==="work"?runner.started:undefined,reviewing:busy&&runner.kind==="review",
-  prs:linkedPrs().of(q.number),prsLoaded:linkedPrs().loaded(),prNext:pullRuns(q)?"":linkedPrs().summary(q.number,find(q,"status:"))?.next,prLines:linkedPrs().lines(q.number,find(q,"status:"),width)},width);
+  prs:linkedPrs().of(q.number),prsLoaded:linkedPrs().loaded(),prNext:pullRuns(q)?"":linkedPrs().summary(q.number,find(q,"status:"))?.next,changes:linkedPrs().changes(q.number),allSteps:s.allSteps,prLines:linkedPrs().lines(q.number,find(q,"status:"),width,s.allSteps)},width);
 }
 // Independent review on request, also with Auto Send off.
 function reviewerFor(q){

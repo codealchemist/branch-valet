@@ -11,7 +11,7 @@ import {dashboard as s,linkedPrs,poll,progress,pullWork} from '../src/dispatcher
 import {pullContext} from '../src/issue-context.mjs';
 import {nextForIssue} from '../src/issue-prs.mjs';
 import {createConsole} from '../src/pr-console.mjs';
-import {prSteps} from '../src/pr-flow.mjs';
+import {changesOf,prSteps} from '../src/pr-flow.mjs';
 import {takeLabel} from '../src/pr-github.mjs';
 import {TEST} from '../src/pr-model.mjs';
 import {claimReport,hasReport,releaseReport,settleTests,testRecord} from '../src/test-labels.mjs';
@@ -141,8 +141,8 @@ test('the console and Duet show both results',()=>{
   const next=returns=>nextForIssue(make(),{},prSteps({pr:make()}),'status:in-review',returns);
   assert.match(next(false),/p, then R/);assert.match(next(true),/Auto Send/);
   const failed='2026-12-24T10:00:00.000Z · claude · fix · '+A.slice(0,10)+' · Failed during x · y';
-  assert.equal(prSteps({pr:make(),log:[failed]})[4].children[0].status,'failed');
-  assert.equal(prSteps({pr:passed,log:[failed]})[4].children,undefined,'the label is gone, and so is the stop');
+  assert.equal(changesOf(prSteps({pr:make(),log:[failed]})).status,'failed');
+  assert.equal(changesOf(prSteps({pr:passed,log:[failed]})),undefined,'the label is gone, and so is the stop');
 });
 
 // The real Issues console with stand-ins for GitHub, Docker and the agent.

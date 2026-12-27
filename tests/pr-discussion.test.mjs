@@ -429,6 +429,16 @@ test('the PR list and flow view show completed steps and history',async t=>{
   assert.match(frame,/Needs re-review · last review covered 0ldrevie/);
   assert.ok(frame.indexOf('Isolated tests passed')<frame.indexOf('GitHub review · CHANGES_REQUESTED'));
 });
+test('E shows the finished checks that requested changes put in one line',async t=>{
+  const current={...pr,title:'Topic',isCrossRepository:false,headRefName:'topic',headRefOid:'proposal1',
+    reviews:[{authorAssociation:'OWNER',state:'CHANGES_REQUESTED',commit:{oid:'proposal1'},submittedAt:'2026-12-21T02:00:00Z',author:{login:'bert'}}]};
+  const {app}=await pipelineFixture(t,{pushed:true,security:true,tests:true},async()=>'ok',consoleFor(current)),frame=()=>text(app.render(140,40));
+  await app.key('f');
+  assert.match(frame(),/✓ +Checks +[^\n]*passed[^\n]* · E shows them/);assert.match(frame(),/\[E\] All steps/);
+  await app.key('E');
+  assert.doesNotMatch(frame(),/✓ +Checks/);assert.match(frame(),/✓ +Security +No blocking findings/);assert.match(frame(),/\[E\] Fewer steps/);
+  await app.key('E');assert.match(frame(),/✓ +Checks/);
+});
 
 const conflicting={...pr,title:'Topic',isCrossRepository:false,headRefName:'topic',baseRefName:'master',mergeable:'CONFLICTING',reviews:reviewed};
 function mergingPipeline(calls){

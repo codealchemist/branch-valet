@@ -28,19 +28,26 @@ export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss
   return (state.stage?'Send it back to its agent':work.agent?'Start '+name(work.agent):'Choose an agent and start')+' · w'+(choice?', or let Opus choose · i':'');
 }
 
+// Whether the steps up to the pull request can take one line.
+export const canCollapse=({state,changes,number})=>Boolean(changes)&&(state.stage==='Published'||/pushed by agent/i.test(state.stage||'')||changes.issue===number);
+
 export function issueFlowLines(input,columns){
-  const {number,title,labels,work,state,running,prs,prsLoaded,prLines,status,chosen,since,reviewing}=input,hasPr=prs.length>0;
+  const {number,title,labels,work,state,running,prs,prsLoaded,prLines,status,chosen,since,reviewing,changes,allSteps}=input,hasPr=prs.length>0;
   const next=nextStep({...input,hasPr}),started=Boolean(state.stage),agents=labels.filter(x=>x.startsWith('agent:'));
   // since is when the agent process started. Until it records a stage, the saved
   // ones are from an earlier run.
   const starting=Boolean(running&&since)&&!(started&&state.updated>=since);
   const inWork=['status:in-progress','status:in-review'].some(x=>labels.includes(x));
   const blocked=agents.length>1||work.state==='conflict',ready=labels.includes('status:ready')||inWork;
+  // While its pull request gets requested changes, the first version is history.
+  // The steps of a new run for them are below the pull request.
+  const first=canCollapse({state,changes,number})&&!allSteps&&!starting;
   const steps=[
+    ...(first?[{name:'First version',status:'passed',detail:'Published · E shows its steps'}]:[
     {name:'Ready',status:blocked?'failed':ready||started?'passed':'pending',
       detail:blocked?(agents.length>1?'more than one agent assigned':work.reason):!ready&&!started?'not marked ready yet':agents.length?name(agents[0]):'no agent chosen yet'},
     ...(starting?WORK.map((step,i)=>i?{name:step,status:'pending'}:{name:step,status:'running',detail:'Starting the agent',started:since}):
-      started?workflowSteps(state,{live:Boolean(running)&&!reviewing}):WORK.map(step=>inWork?{name:step,status:'skipped',detail:'no record on this computer'}:{name:step,status:'pending'})),
+      started?workflowSteps(state,{live:Boolean(running)&&!reviewing}):WORK.map(step=>inWork?{name:step,status:'skipped',detail:'no record on this computer'}:{name:step,status:'pending'}))]),
     hasPr?{name:'Pull request',status:'passed',detail:prs.map(pr=>'#'+pr.number).join(', ')+' open'}:
       {name:'Pull request',status:'pending',detail:prsLoaded?'opens when the work passes the checks':'loading'},
     // An open pull request shows these with their details below.
@@ -55,5 +62,5 @@ export function issueFlowLines(input,columns){
     ...(next?textLines('Next: '+next,columns).map(line=>heading(line)):[]),'',
     ...flowLines(steps,{width:columns,frame:'▶'}),
     // Whatever needs attention comes first.
-    ...(running||state.held||!hasPr?[...details,...pull]:[...pull,...details])];
+    ...(!first&&(running||state.held||!hasPr)?[...details,...pull]:[...pull,...details])];
 }

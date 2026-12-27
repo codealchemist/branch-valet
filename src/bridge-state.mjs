@@ -9,7 +9,7 @@ import {workflowSteps} from './flow.mjs';
 import {resumeAt,resumesItself} from './agent-end.mjs';
 import {outcome} from './issue-status.mjs';
 import {manualLabels} from './duet-actions.mjs';
-import {awaitingUpdate,stepOf} from './pr-flow.mjs';
+import {awaitingUpdate,changesOf,stepOf} from './pr-flow.mjs';
 
 export const STALE=60000;
 const CONSOLES={issues:'Issues console',prs:'PR Dispatcher'};
@@ -38,7 +38,7 @@ export const KINDS={
 };
 const PENDING=['privacy','security','secrets','dependencies','diverged'];
 const AGENTS=['claude','codex','copilot'];
-const STEPS=['Prepare','Implementation','Verification','Publication','Privacy','Security','Tests','Push','Review','Address feedback','Merge'];
+const STEPS=['Prepare','Implementation','Verification','Publication','Privacy','Security','Tests','Push','Review','Changes requested','Merge'];
 const STATUS=['pending','running','passed','failed','held','skipped'];
 // How the last work on an issue in progress ended. The cause stays on this computer.
 const OUTCOMES=['failed','interrupted','needs-you'];
@@ -89,7 +89,7 @@ export function issueRecord(repo,{number:id,labels,state={},running,heldReview,a
 // problems of your test do.
 export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,running,auto,returns}){
   const id=pr.number,head=pr.headRefOid,find=(kind,saved,items)=>waiting(repo,'pr',id,kind,saved,{issue,items});
-  const [tests,review,merge]=['Tests','Review','Merge'].map(name=>stepOf(all,name)),p=state.proposal;
+  const [tests,review,merge]=['Tests','Review','Merge'].map(name=>stepOf(all,name)),changes=changesOf(all),p=state.proposal;
   function stop(){
     if(running)return;
     if(heldReview)return find('held-review',heldReview);
@@ -98,9 +98,9 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
     if(awaitingUpdate(pr,p)&&(!p.expected||p.expected===head))return find('push',p.sha);
     const report=['review','test'].find(role=>reports?.[role]?.complete&&!reports[role].published);
     if(report)return find('report',[head,report]);
-    if([tests,review,...(review.children||[])].some(step=>step.status==='running'))return;
+    if([tests,review,changes].some(step=>step?.status==='running'))return;
     if(returns)return;
-    if(review.children?.some(step=>['failed','held'].includes(step.status)))return find('stopped',[head,state.updated]);
+    if(['failed','held'].includes(changes?.status))return find('stopped',[head,state.updated]);
     if(pr.isDraft)return find('draft',head);
     if(testResult(pr)==='changes-needed')return find('test-changes',head);
     if(merge.status==='failed')return find('conflicts',[head,pr.baseRefOid]);
@@ -111,7 +111,7 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
   }
   const waits=stop();
   return {record:{number:id,url:link(repo,'pr',id),state:running?'working':word(waits)||'open',head:sha(head),draft:Boolean(pr.isDraft),issues:[...new Set([...(pr.closingIssuesReferences||[]).map(ref=>ref.number),branchIssue(pr)])].filter(number),
-    ci:ci(pr),test:testResult(pr),running:Boolean(running),steps:steps(all.flatMap(step=>[step,...(step.children||[])]))},waiting:waits};
+    ci:ci(pr),test:testResult(pr),running:Boolean(running),steps:steps(all)},waiting:waits};
 }
 const branchIssue=pr=>!pr.isCrossRepository&&Number(/^agent\/issue-(\d+)$/.exec(pr.headRefName||'')?.[1])||undefined;
 export const issueOf=pr=>branchIssue(pr)||pr.closingIssuesReferences?.[0]?.number;

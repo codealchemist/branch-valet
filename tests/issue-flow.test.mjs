@@ -54,3 +54,15 @@ test('f opens the flow without a pull request and highlights its button',()=>{
   key('f');assert.deepEqual([s.flow,s.detailScroll],[false,0]);
   key('f');key('f');key('\x1b');assert.equal(s.flow,false,'Esc also closes the full flow');
 });
+test('requested changes collapse the first version of an issue until E',()=>{
+  const state={provider:'codex',stage:'Published',failures:0,history:[],updated:1,events:[]};
+  const flow=extra=>show(['agent:codex','status:in-review'],{state,prs:[{number:40}],prLines:['PR #40 · Robot'],changes:{name:'Changes requested',status:'running'},...extra});
+  assert.match(flow(),/✓ +First version +Published · E shows its steps[\s\S]*✓ +Pull request +#40 open/);assert.doesNotMatch(flow(),/Verification +passed/);
+  assert.match(flow({allSteps:true}),/✓ +Verification +passed/);
+  assert.match(flow({changes:undefined}),/✓ +Verification +passed/);
+  // Sent back with w: the new run is in the section of the pull request.
+  const again={state:{...state,stage:'Implementation'},running:'codex · running'};
+  assert.match(flow({...again,changes:{issue:32}}),/First version[\s\S]*PR #40 · Robot[\s\S]*Agent work/);
+  assert.match(flow(again),/▶ +Implementation/,'work that is not about the changes stays visible');
+  assert.match(flow({running:'codex · running',since:5,changes:{issue:32}}),/▶ +Prepare +running · Starting the agent/);
+});

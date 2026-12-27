@@ -12,7 +12,7 @@ import {markdown,literalLines,textLines} from './markdown.mjs';
 import {stripVTControlCharacters} from 'node:util';
 import {duration,flowIcons,flowLines,flowSummary} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
-import {awaitingUpdate,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
+import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
 import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,reviewerOf,route,sameRevision,testResult,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
@@ -121,6 +121,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     s.reading=false;
     modal(flowTitle(pr),'');
     s.overlay.flow=pr;
+    paint();
   }
   // The PR's next steps, available without leaving its flow. Actions that open
   // no view of their own keep the flow on screen, so progress shows in it.
@@ -163,6 +164,11 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(s.overlay?.flow&&listed()&&selected()&&selected().number!==s.overlay.flow.number)
       Object.assign(s.overlay,{flow:selected(),title:flowTitle(selected())});
   }
+  // Finished checks take one line while requested changes are addressed.
+  function stepsButton(overlay){
+    const pr=s.prs.find(item=>item.number===overlay.flow.number)||overlay.flow,steps=stepsFor(pr);
+    return compactSteps(steps)===steps?[]:[pick('E',s.allSteps?'Fewer steps':'All steps',()=>{s.allSteps=!s.allSteps;s.scroll=0;paint();})];
+  }
   function reviewActions(overlay){
     const pr=s.prs.find(item=>item.number===overlay.review.number)||overlay.review;
     return [...flowActions(overlay,single?'UuDxvdL':'UuDRxvdL'),
@@ -179,7 +185,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   }
   function journeyLines(pr,columns){
     const state=workflow(repo,pr.number,true).read(),next=nextStep(pr,new Set(prActions(pr).map(item=>item.key)));
-    const lines=['',...flowLines(stepsFor(pr,state),{width:columns}),''];
+    const steps=stepsFor(pr,state),lines=['',...flowLines(s.allSteps?steps:compactSteps(steps),{width:columns}),''];
     if(next)lines.push(...literalLines(next,columns).map(line=>color(line,'1;36')),'');
     lines.push(color('History · newest first','1;36'));
     const events=prTimeline({pr,state,...historyOf(pr)});
@@ -1093,7 +1099,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   function menu(){
     home();
     const pr=selected();
-    if(s.overlay)return [[...(s.overlay.live?liveActions():s.overlay.flow?flowActions(s.overlay):s.overlay.review?reviewActions(s.overlay):s.overlay.pipeline?pipelineActions(s.overlay.pipeline):s.overlay.actions||[]),...(s.overlay.flow||s.overlay.review?[refreshButton()]:[]),...(s.overlay.reload?[pick('r','Reload',s.overlay.reload)]:[]),...(s.overlay.publish?[pick('P',s.overlay.decision||'Post comment',()=>{
+    if(s.overlay)return [[...(s.overlay.live?liveActions():s.overlay.flow?[...flowActions(s.overlay),...stepsButton(s.overlay)]:s.overlay.review?reviewActions(s.overlay):s.overlay.pipeline?pipelineActions(s.overlay.pipeline):s.overlay.actions||[]),...(s.overlay.flow||s.overlay.review?[refreshButton()]:[]),...(s.overlay.reload?[pick('r','Reload',s.overlay.reload)]:[]),...(s.overlay.publish?[pick('P',s.overlay.decision||'Post comment',()=>{
       const {publish:send,decision}=s.overlay;s.overlay=null;s.scroll=0;
       push('Post to GitHub?', [pick('y',decision||'Post public comment',()=>{closeMenu();return send();})]);
     })]:[]),pick('Esc','Back',back)]];

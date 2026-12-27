@@ -23,7 +23,7 @@ const CALM=30000,RETRY=60000,LEASE=300000;
 const running=(record,...names)=>record.steps.some(step=>step.status==='running'&&names.includes(step.name));
 function pullLabel(pr,issues){
   const does=issues.map(issue=>issue.running);
-  if(does.some(work=>['work','discussion'].includes(work))||running(pr,'Address feedback','Merge'))return 'working';
+  if(does.some(work=>['work','discussion'].includes(work))||running(pr,'Changes requested','Merge'))return 'working';
   if(does.includes('review')||running(pr,'Review'))return 'reviewing';
   if(running(pr,'Privacy','Security','Privacy and security','Tests','Push'))return 'checking';
   // Requested changes that wait for nobody go back to the agent by themselves.
