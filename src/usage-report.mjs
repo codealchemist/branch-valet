@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Prints what is left in the usage windows of each agent and what the last runs used, and
-// opens the page with the charts.
+// keeps the page with the charts live until you press q.
 import {fileURLToPath} from 'node:url';
 import {realpathSync} from 'node:fs';
 import {requireMigrated} from './migrate.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {AGENTS,amount,estimate,load,windowName} from './usage-estimates.mjs';
-import {openPage,writePage} from './usage-page.mjs';
+import {openPage} from './usage-page.mjs';
+import {serve} from './usage-server.mjs';
 import {lastReading} from './usage.mjs';
 
 const DAY=86400000;
@@ -35,6 +36,18 @@ export function runsReport(runs,readings,shares=estimate(runs,readings),since=0)
     'Tokens are what the tools reported. Percentages and credits are estimates from the rise between two readings.',
     ...(others.length?['Use that belongs to no run:',...others]:[])].join('\n');
 }
+async function showPage(){
+  const {stdin}=process,{url,close}=await serve();
+  console.log('\nCharts, live until you press q: '+url);
+  openPage(url);
+  await new Promise(done=>{
+    for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.once(signal,done);
+    stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();
+    stdin.on('data',key=>{if(/[qQ\x03]/.test(key))done();});
+  });
+  stdin.setRawMode(false);stdin.pause();
+  await close();
+}
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
   const args=process.argv.slice(2),text=args.includes('--text'),[given]=args.filter(arg=>arg!=='--text'),days=Number(given??1);
   if(!(days>0&&days<=366)){console.error('Usage: npm run usage -- [days] [--text]');process.exit(2);}
@@ -42,10 +55,7 @@ if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.ur
   try{
     const since=Date.now()-days*DAY,{runs,readings,shares}=load(since);
     console.log([...AGENTS.map(agent=>[agent,lastReading(agent)]).filter(([agent,reading])=>agent!=='copilot'||reading).map(([agent,reading])=>status(agent,reading)),'',runsReport(runs,readings,shares,since)].join('\n').split('\n').map(clean).join('\n'));
-    if(!text){
-      const page=await writePage();
-      console.log('\nCharts: '+clean(page));
-      if(process.stdout.isTTY)openPage(page);
-    }
+    // Without a terminal nobody could close it, for example in a pipe.
+    if(!text&&process.stdin.isTTY&&process.stdout.isTTY)await showPage();
   }catch(error){console.error(clean(error.message));process.exitCode=1;}
 }

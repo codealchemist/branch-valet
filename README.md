@@ -485,14 +485,9 @@ The last 200 turns of each type of work and agent are in `~/.branch-valet/durati
 
 ## Usage of the agents
 
-BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens a page with charts. It is also **Usage charts** in the menu of `npm start`. Add `--text` for only the text.
+BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens a live page with charts until you press **q**. It is also **Usage charts** in the menu of `npm start`. Add `--text` for only the text.
 
-The page has two views:
-
-- **By time**: how a window filled during a day, which tasks filled it in each hour, and the last 30 days hour by hour. Pick an hour to see its runs. Claude, Codex and Copilot are always apart, because their windows cannot be compared.
-- **By task**: one row per issue or PR for up to 90 days, with its runs, tokens, estimated use and the work that took it. Work on a PR counts for its issue. Open a row to see each run.
-
-It is a file on this computer, `~/.branch-valet/export/usage.html`, that loads nothing from the network. It does not update itself: run the command again. Titles and states come from the [export](#data-for-a-dashboard), so it holds issue titles.
+What is left and the running work stay at the top of the page. Its tabs show a day hour by hour, the runs of that day, the last 30 days, and the use by issue or PR. It follows the files of BranchValet and never asks GitHub or the accounts. Only this computer can open it. See the [usage page](docs/usage-page.md) for how fresh each part is and how it is built.
 
 The records are in `~/.branch-valet/usage`, readable only by your user. They hold numbers, model names and the repository and number of the issue or PR, but no titles, prompts or answers. Monthly files are removed after about 13 months.
 

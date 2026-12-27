@@ -1,14 +1,8 @@
-// Writes the usage of the agents as one web page, ~/.branch-valet/export/usage.html, and
-// opens it. The page holds its own data and asks nobody for anything: no server, no
-// network. It has issue titles, like the export beside it, so it stays on this computer.
-import {createHash} from 'node:crypto';
+// The data of the usage page, from the records of the agents and the export. The page
+// itself is in web/ and usage-server.mjs serves it.
 import {spawn} from 'node:child_process';
-import {existsSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {existsSync,readFileSync} from 'node:fs';
 import {exportFile} from './export.mjs';
-import {stateRoot} from './history.mjs';
-import {locked} from './resource-registry.mjs';
 import {AGENTS,load} from './usage-estimates.mjs';
 import {lastReading,windowKey} from './usage.mjs';
 
@@ -51,30 +45,21 @@ export function pageData({projects,accounts,runs,readings,shares},now=Date.now()
       pieces:share.pieces.filter(piece=>piece.to>=since).map(({from,to,runs,outside=0,unknown=0,read})=>
         ({from,to,runs:Object.fromEntries(Object.entries(runs).map(([id,value])=>[id,round(value)])),outside:round(outside),unknown:round(unknown),...(read===false?{read}:{})}))};
   })]));
-  return {now,days:DAYS,accounts,windows,
+  return {accounts,windows,
     // A reading can still give a share to a run that ended before the page begins.
     runs:runs.map(({id,agent,repo,on,number,work,level,started,ended,ok,complete,tokens,models})=>({id,agent,task:taskOf({repo,on,number}),on,number,work,level,started,ended,ok,complete,tokens,
       models:Object.keys(models||{}),used:Object.fromEntries(Object.entries(shares[agent]||{}).flatMap(([name,share])=>share.runs.has(id)?[[name,round(share.runs.get(id))]]:[]))})),tasks};
 }
 
-// Everything in the data is text for the page, never markup.
-export function render(data){
-  const page=readFileSync(new URL('../assets/usage-page.html',import.meta.url),'utf8');
-  const script=/<script>([^]*?)<\/script>/.exec(page)[1],hash=createHash('sha256').update(script).digest('base64');
-  return page.replace('__SCRIPT_HASH__',()=>hash).replace('__DATA__',()=>JSON.stringify(data).replace(/[<\u2028\u2029]/g,char=>'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0')));
-}
-
-export async function writePage(now=Date.now()){
+export function readPage(now=Date.now()){
   // Without the export the page still shows the numbers of the issues and PRs.
   let projects=[];
   try{if(existsSync(exportFile()))projects=JSON.parse(readFileSync(exportFile(),'utf8')).projects||[];}catch{}
   const accounts=AGENTS.map(agent=>lastReading(agent)).filter(Boolean).map(({agent,plan,readAt,windows})=>({agent,plan,readAt,windows}));
-  const page=render(pageData({projects,accounts,...load(now-DAYS*DAY)},now)),dir=join(stateRoot(),'export'),file=join(dir,'usage.html');
-  await locked(dir,temp=>{writeFileSync(temp,page,{mode:0o600});renameSync(temp,file);},'The export is busy');
-  return file;
+  return pageData({projects,accounts,...load(now-DAYS*DAY)},now);
 }
-export function openPage(file,start=spawn){
+export function openPage(url,start=spawn){
   const command={darwin:'open',linux:'xdg-open'}[process.platform];
   if(!command)return;
-  start(command,[pathToFileURL(file).href],{stdio:'ignore',detached:true}).on('error',()=>{}).unref();
+  start(command,[url],{stdio:'ignore',detached:true}).on('error',()=>{}).unref();
 }
