@@ -152,6 +152,7 @@ export function decisions(repo,{on,number,store,saved,posts=false,reject=true}){
     run(){choose(store,p.id,choice);return saved();}}));
   const {items}=p,list=items.map(itemText[p.kind]),strict=item=>oneByOne(p.kind)&&TYPES[item.type].strict,key=(item,i)=>item.key||String(i);
   const marks=new Map(Object.entries(p.marks||{})),open=items.map((item,i)=>i).filter(i=>!marks.has(key(items[i],i)));
+  const returns=i=>!items[i].capture;
   const next=posts?'. The text is then posted on GitHub':'. '+agent+' then resumes, and pushes if the checks pass';
   const back=posts?'. The rest of the text is then posted on GitHub':'. '+agent+' then resumes to fix it';
   const warning=oneByOne(p.kind)?'\nAnyone who can read the repository will be able to read it, also in its history.':'';
@@ -165,11 +166,12 @@ export function decisions(repo,{on,number,store,saved,posts=false,reject=true}){
     decide(store,p.id,accepted,accepted.size===items.length?'':REFUSE[p.kind]);
     return saved();
   }
-  const mixed=[...marks.values()].includes('rejected');
+  const mixed=items.some((item,i)=>returns(i)&&marks.get(key(item,i))==='rejected');
   function make(action,which,what){
-    const last=which.length===open.length,yes=action==='accept',after=mixed||!yes?back:next;
+    const last=which.length===open.length,yes=action==='accept',after=mixed||!yes&&which.some(returns)?back:next;
     const details=[ACTIONS[action].say({on,number,repo,what,last,after})+'.',...(p.sha?['Commit '+p.sha.slice(0,10)]:[]),'',...which.map(i=>(i+1)+'. '+list[i])].join('\n')+warning;
     // Nothing is accepted that the button cannot show.
+    if(yes&&!which.every(returns))return {on,number,effect:'Accept '+what+' in '+(on==='pr'?'PR ':'issue ')+number,console:'A capture has to be looked at first. Decide in the console with U.'};
     if(yes&&details.length>DETAILS)return {on,number,effect:'Accept '+what+' in '+(on==='pr'?'PR ':'issue ')+number,console:'Too long to show on a button. Decide in the console with U.'};
     return give({action,what,last,after,state:[p.id,[...marks],which],details:yes?details:undefined,run:()=>mark(which,yes?'accepted':'rejected')});
   }

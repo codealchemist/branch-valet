@@ -23,9 +23,12 @@ export const TYPES={
   name:{label:'Name of a collaborator'},
   path:{label:'Personal folder path',low:true},
   host:{label:'Internal host or IP address',low:true},
-  file:{label:'File that cannot be read for private data'},
+  image:{label:'New image to look at'},
+  file:{label:'File to check by hand'},
   policy:{label:'Privacy policy change',strict:true}
 };
+// Only a person can tell what it shows.
+const unread=({type})=>['image','file'].includes(type);
 export const isSecret=item=>Boolean(TYPES[item.type]?.secret);
 // Text on GitHub has no path. A policy entry names it this way instead.
 export const SCOPES=['github:issues','github:pulls','github:reviews'];
@@ -241,7 +244,8 @@ export async function inspectFiles(files,{people=[],emails=[],policy=parsePolicy
     const key=keyFile(buffer);
     if(key)add(file,{type:key[0],title:key[1],value:buffer.toString('base64')});
     else if(ENV_FILE.test(path)&&/^\s*(?:export\s+)?\w+\s*=\s*\S/m.test(text))add(file,{type:'credential',title:'Environment file with values',value:text});
-    else if(OPAQUE.test(path)||(NEW_ONLY.test(path)&&!before.length))add(file,{type:'file',title:NEW_ONLY.test(path)?'New image: check what it shows':'Document, database or archive: contents are not checked',value:file.id});
+    else if(NEW_ONLY.test(path)&&!before.length)add(file,{type:'image',title:'New image: check what it shows',value:file.id});
+    else if(OPAQUE.test(path))add(file,{type:'file',title:'Document, database or archive: contents are not checked',value:file.id});
     // Pixels and compressed data only produce accidental matches.
     const found=detect(text,{people:binary?[]:people}).filter(item=>!binary||TYPES[item.type].strict);
     for(const item of found)if(fresh(item.value))add(file,{...item,title:item.type==='email'&&mails.has(item.value.toLowerCase())?'Email address of a collaborator':item.title,text});
@@ -261,19 +265,20 @@ export async function inspectFiles(files,{people=[],emails=[],policy=parsePolicy
     const covered=raw.some(item=>item.file===file&&TYPES[item.type].strict&&item.index!==undefined&&(item.value.includes(value)||(item.type==='private-key'&&/private-key/.test(leak.rule)&&Math.abs(item.index-index)<200)));
     if(!covered)add(file,{type:'credential',title:'Token or password ('+leak.rule.replaceAll('-',' ')+')',value,index,text});
   }
-  const candidates=raw.filter(item=>!TYPES[item.type].strict&&item.type!=='file').map(item=>item.value);
+  const candidates=raw.filter(item=>!TYPES[item.type].strict&&!unread(item)).map(item=>item.value);
   const strictValues=raw.filter(item=>TYPES[item.type].strict&&item.index!==undefined).map(longestLine);
   const published=await known([...new Set([...candidates,...strictValues])]);
   const items=new Map();
   for(const item of raw){
     const {file,type,title,value,index,text}=item,rule=TYPES[type],path=file.path;
     if(!rule.strict&&published.has(value))continue;
-    if(!rule.strict&&policy.allow.some(entry=>entry.types.includes(type)&&(entry.scope?entry.scope===file.scope:path&&entry.test(path))))continue;
-    const key=digest(type,file.place||path,plainValue(value));
+    if(!rule.strict&&policy.allow.some(entry=>(entry.types.includes(type)||type==='image'&&entry.types.includes('file'))&&(entry.scope?entry.scope===file.scope:path&&entry.test(path))))continue;
+    // Images were files before. What was accepted then still counts.
+    const key=digest(type==='image'?'file':type,file.place||path,plainValue(value));
     values?.set(key,(values.get(key)||new Set()).add(value));
     if(items.has(key)){items.get(key).count++;continue;}
     const line=index===undefined?undefined:text.slice(0,index).split('\n').length;
-    items.set(key,{key,hash:valueHash(value),type,title,path:clean(file.place||path),allowable:Boolean(path||file.scope)&&!rule.strict,...(file.scope?{scope:file.scope}:{}),commit:file.commit,line,count:1,preview:type==='file'||type==='policy'?'':preview(item),
+    items.set(key,{key,hash:valueHash(value),type,title,path:clean(file.place||path),allowable:Boolean(path||file.scope)&&!rule.strict,...(file.scope?{scope:file.scope}:{}),commit:file.commit,line,count:1,preview:unread(item)||type==='policy'?'':preview(item),
       published:Boolean(rule.strict&&index!==undefined&&published.has(longestLine(item))),
       context:index===undefined?undefined:contextLine(text,index,raw.filter(other=>other.file===file))});
   }

@@ -265,7 +265,7 @@ test('a finding is read on the host from its own commit, masked, whatever the ch
   assert.match(open,/\+owner ana\.lopez@acme-corp\.dev/);assert.doesNotMatch(open,/Zx9/);
   await assert.rejects(reader.diff(find('credential','.env'),{pending:{...state.pending,items:findings}}),/contents are not shown/);
   await assert.rejects(reader.diff({...find('email'),path:'.env'},state),/contents are not shown/);
-  assert.equal(String(await reader.image(find('file','pic.png'))),'not really');
+  assert.equal(String(await reader.image(find('image','pic.png'))),'not really');
   await assert.rejects(reader.diff({...find('email'),commit:'a'.repeat(40)},state),/no longer on this computer/);
 });
 test('a value that no rule finds again hides its whole line',()=>{

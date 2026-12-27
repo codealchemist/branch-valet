@@ -7,9 +7,9 @@ import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,bloc
 
 const execute=promisify(execFile);
 const fields='number,title,url,author,state,isDraft,isCrossRepository,headRefOid,headRefName,baseRefOid,baseRefName,labels,closingIssuesReferences,reviewRequests,reviews,reviewDecision,mergeable,statusCheckRollup,changedFiles,additions,deletions,updatedAt';
-export async function gh(args) {
+export async function gh(args,{cwd,timeout=45000}={}) {
   try {
-    return (await execute('gh',args,{timeout:45000,maxBuffer:16<<20})).stdout;
+    return (await execute('gh',args,{cwd,timeout,maxBuffer:16<<20})).stdout;
   } catch(e) { throw Error([e.stderr,e.stdout].filter(Boolean).join(' ').trim() || 'GitHub CLI request failed.',{cause:e}); }
 }
 
@@ -20,11 +20,33 @@ export async function issueTitle(gh,repo,issue){
 }
 // A PR of an issue always carries the issue's title. PRs from other branches
 // have no title here and keep their own.
-export async function publishPr(gh,{repo,existing,issue,title,branch,base,body}){
-  if(!existing)return gh(['pr','create','-R',repo,'--head',branch,'--base',base,'--title',title,'--body',body+'\n\nFixes #'+issue]);
+// captures: {cwd, args} from pr-captures.mjs, which gh uploads and adds below the text.
+// The commits are on GitHub by now, so a failed upload never stops the text. Returns
+// what went wrong with the captures, or ''.
+export async function publishPr(gh,{repo,existing,issue,title,branch,base,body,captures}){
+  const upload=args=>gh([...args,...captures.args],{cwd:captures.cwd,timeout:120000});
+  if(!existing){
+    const created=await gh(['pr','create','-R',repo,'--head',branch,'--base',base,'--title',title,'--body',body+'\n\nFixes #'+issue]);
+    if(!captures)return '';
+    try{
+      const number=/\/pull\/(\d+)/.exec(created)?.[1];
+      if(!number)throw Error('The number of the new pull request is not known.');
+      await upload(['pr','edit',number,'-R',repo]);
+      return '';
+    }catch(error){return uploadProblem(error);}
+  }
   if(title)await gh(['pr','edit',String(existing),'-R',repo,'--title',title]);
-  await gh(['pr','comment',String(existing),'-R',repo,'--body',body]);
+  const comment=['pr','comment',String(existing),'-R',repo,'--body',body];
+  if(!captures){await gh(comment);return '';}
+  try{await upload(comment);return '';}
+  catch(error){
+    // With one of two captures uploaded, gh posts the comment and then fails.
+    if(!/#issuecomment-\d+/.test(error.message))await gh(comment);
+    return uploadProblem(error);
+  }
 }
+const uploadProblem=({message})=>'Captures were not uploaded, or not all of them. '+(/unknown flag: --attach/.test(message)?
+  'Update GitHub CLI to version 2.99 or later.':message.replace(/\s+/g,' ').trim().slice(0,300));
 
 // Returns false when the label was not there, so that only one of two takes it.
 export async function takeLabel(gh,repo,number,name){

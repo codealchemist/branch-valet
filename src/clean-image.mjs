@@ -60,6 +60,12 @@ export async function cleanImage(bytes,options){
   return {png,size:pngSize(png),note:[about.frames>1&&'only the first of '+Number(about.frames)+' frames',about.place&&'THE FILE ALSO SAYS WHERE IT WAS TAKEN'].filter(Boolean).join(' · ')};
 }
 
+// The small WebP that is uploaded for an image of the agent, without metadata.
+export async function optimizeImage(bytes,options){
+  if(!bytes.length)throw Error('The file is empty.');
+  return throwaway(['sh','-c','cat > /tmp/source && image-optimize /tmp/source /tmp/result.webp > /dev/null && cat /tmp/result.webp'],bytes,options);
+}
+
 // images: [{name, load()}], where load() returns the original bytes.
 export function imageSource(title,images,{start=0,...options}={}){
   const named=new Map(images.map((item,i)=>[clean(item.name).replace(/\s+/g,' ')+(images.findIndex(other=>other.name===item.name)<i?' ('+(i+1)+')':''),item]));

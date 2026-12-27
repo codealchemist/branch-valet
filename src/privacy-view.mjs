@@ -28,8 +28,10 @@ export function privacyView(store,tools={}){
 
   const current=()=>items[index],strict=item=>TYPES[item.type].strict;
   const marked=kind=>items.filter(item=>marks.get(item.key)===kind),open=()=>items.filter(item=>!marks.has(item.key));
-  const pictures=tools.showImages?items.filter(item=>item.type==='file'&&item.commit&&isImage(item.path)):[];
-  const hasDiff=item=>Boolean(tools.loadFinding&&item.commit&&item.type!=='file'&&!COMMIT.test(item.path));
+  // A rejected capture is left out, and only the rest goes back to the agent.
+  const returned=()=>marked('rejected').filter(item=>!item.capture);
+  const pictures=tools.showImages?items.filter(item=>item.capture||['image','file'].includes(item.type)&&item.commit&&isImage(item.path)):[];
+  const hasDiff=item=>Boolean(tools.loadFinding&&item.commit&&!['image','file'].includes(item.type)&&!COMMIT.test(item.path));
   const personal=item=>hasDiff(item)&&!strict(item);
   function diffOf(item){
     const key=item.key+(reveal?' shown':'');
@@ -82,7 +84,7 @@ export function privacyView(store,tools={}){
     const left=open();
     if(left.length){choose(items.indexOf(left[0]));notice=count(left.length,'finding')+' still to decide. Press a to accept or x to reject.';return;}
     // Without an agent that continues, there is nobody to instruct.
-    const instruct=!outcome&&marked('rejected').length;
+    const instruct=!outcome&&returned().length;
     show(instruct?'note':'confirm',instruct?0:1);
   }
   function save(){
@@ -91,24 +93,31 @@ export function privacyView(store,tools={}){
     return 'saved';
   }
   function discuss(){
-    for(const item of open())marks.set(item.key,'rejected');
+    const left=open(),later=left.filter(item=>item.capture);
+    if(!returned().length&&later.length===left.length){notice=left.length?'Only captures are left. Press a to accept or x to leave out.':'Everything is decided. Press s to submit.';return;}
+    for(const item of left)marks.set(item.key,'rejected');
     message=(message||'Fixing this with the user in an interactive discussion.').slice(0,2000);
-    if(!marked('rejected').length){notice='Everything is accepted. Press s to submit.';return;}
     save();
+    if(later.length){
+      // Nobody decided these, so they are asked again.
+      const state=store.read();
+      for(const item of later)delete state.captureChoices[item.key];
+      store.save(state);
+    }
     return 'discuss';
   }
   function buttons(){
     const back={shortcut:'Esc',label:'Back',action:()=>show('list')};
     if(mode==='accept')return [{shortcut:'y',explicit:true,label:'Publish this '+TYPES[current().type].label.toLowerCase(),action:()=>mark('accepted')},back];
-    if(mode==='confirm')return [{shortcut:'y',explicit:true,label:outcome?outcome.submit(marked('rejected').length):marked('rejected').length?'Confirm and send back to '+provider:'Confirm acceptance and resume '+provider,action:save},back];
+    if(mode==='confirm')return [{shortcut:'y',explicit:true,label:outcome?outcome.submit(marked('rejected').length):returned().length?'Confirm and send back to '+provider:marked('rejected').length?'Confirm and resume '+provider:'Confirm acceptance and resume '+provider,action:save},back];
     const value=personal(current())?[{shortcut:'e',label:reveal?'Hide value':'Show value',action:toggleValue}]:[];
     if(mode==='viewer')return [...value,back];
-    const state=marks.get(current().key);
+    const state=marks.get(current().key),refuse=current().capture?'Leave out':'Reject';
     return [
       ...(hasDiff(current())?[{shortcut:'v',label:'View diff',action:()=>{show('viewer');find=true;}},...value]:[]),
       ...(pictures.includes(current())?[{shortcut:'v',label:'View image',action:openImage}]:[]),
       {shortcut:'a',label:state==='accepted'?'Clear accept':'Accept',action:accept},
-      {shortcut:'x',label:state==='rejected'?'Clear reject':'Reject',action:()=>mark('rejected')},
+      {shortcut:'x',label:state==='rejected'?'Clear '+refuse.toLowerCase():refuse,action:()=>mark('rejected')},
       {shortcut:'s',label:'Submit',action:submit},
       ...(items.some(item=>!strict(item))?[{shortcut:'A',label:'Accept rest, except keys and credentials',action:acceptRest}]:[]),
       ...(tools.discuss?[{shortcut:'D',label:'Fix in discussion',action:discuss}]:[]),
@@ -132,8 +141,9 @@ export function privacyView(store,tools={}){
     const say=(text,tone)=>out.push(...textLines(text,cells).map(line=>tone?color(line,tone):line));
     if(mode==='confirm'||mode==='note'){
       if(outcome)say(marked('rejected').length?outcome.rejected:outcome.accepted);
-      else say(marked('rejected').length?'The work goes back to '+providerName(provider)+' with the place of each rejected value, not the value. It has to rebuild its unpushed commits without the data, and everything is checked again.':
+      else say(returned().length?'The work goes back to '+providerName(provider)+' with the place of each rejected value, not the value. It has to rebuild its unpushed commits without the data, and everything is checked again.':
         'Accepted values may be published in the file where they were found. A new value, or the same one in another file, asks again.');
+      if(marked('rejected').some(item=>item.capture))say('Rejected captures are left out of the pull request. The agent is not asked for others.');
       return out;
     }
     if(mode==='accept')say((outcome?.accept||'Accepting lets the next push publish this.')+' Anyone who can read the repository will be able to read it, also in its history.','1;33');
@@ -146,7 +156,8 @@ export function privacyView(store,tools={}){
       else say('Reject it unless it is a test value. If it was ever published or shared, revoke or replace it too.');
     }else if(item.type==='public-key')say('A public key gives no access by itself, but it can identify a person or a server.');
     else if(item.type==='policy')say('After the merge, this file lets the listed personal data through without asking. Check every entry.');
-    else if(item.type==='file')say((pictures.includes(item)?'Press v to see it before you decide.':'Open it before you decide.')+' Images can show names, tokens or private screens.');
+    else if(item.capture)say((pictures.includes(item)?'Press v to see it before you decide. ':'')+'If you accept it, it is uploaded to GitHub with the text of the pull request, and not added to the repository. In a public repository anyone can see it. GitHub does not say how to delete an upload.');
+    else if(['image','file'].includes(item.type))say((pictures.includes(item)?'Press v to see it before you decide.':'Open it before you decide.')+' Images can show names, tokens or private screens.');
     if(hasDiff(item)){
       out.push('',color('Diff in commit '+item.commit.slice(0,10)+(item.line?' · ⚑ marks the finding':'')+(reveal?' · personal data is visible':''),reveal?'1;33':'1;36'));
       out.push(...diffLines(item,cells,item.line?4:undefined).lines);

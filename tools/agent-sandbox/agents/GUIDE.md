@@ -31,13 +31,22 @@ Keep private data out of files, commit messages and summaries: keys, credentials
 
 Only for repositories with Blender scripts. Use the dispatcher's offline queue from the repository root. `blender-job --check path/to/model.py` validates a script, and `blender-job path/to/model.py [ARGUMENT] --pull OUTPUT_DIR` exports its models. A `lib_blender.py` next to the script is included automatically. Inspect the results before you move generated models into the project. A Blender MCP connection does not work in this container.
 
+## Captures for a pull request
+
+Do not commit screenshots that show what a pull request changes. The dispatcher uploads them with the text of the pull request instead, after the user looked at each one. Leave at most two for each update, the two that show the change best, also when the task asks for more. Leave none when nothing changed on screen.
+
+    image-optimize /tmp/browser-shots/LEASE/123.png .git/dispatcher-captures/door-open.webp
+    echo "The door is open after the player presses E" > .git/dispatcher-captures/door-open.txt
+
+The `.txt` file next to a capture is its caption, in one line. Open the result and check that small text is readable and that nothing private is visible. If you change the work again, replace or delete captures that no longer show it. Do not link them in the summary, because they are added below it.
+
 ## Documentation images
 
-Commit an image for documentation only when it helps the reader or the task asks for one. Optimize it before the first commit, because a push publishes every version that you committed:
+Commit an image only when it is part of the documentation, such as one that a guide shows, and link it from that document. Optimize it before the first commit, because a push publishes every version that you committed:
 
-    image-optimize /tmp/browser-shots/LEASE/123.png docs/captures/door-open.webp
+    image-optimize /tmp/browser-shots/LEASE/123.png docs/images/door-open.webp
 
-It writes a WebP of at most 1920 pixels a side, without metadata, and prints the size. Open the result and check that small text is readable, then link that file. Never commit the original PNG. The dispatcher measures the documentation images of every commit and sends heavy ones back. Icons, share images and other files that the app itself loads keep the format they need.
+It writes a WebP of at most 1920 pixels a side, without metadata, and prints the size. Open the result, then link that file. Never commit the original PNG. The dispatcher sends heavy images back, and also new images in a `captures` or `screenshots` folder that no document outside it shows. Icons, share images and other files that the app itself loads keep the format they need.
 
 ## Test the app
 

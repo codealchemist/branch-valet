@@ -29,7 +29,8 @@ import {tracked} from './pr-checks.mjs';
 import {teeOutput} from './job-logs.mjs';
 import {commentGuide,finalMessage,readable,withoutOldOutput} from './task-output.mjs';
 import {REASONS,explained,guardLog,guardRequest,guardSummary,inspectTests,readReasons,reasonsGuide,unexplained} from './test-guard.mjs';
-import {heavyImages,imageList,imageRequest} from './doc-images.mjs';
+import {captureList,documentImages,heavyImages,imageList,imageRequest} from './doc-images.mjs';
+import {CAPTURES,accepted,attachments,captionTexts,captureFinding,collectCaptures,dropCaptures,wanted} from './pr-captures.mjs';
 import {gitTransport,ciDiff,ciChanges} from './git-transport.mjs';
 
 const exec=promisify(execFile);
@@ -158,7 +159,7 @@ const testChanges=(sha,state)=>state.testChanges?.sha===sha?guardSummary(state.t
 const publication=async(sha,state,ready)=>{
   const summary=proposalStep?withoutOldOutput(state.proposal?.summary||''):ready?await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>''):'';
   const text=summary+testChanges(sha,state);
-  return text?[{place:'PR summary',scope:'github:pulls',text}]:[];
+  return [...(text?[{place:'PR summary',scope:'github:pulls',text}]:[]),...captionTexts(state,sha)];
 };
 // Both checks read the same scan of every unpublished commit and the texts. It runs
 // whole each time, so that every finding is masked in the context of the others.
@@ -175,14 +176,16 @@ async function scanPublished(sha,state,submission){
 }
 // kind: privacy for personal data, secrets for keys and credentials.
 async function decideFindings(kind,name,findings,sha,state,submission){
-  const open=findings.filter(item=>!Object.hasOwn(state.acceptedPrivacy||{},item.key));
+  const open=findings.filter(item=>!Object.hasOwn((item.capture?state.captureChoices:state.acceptedPrivacy)||{},item.key));
   state[kind]={sha,summary:name+' · '+(findings.length?privacySummary(findings)+(open.length?' · '+open.length+' to decide':' · all accepted'):'nothing found')};
   // The diff of a finding masks every key in the file, also those of the other step.
   if(open.length)pause(kind,{...contextOf(sha,submission),secrets:(await scanPublished(sha,state,submission)).filter(isSecret).map(item=>item.hash)},open);
 }
 async function checkPrivacy(sha,state,stage,submission){
   stage('Privacy scan · checking every unpublished commit');
-  const findings=(await scanPublished(sha,state,submission)).filter(item=>!isSecret(item));
+  const captures=submission?.ready?await collectCaptures({store,read:async(...args)=>(await exec('docker',[...docker,...args],{encoding:'buffer',timeout:60000,maxBuffer:48<<20})).stdout}):[];
+  state.captures={sha,items:captures};
+  const findings=[...(await scanPublished(sha,state,submission)).filter(item=>!isSecret(item)),...wanted(state,captures).map(captureFinding)];
   state.pushSize=scanned.size||undefined;
   await decideFindings('privacy','Privacy',findings,sha,state,submission);
 }
@@ -194,7 +197,7 @@ const ciFiles=async sha=>ciChanges(await git(...ciDiff(base,sha)),pr?await git(.
 // Records what an accepted security review allows.
 function accept(state,pending,allowed=pending.items){
   if(oneByOne(pending.kind)){
-    state.acceptedPrivacy={...state.acceptedPrivacy,...Object.fromEntries(allowed.map(item=>[item.key,item.hash]))};
+    state.acceptedPrivacy={...state.acceptedPrivacy,...Object.fromEntries(allowed.filter(item=>!item.capture).map(item=>[item.key,item.hash]))};
     return;
   }
   state.acceptedScan=pending.scan;
@@ -431,18 +434,21 @@ async function prepare(state,stage){
   prepared=true;
   if(!edit&&(submission?.ready||finished)&&!instructions)return sha;
 }
-// Documentation images of this work that need optimizing. It never stops the work: an
-// agent container from before this tool, or an image it cannot read, only gives a notice.
-async function findHeavyImages(sha){
+// Images of this work that the agent has to change. It never stops the work: an agent
+// container from before image-optimize, or an image it cannot read, only gives a notice.
+async function findImages(sha){
+  let captures=[];
   try{
-    return await heavyImages({git,sha,published:[base,await remoteHead()],measure:blobs=>run('docker',[...docker,'image-optimize','--check',...blobs])});
+    const found=await documentImages({git,sha,published:[base,await remoteHead()]});
+    captures=found.captures;
+    return {captures,heavy:await heavyImages({git,sha,images:found.images,measure:blobs=>run('docker',[...docker,'image-optimize','--check',...blobs])})};
   }catch(error){
     const old=[126,127].includes(error.code);
     console.error('Documentation images were not checked: '+(old?'restart the agent containers to get image-optimize.':redact(String(error.stderr||error.message)).trim().slice(-300)));
-    return [];
+    return {captures,heavy:[]};
   }
 }
-// Turns of this run that only optimized images. They are no failed verification.
+// Turns of this run that only changed images. They are no failed verification.
 const IMAGE_TURNS=2;
 async function implement(repair,stage,state,imageTurns=0){
   if(!prepared||state.recovery){
@@ -456,7 +462,7 @@ async function implement(repair,stage,state,imageTurns=0){
       }
     }
   }
-  const phase=imageTurns?'Implementation · optimizing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
+  const phase=imageTurns?'Implementation · changing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
   const message=(edit?prompt:repair||prompt+feedback)+
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
@@ -530,15 +536,17 @@ async function implement(repair,stage,state,imageTurns=0){
     state.proposal={sha,base:prBase,onto,expected,branch,provider,dir,container,requested:Boolean(ready),summary:ready||await git('log','-1','--format=%s',sha)};
     // Before the checks, because the reasons are part of what a push publishes.
     await checkTests(sha,state,onto||base);
-    const images=await findHeavyImages(sha);
-    if(images.length)console.error('Heavy documentation images: '+imageList(images)+'. Ask the agent to use image-optimize before you push.');
+    const {captures,heavy}=await findImages(sha);
+    if(captures.length)console.error('Captures in the commits: '+captureList(captures)+'. Before you push, ask the agent to take them out and leave at most two for the text of the pull request.');
+    if(heavy.length)console.error('Heavy documentation images: '+imageList(heavy)+'. Ask the agent to use image-optimize before you push.');
     return null;
   }
-  const images=await findHeavyImages(sha);
-  if(images.length){
-    if(imageTurns<IMAGE_TURNS)return implement(imageRequest(sha,images,await remoteHead()||await git('merge-base',base,'HEAD')),stage,state,imageTurns+1);
-    console.error('These documentation images are still heavy: '+imageList(images));
-    stage('Implementation · '+images.length+' heavy image'+(images.length===1?'':'s')+' left');
+  const {captures,heavy}=await findImages(sha),left=captures.length+heavy.length;
+  if(left){
+    if(imageTurns<IMAGE_TURNS)return implement(imageRequest(sha,{captures,heavy},await remoteHead()||await git('merge-base',base,'HEAD')),stage,state,imageTurns+1);
+    if(captures.length)console.error('These captures are still in the commits: '+captureList(captures));
+    if(heavy.length)console.error('These documentation images are still heavy: '+imageList(heavy));
+    stage('Implementation · '+left+(captures.length?' image':' heavy image')+(left===1?'':'s')+' left');
   }
   await checkTests(sha,state);
   await inspect(sha,state,stage,{ready:true});
@@ -551,25 +559,30 @@ const finishingPass='When the implementation is complete, finish in this order. 
   '4. Rerun the project checks, commit and submit. Do not start another review round. List anything left open in the summary. ';
 async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   progress('Checking PR revision');
-  const current=await guard();
+  const saved=store.read(),current=await guard();
   if(await git('rev-parse','HEAD')!==sha)throw Error('The checkout changed during verification.');
   if(current!==prBase)throw Object.assign(Error(baseName+' changed during verification.'),{baseMoved:true});
   const summary=typeof savedSummary==='string'?savedSummary:await run('docker',[...docker,'cat','.git/dispatcher-ready']);
-  const text=summary.slice(0,30000)+testChanges(sha,store.read());
+  const text=summary.slice(0,30000)+testChanges(sha,saved);
   const body=text+'\n\nDispatcher verification passed for '+sha+'.';
   // Read before the push, so a failed lookup leaves nothing half published.
   const issue=pr?/^agent\/issue-(\d+)$/.exec(branch)?.[1]:n;
   const title=issue&&await issueTitle(gh,repo,issue);
   progress('Privacy check, then pushing '+sha.slice(0,8)+' to '+branch);
-  await transport.push({sha,branch,base,expected:pr?expected:undefined,approved:store.read().acceptedCi,
-    cleared:Object.keys(store.read().acceptedPrivacy||{}),texts:[{place:'PR summary',scope:'github:pulls',text}],onWait:reason=>progress('Waiting for resources · '+reason)});
+  await transport.push({sha,branch,base,expected:pr?expected:undefined,approved:saved.acceptedCi,
+    cleared:Object.keys(saved.acceptedPrivacy||{}),texts:[{place:'PR summary',scope:'github:pulls',text},...captionTexts(saved,sha)],onWait:reason=>progress('Waiting for resources · '+reason)});
   onPushed?.();
   progress('Posting the summary comment');
   const existing=await pullNumber();
   // The labels belong to the version that was tested.
   if(existing)for(const name of [TEST.passed,...answered])await takeLabel(gh,repo,existing,name).catch(()=>{});
-  await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body});
+  const problem=await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body,captures:attachments(store,accepted(saved,sha))});
+  if(problem)console.error(problem);
+  // The next update brings its own.
+  await run('docker',[...docker,'rm','-rf',CAPTURES]).catch(()=>{});
+  dropCaptures(store);
   if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
+  return problem&&'Captures were not uploaded';
 }
 // The console shows lines with this prefix as the current pipeline step.
 const step=line=>{console.log('::stage '+line);store.phase(line);};
@@ -652,8 +665,8 @@ async function proposalAction(action){
   }else if(action==='push'){
     if(!privacyPassed(proposal)||!proposal.security||!proposal.tests)throw Error('Run the privacy and security checks and the tests before pushing.');
     if(!proposal.onlyMerge)answered=[TEST.changes,REQUEST];
-    await publish(sha,withoutOldOutput(proposal.summary),()=>{proposal.pushed=true;store.save(state);},step);
-    console.log('Pushed '+sha+' to '+branch+' and posted the summary comment.');
+    const problem=await publish(sha,withoutOldOutput(proposal.summary),()=>{proposal.pushed=true;store.save(state);},step);
+    console.log('Pushed '+sha+' to '+branch+' and posted the summary comment'+(problem?', without all of its captures.':'.'));
   }else throw Error('Unknown proposal action');
 }
 async function runProposal(action){

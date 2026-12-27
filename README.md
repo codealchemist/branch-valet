@@ -67,7 +67,7 @@ When you only ask for the status, the session reads it from `out/` and no reques
 
 ## Quick start
 
-Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
+Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. [Captures in pull requests](docs/documentation-images.md#captures-of-a-pull-request) need GitHub CLI 2.99 or later. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
 
 Run these commands from the `branch-valet` directory. The examples assume `horizon-shelter` is a sibling directory. Replace `../horizon-shelter` with the path to a Git checkout that `gh repo view` recognizes.
 
@@ -301,7 +301,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Dashboard export](docs/dashboard-export.md) covers the JSON file with the issues, PRs and runs of each repository.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Test guard](docs/test-guard.md) covers how BranchValet notices deleted, skipped or loosened tests, and what an agent has to explain.
-- [Documentation images](docs/documentation-images.md) covers how screenshots for the docs are kept small.
+- [Captures and documentation images](docs/documentation-images.md) covers the two captures of a pull request update and how images in the repository are kept small.
 - [System failures](docs/system-failures.md) covers how BranchValet tells failures of the computer from those of the work.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.
@@ -344,7 +344,7 @@ Run `APPROVAL_TEST=1 sh tools/agent-sandbox/tests/gate-smoke.sh` to include a sc
 
 ## Privacy check
 
-Before the security review, and again right before every push, BranchValet looks for private data in what the push would publish. A push has two steps for it: **Privacy** asks about personal data and files that cannot be read, as **Privacy [U]**. **Security** then asks about keys and credentials, as **Keys [U]**, before it looks at scripts, packages and CI files. It also checks every text it posts on GitHub: [new issues](docs/new-issues.md), agent reviews and test reports. There, everything it finds pauses as **Privacy [U]**. It works the same in every repository.
+Before the security review, and again right before every push, BranchValet looks for private data in what the push would publish. A push has two steps for it: **Privacy** asks about personal data, new images and files that it cannot read, as **Privacy [U]**. **Security** then asks about keys and credentials, as **Keys [U]**, before it looks at scripts, packages and CI files. It also checks every text it posts on GitHub: [new issues](docs/new-issues.md), agent reviews and test reports. There, everything it finds pauses as **Privacy [U]**. It works the same in every repository.
 
 **It checks every commit that is not on GitHub yet**, not only the final result. A key that one commit adds and the next one deletes would still be published. Commit messages, commit authors and the PR summary are checked too.
 
@@ -355,13 +355,16 @@ Before the security review, and again right before every push, BranchValet looks
 | Email addresses, phone numbers, payment cards, IBAN and CBU accounts, CUIT/CUIL, DNI, passport and US social security numbers | Pause |
 | Names and email addresses of people in the repository's history | Pause |
 | Home folder paths, private IP addresses and internal host names | Pause, marked as low |
-| New images. New or changed documents, databases and archives | Pause, because their contents are not read |
+| New images, and [captures for the pull request](docs/documentation-images.md#captures-of-a-pull-request) | Pause, because only you can tell what they show |
+| New or changed documents, databases and archives | Pause, because their contents are not read |
 
 **Decide with U.** Each row shows what was found, the file and line, and a masked preview. **a** accepts, **x** rejects, **A** accepts the rest except keys and credentials, **s** submits and **D** opens a discussion. An accepted value is allowed in that file. A new value, or the same one in another file, asks again. Rejected data goes back to the agent, which gets the place but not the value and has to rebuild its unpushed commits without it.
 
 **See it before you decide.** Below a finding is the diff around it, with ⚑ on its line. It comes from the commit that has the data, so it also shows what a later commit deleted. **v** opens the whole diff. Every key, credential and personal value that was found stays masked. **e** shows the personal data of the selected finding until you move to another one. It never shows keys or credentials, and the value is not saved or sent to an agent. A file that is a secret as a whole, such as `.env`, is not shown.
 
 **v** on a new image opens it in the terminal, with **←/→** for the other new images of the push. It needs Docker and the agent image, not a running agent. PNG, JPEG, WebP, GIF, BMP and TIFF can be shown. For an animation you see only the first frame, and the top line says so. It also says when the file records where a photo was taken.
+
+**x** on a capture leaves it out of the pull request, and the work goes on without another turn of the agent.
 
 **Issues, reviews and test reports** use the same screen, right before they are posted:
 
@@ -383,7 +386,7 @@ Before the security review, and again right before every push, BranchValet looks
 }
 ```
 
-- The types are `email`, `phone`, `id`, `card`, `bank`, `name`, `path`, `host` and `file`. In a path, `*` matches within a folder and `**` across folders. Every entry needs a reason.
+- The types are `email`, `phone`, `id`, `card`, `bank`, `name`, `path`, `host`, `image` and `file`. `file` also covers new images. In a path, `*` matches within a folder and `**` across folders. Every entry needs a reason.
 - Text on GitHub has no path. Use `github:issues`, `github:pulls` (PR summaries) or `github:reviews` (reviews and test reports) instead. File patterns such as `**` never cover it.
 - Keys and credentials cannot be allowed here.
 - Only the version in the base branch counts, and any change to the file pauses for you. An agent cannot loosen its own check.
