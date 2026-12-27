@@ -99,7 +99,7 @@ async function session(t,{options={},requests,short=false}){
   const dir=mkdtempSync(join(tmpdir(),'capture-session-')),bin=join(dir,'bin'),work=join(dir,'work');
   t.after(()=>rmSync(dir,{recursive:true,force:true}));mkdirSync(bin);mkdirSync(work);
   await exec('git',['init','-q',work]);writeFileSync(join(work,'a.txt'),'one');await exec('git',['-C',work,'add','a.txt']);writeFileSync(join(work,'a.txt'),'two');writeFileSync(join(work,'b.txt'),'new');
-  writeFileSync(join(bin,'docker'),`#!${python}
+  writeFileSync(join(bin,'docker'),`#!/usr/bin/env ${python}
 import base64, json, os, subprocess, sys
 args=sys.argv[1:]; text=' '.join(args)
 open(${JSON.stringify(join(dir,'calls'))},'a').write(text[-160:].replace('\\n',' ')+'\\n')
