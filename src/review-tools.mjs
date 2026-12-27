@@ -11,7 +11,6 @@ import {findingReader} from './git-transport.mjs';
 import {imageSource} from './clean-image.mjs';
 import {viewImages} from './image-viewer.mjs';
 import {acceptedHashes,redact} from './privacy.mjs';
-import {readCapture} from './pr-captures.mjs';
 import {repoKey} from './task-output.mjs';
 
 const exec=promisify(execFile);
@@ -44,7 +43,7 @@ export function reviewTools({repo,number,pr=false,store,paint,inTerminal,run=exe
     // The diff of the commit that has a privacy finding, masked. See findingReader.
     loadFinding:(item,options)=>findings.diff(item,store.read(),options),
     ...(inTerminal?{showImages:(items,start)=>inTerminal(()=>viewImages({source:imageSource('Images of '+target,
-      items.map(item=>({name:item.path,load:()=>item.capture?readCapture(store,item.capture):findings.image(item)})),{start})}))}:{}),
+      items.map(item=>({name:item.path,load:()=>findings.image(item)})),{start})}))}:{}),
     analyze:(name,prompt)=>ask(name,prompt,repo+(pr?' PR #':' #')+number+' security analysis'),
     openText:openInSublime
   };

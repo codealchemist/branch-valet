@@ -67,7 +67,7 @@ When you only ask for the status, the session reads it from `out/` and no reques
 
 ## Quick start
 
-Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. [Captures in pull requests](docs/documentation-images.md#captures-of-a-pull-request) need GitHub CLI 2.99 or later. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
+Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
 
 Run these commands from the `branch-valet` directory. The examples assume `horizon-shelter` is a sibling directory. Replace `../horizon-shelter` with the path to a Git checkout that `gh repo view` recognizes.
 
@@ -301,7 +301,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Dashboard export](docs/dashboard-export.md) covers the JSON file with the issues, PRs and runs of each repository.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Test guard](docs/test-guard.md) covers how BranchValet notices deleted, skipped or loosened tests, and what an agent has to explain.
-- [Captures and documentation images](docs/documentation-images.md) covers the two captures of a pull request update and how images in the repository are kept small.
+- [Screenshots and documentation images](docs/documentation-images.md) covers why agents publish no screenshots and how other images are kept small.
 - [System failures](docs/system-failures.md) covers how BranchValet tells failures of the computer from those of the work.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.
@@ -355,7 +355,7 @@ Before the security review, and again right before every push, BranchValet looks
 | Email addresses, phone numbers, payment cards, IBAN and CBU accounts, CUIT/CUIL, DNI, passport and US social security numbers | Pause |
 | Names and email addresses of people in the repository's history | Pause |
 | Home folder paths, private IP addresses and internal host names | Pause, marked as low |
-| New images, and [captures for the pull request](docs/documentation-images.md#captures-of-a-pull-request) | Pause, because only you can tell what they show |
+| New images. Agents [do not publish screenshots](docs/documentation-images.md#no-screenshots), so there should be few | Pause, because only you can tell what they show |
 | New or changed documents, databases and archives | Pause, because their contents are not read |
 
 **Decide with U.** Each row shows what was found, the file and line, and a masked preview. **a** accepts, **x** rejects, **A** accepts the rest except keys and credentials, **s** submits and **D** opens a discussion. An accepted value is allowed in that file. A new value, or the same one in another file, asks again. Rejected data goes back to the agent, which gets the place but not the value and has to rebuild its unpushed commits without it.
@@ -363,8 +363,6 @@ Before the security review, and again right before every push, BranchValet looks
 **See it before you decide.** Below a finding is the diff around it, with ⚑ on its line. It comes from the commit that has the data, so it also shows what a later commit deleted. **v** opens the whole diff. Every key, credential and personal value that was found stays masked. **e** shows the personal data of the selected finding until you move to another one. It never shows keys or credentials, and the value is not saved or sent to an agent. A file that is a secret as a whole, such as `.env`, is not shown.
 
 **v** on a new image opens it in the terminal, with **←/→** for the other new images of the push. It needs Docker and the agent image, not a running agent. PNG, JPEG, WebP, GIF, BMP and TIFF can be shown. For an animation you see only the first frame, and the top line says so. It also says when the file records where a photo was taken.
-
-**x** on a capture leaves it out of the pull request, and the work goes on without another turn of the agent.
 
 **Issues, reviews and test reports** use the same screen, right before they are posted:
 

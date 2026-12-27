@@ -52,7 +52,7 @@ export function graph(state,{timeline=true,diagram=true,head}={}){
   }
   lines.push(timeline?'└─ '+stage:'','');
   for(const decision of (state.decisions||[]).slice(-3)){
-    lines.push(decision.sha.slice(0,9)+'  '+decision.kind+'  '+decision.allowed.filter(item=>!item.leftOut).length+'/'+decision.items.length+' accepted');
+    lines.push(decision.sha.slice(0,9)+'  '+decision.kind+'  '+decision.allowed.length+'/'+decision.items.length+' accepted');
     if(decision.kind==='dependencies')for(const item of decision.items)
       lines.push((decision.allowed.some(a=>a.name===item.name)?'Approved ':'Declined ')+item.name+'@'+item.version);
   }
@@ -109,10 +109,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
       if(result.ok){
         delete state.repair;
         stage('Publication');
-        try{
-          const note=await publish(sha,result);
-          if(note)stage(note);
-        }
+        try{await publish(sha,result);}
         catch(e){
           // Nothing was pushed. The work is merged with the new base and checked again.
           if(!e.baseMoved)throw e;

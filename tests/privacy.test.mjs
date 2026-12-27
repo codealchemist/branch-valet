@@ -173,3 +173,9 @@ test('a scan that fails or finds nothing at all is never a clean result',async()
   assert.ok(!existsSync(dir));
   assert.deepEqual(await scanSecrets([],{run(){throw Error('not needed');}}),[]);
 });
+test('a new image has its own label, and earlier acceptances of files still count',async()=>{
+  const image={path:'docs/a.png',commit:'c',id:'1',buffer:Buffer.from('\0png'),before:[]},scan=async()=>[];
+  assert.equal((await inspectFiles([image],{scan}))[0].type,'image');
+  assert.equal((await inspectFiles([{...image,path:'a.zip'}],{scan}))[0].type,'file');
+  for(const type of ['file','image'])assert.deepEqual(await inspectFiles([image],{scan,policy:parsePolicy(JSON.stringify({allow:[{path:'docs/**',type,reason:'r'}]}))}),[]);
+});

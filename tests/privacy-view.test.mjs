@@ -110,30 +110,11 @@ test('e shows personal data until the finding changes, and never a key',async()=
 });
 test('an image opens among the images of the push, and a failure is explained',async()=>{
   const file=(key,path)=>finding(key,'file',{path,line:undefined,context:undefined,preview:''}),opened=[];
-  const {screen,keys}=fixture([file('a','one.png'),file('b','data.zip'),file('c','two.jpg')],{loadFinding:assert.fail,
+  const {screen,keys}=fixture([{...file('a','one.png'),type:'image'},file('b','data.zip'),file('c','two.jpg')],{loadFinding:assert.fail,
     showImages:async(items,start)=>{opened.push([items.map(item=>item.path),start]);throw Error('Terminal already in use.');}});
   assert.match(screen(),/View image/);
   keys('j');assert.doesNotMatch(screen(),/View image|View diff/);assert.match(screen(),/git show/);
   keys('j');assert.equal(keys('v'),undefined);await settle();
   assert.deepEqual(opened,[[['one.png','two.jpg'],1]]);
   assert.match(screen(),/Could not open the image\. Terminal already in use/);
-});
-test('a capture says where it goes, and leaving it out sends nothing back',()=>{
-  const capture=(key,extra)=>finding(key,'image',{path:key+'.webp',capture:'f'.repeat(64),line:undefined,commit:undefined,context:'The door is open',preview:'',...extra});
-  const {store,screen,keys,view}=fixture([capture('a'),capture('b')],{showImages:async()=>{},discuss:true});
-  assert.match(screen(),/New image to look at/);
-  assert.match(screen(),/The door is open[\s\S]*uploaded to GitHub with the text of\s+the pull request/);
-  assert.match(screen(),/View image/);assert.match(screen(),/Leave out/);
-  keys('D');assert.match(screen(),/Only captures are left/);
-  assert.equal(store.read().pending.marks,undefined);
-  keys('xas');
-  assert.match(screen(),/Rejected captures are left out/);assert.doesNotMatch(screen(),/goes back to|Instructions/);
-  assert.equal(view.key('y'),'saved');
-  assert.ok(approved(store.read()));
-});
-test('a discussion about something else asks about the undecided captures again',()=>{
-  const {store,keys}=fixture([finding('m','email'),finding('c','image',{path:'c.webp',capture:'f'.repeat(64),commit:undefined})],{discuss:true});
-  assert.equal(keys('xD'),'discuss');
-  assert.deepEqual(store.read().captureChoices,{});
-  assert.equal(approved(store.read()),false);
 });

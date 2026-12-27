@@ -104,7 +104,7 @@ export async function editDiscussion(provider,pr,dir,launch=interactive){
     'When the user asks to update the PR, commit, write a short summary of the change and the checks you ran to .git/dispatcher-ready, and tell the user to exit: '+
     'the dispatcher then runs its security checks and isolated tests, pushes and posts your summary as the PR comment. '+commentGuide+' '+
     'This session has no GitHub access. review.json holds the PR, its linked issues, reviews and comments as of now. If you need newer or other GitHub data, ask the user to paste it or to reopen the discussion. '+
-    'Do not try to push, comment, merge or approve. Never include private notes or secrets in commits or summaries. If a capture helps to understand the update, follow Captures for a pull request in your operating guide: at most two, never committed.';
+    'Do not try to push, comment, merge or approve. Never include private notes or secrets in commits or summaries.';
   return launch(script('agent-runtime'),['pr-work',provider,pr.repo,String(pr.number),prompt,pr.headRefName,pr.headRefOid],
     {...process.env,DISPATCH_PR_EDIT:pr.baseRefOid});
 }

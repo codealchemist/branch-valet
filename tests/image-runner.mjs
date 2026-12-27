@@ -25,11 +25,9 @@ ${extra}
 im.save(sys.argv[1])`,file],{encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
 };
-// existing: the number of the pull request that the issue already has. upload: what gh
-// does with --attach, as shell code.
-export async function runner(t,agent,{installed=true,existing,upload='exit 0'}={}){
+export async function runner(t,agent,{installed=true}={}){
   const root=folder(t),dir=join(root,'work'),remote=join(root,'remote.git'),main=join(root,'main'),bin=join(root,'bin'),state=join(root,'state');
-  for(const item of [main,dir,bin,join(root,'uploaded')])mkdirSync(item);
+  for(const item of [main,dir,bin])mkdirSync(item);
   const at=path=>async(...args)=>(await exec('git',['-C',path,...identity,...args])).stdout.trim(),host=at(main),git=at(dir);
   await host('init','-q','-b','master');
   for(const [name,text] of Object.entries({'package.json':'{"name":"x","version":"1.0.0"}','package-lock.json':'{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"x","version":"1.0.0"}}}','.gitignore':'node_modules\n'}))writeFileSync(join(main,name),text);
@@ -38,20 +36,12 @@ export async function runner(t,agent,{installed=true,existing,upload='exit 0'}={
   await exec('git',['clone','-q','--bare',main,remote]);
   await git('init','-q','-b','master');await git('remote','add','origin','https://github.com/o/r.git');
   writeFileSync(join(bin,'gh'),`#!/bin/sh
-echo "$(printf %s "$*" | tr '\\n' ' ')" >> '${root}/gh.log'
-case "$*" in *" --attach "*)
-  for item in "$@"; do case "$item" in ./*) cp "\${item%%#*}" '${root}/uploaded/' || exit 1;; esac; done
-  ${upload};;
-esac
 case "$*" in
   "repo view "*) echo '{"defaultBranchRef":{"name":"master"}}';;
   "api repos/o/r/commits/master") echo '{"sha":"${base}"}';;
   "issue view "*) echo '{"title":"The title"}';;
-  "pr list "*) echo '${existing?'[{"number":'+existing+'}]':'[]'}';;
-  "pr view "*) echo '{"labels":[],"body":""}';;
-  "api "*) echo '[]';;
-  "pr create "*) echo 'https://github.com/o/r/pull/12';;
-  "pr edit "*|"pr comment "*|"issue edit "*) ;;
+  "pr list "*|"api --paginate "*) echo '[]';;
+  "pr create "*|"issue edit "*) ;;
   *) echo "unexpected gh $*" >&2; exit 1;;
 esac
 `);
@@ -61,7 +51,6 @@ case "$1 $*" in
   "stats "*|"volume "*|"stop "*|"rm "*) exit;;
   "run "*"tar -czf -"*) cat > /dev/null; mkdir -p '${root}/deps/node_modules'; cd '${root}/deps'; echo x > package.json; echo x > package-lock.json; tar -czf - package.json package-lock.json node_modules; exit;;
   "run "*pr-tests-*) cat > /dev/null; exit;;
-  "run "*"image-optimize /tmp/source"*) cat > '${root}/source'; '${python}' -I '${tool}' '${root}/source' '${root}/result.webp' > /dev/null && cat '${root}/result.webp'; exit;;
   "run "*) exec '${process.execPath}' '${fileURLToPath(new URL('./fake-scanner.mjs',import.meta.url))}' "$@";;
   "exec "*) shift;;
   *) echo "no docker $*" >&2; exit 9;;
@@ -90,7 +79,6 @@ exec "$@"
     await run();
     return stderr;
   };
-  return {publish,run,store,root,calls:()=>readFileSync(join(root,'gh.log'),'utf8').split('\n').filter(line=>/^pr (?:create|edit|comment)/.test(line)),
-    state:()=>store.read(),prompts:()=>readFileSync(join(root,'agent.log'),'utf8').split('\n=====\n').slice(0,-1),
+  return {publish,run,state:()=>store.read(),prompts:()=>readFileSync(join(root,'agent.log'),'utf8').split('\n=====\n').slice(0,-1),
     published:async()=>(await exec('git',['-C',remote,'log','--format=','--name-only','master..agent/issue-7'])).stdout.split('\n').filter(Boolean).sort()};
 }
