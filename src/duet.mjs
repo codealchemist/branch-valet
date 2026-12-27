@@ -5,17 +5,17 @@
 // npm run duet -- clean    signs out and deletes the session
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {alive} from './resource-registry.mjs';
 import {bridgeFiles,startBridge} from './bridge.mjs';
 import {allWaiting,live} from './bridge-state.mjs';
 import {notify,playSound,throughTerminal} from './alerts.mjs';
 import {offer} from './duet-actions.mjs';
+import {isOpen,openOnce} from './open-tools.mjs';
 import {NAME,connected,duetSession,verdict} from './duet-session.mjs';
 
-const MINUTES=15,files=bridgeFiles(),folder=join(files.root,'session'),passed=join(files.root,'duet-check.json'),running=join(files.root,'duet.pid');
+const MINUTES=15,files=bridgeFiles(),folder=join(files.root,'session'),passed=join(files.root,'duet-check.json');
 const mac=process.platform==='darwin';
 const read=file=>{try{return readFileSync(file,'utf8');}catch(e){if(e.code==='ENOENT')return '';throw e;}};
 
@@ -52,11 +52,7 @@ async function checkAlerts(){
   console.log('Saved. Sound '+(sound?'on':'off')+', notifications '+(notification?'on':'off')+'. The line in the consoles is always there.\n');
 }
 
-// One session at a time, so that Duet always finds the same one.
 async function withSession(session,name,work,first){
-  const owner=Number(read(running));
-  if(owner&&alive(owner))throw Error(NAME+' is already open in another terminal.');
-  mkdirSync(files.root,{recursive:true,mode:0o700});writeFileSync(running,String(process.pid),{mode:0o600});
   // Ctrl+C belongs to the session while it is open.
   const ignore=()=>{};process.on('SIGINT',ignore);
   const {child,closed}=session.open(name,first);
@@ -66,7 +62,7 @@ async function withSession(session,name,work,first){
     if(open)child.kill('SIGTERM');
     await Promise.race([closed,sleep(10000,undefined,{ref:false}).then(()=>child.kill('SIGKILL'))]);
     spawnSync('stty',['sane'],{stdio:'inherit'});
-    process.off('SIGINT',ignore);rmSync(running,{force:true});
+    process.off('SIGINT',ignore);
   }
 }
 
@@ -168,11 +164,15 @@ async function open(){
 const [command]=process.argv.slice(2);
 try{
   if(command==='clean'){
-    const owner=Number(read(running));
-    if(owner&&alive(owner))throw Error('Close '+NAME+' first.');
+    if(await isOpen('duet'))throw Error('Close '+NAME+' first.');
     duetSession(folder,files.root).signOut();rmSync(passed,{force:true});
     console.log('Signed out and deleted '+folder);
   }else if(command&&!['alerts','scheduled'].includes(command))throw Error('Usage: npm run duet [-- alerts | scheduled | clean]');
   else if(!process.stdin.isTTY||!process.stdout.isTTY)throw Error('Interactive terminal required.');
-  else await (command==='alerts'?checkAlerts():command==='scheduled'?scheduled():open());
+  else if(command==='alerts')await checkAlerts();
+  else{
+    // One session at a time, so that Duet always finds the same one.
+    await openOnce('duet');
+    await (command==='scheduled'?scheduled():open());
+  }
 }catch(error){console.error(error.message);process.exitCode=1;}

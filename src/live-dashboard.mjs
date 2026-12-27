@@ -8,6 +8,7 @@ import {color,fitWidth,screen} from './dashboard.mjs';
 import {gather,readComputer} from './dashboard-data.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {clean,providerName} from './pr-model.mjs';
+import {openOnce} from './open-tools.mjs';
 import {windowName} from './usage-estimates.mjs';
 
 const SECOND=1000,MINUTE=60*SECOND,DAY=24*60*MINUTE;
@@ -144,9 +145,10 @@ export function frame(data,width,height){
   return lines.slice(0,height).map(line=>paint(line,width));
 }
 
-function main(){
+async function main(){
   if(!process.stdin.isTTY||!process.stdout.isTTY){console.error('Interactive terminal required.');process.exit(2);}
   requireMigrated();
+  try{await openOnce('dashboard');}catch(error){console.error(error.message);process.exit(1);}
   const {stdin,stdout}=process,terminal=screen();
   let computer,asked=false;
   const draw=()=>{const width=stdout.columns||80,height=stdout.rows||24;terminal.paint(frame(gather({computer}),width,height).join('\n'),width,height);};
@@ -165,4 +167,4 @@ function main(){
   void look();draw();
   setInterval(draw,SECOND);setInterval(()=>void look(),MINUTE);
 }
-if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url))main();
+if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url))await main();

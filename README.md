@@ -77,7 +77,7 @@ gh auth status
 npm start -- ../horizon-shelter
 ```
 
-`npm start` opens a menu with the Issues console, the [dashboard](docs/terminal-dashboard.md) and the [Duet connector](#connect-claude-duet). Nothing starts until you choose. Press Enter for the Issues console. To skip the menu, use `npm run issues -- ../horizon-shelter`, `npm run dashboard` or `npm run duet`. Each one uses its own terminal, and closing it returns to the shell.
+`npm start` opens a menu with the Issues console, the [dashboard](docs/terminal-dashboard.md), the [Duet connector](#connect-claude-duet) and the [usage charts](#usage-of-the-agents). Nothing starts until you choose. Press Enter for the Issues console. To skip the menu, use `npm run issues -- ../horizon-shelter`, `npm run dashboard`, `npm run duet` or `npm run usage`. Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message.
 
 All the work happens in the Issues console: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
 
@@ -482,7 +482,7 @@ The last 200 turns of each type of work and agent are in `~/.branch-valet/durati
 
 ## Usage of the agents
 
-BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens a page with charts. Add `--text` for only the text.
+BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens a page with charts. It is also **Usage charts** in the menu of `npm start`. Add `--text` for only the text.
 
 The page has two views:
 

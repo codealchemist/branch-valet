@@ -9,10 +9,11 @@ import {promisify} from 'node:util';
 const exec=promisify(execFile);
 const root=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'consoles');
 // After a crash, another program can get the number of the old process.
-export async function isConsole(pid){
-  try{return /dispatcher\.mjs/.test((await exec('ps',['-p',String(pid),'-o','args='],{timeout:5000})).stdout);}
+export async function runs(pid,script){
+  try{return script.test((await exec('ps',['-p',String(pid),'-o','args='],{timeout:5000})).stdout);}
   catch(error){return error.code!==1;}
 }
+export const isConsole=pid=>runs(pid,/dispatcher\.mjs/);
 
 // Records this console until close(). others are the ones already open on the repository.
 export async function openConsole({repo,folder,pid=process.pid,dir=root(),running=isConsole,now=Date.now}){

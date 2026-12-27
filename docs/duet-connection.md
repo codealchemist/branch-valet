@@ -61,7 +61,7 @@ You need Claude Code 2.1.321 or later, on a claude.ai plan with Remote Control.
 npm run duet
 ```
 
-Run it in a terminal of its own, next to the consoles.
+Run it in a terminal of its own, next to the consoles. Only one can be open at a time.
 
 1. The first time, sign in with the same Claude account as Duet. Your normal sign-in does not change.
 2. Answer Claude Code's first-run questions. When it asks whether to trust the folder, choose **Yes**: the default is to exit.

@@ -6,7 +6,7 @@ One read-only screen with what matters now, in every project that BranchValet wo
 npm run dashboard
 ```
 
-It is also in the menu of `npm start`. Press **q** to close it. There are no other keys: the dashboard never starts, stops or changes work, and it does not count as an open console.
+It is also in the menu of `npm start`. Press **q** to close it. Only one can be open at a time. There are no other keys: the dashboard never starts, stops or changes work, and it does not count as an open console.
 
 ```text
 BranchValet dashboard · horizon-shelter                         q quit  18:50:53
@@ -38,7 +38,7 @@ A small terminal shows less: TODAY goes first, then the long lists get shorter a
 
 ## How fresh each part is
 
-The dashboard reads the files in `~/.branch-valet` every second. It never asks GitHub or Docker, and it writes nothing.
+The dashboard reads the files in `~/.branch-valet` every second. It never asks GitHub or Docker, and it writes nothing but `open/dashboard.pid`, which says that it is open.
 
 | Part | While the Issues console is open | While it is closed |
 | --- | --- | --- |

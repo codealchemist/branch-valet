@@ -4,58 +4,63 @@
 import {spawn} from 'node:child_process';
 import {readFileSync,realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {basename,join,resolve} from 'node:path';
+import {basename,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {bridgeRoot} from './bridge.mjs';
 import {color,fitWidth} from './dashboard.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {openFor} from './open-consoles.mjs';
-import {alive} from './resource-registry.mjs';
+import {isOpen} from './open-tools.mjs';
 
 export const TOOLS=[
   {key:'i',name:'Issues console',about:'plan, assign, review and push',script:'dispatcher.mjs'},
-  {key:'d',name:'Dashboard',about:'what is happening now, read-only',script:'live-dashboard.mjs'},
-  {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs'}
+  {key:'d',name:'Dashboard',about:'what is happening now, read-only',script:'live-dashboard.mjs',single:'dashboard'},
+  {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs',single:'duet'},
+  {key:'u',name:'Usage charts',about:'what each agent used, in the browser',script:'usage-report.mjs'}
 ];
 // The Issues console is the only one that works on one project.
 export const argsFor=(tool,args)=>tool.key==='i'?args:[];
-export const usable=(tool,folder)=>tool.key!=='i'||Boolean(folder);
+// The dashboard and the connector open once. A second Issues console asks first, because the
+// one that is open can belong to other work.
+export const usable=(tool,folder,open=[])=>tool.single?!open.includes(tool.key):tool.key!=='i'||Boolean(folder);
 
 // Returns the new selection, and open or quit when the key asks for that.
-export function press(key,selected,folder){
+export function press(key,selected,folder,open=[]){
   if(['q','\x03'].includes(key))return {selected,quit:true};
   if(['\x1b[A','k'].includes(key))return {selected:(selected+TOOLS.length-1)%TOOLS.length};
   if(['\x1b[B','j'].includes(key))return {selected:(selected+1)%TOOLS.length};
   const direct=TOOLS.findIndex(tool=>tool.key===key.toLowerCase()),at=direct<0?selected:direct;
-  return {selected:at,open:(direct>=0||['\r','\n','\x1b[C'].includes(key))&&usable(TOOLS[at],folder)};
+  return {selected:at,open:(direct>=0||['\r','\n','\x1b[C'].includes(key))&&usable(TOOLS[at],folder,open)};
 }
 
 export function menuLines({folder,selected,open=[],width=80,art=''}){
   const lines=[...(art?[...art.split('\n').map(line=>color(line,'36')),'']:[]),'BranchValet'+(folder?' · '+basename(folder):''),''];
   TOOLS.forEach((tool,i)=>{
-    const note=!usable(tool,folder)?'needs a project folder':open.includes(tool.key)?'already open':'';
+    const note=open.includes(tool.key)?'already open':!usable(tool,folder)?'needs a project folder':'';
     const row=fitWidth((i===selected?'> ':'  ')+tool.key.toUpperCase()+'  '+tool.name.padEnd(17)+tool.about+(note?' · '+note:''),width);
-    lines.push(i===selected?color(row,'30;103'):usable(tool,folder)?row:color(row,'90'));
+    lines.push(i===selected?color(row,'30;103'):usable(tool,folder,open)?row:color(row,'90'));
   });
-  lines.push('',...(folder?[]:['For the Issues console: npm start -- <project-folder>','']),fitWidth('↑/↓ move   Enter open   I/D/C open directly   q quit',width));
+  lines.push('',...(folder?[]:['For the Issues console: npm start -- <project-folder>','']),fitWidth('↑/↓ move   Enter open   I/D/C/U open directly   q quit',width));
   return lines;
 }
 
-const duetOpen=()=>{try{const pid=Number(readFileSync(join(bridgeRoot(),'duet.pid'),'utf8'));return pid>0&&alive(pid);}catch{return false;}};
+async function openNow(folder){
+  const found=await Promise.all(TOOLS.map(tool=>Promise.resolve(tool.single?isOpen(tool.single):tool.key==='i'&&folder&&openFor(folder)).catch(()=>false)));
+  return TOOLS.filter((_,i)=>found[i]).map(tool=>tool.key);
+}
 
 function main(){
   const {stdin,stdout}=process,args=process.argv.slice(2),folder=args[0]&&resolve(args[0].replace(/^~(?=$|\/)/,homedir()));
   if(!stdin.isTTY||!stdout.isTTY){console.error('Interactive terminal required.');process.exit(2);}
   requireMigrated();
   const art=readFileSync(new URL('../assets/branch-valet.txt',import.meta.url),'utf8').trimEnd();
-  let selected=folder?0:1,open=[],done=false;
+  let selected=folder?0:1,open=[],done=false,timer;
   const clear=()=>stdout.write('\x1b[2J\x1b[H');
   function draw(){
     if(done)return;
     const width=stdout.columns||80;
     clear();stdout.write(menuLines({folder,selected,open,width,art:(stdout.rows||24)>=18&&width>=60?art:''}).join('\n'));
   }
-  function leave(){done=true;stdin.off('data',onKey);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();clear();}
+  function leave(){done=true;clearTimeout(timer);stdin.off('data',onKey);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();clear();}
   function launch(tool){
     leave();
     const child=spawn(process.execPath,[fileURLToPath(new URL(tool.script,import.meta.url)),...argsFor(tool,args)],{stdio:'inherit'});
@@ -68,7 +73,7 @@ function main(){
   // Keys pressed fast can arrive together.
   function onKey(text){
     for(const key of text.match(/\x1b\[[A-Z]|./gs)||[]){
-      const next=press(key,selected,folder);
+      const next=press(key,selected,folder,open);
       selected=next.selected;
       if(next.quit){leave();process.exit(0);}
       if(next.open)return launch(TOOLS[selected]);
@@ -77,6 +82,13 @@ function main(){
   }
   stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.on('data',onKey);stdout.on('resize',draw);
   draw();
-  void Promise.resolve(folder&&openFor(folder)).catch(()=>false).then(issues=>{open=[...(issues?['i']:[]),...(duetOpen()?['c']:[])];if(open.length)draw();});
+  // Again and again, because a tool can open or close in another terminal.
+  async function look(){
+    const found=await openNow(folder);
+    if(done)return;
+    if(found.join()!==open.join()){open=found;draw();}
+    timer=setTimeout(look,2000);
+  }
+  void look();
 }
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url))main();
