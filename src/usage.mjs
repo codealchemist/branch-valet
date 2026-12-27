@@ -2,7 +2,8 @@
 // tokens of each run. It only records. Nothing here starts, stops or holds back work,
 // and a problem with it never reaches a run. Everything stays on this computer, in
 // ~/.branch-valet/usage:
-//   claude.json, codex.json   the last reading of each account
+//   claude.json, codex.json   the last reading of each account, and copilot.json, which
+//                             copilot-usage.mjs fills
 //   readings-2026-12.jsonl    every reading, for the use over time
 //   runs-2026-12.jsonl        one line per run
 import {spawn,execFile} from 'node:child_process';
@@ -20,11 +21,14 @@ export const IDLE=config.readingMinutes*MINUTE;
 export const usageRoot=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'usage');
 const month=at=>new Date(at).toISOString().slice(0,7);
 const agentOf=container=>AGENTS.find(agent=>container==='branch-valet-agent-'+agent);
+// A window is known by its length, or by its period when that is a calendar month.
+export const windowKey=({minutes,period})=>period||minutes;
 const positive=value=>Number.isFinite(value)&&value>=0;
 
 // The windows of an account differ by plan, so each one says how long it is.
-const windowsOf=list=>(Array.isArray(list)?list:[]).filter(item=>positive(item?.minutes)&&positive(item.usedPercent)&&positive(item.resetsAt))
-  .map(({minutes,usedPercent,resetsAt})=>({minutes,usedPercent:Math.round(usedPercent*10)/10,resetsAt}));
+const windowsOf=list=>(Array.isArray(list)?list:[]).filter(item=>(positive(item?.minutes)||item?.period==='month')&&positive(item.usedPercent)&&positive(item.resetsAt))
+  .map(({minutes,period,usedPercent,resetsAt,credits})=>({...(period?{period}:{minutes}),usedPercent:Math.round(usedPercent*10)/10,resetsAt,
+    ...(positive(credits?.included)&&positive(credits.used)?{credits:{included:credits.included,used:credits.used}}:{})}));
 
 const QUESTIONS={
   claude:{command:['claude','-p','--input-format','stream-json','--output-format','stream-json','--verbose','--no-session-persistence','--tools',''],
@@ -86,7 +90,7 @@ export function saveReadings(agent,list,{source,plan,root=usageRoot()}){
     const {at,windows}=readings.at(-1),before=lastReading(agent,root);
     if(before&&Date.parse(before.readAt)>=at)return;
     writeFileSync(temp,JSON.stringify({agent,plan:plan||before?.plan,readAt:new Date(at).toISOString(),source,
-      windows:windows.map(({minutes,usedPercent,resetsAt})=>({minutes,usedPercent,availablePercent:Math.max(0,Math.round((100-usedPercent)*10)/10),resetsAt:new Date(resetsAt).toISOString()}))},null,2)+'\n',{mode:0o600});
+      windows:windows.map(({usedPercent,resetsAt,credits,...length})=>({...length,usedPercent,availablePercent:Math.max(0,Math.round((100-usedPercent)*10)/10),resetsAt:new Date(resetsAt).toISOString(),...(credits?{credits}:{})}))},null,2)+'\n',{mode:0o600});
     renameSync(temp,join(root,agent+'.json'));
   },BUSY);
 }
@@ -153,12 +157,14 @@ export function begin(job,{notes=collect,root=usageRoot(),read=refresh,now=Date.
     const ended=now();
     try{
       const found=await notes(job).catch(()=>[]),readings=found.flatMap(note=>note.readings||[]);
-      await locked(root,()=>append(root,'runs',started,runRecord(job,{started,ended,ok},found)),BUSY);
+      await saveRun(runRecord(job,{started,ended,ok},found),root);
       if(readings.length)await saveReadings(agent,readings,{source:'run',root});
       else void quiet(read(agent,AFTER_RUN));
     }catch{}
   };
 }
+
+export const saveRun=(run,root=usageRoot())=>locked(root,()=>append(root,'runs',run.started,run),BUSY);
 
 export function records(name,since=0,root=usageRoot()){
   let files=[];
@@ -167,32 +173,88 @@ export function records(name,since=0,root=usageRoot()){
     .filter(item=>(item.ended||item.at)>=since);
 }
 
-// Shares the rise of one window between the runs of one agent. Between two readings it is
-// split by the weighed tokens of the runs that were active. Without an active run it is
-// use outside BranchValet. unknown: a run without a count was active, such as a discussion.
-export function share(readings,runs,minutes){
-  const points=readings.flatMap(({at,windows})=>{const found=windows.find(item=>item.minutes===minutes);return found?[{at,...found}]:[];}).sort((a,b)=>a.at-b.at);
-  const result={runs:new Map(),outside:0,unknown:0,pieces:[]};
+// The time between each two readings of one window: how much it rose and which runs were
+// active. A window that started in between is dated from its own reset, and lost is the
+// time before it, whose last use nobody read.
+function spans(readings,runs,window){
+  const points=readings.flatMap(({at,windows})=>{const found=windows.find(item=>windowKey(item)===window);return found?[{at,...found}]:[];}).sort((a,b)=>a.at-b.at);
+  const during=(from,to)=>runs.flatMap(run=>{
+    const time=Math.min(run.ended,to)-Math.max(run.started,from);
+    return time>0?[{run,part:run.weight*time/(run.ended-run.started)}]:[];
+  });
   // The most that was read in this window: some readings are rounded, so a later one can be lower.
   let most=points[0]?.usedPercent;
-  for(let i=1;i<points.length;i++){
-    const a=points[i-1],b=points[i];
+  return points.slice(1).map((b,i)=>{
     // The reset time of the same window can move by some seconds. While Codex is at 0% it
-    // is always a whole window away, so a new window is dated from its own reset.
-    const reset=b.at>=a.resetsAt||b.resetsAt-a.resetsAt>10*MINUTE;
-    const from=reset?Math.min(b.at,Math.max(a.at,b.resetsAt-minutes*MINUTE)):a.at,rise=reset?b.usedPercent:b.usedPercent-most;
+    // is always a whole window away.
+    const a=points[i],reset=b.at>=a.resetsAt||b.resetsAt-a.resetsAt>10*MINUTE;
+    const begins=b.minutes?b.resetsAt-b.minutes*MINUTE:a.resetsAt,from=reset?Math.min(b.at,Math.max(a.at,begins)):a.at;
+    const rise=Math.max(0,reset?b.usedPercent:b.usedPercent-most),room=100-most;
     most=reset?b.usedPercent:Math.max(most,b.usedPercent);
-    if(rise<=0)continue;
-    const active=runs.map(run=>({run,time:Math.min(run.ended,b.at)-Math.max(run.started,from)})).filter(({time})=>time>0);
-    const piece={from,to:b.at,rise,runs:{}};
-    result.pieces.push(piece);
-    if(!active.length){result.outside+=rise;piece.outside=rise;continue;}
-    const parts=active.map(({run,time})=>({run,part:run.weight*time/(run.ended-run.started)})),total=parts.reduce((sum,{part})=>sum+part,0);
-    if(!(total>0)){result.unknown+=rise;piece.unknown=rise;continue;}
-    for(const {run,part} of parts){
-      const mine=rise*part/total;
-      piece.runs[run.id]=mine;result.runs.set(run.id,(result.runs.get(run.id)||0)+mine);
+    return {from,to:b.at,rise,active:during(from,b.at),...(reset&&from>a.at?{lost:{from:a.at,to:from,room,active:during(a.at,from)}}:{})};
+  });
+}
+
+const DAY=24*60*MINUTE,NEAR=7*DAY,STEP=3,ENOUGH=4,ROOM=1.5;
+// How much of the window one unit of weighed tokens uses. Your own use of the account at
+// the same time only ever adds to a rise, so the times with the least rise for their
+// tokens show what the runs use by themselves. Accounts report rounded percentages,
+// sometimes late, so the times are joined until they rose by some points together.
+// Returns a function of the time, because a plan can change. It gives undefined while too
+// little is known.
+export function rates(readings,runs,window){
+  const blocks=[];
+  let sum={rise:0,weight:0};
+  for(const {to,rise,active} of spans(readings,runs,window)){
+    const weight=active.reduce((total,{part})=>total+part,0);
+    if(!(weight>0))continue;
+    sum={at:to,rise:sum.rise+rise,weight:sum.weight+weight};
+    if(sum.rise>=STEP){blocks.push({at:sum.at,rate:sum.rise/sum.weight,weight:sum.weight});sum={rise:0,weight:0};}
+  }
+  blocks.sort((a,b)=>a.rate-b.rate);
+  return at=>{
+    const near=blocks.filter(block=>Math.abs(block.at-at)<=NEAR),quarter=near.reduce((total,{weight})=>total+weight,0)/4;
+    if(near.length<ENOUGH)return undefined;
+    let seen=0;
+    return near.find(({weight})=>(seen+=weight)>=quarter).rate;
+  };
+}
+
+// Shares the rise of one window between the runs of one agent. Between two readings it is
+// split by the weighed tokens of the runs that were active. A run gets at most what its
+// tokens can explain at the rate of the account, with some room because that rate is not
+// exact. The rest, and what rose without a run, is use outside BranchValet. unknown: a run
+// without a count was active, such as a discussion.
+export function share(readings,runs,window,rateAt=rates(readings,runs,window)){
+  const result={runs:new Map(),outside:0,unknown:0,pieces:[]},left=new Map();
+  const give=(piece,run,value)=>{
+    piece.runs[run.id]=(piece.runs[run.id]||0)+value;
+    result.runs.set(run.id,(result.runs.get(run.id)||0)+value);left.set(run.id,left.get(run.id)-value);
+  };
+  for(const run of runs){const rate=run.weight>0?rateAt(run.started):undefined;left.set(run.id,rate===undefined?Infinity:rate*run.weight*ROOM);}
+  for(const {from,to,rise,active,lost} of spans(readings,runs,window)){
+    if(lost){
+      // Nobody read how the window before ended, so its last use comes from the tokens.
+      const rate=rateAt(lost.to),parts=rate===undefined?[]:lost.active.filter(({part})=>part>0),wanted=parts.reduce((total,{part})=>total+rate*part,0);
+      if(wanted>0){
+        const scale=Math.min(1,lost.room/wanted),piece={from:lost.from,to:lost.to,rise:wanted*scale,read:false,runs:{}};
+        for(const {run,part} of parts)give(piece,run,rate*part*scale);
+        if(piece.rise>0)result.pieces.push(piece);
+      }
     }
+    if(!(rise>0))continue;
+    const piece={from,to,rise,runs:{}},known=active.filter(({part})=>part>0),total=known.reduce((sum,{part})=>sum+part,0);
+    result.pieces.push(piece);
+    // Beside a run without a count, the others get only what their own tokens explain.
+    const blind=active.length>known.length,rate=blind?rateAt(to):undefined;
+    let rest=rise;
+    if(known.length&&(!blind||rate!==undefined))for(const {run,part} of known){
+      const mine=Math.max(0,Math.min(blind?Math.min(rise/total,rate)*part:rise*part/total,left.get(run.id)));
+      if(mine>0){give(piece,run,mine);rest-=mine;}
+    }
+    if(rest<1e-9)continue;
+    const kind=blind?'unknown':'outside';
+    result[kind]+=rest;piece[kind]=rest;
   }
   return result;
 }

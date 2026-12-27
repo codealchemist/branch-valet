@@ -468,19 +468,28 @@ The last 200 turns of each type of work and agent are in `~/.branch-valet/durati
 
 ## Usage of the agents
 
-BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. `npm run usage` prints the last day, and `npm run usage -- 7` the last seven.
+BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens a page with charts. Add `--text` for only the text.
 
-The files are in `~/.branch-valet/usage`, readable only by your user. They hold numbers, model names and the repository and number of the issue or PR, but no titles, prompts or answers. Monthly files are removed after about 13 months.
+The page has two views:
+
+- **By time**: how a window filled during a day, which tasks filled it in each hour, and the last 30 days hour by hour. Pick an hour to see its runs. Claude, Codex and Copilot are always apart, because their windows cannot be compared.
+- **By task**: one row per issue or PR for up to 90 days, with its runs, tokens, estimated use and the work that took it. Work on a PR counts for its issue. Open a row to see each run.
+
+It is a file on this computer, `~/.branch-valet/export/usage.html`, that loads nothing from the network. It does not update itself: run the command again. Titles and states come from the [export](#data-for-a-dashboard), so it holds issue titles.
+
+The records are in `~/.branch-valet/usage`, readable only by your user. They hold numbers, model names and the repository and number of the issue or PR, but no titles, prompts or answers. Monthly files are removed after about 13 months.
 
 | File | What it has |
 |---|---|
-| `claude.json`, `codex.json` | The last reading of the account: percentage used and available in each usage window, and when it resets |
+| `claude.json`, `codex.json`, `copilot.json` | The last reading of the account: percentage used and available in each usage window, and when it resets. For Copilot, also the credits of the month |
 | `readings-2026-12.jsonl` | Every reading of that month |
 | `runs-2026-12.jsonl` | One line per run: agent, model, level, type of work, issue or PR, start, end, result and tokens |
 
 **Readings** come from Claude Code and Codex themselves, before a run, from the run itself or right after it, and every 15 minutes while the Issues console is open. Asking uses no tokens. An account has the windows of its plan, so their number can differ. If a reading fails, the file keeps the last one with its time in `readAt`.
 
-**Tokens** are measured per run. **The percentage of a run is an estimate**: the rise between two readings, shared between the runs that were active by their tokens, where cached ones weigh less. Accounts report whole percentages or tenths, sometimes a little late, so a short run can show nothing. Use while no run was active, such as your own chats, appears as outside BranchValet. Discussions run in the terminal and are recorded without tokens, so a rise during one is not given to any run. A run that was stopped can miss tokens and shows `≥`.
+**Tokens** are measured per run. **The percentage of a run is an estimate**: the rise between two readings, shared between the runs that were active by their tokens, where cached ones weigh less. A run never gets much more than its tokens usually cost on that account, so what you use yourself at the same time goes outside BranchValet. BranchValet learns that cost from the runs of the week before and after, and needs a few of them first. It also uses it for the last minutes of a window that was reset during a run. Accounts report whole percentages or tenths, sometimes a little late, so a short run can show nothing. Use while no run was active, such as your own chats, also appears as outside BranchValet. Discussions run in the terminal and are recorded without tokens, so they get no percentage. A run that was stopped can miss tokens and shows `≥`.
+
+**Copilot** works on GitHub, so it has no tokens, only the credits of its month, which starts at midnight UTC on the first. The Issues console reads them every hour and around each review, with the sign-in that `gh` already has. No token is saved and no model is called. GitHub has no documented way to read this, so BranchValet asks the same address as Copilot's own tools. If GitHub changes it, the last reading stays with its time. Set `copilotMinutes` to `0` to turn it off. Each review is recorded from its request to its arrival, also when you asked for it on GitHub, and its credits are estimated from the rise around it. Work of the Copilot cloud agent is not recorded, and its credits appear as outside BranchValet.
 
 The time between readings and the weights of the Codex models are under `usage` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json). Runs are measured by a program in the agent image, so restart both agent containers after an update. Until then runs are recorded without tokens. The formats were checked with Claude Code 2.1.358 and Codex 0.180.0.
 

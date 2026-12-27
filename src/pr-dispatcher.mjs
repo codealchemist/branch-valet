@@ -11,6 +11,7 @@ import {gh,github} from './pr-github.mjs';
 import {keepClean} from './docker-cleanup.mjs';
 import {cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
 import {jobSummaries,saveLog} from './job-logs.mjs';
+import {followReviews} from './copilot-usage.mjs';
 import {login,status,ready,control,usage,rework} from './pr-runtime.mjs';
 import {analyze,runTests,discuss} from './pr-workers.mjs';
 import {loadingAnimation,screen} from './dashboard.mjs';
@@ -85,7 +86,7 @@ async function main(){
   const talk=(...args)=>inTerminal(()=>discuss(...args));
   let bridge,sweepDocker;
   const work=consoleWork(),git=github(repo,gh);
-  const list=async()=>{const asked=Date.now();return settleTests(repo,await git.list(),git,asked);};
+  const list=async()=>{const asked=Date.now(),prs=await settleTests(repo,await git.list(),git,asked);void followReviews(repo,prs).catch(()=>{});return prs;};
   const app=createConsole({repo,work,notice:LEAVING,talk,inTerminal,waiting:()=>waitingLine(bridge?.waiting()||[]),cleanMerged:async()=>{void sweepDocker?.();return cleanupText(await cleanMergedPrs(repo));},log,usage,status,ready,manage,git:{...git,list},rework,analyze,runTests,paint,quit,open,saveOutput:saveLog});
   const onInput=withWheel(app.key,app.wheel);
   const poll=setInterval(app.poll,15000);

@@ -44,7 +44,7 @@ The dashboard reads the files in `~/.branch-valet` every second. It never asks G
 | --- | --- | --- |
 | Waiting on you, PRs | Up to date. The console reads GitHub every minute | Dimmed, with the time of the last data. A merge on GitHub shows once the console opens again |
 | Running | Up to date | Up to date, because [jobs go on](../README.md#close-the-console-while-agents-work) without the console |
-| Usage left | Every 15 minutes, and around each run | Only around runs |
+| Usage left | Every 15 minutes, and around each run. Copilot every hour, and around its reviews | Only around runs, and not for Copilot |
 | System, disk, load and memory pressure | Every minute, by the dashboard itself | The same |
 | System, Docker memory | When a job starts, with its time | The same |
 | Last failure, for a day | When one happens | The same |

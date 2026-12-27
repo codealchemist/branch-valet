@@ -8,6 +8,7 @@ import {color,fitWidth,screen} from './dashboard.mjs';
 import {gather,readComputer} from './dashboard-data.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {clean,providerName} from './pr-model.mjs';
+import {windowName} from './usage-estimates.mjs';
 
 const SECOND=1000,MINUTE=60*SECOND,DAY=24*60*MINUTE;
 const RED='1;31',YELLOW='33',BRIGHT='1;93',TITLE='1;36',DIM='90',GREEN='32';
@@ -84,15 +85,14 @@ function runningBlock({running,now,titleOf,errors},many){
   })};
 }
 
-const windowName=length=>length===300?'5 hours':length===10080?'week':length%1440===0?length/1440+' days':Math.round(length/60)+' hours';
 function usageBlock({usage,now,errors}){
   if(errors.includes('usage'))return {id:'usage',head:['USAGE  could not be read',RED],rows:[]};
   return {id:'usage',title:'USAGE LEFT',plain:true,tone:TITLE,rows:usage.map(({agent,windows,readAt,limitUntil})=>{
     const name='  '+providerName(agent).padEnd(8),stop=limitUntil>now?'! limit reached until '+when(limitUntil,now)+' · ':'';
     if(!windows?.length)return [name+stop+'no reading yet',stop?RED:DIM];
-    const parts=windows.map(({minutes:length,availablePercent,resetsAt})=>{
+    const parts=windows.map(({minutes:length,period,availablePercent,resetsAt})=>{
       const reset=Date.parse(resetsAt);
-      return (windowName(length)+' '+(reset<=now?'reset at '+when(reset,now)+', not read yet':availablePercent+'%, resets '+when(reset,now))).padEnd(26);
+      return (windowName(period||length)+' '+(reset<=now?'reset at '+when(reset,now)+', not read yet':availablePercent+'%, resets '+when(reset,now))).padEnd(26);
     });
     const least=Math.min(...windows.filter(item=>Date.parse(item.resetsAt)>now).map(item=>item.availablePercent));
     return [name+stop+parts.join('  ').trimEnd()+'  read '+when(Date.parse(readAt),now),stop||least<=5?RED:least<=20?YELLOW:''];

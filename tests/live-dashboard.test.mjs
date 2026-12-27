@@ -80,6 +80,9 @@ test('usage shows what is left, a reset that passed and a limit that a run hit',
   assert.match(screen,/Codex   5 hours reset at 11:50, not read yet +read 11:00/);
   await bridgeFiles().publishStatus({...consolePart({console:'issues',repo}),capacity:{agents:[{agent:'codex',usageLimitUntil:iso(now+30*MINUTE)}]}},{startedAt:'a',now});
   assert.match(text(),/Codex   ! limit reached until 12:30/);
+  assert.doesNotMatch(screen,/Copilot/);
+  save(dir,'usage/copilot.json',reading([{period:'month',availablePercent:62,resetsAt:iso(now+20*1440*MINUTE),credits:{included:1500,used:570}}]));
+  assert.match(text(),/Copilot month 62%, resets \w{3} \d+ 12:00 +read 12:00/);
 });
 
 test('the system shows present causes, dated Docker readings and only its own failures',t=>{

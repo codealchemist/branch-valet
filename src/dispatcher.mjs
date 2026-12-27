@@ -57,6 +57,7 @@ import fs from "node:fs";
 import {spawn,execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {refresh} from "./usage.mjs";
+import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
 import {fileURLToPath} from "node:url";
 const exec=promisify(execFile),dispatcherRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),".."),cfgPath=path.join(dispatcherRoot,"tools/agent-sandbox/dispatcher.config.json");
 const interactive=!!process.argv[1]&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url);
@@ -79,7 +80,7 @@ const loadPrs=()=>loadingPrs||=readPrs();
 let prRead=0,prsReadAt=0;
 async function savePrs(read){
  const turn=++prRead,at=Date.now(),list=await settleTests(s.repo,await read,github(s.repo),at);
- if(turn===prRead){keepLeaving(list,at);linkedPrs().set(list);prsReadAt=at;readPrsAgain(list);}
+ if(turn===prRead){if(interactive)void followReviews(s.repo,list).catch(()=>{});keepLeaving(list,at);linkedPrs().set(list);prsReadAt=at;readPrsAgain(list);}
  return list;
 }
 // A merged PR leaves the list before GitHub closes its issue. Until the issues are read
@@ -945,8 +946,8 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
  if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
-// Keeps the usage of both accounts up to date, also of what is used outside BranchValet.
-function readUsage(){if(interactive)for(const agent of ["claude","codex"])void refresh(agent).catch(()=>{});}
+// Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
+function readUsage(){if(interactive)for(const reading of [refresh("claude"),refresh("codex"),refreshCopilot()])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
 function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.agent===agent)&&["running","stopping","discussing","reviewing"].includes(x.status));}
 // Agents only work on issues of people with a role in the repository. Anyone can open

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-__SCRIPT_HASH__'">
+<title>BranchValet usage</title>
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--card:#fff;--ink:#191919;--soft:#666;--grid:#e7e7e7;--axis:#c2c2c2;--edge:rgba(11,11,11,.1);--wash:rgba(11,11,11,.05);
+  --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--rest:#8d8d8d;--outside:#cfcfcf;--h0:#efefef;--h1:#cce3fd;--h2:#84b9f3;--h3:#338ced;--h4:#1b64be;--h5:#0e3d7e;--track:#cce3fd}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--card:#191919;--ink:#efefef;--soft:#9c9c9c;--grid:#303030;--axis:#474747;--edge:rgba(255,255,255,.1);--wash:rgba(255,255,255,.07);
+  --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--rest:#7d7d7d;--outside:#4a4a4a;--h0:#262626;--h1:#0e3d7e;--h2:#1b64be;--h3:#338ced;--h4:#84b9f3;--h5:#cce3fd;--track:#0f4a96}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1180px;margin:0 auto;padding:24px 20px 60px}
+h1{font-size:22px;margin:0}h2{font-size:15px;margin:0}
+p{margin:0}.soft{color:var(--soft)}.small{font-size:12px}
+header{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--edge);border-radius:10px;padding:16px 18px;margin-bottom:16px}
+.accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:20px}
+.accounts .card{margin:0}
+.window{margin-top:12px}.window b{font-size:20px;font-weight:600}
+.meter{height:8px;border-radius:4px;background:var(--track);margin:6px 0 4px}.meter i{display:block;height:8px;border-radius:4px;background:var(--s1)}
+.row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+.filters{margin:0 0 16px}
+button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--axis);border-radius:7px;padding:5px 10px}
+button{cursor:pointer}button:hover:not(:disabled){background:var(--wash)}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--s1);outline-offset:1px}
+.group{display:inline-flex}.group button{border-radius:0;margin-left:-1px}.group button:first-child{border-radius:7px 0 0 7px;margin:0}.group button:last-child{border-radius:0 7px 7px 0}
+[aria-pressed=true]{background:var(--ink)!important;color:var(--card);border-color:var(--ink)}
+.head{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;font-size:12px;color:var(--soft)}
+.legend span{display:inline-flex;align-items:center;gap:6px}.key{width:10px;height:10px;border-radius:2px;flex:none}
+svg{display:block;width:100%;height:auto;overflow:visible}svg text{fill:var(--soft);font-size:11px;font-variant-numeric:tabular-nums}
+.hit{fill:transparent;cursor:pointer}.hit:hover,.hit:focus-visible,.hit.on{fill:var(--wash);outline:none}
+.hit:focus-visible{stroke:var(--s1);stroke-width:2}
+.heat{display:grid;grid-template-columns:76px repeat(24,minmax(14px,1fr)) 64px;gap:2px;min-width:640px;font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
+.heat button{border:0;border-radius:3px;padding:0;height:20px;min-width:0;background:var(--h0)}.heat button:hover{outline:2px solid var(--ink);background:var(--fill,var(--h0))}
+.heat button[style]{background:var(--fill)}
+.heat .day{height:20px;background:none;color:inherit;text-align:left;font-size:11px}.heat .day:hover{background:var(--wash);outline:0}.heat .day.on{color:var(--ink);font-weight:600}
+.heat .sum{text-align:right;line-height:20px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{font-weight:500;font-size:12px;color:var(--soft);text-align:left;white-space:nowrap;vertical-align:bottom!important}
+th button{border:0;background:none;padding:0 4px;margin:0 -4px;font-size:12px;color:inherit}
+th,td{padding:7px 10px 7px 0;border-bottom:1px solid var(--grid);vertical-align:top}
+.n{text-align:right;white-space:nowrap}.w{min-width:240px}
+td.w button{border:0;background:none;padding:0;text-align:left}
+tr.sub td{border-bottom:0;padding:0 0 12px}tr.sub table{background:var(--page);border-radius:8px}tr.sub td td{padding:5px 10px;border-bottom:1px solid var(--grid)}tr.sub th{padding:6px 10px}
+.split{display:flex;gap:2px;width:120px;height:8px;margin-top:6px}.split i{height:8px;border-radius:4px;min-width:3px}
+a{color:inherit}
+#tip{position:fixed;z-index:9;pointer-events:none;background:var(--card);border:1px solid var(--axis);border-radius:8px;padding:8px 10px;box-shadow:0 4px 14px rgba(0,0,0,.18);max-width:340px;font-size:12px}
+#tip div{display:flex;gap:7px;align-items:center}#tip i{width:12px;height:3px;border-radius:2px;flex:none}#tip b{font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header><h1>BranchValet usage</h1><p class="soft" id="made"></p></header>
+<section class="accounts" id="accounts" aria-label="What is left"></section>
+<div class="row filters" id="views"></div>
+<div id="view"></div>
+</main>
+<div id="tip" hidden></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+const D=JSON.parse(document.getElementById('data').textContent),HOUR=3600000,DAY=24*HOUR,NS='http://www.w3.org/2000/svg';
+const $=id=>document.getElementById(id);
+// Everything from the data becomes text or an attribute, never markup.
+function el(name,props={},...children){
+  const svg=['svg','g','rect','path','line','text','circle'].includes(name),node=svg?document.createElementNS(NS,name):document.createElement(name);
+  for(const [key,value] of Object.entries(props)){
+    if(value===undefined||value===false)continue;
+    if(key.startsWith('on'))node.addEventListener(key.slice(2),value);
+    else if(key==='style')for(const [rule,set] of Object.entries(value))node.style.setProperty(rule,set);
+    else node.setAttribute(key,value===true?'':value);
+  }
+  node.append(...children.flat(Infinity).filter(child=>child!==null&&child!==undefined&&child!==false));
+  return node;
+}
+const name=agent=>agent[0].toUpperCase()+agent.slice(1);
+const clock=at=>new Date(at).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const date=at=>new Date(at).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+const stamp=at=>date(at)+' '+clock(at);
+const midnight=at=>new Date(at).setHours(0,0,0,0);
+const addDays=(at,days)=>{const day=new Date(at);day.setDate(day.getDate()+days);return day.getTime();};
+const windowName=window=>window==='month'?'Month':window===300?'5 hours':window===10080?'Week':window%1440?Math.round(window/60)+' hours':window/1440+' days';
+const short=window=>window===undefined?'usage':windowName(window).toLowerCase().replace(/s$/,'').replace(' ','-');
+const unit=(value,window)=>window==='month'?Math.round(value).toLocaleString('en-US')+' credits':value>0&&value<.05?'<0.1%':(value>=99.95?Math.round(value):value.toFixed(1))+'%';
+const compact=value=>value>=1e6?(value/1e6).toFixed(value>=1e7?0:1)+'M':value>=1e4?Math.round(value/1e3)+'K':value.toLocaleString('en-US');
+const length=ms=>{const all=Math.max(1,Math.round(ms/60000));return all<120?all+' min':Math.floor(all/60)+' h '+all%60+' min';};
+const KIND={development:'Development',work:'Development',review:'Review',fix:'Fixes',conflicts:'Fixes',security:'Security',test:'Tests',discussion:'Discussion'};
+const kind=run=>KIND[run.work]||'Preparation';
+const KINDS=['Development','Review','Fixes','Other'],COLORS=['var(--s1)','var(--s2)','var(--s3)','var(--rest)'];
+const group=run=>KINDS.includes(kind(run))?kind(run):'Other';
+const runs=new Map(D.runs.map(run=>[run.id,run]));
+const label=key=>{const task=D.tasks[key];return task?(task.on==='pr'?'PR ':'')+'#'+task.number+(task.title?' '+task.title:''):'No issue or PR';};
+const mainWindow=agent=>{const all=D.windows[agent]||[];return all.find(item=>item.window===300)||all[0];};
+const agents=['claude','codex','copilot'].filter(agent=>D.windows[agent]?.length||D.runs.some(run=>run.agent===agent));
+const repos=[...new Set(Object.values(D.tasks).map(task=>task.repo))].sort();
+
+const tip=$('tip');
+function showTip(event,title,rows){
+  tip.replaceChildren(el('div',{},title),...rows.map(([color,value,text])=>el('div',{},el('i',{style:{background:color}}),el('b',{},value),el('span',{class:'soft'},text))));
+  tip.hidden=false;
+  const box=event.currentTarget.getBoundingClientRect(),x=event.clientX||box.left+box.width/2,y=event.clientY||box.top;
+  tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,x+14))+'px';
+  tip.style.top=(y+18+tip.offsetHeight>innerHeight?Math.max(8,y-tip.offsetHeight-12):y+18)+'px';
+}
+const hideTip=()=>{tip.hidden=true;};
+const withTip=(title,rows)=>({onpointermove:event=>showTip(event,title,rows),onpointerleave:hideTip,onfocus:event=>showTip(event,title,rows),onblur:hideTip});
+addEventListener('keydown',event=>{if(event.key==='Escape')hideTip();});
+function choice(list,current,pick,title){
+  return el('span',{class:'group',role:'group','aria-label':title},list.map(([value,text])=>el('button',{type:'button','aria-pressed':String(value===current),onclick:()=>pick(value)},text)));
+}
+
+$('made').textContent='As of '+stamp(D.now)+'. Run npm run usage to update it.';
+$('accounts').append(...D.accounts.map(({agent,plan,readAt,windows})=>el('div',{class:'card'},
+  el('h2',{},name(agent),plan?el('span',{class:'soft'},' '+plan):null),
+  windows.map(item=>{
+    const reset=Date.parse(item.resetsAt),old=reset<=D.now;
+    return el('div',{class:'window'},el('div',{},el('b',{},old?'?':item.availablePercent+'%'),el('span',{class:'soft'},old?' '+windowName(item.period||item.minutes)+', not read since its reset':' left of the '+(item.period?'month':item.minutes===10080?'week':short(item.minutes)+' window'))),
+      old?null:el('div',{class:'meter'},el('i',{style:{width:item.availablePercent+'%'}})),
+      el('div',{class:'soft small'},(old?'Was reset ':'Resets ')+stamp(reset)+(item.credits?' · '+item.credits.used.toLocaleString('en-US')+' of '+item.credits.included.toLocaleString('en-US')+' credits used':'')));
+  }),el('div',{class:'soft small',style:{'margin-top':'10px'}},'Read '+stamp(Date.parse(readAt))))));
+
+const s={view:'time',agent:agents[0],day:midnight(D.now),hour:null,table:false,range:30,state:'all',who:'all',repo:'all',text:'',sort:'last',down:true,open:new Set()};
+const set=change=>{Object.assign(s,change);hideTip();draw();};
+
+// The use of each hour, by task. Between two readings it is spread over the time that the
+// run was active, or over the whole time when no run was.
+const hourly={};
+function hoursOf(agent){
+  if(hourly[agent])return hourly[agent];
+  const found=new Map(),window=mainWindow(agent);
+  const add=(from,to,value,key,id)=>{
+    if(!(value>0))return;
+    for(let at=new Date(from).setMinutes(0,0,0);at<to;at+=HOUR){
+      const part=value*(Math.min(to,at+HOUR)-Math.max(from,at))/(to-from);
+      if(!(part>0))continue;
+      const cell=found.get(at)||{total:0,parts:new Map(),runs:new Map()};
+      cell.total+=part;cell.parts.set(key,(cell.parts.get(key)||0)+part);if(id)cell.runs.set(id,(cell.runs.get(id)||0)+part);
+      found.set(at,cell);
+    }
+  };
+  for(const piece of window?.pieces||[]){
+    for(const [id,value] of Object.entries(piece.runs)){
+      const run=runs.get(id);
+      let from=Math.max(piece.from,run?.started??0),to=Math.min(piece.to,run?.ended??Infinity);
+      if(!(to>from)){from=piece.from;to=piece.to;}
+      add(from,to,value,run?.task||'none',id);
+    }
+    add(piece.from,piece.to,piece.outside,'outside');add(piece.from,piece.to,piece.unknown,'unknown');
+  }
+  return hourly[agent]=found;
+}
+
+// The colors of a day belong to its tasks with the most use. They stay when you pick an hour.
+function tasksOfDay(cells){
+  const sum=new Map();
+  for(const {parts} of cells)for(const [key,value] of parts)sum.set(key,(sum.get(key)||0)+value);
+  const list=[...sum].filter(([key])=>!['outside','unknown','none'].includes(key)).sort((a,b)=>b[1]-a[1]),top=list.slice(0,5).map(([key])=>key);
+  const series=top.map((key,i)=>({key,text:label(key),color:'var(--s'+(i+1)+')',value:sum.get(key)}));
+  const rest=[...list.slice(5),...(sum.has('none')?[['none',sum.get('none')]]:[])],add=(key,text,color,value)=>value>0&&series.push({key,text,color,value});
+  add('rest','Other tasks','var(--rest)',rest.reduce((total,[,value])=>total+value,0));
+  add('outside','Outside BranchValet','var(--outside)',(sum.get('outside')||0)+(sum.get('unknown')||0));
+  const of=cell=>series.map(item=>({...item,value:[...cell.parts].reduce((total,[key,value])=>total+(key===item.key||item.key==='rest'&&!top.includes(key)&&!['outside','unknown'].includes(key)||item.key==='outside'&&key==='unknown'?value:0),0)})).filter(item=>item.value>0);
+  return {series,of};
+}
+const nice=max=>{const step=10**Math.floor(Math.log10(max||1)),top=[1,2,5,10].map(n=>n*step).find(n=>n>=max);return top;};
+
+function dayCard(){
+  const agent=s.agent,window=mainWindow(agent),credits=window?.window==='month',start=s.day,hours=[],span=short(window?.window);
+  // The hours by the clock of this computer: a day with a time change has 23 or 25.
+  for(let at=start;at<addDays(start,1);at+=HOUR)hours.push(at);
+  const all=hoursOf(agent),empty={total:0,parts:new Map(),runs:new Map()},cells=hours.map(at=>all.get(at)||empty),{series,of}=tasksOfDay(cells);
+  const W=1100,L=44,R=12,T=26,H1=150,GAP=44,H2=150,end=hours.at(-1)+HOUR,x=at=>L+(W-L-R)*(at-start)/(end-start);
+  const first=midnight(addDays(D.now,1-30)),total=cells.reduce((sum,cell)=>sum+cell.total,0);
+  const included=credits?D.accounts.find(item=>item.agent===agent)?.windows[0].credits?.included:0,top1=credits?included||nice(Math.max(...window.points.map(point=>point[1]))):100,y1=value=>T+H1*(1-Math.min(value,top1)/top1);
+  const svg=el('svg',{viewBox:'0 0 '+W+' '+(T+H1+GAP+H2+24),role:'img','aria-label':'Use of '+name(agent)+' on '+date(start)});
+  const grid=(y,text)=>[el('line',{x1:L,x2:W-R,y1:y,y2:y,stroke:'var(--grid)'}),el('text',{x:L-8,y:y+4,'text-anchor':'end'},text)];
+  const heading=(y,text)=>el('text',{x:L,y,style:{fill:'var(--ink)','font-size':'12px'}},text);
+  svg.append(heading(12,credits?'Credits used this month':'Used of the '+span+' window'));
+  for(const part of [0,.5,1])svg.append(...grid(y1(top1*part),credits?compact(top1*part):top1*part+'%'));
+  // The window fills between readings and starts again at its reset.
+  const points=window?.points||[];let path='',area='',from;
+  const close=at=>{if(from!==undefined&&at>from){area+='L'+x(at)+' '+y1(0)+'L'+x(from)+' '+y1(0)+'Z';}from=undefined;};
+  const inside=at=>Math.min(end,Math.max(start,at));
+  for(let i=0;i<points.length;i++){
+    const [at,used,reset]=points[i],before=points[i-1];
+    const isReset=before&&(at>=before[2]||reset-before[2]>600000);
+    if(at<start){continue;}
+    if(before&&before[0]>end)break;
+    if(from===undefined){
+      const at0=inside(before?before[0]:at),value=before&&!isReset&&before[0]<start?before[1]+(used-before[1])*(start-before[0])/(at-before[0]):before?before[1]:used;
+      path+='M'+x(at0)+' '+y1(value);area+='M'+x(at0)+' '+y1(value);from=at0;
+    }
+    if(isReset){
+      const turn=inside(Math.min(at,Math.max(before[0],credits?before[2]:reset-window.window*60000)));
+      path+='L'+x(turn)+' '+y1(before[1])+'L'+x(turn)+' '+y1(0);area+='L'+x(turn)+' '+y1(before[1])+'L'+x(turn)+' '+y1(0);
+      svg.append(el('line',{x1:x(turn),x2:x(turn),y1:T,y2:T+H1,stroke:'var(--axis)'}));
+      if(turn>start&&turn<end-HOUR)svg.append(el('text',{x:x(turn)+4,y:T+9},'reset'));
+    }
+    const to=inside(at),value=at>end&&before&&!isReset?before[1]+(used-before[1])*(end-before[0])/(at-before[0]):used;
+    if(at<=end||!isReset){path+='L'+x(to)+' '+y1(value);area+='L'+x(to)+' '+y1(value);}
+    if(at>=end||i===points.length-1){close(to);break;}
+  }
+  if(path)svg.append(el('path',{d:area,fill:'var(--s1)',opacity:.1}),el('path',{d:path,fill:'none',stroke:'var(--s1)','stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}));
+  else svg.append(el('text',{x:(L+W-R)/2,y:T+H1/2,'text-anchor':'middle'},'No reading on this day'));
+  const base=T+H1+GAP+H2,peak=Math.max(...cells.map(cell=>cell.total)),top2=nice(peak),y2=value=>H2*value/top2,wide=Math.min(24,(W-L-R)/hours.length-8);
+  svg.append(heading(T+H1+GAP-10,credits?'Credits used in each hour, by task':'Used in each hour, by task'));
+  for(const part of [0,.5,1])if(peak>0||!part)svg.append(...grid(base-H2*part,credits?compact(top2*part):+(top2*part).toPrecision(3)+'%'));
+  hours.forEach((at,i)=>{
+    const cell=cells[i],parts=of(cell),middle=(x(at)+x(at+HOUR))/2,left=middle-wide/2;let y=base;
+    parts.forEach((part,j)=>{
+      const tall=y2(part.value),gap=j?2:0,height=Math.max(1,tall-gap),r=j===parts.length-1?Math.min(4,height):0,topY=y-gap-height;y-=tall;
+      svg.append(el('path',{d:'M'+left+' '+(topY+height)+'V'+(topY+r)+'q0 '+-r+' '+r+' '+-r+'h'+(wide-2*r)+'q'+r+' 0 '+r+' '+r+'V'+(topY+height)+'Z',fill:part.color}));
+    });
+    const hour=new Date(at).getHours();
+    if(hour%2===0)svg.append(el('text',{x:middle,y:base+16,'text-anchor':'middle'},String(hour).padStart(2,'0')));
+    const title=clock(at)+' to '+clock(at+HOUR)+', '+unit(cell.total,window?.window)+' used';
+    const pick=()=>set({hour:s.hour===at?null:at});
+    svg.append(el('rect',{class:'hit'+(s.hour===at?' on':''),x:x(at),y:T,width:x(at+HOUR)-x(at),height:base-T,tabindex:0,role:'button','aria-label':title,'aria-pressed':String(s.hour===at),
+      ...withTip(title,parts.map(part=>[part.color,unit(part.value,window?.window),part.text])),onclick:pick,onkeydown:event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();pick();}}}));
+  });
+  svg.append(el('line',{x1:L,x2:W-R,y1:base,y2:base,stroke:'var(--axis)'}));
+  const body=s.table?el('div',{class:'scroll'},el('table',{},el('thead',{},el('tr',{},el('th',{},'Hour'),series.map(item=>el('th',{class:'n'},item.text.slice(0,34))),el('th',{class:'n'},'Total'))),
+    el('tbody',{},hours.map((at,i)=>{const parts=of(cells[i]);return cells[i].total?el('tr',{},el('td',{},clock(at)),series.map(item=>el('td',{class:'n'},(value=>value?unit(value,window.window):'')(parts.find(part=>part.key===item.key)?.value))),el('td',{class:'n'},unit(cells[i].total,window.window))):null;})))):el('div',{class:'scroll'},el('div',{style:{'min-width':'680px'}},svg));
+  const hour=s.hour!==null&&all.get(s.hour),shown=hour?[...hour.runs].map(([id])=>runs.get(id)).filter(Boolean):D.runs.filter(run=>run.agent===agent&&run.ended>start&&run.started<end);
+  return el('section',{class:'card'},el('div',{class:'head'},el('div',{},el('h2',{},date(start)),el('p',{class:'soft small'},total?unit(total,window?.window)+(credits?' used':' of a '+span+' window used in total'):'No use was read')),
+      el('span',{class:'row'},el('button',{type:'button',disabled:start<=first,onclick:()=>set({day:addDays(start,-1),hour:null})},'Previous day'),el('button',{type:'button',disabled:end>D.now,onclick:()=>set({day:addDays(start,1),hour:null})},'Next day'),
+        el('button',{type:'button','aria-pressed':String(s.table),onclick:()=>set({table:!s.table})},'Table'))),
+    body,series.length&&!s.table?el('div',{class:'legend'},series.map(item=>el('span',{},el('i',{class:'key',style:{background:item.color}}),item.text+' · '+unit(item.value,window?.window)))):null,
+    el('div',{style:{'margin-top':'16px'}},el('div',{class:'head'},el('h2',{},s.hour!==null?'Runs from '+clock(s.hour)+' to '+clock(s.hour+HOUR):'Runs of the day'),s.hour!==null?el('button',{type:'button',onclick:()=>set({hour:null})},'Show the whole day'):null),runTable(shown,true,hour||null)));
+}
+
+function runTable(list,withTask,hour){
+  if(!list.length)return el('p',{class:'soft'},'No run.');
+  const window=run=>mainWindow(run.agent)?.window,used=run=>hour?hour.runs.get(run.id):run.used[window(run)];
+  return el('div',{class:'scroll'},el('table',{},el('thead',{},el('tr',{},el('th',{},'Started'),withTask?el('th',{},'For'):null,el('th',{},'Work'),el('th',{},'Agent and model'),el('th',{class:'n'},'Time'),el('th',{class:'n'},'New'),el('th',{class:'n'},'Cached'),el('th',{class:'n'},'Written'),el('th',{class:'n'},hour?'In this hour (est.)':'Window used (est.)'))),
+    el('tbody',{},[...list].sort((a,b)=>b.started-a.started).map(run=>el('tr',{},el('td',{},stamp(run.started)),withTask?el('td',{class:'w'},label(run.task)):null,
+      el('td',{},kind(run)+(run.on==='pr'&&!withTask?' on PR #'+run.number:'')+(run.ok?'':' · failed')),el('td',{},name(run.agent)+(run.level?' '+run.level:''),el('div',{class:'soft small'},run.models.join(', '))),
+      el('td',{class:'n'},length(run.ended-run.started)),...tokenCells(run.tokens,run.complete),el('td',{class:'n'},used(run)===undefined?'?':unit(used(run),window(run))))))));
+}
+const tokenCells=(tokens,complete=true)=>tokens?[el('td',{class:'n'},compact(tokens.input+tokens.cacheWrite)),el('td',{class:'n'},compact(tokens.cacheRead)),el('td',{class:'n'},(complete?'':'≥')+compact(tokens.output))]:[1,2,3].map(()=>el('td',{class:'n soft'},'?'));
+
+function monthCard(){
+  const all=hoursOf(s.agent),window=mainWindow(s.agent)?.window,days=Array.from({length:30},(_,i)=>midnight(addDays(D.now,-i)));
+  const steps=window==='month'?[5,25,75,200]:[2,5,10,25],fill=value=>value>0?'var(--h'+(1+steps.filter(step=>value>=step).length)+')':undefined;
+  const cells=days.flatMap(day=>{
+    const byHour=Array(24).fill(0);
+    for(let at=day;at<addDays(day,1);at+=HOUR)byHour[new Date(at).getHours()]+=all.get(at)?.total||0;
+    const total=byHour.reduce((sum,value)=>sum+value,0),open=hour=>{set({day,hour:hour===undefined||!byHour[hour]?null:new Date(day).setHours(hour)});scrollTo({top:$('view').offsetTop-12,behavior:'smooth'});};
+    return [el('button',{type:'button',class:'day'+(day===s.day?' on':''),onclick:()=>open()},date(day)),
+      byHour.map((value,hour)=>{const text=date(day)+' '+String(hour).padStart(2,'0')+':00, '+unit(value,window)+' used';return el('button',{type:'button',tabindex:value?0:-1,'aria-label':text,style:value?{'--fill':fill(value)}:undefined,onclick:()=>open(hour),...withTip(text,[])});}),
+      el('span',{class:'sum'},total?unit(total,window).replace(' credits',''):'')];
+  });
+  return el('section',{class:'card'},el('div',{class:'head'},el('div',{},el('h2',{},'Last 30 days'),el('p',{class:'soft small'},(window==='month'?'Credits':'How much of a '+short(window)+' window was')+' used in each hour, and in the whole day at the right. Pick a day or an hour to see it above.')),
+      el('div',{class:'legend',style:{margin:0}},[0,...steps,Infinity].slice(0,-1).map((step,i)=>el('span',{},el('i',{class:'key',style:{background:'var(--h'+(i+1)+')'}}),(i<steps.length?step+' to '+steps[i]:'over '+step)+(window==='month'?'':'%'))))),
+    el('div',{class:'scroll'},el('div',{class:'heat'},el('span'),Array.from({length:24},(_,hour)=>el('span',{style:{'text-align':'center'}},hour%3?'':String(hour).padStart(2,'0'))),el('span',{class:'sum'},'Day'),cells)));
+}
+
+function tasksView(){
+  const since=midnight(addDays(D.now,1-s.range)),found=new Map();
+  for(const run of D.runs){
+    if(run.ended<since||s.who!=='all'&&run.agent!==s.who)continue;
+    const key=run.task||'none',task=D.tasks[key];
+    if(s.state!=='all'&&task?.state!==s.state||s.repo!=='all'&&task?.repo!==s.repo)continue;
+    if(s.text&&!(label(key)+' '+(task?.pulls||[]).map(n=>'#'+n).join(' ')).toLowerCase().includes(s.text.toLowerCase()))continue;
+    if(!found.has(key))found.set(key,{key,task,runs:[]});
+    found.get(key).runs.push(run);
+  }
+  const rows=[...found.values()].map(row=>{
+    const use={},parts={},tokens={input:0,cacheRead:0,cacheWrite:0,output:0};let counted=0;
+    for(const run of row.runs){
+      const value=run.used[mainWindow(run.agent)?.window];
+      if(value!==undefined){use[run.agent]=(use[run.agent]||0)+value;if(run.agent!=='copilot')parts[group(run)]=(parts[group(run)]||0)+value;}
+      if(run.tokens){counted++;for(const item in tokens)tokens[item]+=run.tokens[item];}
+    }
+    return {...row,use,parts,tokens:counted?tokens:null,complete:row.runs.every(run=>run.agent==='copilot'||run.complete),fresh:tokens.input+tokens.cacheWrite,cached:tokens.cacheRead,output:tokens.output,
+      window:(use.claude||0)+(use.codex||0),count:row.runs.length,last:Math.max(...row.runs.map(run=>run.ended)),title:row.task?.number||0};
+  }).sort((a,b)=>(s.down?-1:1)*(a[s.sort]-b[s.sort]));
+  const column=(key,text,right)=>el('th',{class:right?'n':undefined,'aria-sort':s.sort===key?s.down?'descending':'ascending':undefined},el('button',{type:'button',onclick:()=>set(s.sort===key?{down:!s.down}:{sort:key,down:true})},text+(s.sort===key?s.down?' ↓':' ↑':'')));
+  const toggle=key=>{if(!s.open.delete(key))s.open.add(key);draw();};
+  const failed=row=>{const n=row.runs.filter(run=>!run.ok).length;return n?el('div',{class:'soft small'},n+' failed'):null;};
+  const table=el('table',{},el('thead',{},el('tr',{},column('title','Work'),el('th',{},'State'),column('last','Last run'),column('count','Runs',true),column('fresh','New',true),column('cached','Cached',true),column('output','Written',true),column('window','5-hour window (est.)',true),el('th',{},'Where it went'))),
+    el('tbody',{},rows.flatMap(row=>{
+      const open=s.open.has(row.key),{task}=row,sum=Object.values(row.parts).reduce((total,value)=>total+value,0),shares=KINDS.map((text,i)=>[COLORS[i],row.parts[text]||0,text]).filter(([,value])=>value>0);
+      const share=value=>Math.round(value/sum*100)+'%';
+      return [el('tr',{},el('td',{class:'w'},el('button',{type:'button','aria-expanded':String(open),onclick:()=>toggle(row.key)},(open?'▾ ':'▸ ')+label(row.key)),
+          el('div',{class:'soft small'},[...(repos.length>1&&task?[task.repo]:[]),...(task?.pulls.length?['PR '+task.pulls.map(n=>'#'+n).join(', ')]:[]),...(row.key==='none'?['Choosing an agent and writing drafts']:[])].join(' · '),task&&/^https:\/\/github\.com\//.test(task.url)?[' ',el('a',{href:task.url,target:'_blank',rel:'noreferrer'},'GitHub')]:null)),
+        el('td',{},task?.state?name(task.state):task?'Unknown':''),el('td',{},stamp(row.last)),el('td',{class:'n'},row.count,failed(row)),...tokenCells(row.tokens,row.complete),
+        el('td',{class:'n'},Object.keys(row.use).length?agents.filter(agent=>row.use[agent]!==undefined).map(agent=>el('div',{},name(agent)+' '+unit(row.use[agent],mainWindow(agent).window))):'?'),
+        el('td',{},sum?el('div',{class:'split',tabindex:0,role:'img','aria-label':shares.map(([,value,text])=>text+' '+share(value)).join(', '),...withTip('Where it went',shares.map(([color,value,text])=>[color,share(value),text]))},shares.map(([color,value])=>el('i',{style:{background:color,flex:String(value)+' 0 0'}}))):null)),
+        open?el('tr',{class:'sub'},el('td',{colspan:9},runTable(row.runs,false))):null];
+    })));
+  const pick=(key,options,title)=>el('select',{'aria-label':title,onchange:event=>set({[key]:event.target.value})},options.map(([value,text])=>el('option',{value,selected:s[key]===value},text)));
+  const search=el('input',{type:'search',id:'search',placeholder:'Number or title','aria-label':'Search',value:s.text,oninput:event=>set({text:event.target.value})});
+  return [el('div',{class:'row filters'},choice([[1,'Today'],[7,'7 days'],[30,'30 days'],[90,'90 days']],s.range,range=>set({range}),'Dates'),
+      pick('state',[['all','Any state'],['open','Open'],['merged','Merged'],['closed','Closed']],'State'),pick('who',[['all','Any agent'],...agents.map(agent=>[agent,name(agent)])],'Agent'),
+      repos.length>1?pick('repo',[['all','All repositories'],...repos.map(repo=>[repo,repo])],'Repository'):null,search),
+    el('section',{class:'card'},el('div',{class:'head'},el('p',{class:'soft'},rows.length+(rows.length===1?' issue or PR':' issues and PRs')+' with runs in these dates'),el('div',{class:'legend',style:{margin:0}},KINDS.map((text,i)=>el('span',{},el('i',{class:'key',style:{background:COLORS[i]}}),text)))),
+      rows.length?el('div',{class:'scroll'},table):el('p',{class:'soft'},'Nothing matches.')),
+    el('p',{class:'soft small'},'Tokens are what the tools reported. The window is an estimate from the rise between two readings: 100% is one whole 5-hour window of that account. Work on a PR counts for its issue.')];
+}
+
+function draw(){
+  const typing=document.activeElement?.id==='search'&&document.activeElement.selectionStart,wide=scrollX,high=scrollY;
+  const focus=document.activeElement?.getAttribute('aria-label')||document.activeElement?.textContent;
+  $('views').replaceChildren(choice([['time','By time'],['tasks','By task']],s.view,view=>set({view}),'View'),s.view==='time'&&agents.length?choice(agents.map(agent=>[agent,name(agent)]),s.agent,agent=>set({agent,hour:null}),'Agent'):'');
+  $('view').replaceChildren(...!agents.length?[el('p',{class:'card soft'},'Nothing was recorded yet. The Issues console records the use of each run.')]:s.view==='tasks'?tasksView():[dayCard(),monthCard()]);
+  scrollTo(wide,high);
+  if(typing!==undefined&&typing!==false&&$('search')){$('search').focus();$('search').setSelectionRange(typing,typing);}
+  else if(focus)[...document.querySelectorAll('button,[tabindex="0"]')].find(node=>(node.getAttribute('aria-label')||node.textContent)===focus)?.focus({preventScroll:true});
+}
+draw();
+</script>
+</body>
+</html>

@@ -35,6 +35,7 @@
   },
   "usage": {
     "readingMinutes": 15,
+    "copilotMinutes": 60,
     "codexCredits": {
       "gpt-6.3-astra": [200, 10, 1000],
       "gpt-6.2-sol": [50, 2.5, 250],

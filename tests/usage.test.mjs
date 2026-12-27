@@ -8,6 +8,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {askLimits,begin,lastReading,measured,records,refresh,runRecord,saveReadings,share,weigh} from '../src/usage.mjs';
+import {askCopilot,followReviews,refreshCopilot} from '../src/copilot-usage.mjs';
+import {estimate} from '../src/usage-estimates.mjs';
+import {pageData,render} from '../src/usage-page.mjs';
 import {runsReport,status} from '../src/usage-report.mjs';
 import {scheduler} from '../src/resource-scheduler.mjs';
 
@@ -179,4 +182,67 @@ test('the report lists the runs with estimates and the use outside BranchValet',
   const text=runsReport([full,{...run('talk',30,40),work:'discussion',ok:false}],[at(0,10),at(10,12.5),at(20,15)].map(item=>({agent:'claude',...item})));
   assert.match(text,/deep +review +PR #7 +10 +1,500 +2,000 +300 +~2.5%/);assert.match(text,/discussion \(failed\)[^\n]*\? +\? +\? +-/);assert.match(text,/~2.5% outside BranchValet/);
   assert.match(runsReport([],[]),/No run/);
+});
+
+// Eight runs of one unit each that rise 4 points, and then one with your own use beside it.
+const steady=Array.from({length:8},(_,i)=>run('r'+i,i*30,i*30+10,1)),end=8*30;
+const calm=[at(0,0),...steady.flatMap((_,i)=>[at(i*30+10,4*(i+1)),at(i*30+30,4*(i+1))])];
+test('a run gets no more than its tokens explain, and your own use beside it is outside',()=>{
+  const {runs,outside}=share([...calm,at(end+10,32+24)],[...steady,run('busy',end,end+10,1)],300);
+  near(runs.get('r3'),4);near(runs.get('busy'),6);near(outside,18);
+  // With too few readings to know the account, nothing is cut.
+  near(share([at(0,0),at(10,24)],[run('busy',0,10,1)],300).runs.get('busy'),24);
+});
+test('beside a discussion a run gets what its tokens explain once the account is known',()=>{
+  const {runs,unknown}=share([...calm,at(end+10,32+9)],[...steady,run('a',end,end+10,1),run('talk',end,end+10,undefined)],300);
+  near(runs.get('a'),4);near(unknown,5);
+});
+test('a run during a reset keeps what it used of the window that ended unread',()=>{
+  const next=T+600*MINUTE,run2=run('long',290,310,2),{runs,outside}=share([...calm,at(290,32),at(310,4,next)],[...steady,run2],300);
+  near(runs.get('long'),8);near(outside,0);
+});
+
+const snapshot=(remaining,extra)=>JSON.stringify({login:'someone',copilot_plan:'individual',quota_snapshots:{premium_interactions:{entitlement:1500,remaining,percent_remaining:remaining/15,unlimited:false,...extra}}});
+test('the month of Copilot comes from the sign-in of gh and resets with the calendar in UTC',async t=>{
+  const root=temp(t),asked=[];let now=T;
+  const ask=()=>askCopilot(async args=>{asked.push(args);return snapshot(39);},()=>now);
+  assert.equal(await refreshCopilot(60*MINUTE,{ask,root,now:()=>now}),true);
+  assert.deepEqual(asked,[['api','copilot_internal/user']]);
+  const saved=readFileSync(join(root,'copilot.json'),'utf8');
+  assert.deepEqual(JSON.parse(saved).windows,[{period:'month',usedPercent:97.4,availablePercent:2.6,resetsAt:'2027-01-01T00:00:00.000Z',credits:{included:1500,used:1461}}]);
+  assert.doesNotMatch(saved,/someone/);assert.match(status('copilot',JSON.parse(saved),T),/month +2.6% available \(1,461 of 1,500 credits used\), resets/);
+  now+=59*MINUTE;assert.equal(await refreshCopilot(60*MINUTE,{ask,root,now:()=>now}),false);
+  assert.equal(await refreshCopilot(0,{minutes:0,ask,root}),false);assert.equal(asked.length,1);
+  await assert.rejects(askCopilot(async()=>snapshot(0,{unlimited:true})),/no monthly allowance/);
+  await assert.rejects(askCopilot(async()=>'{}'),/no monthly allowance/);
+});
+test('a Copilot review is recorded from its request to its arrival, also one asked for on GitHub',async t=>{
+  const root=temp(t),looks=[];let now=T;
+  const options={root,now:()=>now,look:async age=>{looks.push(age);}},bot={login:'copilot-pull-request-reviewer'};
+  const pr=(number,asked,reviews=[])=>({number,reviewRequests:asked?[{login:'Copilot'}]:[],reviews});
+  const old={author:bot,submittedAt:new Date(T-60*MINUTE).toISOString()},fresh={author:bot,submittedAt:new Date(T+4*MINUTE).toISOString()};
+  await followReviews('acme/game',[pr(7,false,[old])],options);assert.ok(!existsSync(join(root,'copilot-reviews.json')));
+  await followReviews('acme/game',[pr(7,true,[old]),pr(9,true)],options);
+  now+=5*MINUTE;await followReviews('acme/other',[],options);await followReviews('acme/game',[pr(7,false,[old,fresh]),pr(9,false)],options);
+  const {id,...only}=records('runs',0,root)[0];
+  assert.deepEqual(only,{agent:'copilot',repo:'acme/game',on:'pr',number:7,work:'review',started:T,ended:T+4*MINUTE,ok:true,complete:false});
+  assert.deepEqual(looks,[5*MINUTE,MINUTE]);
+  // A request that was taken back is forgotten.
+  now+=121*MINUTE;await followReviews('acme/game',[pr(9,false)],options);
+  assert.equal(readFileSync(join(root,'copilot-reviews.json'),'utf8'),'{}');assert.equal(records('runs',0,root).length,1);
+});
+const month=(minute,used)=>({agent:'copilot',at:T+minute*MINUTE,windows:[{period:'month',usedPercent:used/15,resetsAt:Date.parse('2027-01-01T00:00:00Z'),credits:{included:1500,used}}]});
+test('two Copilot reviews at once share the credits, and the report shows them as credits',()=>{
+  const reviews=[1,2].map(number=>({id:'c'+number,agent:'copilot',repo:'acme/game',on:'pr',number,work:'review',started:T,ended:T+10*MINUTE,ok:true,complete:false})),readings=[month(0,100),month(11,340),month(90,350)];
+  const {runs,outside}=estimate(reviews,readings).copilot.month;
+  near(runs.get('c1')+runs.get('c2'),250);near(outside,0);
+  assert.match(runsReport(reviews,readings),/MONTH[^]*Copilot +review +PR #1 .*~125 credits/);
+});
+test('the page keeps text as text, counts PR work for its issue and asks the network for nothing',()=>{
+  const runs=[{...run('a',0,10,1),repo:'acme/game',on:'pr',number:8,work:'review',ok:true,complete:true,models:{'claude-opus-5-6':{}}}],readings=[at(0,10),at(10,12)].map(item=>({agent:'claude',...item}));
+  const projects=[{repo:'acme/game',otherPullRequests:[],issues:[{number:7,title:'</script><script>alert(1)</script>',url:'https://github.com/acme/game/issues/7',state:'in-review',pullRequests:[{number:8}]}]}];
+  const data=pageData({projects,accounts:[],runs,readings,shares:estimate(runs,readings)},T+20*MINUTE),page=render(data);
+  assert.equal(data.runs[0].task,'acme/game#7');assert.equal(data.runs[0].used[300],2);assert.equal(data.tasks['acme/game#7'].state,'open');
+  assert.equal(page.match(/<script/g).length,2);assert.match(page,/default-src 'none'[^>]*script-src 'sha256-[\w+/=]{44}'/);assert.doesNotMatch(page,/__(DATA|SCRIPT_HASH)__|(src|href)="http/);
+  assert.deepEqual(JSON.parse(/type="application\/json">(.*)<\/script>/.exec(page)[1]),JSON.parse(JSON.stringify(data)));
 });
