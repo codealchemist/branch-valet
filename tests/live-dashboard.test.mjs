@@ -8,6 +8,7 @@ import stringWidth from 'string-width';
 import {bridgeFiles} from '../src/bridge.mjs';
 import {consolePart,describeWaiting,allWaiting} from '../src/bridge-state.mjs';
 import {gather,readComputer} from '../src/dashboard-data.mjs';
+import {box,cell} from '../src/panels.mjs';
 import {frame} from '../src/live-dashboard.mjs';
 import {takeReadings} from '../src/system-failure.mjs';
 import {workflow} from '../src/workflow.mjs';
@@ -40,8 +41,8 @@ test('shows what waits, with blocked work first and the titles of the export',as
   const screen=text(),order=['Decide on 2 privacy findings in issue 40','Fix the conflicts of PR 62','Approve and merge PR 61 on GitHub · Add a'].map(part=>screen.indexOf(part));
   assert.ok(order[0]>0&&order[0]<order[1]&&order[1]<order[2],screen);
   assert.doesNotMatch(screen,/\x1b/,'a title cannot move the cursor');
-  assert.match(screen,/PRs  3 open · ready 61 · conflicts 62 · 1 other/);
-  assert.match(screen,/Issues console open · Auto Send on · GitHub read 11:59/);
+  assert.match(screen,/ 3 open · ready 61 · conflicts 62 · 1 other/);
+  assert.match(screen,/● Issues console open   ● Auto Send on   GitHub read 11:59/);
 });
 
 test('jobs come from their own files, also when the console is closed',async t=>{
@@ -54,21 +55,21 @@ test('jobs come from their own files, also when the console is closed',async t=>
     turn(44,{running:false,reason:'development limit'})]});
   // Issue 45 is only known to the console. Issues 43 and 44 and their PRs are not listed twice.
   let screen=text();
-  assert.match(screen,/RUNNING \(5\)/);
+  assert.match(screen,/RUNNING ─+ 5 ─/);
   assert.match(screen,/Codex   issue 43  Implementation · 23 min, normal 45/);
   assert.match(screen,/Codex   PR 63     Isolated tests/);
-  assert.match(screen,/Claude  PR 64     ! Review · 50 min, normal 20 · no progress for 11 min/);
+  assert.match(screen,/RUNNING.*\n ▲ Claude  PR 64     Review · 50 min, normal 20 · no progress for 11 min/);
   assert.match(screen,/issue 44  In line: its agent has all turns of this kind taken/);
   // The console closed, and the job of issue 43 ended after that.
   background(dir,'a',{number:43},{pid:process.pid,ended:now});save(dir,'resources/jobs.json',{jobs:[]});
   screen=frame(gather({now:now+61000}),100,40).join('\n');
   assert.match(screen,/Issues console closed · PRs and waiting items as of 12:00/);
-  assert.match(screen,/RUNNING \(1\)/);assert.doesNotMatch(screen,/issue 43|issue 45|working 6/);
+  assert.match(screen,/RUNNING ─+ 1 ─/);assert.doesNotMatch(screen,/issue 43|issue 45|working 6/);
 });
 
 test('a live console that lost GitHub does not look up to date',async t=>{
   state(t);await publish({readAt:now-30*MINUTE});
-  assert.match(text(),/! Issues console open .* GitHub not read since 11:30/);
+  assert.match(text(),/▲ GitHub not read since 11:30   ● Issues console open/);
 });
 
 test('usage shows what is left, a reset that passed and a limit that a run hit',async t=>{
@@ -76,13 +77,14 @@ test('usage shows what is left, a reset that passed and a limit that a run hit',
   save(dir,'usage/claude.json',reading([window(300,62,now+90*MINUTE),window(10080,71.5,now+3*1440*MINUTE)]));
   save(dir,'usage/codex.json',reading([window(300,3,now-10*MINUTE)],now-60*MINUTE));
   const screen=text();
-  assert.match(screen,/Claude  12:00  5 h 62% left, resets 13:30 +week 72% left, resets \w{3} 12:00/);
-  assert.match(screen,/Codex   11:00  5 h reset at 11:50, not read yet/);
+  assert.match(screen,/Claude  5 h █+░+ 62% left until 13:30  week █+░+ 72% left until \w{3} 12:00/);
+  assert.match(screen,/Codex   5 h reset at 11:50, not read yet/);
+  assert.match(screen,/USAGE ─+ read Claude 12:00, Codex 11:00 ──/);
   await bridgeFiles().publishStatus({...consolePart({console:'issues',repo}),capacity:{agents:[{agent:'codex',usageLimitUntil:iso(now+30*MINUTE)}]}},{startedAt:'a',now});
-  assert.match(text(),/Codex   11:00  ! limit reached until 12:30/);
+  assert.match(text(),/Codex   ▲ limit reached until 12:30/);
   assert.doesNotMatch(screen,/Copilot/);
   save(dir,'usage/copilot.json',reading([{period:'month',availablePercent:62,resetsAt:iso(now+20*1440*MINUTE),credits:{included:1500,used:570}}]));
-  assert.match(text(),/Copilot 12:00  month 62% left, resets \w{3} \d+ 12:00/);
+  assert.match(text(),/Copilot month █+░+ 62% left until \w{3} \d+ 12:00/);
 });
 
 test('the system shows present causes, dated Docker readings and only its own failures',t=>{
@@ -91,15 +93,15 @@ test('the system shows present causes, dated Docker readings and only its own fa
   save(dir,'system/failures.jsonl',[failure(1500),failure(50),failure(40),failure(5,{system:false,text:'A test failed'}),failure(4,{skipped:'The Mac had just woken up'})].join('\n')+'\n{half');
   const computer={at:now,diskFreeGB:3,load:[1,1,1],cores:8,pressure:1,missing:[]};
   const screen=text({computer});
-  assert.match(screen,/SYSTEM  ! The Mac has 3.0 GB of disk left · disk 3 GB free · Docker memory 25% used \(11:40\)/);
-  assert.match(screen,/! Last failure 11:20 \(2 in an hour\) · issue 37 · Docker did not answer in time/);
-  assert.match(text(),/SYSTEM  checking/);
+  assert.match(screen,/SYSTEM ─+\n ▲ The Mac has 3.0 GB of disk left *\n   disk 3 GB free · Docker memory 25% used \(11:40\)/);
+  assert.match(screen,/▲ Last failure 11:20 · issue 37 · 2 in an hour *\n   Docker did not answer in time/);
+  assert.match(text(),/SYSTEM ─+\n ○ checking/);
 });
 
 test('a merge counts once and only today, and a run too',t=>{
   const dir=state(t),pr={number:50,mergedAt:iso(now-60*MINUTE)},run={on:'pr',number:50,kind:'fix',started:iso(now-90*MINUTE),ended:iso(now-80*MINUTE)};
   save(dir,'export/dashboard.json',{schemaVersion:1,projects:[{repo,updatedAt:iso(now-60*MINUTE),issues:[1,2].map(number=>({number,title:'x',pullRequests:[pr,{number:49,mergedAt:iso(now-1440*MINUTE)}],runs:[run]})),otherPullRequests:[]}]});
-  assert.match(text(),/TODAY  1 PR merged · 1 run finished \(as of 11:00\)/);
+  assert.match(text(),/TODAY ─+ as of 11:00 ──\n 1 PR merged · 1 run finished/);
 });
 
 test('several projects say which one each line is about',async t=>{
@@ -120,8 +122,59 @@ test('it fits, and the most important lines stay',async t=>{
     assert.ok(found.length<=height,height+' rows');for(const line of found)assert.ok(stringWidth(line)<=width,line);
   }
   const small=text({},80,10);
-  assert.match(small,/WAITING ON YOU \(12\) · \d+ more/);assert.match(small,/Approve and merge/);assert.match(small,/Last failure/);assert.match(small,/RUNNING \(4\) · 3 more/);
+  assert.match(small,/WAITING ON YOU ─+ 12 · \d+ more/);assert.match(small,/Approve and merge/);assert.match(small,/Last failure/);assert.match(small,/RUNNING ─+ 4 · 3 more/);
   assert.match(text({},80,40),/Approve and merge PR 72/);
+});
+
+// Emoji joined into one, a flag, a skin tone, accents in one or two parts, wide characters,
+// text from right to left, an endless word and control characters.
+const HARD=['Família 👨‍👩‍👧‍👦 ❤️ 👍🏽','Bandera 🇦🇷 señal','e\u0301e\u0301 niño ñandú Ünïcödé','地図に天気を表示する機能を追加してください、入口にランプを追加','\u202eشكرا\u202c שלום','x'.repeat(300),'a\tb\n\x1b[31mc\u200b\u200d','1️⃣ ゙','Ok'];
+const base=(title,extra={})=>({now,errors:[],titleOf:()=>title,consoles:[{repo,console:'issues',open:true,heard:now,autoSend:true,githubReadAt:now}],
+  waiting:[['issue',40,'decide on 2 privacy findings in issue 40'],['pr',62,'fix the conflicts of PR 62'],['pr',61,'approve and merge PR 61 on GitHub']].map(([on,number,text])=>({repo,on,number,text})),
+  running:[{repo,on:'issue',number:43,agent:'codex',step:'Implementation',turn:{activeMinutes:23,normalMinutes:45}},{repo,on:'pr',number:64,agent:'claude',step:title,turn:{activeMinutes:50,normalMinutes:20,activity:'stuck',minutesSinceActivity:11}},{repo,on:'issue',number:44,agent:'codex',inLine:'its agent has all turns of this kind taken'}],
+  pulls:{total:80,ready:Array.from({length:40},(_,i)=>({repo,number:100+i})),conflicts:[{repo,number:62}],working:[{repo,number:64}],others:38},
+  system:{causes:['The Mac has 3.0 GB of disk left'],dockerCauses:['The containers use 95% of the memory of Docker'],computer:{diskFreeGB:3,load:[1,9,1],cores:8,pressure:4},docker:{at:now,docker:{memoryMiB:8000},containers:{usedMiB:7600}},failure:{at:now,on:'issue',number:37,text:title},lastHour:2},
+  usage:['claude','codex','copilot'].map(agent=>({agent,readAt:iso(now),windows:agent==='copilot'?[{period:'month',availablePercent:.4,resetsAt:iso(now+20*1440*MINUTE)}]:[window(300,100,now-MINUTE),window(10080,14,now+4*1440*MINUTE)]})),
+  today:{updatedAt:now-60*MINUTE,merged:12,runs:140},...extra});
+
+test('no text leaves its box, whatever the titles say',()=>{
+  for(const title of HARD)for(const width of [120,121,133,160,200])for(const height of [22,26,30,50]){
+    const found=frame(base(title),width,height),boxes=found.slice(1).filter(line=>/^[╭│╰]/.test(line));
+    assert.ok(found.length<=height);assert.ok(boxes.length>=12,'it has boxes at '+width+'x'+height+'\n'+found.join('\n'));
+    const right=Math.min(60,Math.floor(width*.375)),left=width-right-1;
+    for(const line of found)assert.equal(stringWidth(line),width,line);
+    for(const line of boxes){
+      // Cut by cells at the place where the second box starts.
+      let cellsSeen=0,at=0;for(const char of line){if(cellsSeen>=left)break;cellsSeen+=stringWidth(char);at+=char.length;}
+      assert.match(line.slice(0,at),/[╮│╯]$/,line);assert.match(line.slice(at),/^ [╭│╰].*[╮│╯]$/,line);
+    }
+  }
+});
+
+test('what needs you is never what gets cut',()=>{
+  for(const title of HARD)for(const [width,height] of [[120,24],[120,40],[160,50],[80,40]]){
+    const screen=frame(base(title),width,height).join('\n');
+    for(const part of [/▸ Decide on 2 privacy findings in issue 40/,/▸ Fix the conflicts of PR 62/,/▸ Approve and merge PR 61 on GitHub/,/▲ Claude  PR 64 .*no progress for 11 min/,/▲ The Mac has 3\.0 GB of disk left/,/▲ The containers use 95% of the memory/,/Docker \(12:00\)/,/conflicts 62/,/<1% left/])assert.match(screen,part);
+  }
+  // Several projects with long names, in a narrow terminal: the action goes on in the next row.
+  const long={...base(''),consoles:[1,2].map(n=>({repo:'o/a-project-with-a-long-name-'+n,console:'issues',open:true,heard:now}))};
+  long.waiting=[{repo:long.consoles[0].repo,on:'pr',number:61,text:'approve and merge PR 61 on GitHub'}];
+  assert.match(frame(long,44,40).join('\n'),/a-project-with-a-long-name-1: Approve[\s\S]*PR 61 on[\s\S]*GitHub/);
+});
+
+test('a small terminal has rules in place of boxes, and work that is stuck stays first',()=>{
+  const has=(width,height)=>/╭/.test(frame(base('Ok'),width,height).join('\n'));
+  assert.equal(has(119,40),false);assert.equal(has(120,40),true);assert.equal(has(160,12),false);
+  const running=[...Array.from({length:20},(_,i)=>({repo,on:'issue',number:i+1,agent:'codex',step:'Implementation',started:now})),base('').running[1]];
+  for(const [width,height] of [[120,24],[80,24]]){
+    const screen=frame(base('',{running}),width,height).join('\n');
+    assert.match(screen,/RUNNING ─+ 21 · \d+ more ─/);assert.match(screen,/▲ Claude  PR 64/);
+  }
+});
+
+test('the borders are placed by column in a real terminal',()=>{
+  assert.deepEqual(box({title:'A',right:3},[[['👨‍👩‍👧']]],16,1,20),['\x1b[20G╭─ A ────── 3 ─╮','\x1b[20G│ 👨👩👧      \x1b[34G │','\x1b[20G╰──────────────╯']);
+  assert.equal(cell([['one '],['two three']],8),'one two…');assert.equal(cell([['地図地']],4),'地… ');assert.equal(cell([['ok']],0).length<=1,true);
 });
 
 test('nothing, damaged files and unknown kinds never stop it',async t=>{
@@ -134,7 +187,7 @@ test('nothing, damaged files and unknown kinds never stop it',async t=>{
   assert.equal(describeWaiting(allWaiting(status.consoles,now)[0]),'look at PR 61 in the Issues console');
   for(const name of ['bridge/out/status.json','resources/jobs.json','export/dashboard.json','system/last.json','usage/claude.json'])save(dir,name,'{bad');
   const screen=text();
-  assert.match(screen,/WAITING ON YOU  could not be read/);assert.match(screen,/RUNNING  could not be read/);assert.match(screen,/Codex   no reading yet/);
+  assert.match(screen,/WAITING ON YOU ─+\n ▲ could not be read/);assert.match(screen,/RUNNING ─+\n ▲ could not be read/);assert.match(screen,/Codex   no reading yet/);
 });
 
 test('it writes nothing',async t=>{
