@@ -258,6 +258,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
 | **l** | Edit issue labels | Set author, reviewer, tester or the result of your test |
 | **e** | Last task output | Local reports for this revision |
+| **S** | [Captures](docs/local-captures.md) of what changed on screen: open their folder or delete them. Only shown when there are any | Same, for the PR |
 | **L** | — | Persistent PR logs |
 | **c** / **C** | Claude / Codex controls | Claude / Codex controls |
 | **m** | Stats | Stats |
@@ -302,6 +303,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Test guard](docs/test-guard.md) covers how BranchValet notices deleted, skipped or loosened tests, and what an agent has to explain.
 - [Screenshots and documentation images](docs/documentation-images.md) covers why agents publish no screenshots and how other images are kept small.
+- [Local captures](docs/local-captures.md) covers the folder with screenshots of each change, their screen sizes and when they are deleted.
 - [System failures](docs/system-failures.md) covers how BranchValet tells failures of the computer from those of the work.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.

@@ -1,6 +1,7 @@
 import {agentEnd,agentError,agentRun} from './agent-end.mjs';
 import {collectNote,handoffContext,prNoteSources,writerGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
+import {captureRun,publishCaptures} from './captures.mjs';
 import {viewImages,handleShortcuts,terminalArgs,clearPreviews} from './image-viewer.mjs';
 import {describeFinding} from './advisories.mjs';
 import {resources,agentExec} from './resource-scheduler.mjs';
@@ -48,6 +49,8 @@ const label=repo+(pr?' PR #':' issue #')+n;
 const onWait=reason=>console.error('Waiting for resources: '+reason);
 const dir='/workspace/'+key+'/issue-'+n+'-work';
 const docker=['exec','-w',dir,container];
+// One for all the turns of this run, because together they make one update.
+const captures=captureRun(repo,pr?{pr:n}:{issue:n});
 const transport=gitTransport({repo,container,dir});
 const checkout=()=>transport.checkout({kind:action,number:n,branch,expected,edit:Boolean(edit)});
 const run=async (file,args)=>(await exec(file,args,{timeout:220000,maxBuffer:8<<20})).stdout.trim();
@@ -483,7 +486,7 @@ async function implement(repair,stage,state,{asked=false,turns=0}={}){
           '-c','sandbox_workspace_write.network_access=true',message];
       args=['exec','-it','-w',dir,container,...withModel(cli,provider,level)];
     }
-    const finishBrowser=browserSession(container,dir,job.id);
+    const finishBrowser=browserSession(container,dir,job.id,{captures});
     const interactive=edit&&process.stdin.isTTY&&process.stdout.isTTY;
     if(interactive)console.log('Discussion · Ctrl+\\ to view shared images · exit the agent CLI to return.');
     const command=agentExec(args,job.id);
@@ -576,6 +579,9 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   // The labels belong to the version that was tested.
   if(existing)for(const name of [TEST.passed,...answered])await takeLabel(gh,repo,existing,name).catch(()=>{});
   await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body});
+  // They only help you look at the PR, so a problem with them never stops the work.
+  try{publishCaptures(repo,{issue:pr?undefined:n,pr:existing||await pullNumber(),sha,tree:await git('rev-parse',sha+'^{tree}')});}
+  catch(error){console.error('The local captures were not updated: '+error.message);}
   if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
 }
 // The console shows lines with this prefix as the current pipeline step.

@@ -1,5 +1,6 @@
 import {collectNote,handoffContext,prNoteSources,reviewEvidenceGuide,writerGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
+import {captureRun} from './captures.mjs';
 import {gitTransport} from './git-transport.mjs';
 // Host launcher for BranchValet review and interactive discussion.
 import {spawn} from 'node:child_process';
@@ -28,7 +29,7 @@ async function session(job){
     console.error('This checkout and GitHub both have new commits. The discussion starts from this checkout.');
     args[index+4]+='\nThis checkout ('+diverged.ours+') and the pushed branch ('+diverged.theirs+', origin/agent/issue-'+issue+') both have new commits. Compare them with the user first and help decide what to keep. The work needs a merge of '+diverged.theirs+' into this branch before it can be pushed. Never drop commits without the user agreeing.';
   }
-  const finishBrowser=browserSession(container,dir,job.id,{repo,review,pr:args[index+5]});
+  const finishBrowser=browserSession(container,dir,job.id,{repo,review,pr:args[index+5],captures:review||readOnly?undefined:captureRun(repo,{issue})});
   const discussion=args[index+1]==='discuss';
   if(discussion)args[index+4]+=(readOnly?'':'\n'+writerGuide)+handoffContext(repo,[{number:issue,pr:false}]);
   // Its own action, so that a container with an earlier entrypoint refuses it.

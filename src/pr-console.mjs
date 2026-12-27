@@ -4,6 +4,8 @@ import {decisionView} from './divergence-view.mjs';
 import {outbox} from './outbox.mjs';
 import {imageSource,isImage} from './clean-image.mjs';
 import {viewImages} from './image-viewer.mjs';
+import {capturesOf,removeCaptures} from './captures.mjs';
+import {openPage} from './usage-page.mjs';
 import {openInSublime,reviewTools as defaultReviewTools} from './review-tools.mjs';
 import {reviewMarkdown} from './pr-review.mjs';
 import {startLiveTest} from './live-test.mjs';
@@ -1069,6 +1071,11 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       actions.push(reviewButton(pr,title,()=>choose(pr,'review')));
     }
     if(talk&&!jobs(pr).length)actions.push(pick('D','Discuss',()=>chooseDiscussion(pr)));
+    const shots=capturesOf(repo,{pr:pr.number,head:pr.headRefOid});
+    if(shots)actions.push(pick('S','Captures',()=>push(shots.text,[
+      pick('o','Open folder',()=>{closeMenu();openPage(shots.dir);}),
+      pick('d','Delete',()=>push('Delete the '+shots.text+'?',[pick('y','Delete',()=>{closeMenu();removeCaptures(shots.dir);s.message='Captures deleted.';paint();})]))
+    ])));
     if(startable.includes('test'))actions.push(pick('t',report?.test?'Retest':'Test',()=>choose(pr,'test')));
     if(!running&&pr.state==='OPEN')actions.push(pick('l','Labels',()=>labels(pr)));
     if(log)actions.push(pick('L','Logs',()=>logs(pr)));

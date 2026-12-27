@@ -1,5 +1,8 @@
 import {chromium} from 'playwright-core';
 import {createServer} from 'node:net';
+import {createRequire} from 'node:module';
+// The PNG decoder that Playwright uses itself.
+const {PNG}=createRequire(import.meta.url)('playwright-core/lib/utilsBundle');
 // There is no GPU here. Chromium renders WebGL in software and is dropping the
 // automatic fallback to it, so ask for it by name.
 const browser=await chromium.launch({executablePath:'/usr/bin/chromium',chromiumSandbox:true,args:['--enable-unsafe-swiftshader']});
@@ -27,7 +30,29 @@ async function evaluate(code){
     return value===undefined?null:JSON.stringify(value).slice(0,20000);
   }finally{clearTimeout(timer);}
 }
-async function action([cmd,a,b]){
+// One capture for the owner, as raw RGB. The host writes the image file, so it never
+// opens one from here. Restore goes back to the size that the agent was using.
+const touch=(await page.context().newCDPSession(page));
+const setTouch=on=>touch.send('Emulation.setTouchEmulationEnabled',{enabled:on,maxTouchPoints:on?5:1});
+let before;
+async function frame(width,height,touches){
+  if(!page.url().startsWith(origin))throw Error('Open the app first');
+  before??=page.viewportSize();
+  await setTouch(touches);
+  await page.setViewportSize({width,height});
+  // Time for transitions, then for a frame in the new size.
+  await page.waitForTimeout(500);
+  await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))');
+  const {data}=PNG.sync.read(await page.screenshot({timeout:PATIENCE*2}));
+  const rgb=Buffer.alloc(data.length/4*3);
+  for(let from=0,to=0;from<data.length;from+=4){rgb[to++]=data[from];rgb[to++]=data[from+1];rgb[to++]=data[from+2];}
+  return {frame:rgb.toString('base64')};
+}
+async function restore(){
+  if(!before)return;
+  await setTouch(false);await page.setViewportSize(before);before=undefined;
+}
+async function action([cmd,a,b,c]){
   if(cmd==='open')await page.goto(origin,{waitUntil:'domcontentloaded'});
   else if(cmd==='reload')await page.reload({waitUntil:'domcontentloaded'});
   else if(cmd==='click')await page.locator(a).click();
@@ -40,6 +65,9 @@ async function action([cmd,a,b]){
   else if(cmd==='text')return {text:(await page.locator('body').innerText()).slice(0,20000)};
   else if(cmd==='logs')return {logs};
   else if(cmd==='screenshot')return {image:(await page.screenshot()).toString('base64')};
+  // Only the host sends these two, for browser-tool capture.
+  else if(cmd==='frame')return frame(Number(a),Number(b),c===true);
+  else if(cmd==='restore')await restore();
   else if(cmd==='webgl')return {webgl2:await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2'))};
   else throw Error('Unknown browser action');
   return {url:page.url()};

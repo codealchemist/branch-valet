@@ -10,7 +10,7 @@ Every new image stops at the [Privacy step](../README.md#privacy-check), because
 2. When an agent submits work with new documentation images, they go back once. It takes the screenshots out of its unpublished commits and keeps only other images that a document needs.
 3. An image that is still there after that asks you in Privacy, like any new image.
 
-**Agents still take screenshots to test the app.** `browser-tool screenshot` writes them to `/tmp/browser-shots` in the container, outside the checkout, and the agent or reviewer opens them there. They are never committed or uploaded, so they never reach the Privacy step. The images that you ask an agent to show in a discussion are not published either.
+**Agents still take screenshots to test the app.** `browser-tool screenshot` writes them to `/tmp/browser-shots` in the container, outside the checkout, and the agent or reviewer opens them there. They are never committed or uploaded, so they never reach the Privacy step. For you, agents save [local captures](local-captures.md) of what changed on screen. The images that you ask an agent to show in a discussion are not published either.
 
 ## How images stay small
 

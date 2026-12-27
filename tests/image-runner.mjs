@@ -40,8 +40,10 @@ case "$*" in
   "repo view "*) echo '{"defaultBranchRef":{"name":"master"}}';;
   "api repos/o/r/commits/master") echo '{"sha":"${base}"}';;
   "issue view "*) echo '{"title":"The title"}';;
-  "pr list "*|"api --paginate "*) echo '[]';;
-  "pr create "*|"issue edit "*) ;;
+  "pr list "*) if [ -f '${root}/created' ]; then echo '[{"number":5}]'; else echo '[]'; fi;;
+  "api --paginate "*) echo '[]';;
+  "pr create "*) touch '${root}/created';;
+  "issue edit "*) ;;
   *) echo "unexpected gh $*" >&2; exit 1;;
 esac
 `);

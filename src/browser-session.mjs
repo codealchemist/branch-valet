@@ -6,9 +6,10 @@ import {BROWSER_IMAGE,finish,hold} from './docker-cleanup.mjs';
 import {resources} from './resource-scheduler.mjs';
 import {INSTALL_SECONDS} from '../tools/agent-sandbox/bin/npm-install.mjs';
 import {workflow} from './workflow.mjs';
+import {SIZES} from './captures.mjs';
 const exec=promisify(execFile);
 const docker=async args=>(await exec('docker',args,{timeout:180000,maxBuffer:32<<20})).stdout;
-const commands=['open','reload','sync','click','point','key','text','logs','screenshot','webgl','wait','fill','size','eval','run'];
+const commands=['open','reload','sync','click','point','key','text','logs','screenshot','webgl','wait','fill','size','eval','run','capture'];
 const RUN_SECONDS=300;
 // How long an agent waits for one of the test browsers, less than its own tool allows,
 // and how long one stays open without use.
@@ -36,6 +37,13 @@ export async function trustedManifests(found,{repo,pr,base,head,branch},{api,sta
 }
 const github=async(path,raw)=>(await exec('gh',['api',path,...(raw?['-H','Accept: application/vnd.github.raw+json']:[])],{timeout:30000,maxBuffer:8<<20})).stdout;
 
+// The files of the checkout as one Git tree, also those that are not committed yet. It
+// uses a copy of the index, so the agent's own index does not change. The copy keeps its
+// time, which tells Git about files that changed right after it was written.
+const treeOf=`index=$(mktemp); trap 'rm -f "$index"' EXIT
+cp -p "$(git rev-parse --git-path index)" "$index"; export GIT_INDEX_FILE="$index"
+git add -A; git write-tree`;
+
 // Each agent turn has its own lease, app and browser. Workers are created on first use.
 export function browserSession(container,dir,id,options={},{schedule=resources.run,idleMs=IDLE_MS}={}){
   const prefix='live-'+id,app=prefix+'-app',browser=prefix+'-browser';
@@ -43,7 +51,7 @@ export function browserSession(container,dir,id,options={},{schedule=resources.r
   relay.stdin.on('error',()=>{});
   let active=false,stopped=false,idled=false,watchdog,slot,idle,closing;
   const abort=new AbortController();
-  let previous=new Map();
+  let previous=new Map(),tree='';
   async function snapshot(includeDependencies){
     const inventory=`
 import os, stat, subprocess, json
@@ -77,6 +85,8 @@ print(json.dumps(rows))
       await Promise.all([closed(source),closed(target)]);
     }
     previous=files;
+    // Tells later whether the work changed after a capture. Empty when unknown.
+    if(options.captures)tree=(await docker(['exec','-w',dir,container,'sh','-ec',treeOf]).catch(()=>'')).trim();
   }
   // A place among the test browsers of all consoles, kept until the browser closes.
   async function reserve(){
@@ -150,19 +160,38 @@ print(json.dumps(rows))
     if(typeof code!=='number')throw Error('The script could not run or printed too much');
     return {exit:code,output:(stdout+stderr).slice(-12000)+(code===124?'\nStopped after '+RUN_SECONDS+' seconds.':'')};
   }
+  const ask=async args=>JSON.parse(await docker(['exec',browser,'node','-e',client,JSON.stringify(args)]));
+  // Screenshots for the owner in every size. The agent only gets their names.
+  async function capture(state){
+    const frames=[];
+    try{
+      for(const {name,width,height,touch} of SIZES){
+        const {frame,error}=await ask(['frame',width,height,Boolean(touch)]);
+        if(error)throw Error(error);
+        frames.push({name,width,height,rgb:Buffer.from(String(frame),'base64')});
+      }
+    }finally{await ask(['restore']).catch(()=>{});}
+    return {captured:options.captures.save(state,frames,/^[0-9a-f]{40,64}$/.test(tree)?tree:'')};
+  }
   const requests=(async()=>{
     for await(const line of createInterface({input:relay.stdout})){
       if(stopped)break;
       let result;
+      clearTimeout(idle); // Also before a command that is refused, which sets it again.
       try{
         const args=JSON.parse(line);
         if(!Array.isArray(args)||!commands.includes(args[0]))throw Error('Unknown browser command');
-        clearTimeout(idle);await closing;
+        if(args[0]==='capture'){
+          if(!options.captures)throw Error('Captures are for the turns that change the work. Use screenshot.');
+          options.captures.check(args[1]);
+        }
+        await closing;
         if(idled&&!['open','run','sync'].includes(args[0]))throw Error('The browser was closed after '+idleMs/60000+' minutes without use. Run open first.');
         if(!active){await start();active=true;idled=false;}
         if(args[0]==='sync'){if(options.review)throw Error('Review session uses the selected commit');await snapshot(false);result={synced:true};}
         else if(args[0]==='run')result=await script(args.slice(1));
-        else result=JSON.parse(await docker(['exec',browser,'node','-e',client,JSON.stringify(args)]));
+        else if(args[0]==='capture')result=await capture(args[1]);
+        else result=await ask(args);
       }catch(e){result={error:e.message.slice(-2400)};if(!active)await cleanup();}
       if(active&&!stopped)idle=setTimeout(()=>{idled=true;closing=cleanup();},idleMs);
       if(!stopped)relay.stdin.write(JSON.stringify(result)+'\n');

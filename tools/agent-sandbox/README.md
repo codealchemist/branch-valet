@@ -94,6 +94,8 @@ The app must support `npm run dev -- --host 0.0.0.0 --port 4173`. Edit turns cop
 
 `browser-tool screenshot` prints the path of a PNG under `/tmp/browser-shots`. The relay writes that file, outside the agent's own sandbox, so it also works in Codex reviews, which are read-only. Claude opens it with its Read tool and Codex with `view_image`. PR reviews get the image itself from the MCP tool. Folders older than a day are removed with the next screenshot.
 
+`browser-tool capture NAME` saves the current state in four screen sizes in a folder on the Mac, for the owner to look at before merging. The agent gets only the file names. See [local captures](../../docs/local-captures.md).
+
 `image-optimize SOURCE DESTINATION.webp` makes the small version of a documentation image. See [documentation images](../../docs/documentation-images.md).
 
 `browser-tool run SCRIPT` runs a script from `package.json`, such as `check` or `test`, in the app container. That container has the project's dependencies and a writable `/tmp`, but no network and no credentials. Reviewers have no dependencies in their own checkout, so this is how they run the project's checks. A script stops after five minutes.

@@ -47,7 +47,8 @@ Use `browser-tool` in a dispatcher checkout for changes that show on screen, bot
 
 1. `browser-tool open`, then interact: `click SELECTOR`, `point X Y`, `key KEY`, `fill SELECTOR TEXT`, `wait SELECTOR_OR_MS`, `size WIDTH HEIGHT`. Use `sync` after edits and `reload` when needed.
 2. `browser-tool screenshot` prints the path of a PNG. Open that file with your image tool (Read in Claude Code, view_image in Codex) and describe what you see. A saved screenshot that nobody looked at is not a check.
-3. `text`, `logs` and `webgl` help to find problems. `eval JAVASCRIPT` runs code in the page. If the repository documents a debug helper, use it to reach a state quickly.
+3. `browser-tool capture NAME` saves the current state for the owner, on the owner's computer, in four screen sizes. Do this only when your work changes what shows on screen, after your last change and `sync`. Bring the app to each state that changed, at most six, and give it a short name such as `door-open`. It can take a few minutes, so allow five. You get only the file names, so it does not replace your own check with `screenshot`. Do not mention captures in the summary. If it fails, go on without it. Reviews have no captures.
+4. `text`, `logs` and `webgl` help to find problems. `eval JAVASCRIPT` runs code in the page. If the repository documents a debug helper, use it to reach a state quickly.
 
 WebGL runs in software here, at one or two frames per second. A click can take ten seconds or more, so wait for it, and do not report the frame rate as a defect.
 

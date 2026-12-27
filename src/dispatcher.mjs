@@ -8,6 +8,8 @@ import {requireMigrated} from "./migrate.mjs";
 import {scheduleUpdates} from './security.mjs';
 import {oneByOne,pendingLabel,pendingText} from './approvals.mjs';
 import {cleanClosedIssue,cleanMergedPrs,cleanupText} from './pr-cleanup.mjs';
+import {capturesOf,keepCapturesClean,removeCaptures} from './captures.mjs';
+import {openPage} from './usage-page.mjs';
 import {keepClean} from './docker-cleanup.mjs';
 import {describe} from "./privacy.mjs";
 import {decisionView} from "./divergence-view.mjs";
@@ -707,7 +709,7 @@ function menuRows(){
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...conflictButton(),...pauseButton(),...readReviewButton(),...reviewButtons(),...chooseButton(),flowButton(),...stepsButton(),...agentItems,...fixed.slice(1,4)],
+  [...haltButtons(),workButton(),...conflictButton(),...pauseButton(),...readReviewButton(),...captureButton(),...reviewButtons(),...chooseButton(),flowButton(),...stepsButton(),...agentItems,...fixed.slice(1,4)],
   [fixed[0],{label:"Pull requests",shortcut:"p",action:openPulls},...fixed.slice(4)],
   containerItems()
  ];
@@ -750,6 +752,14 @@ function reviewerFor(q){
  return agents.find(agent=>freeFor(agent,"review"))||agents[0];
 }
 const readReviewButton=()=>openPr()?.reviews.length?[{label:"Read review",shortcut:"V",action:openReview}]:[];
+// Screenshots of the change on this computer.
+const captureButton=()=>{
+ const q=currentIssue(),pr=openPr(),found=q&&capturesOf(s.repo,{issue:q.number,pr:pr?.number,head:pr?.headRefOid});
+ return found?[{label:"Captures",shortcut:"S",action:()=>confirmFirst({title:found.text,label:"Captures",items:[
+  {label:"Open folder",shortcut:"o",action:()=>{mainMenu();openPage(found.dir);}},
+  {label:"Delete",shortcut:"d",action:()=>confirmFirst({title:"Delete the "+found.text+"?",label:"Delete",run(){removeCaptures(found.dir);msg("Captures deleted.");}})}
+ ]})}]:[];
+};
 const reviewButtons=()=>[reviewButtonFor(currentIssue())].filter(Boolean);
 function reviewButtonFor(q){
  if(!q||find(q,"status:")!=="status:in-review")return null;
@@ -1161,11 +1171,11 @@ async function loadRuntimeSessions(){
 // PR checkouts: at startup and after a merge.
 async function cleanPrCheckouts(){
  if(!s.cleanPrs)return;
- s.cleanPrs=false;void sweepDocker?.();
+ s.cleanPrs=false;void sweepDocker?.();void sweepShots?.();
  try{const text=cleanupText(await cleanMergedPrs(s.repo));if(text)msg(text);}
  catch(e){s.error="PR checkout cleanup: "+clip(e.stderr||e.message,70);}
 }
-let sweepDocker;
+let sweepDocker,sweepShots;
 async function cleanMergedSessions(){
  for(const number of [...s.sessionIssues]){
   const branch="agent/issue-"+number;
@@ -1844,5 +1854,5 @@ startExport({repo:s.repo,say:msg});
 poll();sample();
 keepAwake();setInterval(keepAwake,5000);
 scheduleUpdates(msg);
-sweepDocker=keepClean(msg);
+sweepDocker=keepClean(msg);sweepShots=keepCapturesClean(s.repo);
 }

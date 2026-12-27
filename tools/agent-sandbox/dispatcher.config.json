@@ -23,6 +23,16 @@
     }
   },
   "buildCache": {"enabled": true, "keepGB": 4, "keepDays": 3},
+  "captures": {
+    "maxStates": 6,
+    "keepDays": 7,
+    "sizes": [
+      {"name": "desktop", "width": 1920, "height": 1080},
+      {"name": "laptop", "width": 1366, "height": 768},
+      {"name": "tablet", "width": 820, "height": 1180, "touch": true},
+      {"name": "phone", "width": 844, "height": 390, "touch": true}
+    ]
+  },
   "system": {"enabled": true, "macDiskGB": 10, "dockerDiskGB": 5, "swapMiBPerMinute": 50, "dockerMemoryPercent": 70, "loadPerCore": 2, "settleMinutes": 2},
   "turns": {
     "normalMinutes": {"development": 45, "fix": 30, "review": 20},
