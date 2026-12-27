@@ -101,6 +101,7 @@ Ask Duet, for example "why did issue 40 fail?". The session reads the answer wit
 | You stopped it, its container restarted or its console closed | The step it was in |
 | The tests of a pull request failed, in an update, a conflict fix or a test you started | The same as for failed checks. A run stopped after 5 minutes says so |
 | The tests of a pull request have no result | Whether they never started or were cut off, and their last activity |
+| The [push is too large](../README.md#push-size) | Its size, the limit and the largest new files |
 
 **This text leaves your computer.** It becomes part of the session's conversation, which Anthropic stores, and Duet reads it. It can contain test names, file names, short pieces of code and error messages of your project. Keys, credentials and personal data that the built-in privacy rules recognize are replaced, as on the confirmation button. **Those rules cannot recognize everything:** a password in an unusual format, inside an error message, could pass. The full log and the diff stay on your computer. Of the agent's output, Duet can get only a [summary](#job-logs).
 

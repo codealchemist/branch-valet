@@ -83,7 +83,7 @@ function checked(run){
 // The names of the failed tests of one saved run, or the end of its output.
 export const runSummary=run=>{const {tests}=run.result==='Failed'?checked(run):{tests:[]};return tests.length?tests.map(name=>diagnostic(name)).join(' · ').slice(0,300):diagnostic(run.log).slice(-500);};
 // Returns null while nothing stopped. cause is one of: usage-limit, tests, environment, agent,
-// no-submission, interrupted, limit, error, or the kind of the pending decision.
+// no-submission, interrupted, limit, push-size, error, or the kind of the pending decision.
 export function explain(state={},head){
   const check=lastCheck(state,head),waits=Boolean(state.pending);
   if(check&&!waits)return check.result==='passed'?null:explainCheck(check);
@@ -92,12 +92,12 @@ export function explain(state={},head){
   const run=(state.history||[]).at(-1),reason=state.reason||'',pending=state.pending,step=check?.step||lastStep(state);
   const cause=pending&&FINDINGS[pending.kind]||(end==='interrupted'?'interrupted':state.limit?'usage-limit':
     /^Verification failed three times/.test(reason)?'tests':/^Agent stopped without submitting/.test(reason)?'no-submission':/^Agent exited/.test(reason)?'agent':
-    /^Two automatic review rework/.test(reason)?'limit':run?.result==='Infrastructure'&&/^Verification/.test(step)?'environment':'error');
+    /^Two automatic review rework/.test(reason)?'limit':TOO_LARGE.test(reason)?'push-size':run?.result==='Infrastructure'&&/^Verification/.test(step)?'environment':'error');
   // An agent that stopped during a repair still has the failed tests to fix.
   const failed=run?.result==='Failed'&&state.repair?{...checked(run),attempts:state.failures,commit:run.sha}:null;
   return {outcome:end,step,cause,reason:/^Decision saved/.test(reason)?'':reason,updated:state.updated,checks:failed,pending,limit:cause==='usage-limit'?state.limit:undefined,system:pending?undefined:state.system};
 }
-const RUNS='Running tests';
+const RUNS='Running tests',TOO_LARGE=/^Push too large: /;
 // A step of the update of a pull request.
 function explainCheck({step,sha,updated,result,phase,log,limit,system,reason=''}){
   const tests=step===STEPS.tests,ran=phase===RUNS,at=phase?' Its last activity was "'+phase+'".':'';
@@ -107,7 +107,7 @@ function explainCheck({step,sha,updated,result,phase,log,limit,system,reason=''}
     result==='running'?(tests?ran?'The tests started, but were cut off before they ended.':'The tests never started.'+at:'This step was cut off.'+at)+' The console closed or its process stopped.':
     (tests?ran?'The tests started, but did not finish. ':'The tests never started. ':'')+(checks?lines(reason)[0]||'':reason);
   return {outcome:limit?'needs-you':['running','unknown'].includes(result)?'interrupted':'failed',step,
-    cause:limit?'usage-limit':result==='failed'?'tests':result==='error'?tests?'environment':'error':'interrupted',reason:say,updated,checks,limit,system};
+    cause:limit?'usage-limit':result==='failed'?'tests':result==='error'?tests?'environment':TOO_LARGE.test(reason)?'push-size':'error':'interrupted',reason:say,updated,checks,limit,system};
 }
 const testLine=({failed,script,attempts,guard})=>(guard?count(failed,'change')+' to the existing tests without a reason':failed?count(failed,script&&/type|lint|tsc/.test(script)?'problem':'test')+' failed':'The checks failed')+(script?' in npm run '+script:'')+(attempts>1?', after '+attempts+' attempts':'');
 

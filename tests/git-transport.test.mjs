@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {createServer} from 'node:http';
 import {chmodSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {findingReader,gitTransport,ciChanges,textPrivacy} from '../src/git-transport.mjs';
+import {LIMIT} from '../src/push-size.mjs';
 import {maskDiff,valueHash} from '../src/privacy.mjs';
 import {scanSecrets} from '../src/secret-scanner.mjs';
 import {issueContext} from '../src/issue-context.mjs';
@@ -46,7 +49,7 @@ exec env -u GH_TOKEN "$@"
   const scan=(files,options)=>scanSecrets(files,{...options,run,schedule:(kind,opts,work)=>work({container:'scan'})});
   const at=folder=>gitTransport({repo:'o/r',container:'box',dir:folder,run,scan,root:join(root,'state')});
   const texts=(options={})=>textPrivacy({repo:'o/r',run,scan,root:join(root,'state'),...options});
-  return {root,remote,seed,dir,texts,git,commit,base,head,at,transport:at(dir),log:()=>readFileSync(log,'utf8')};
+  return {root,remote,seed,dir,texts,run,scan,git,commit,base,head,at,transport:at(dir),log:()=>readFileSync(log,'utf8')};
 }
 
 test('issue work is prepared, collected and pushed without a token in the container',async t=>{
@@ -272,4 +275,41 @@ test('a value that no rule finds again hides its whole line',()=>{
 test('a name is masked wherever the diff has it',()=>{
   const text='by Ana Lopez\nAna  Lopez wrote it';
   assert.doesNotMatch(maskDiff('@@ -0,0 +1,2 @@\n+'+text.replace('\n','\n+'),{text,people:['Ana Lopez'],hidden:[valueHash('Ana Lopez')]}),/Lopez/);
+});
+
+test('a push is measured with every commit, and one over the limit never leaves the computer',async t=>{
+  const {remote,dir,git,commit,base,transport}=await setup(t);
+  await transport.checkout({kind:'work',number:7});
+  const small=await commit(dir,{'b.txt':'new\n'},'small');
+  assert.ok((await transport.privacy({sha:small,base})).size.bytes<2000);
+  await commit(dir,{'docs/view 1.bin':randomBytes(1500000)},'heavy');
+  await git(dir,'rm','-q','docs/view 1.bin');
+  const deleted=await commit(dir,{'b.txt':'newer\n'},'without it');
+  const {size}=await transport.privacy({sha:deleted,base});
+  assert.ok(size.bytes>1500000&&size.bytes<1520000);
+  assert.deepEqual(size.files[0],{path:'docs/view 1.bin',bytes:1500000});
+  for(let part=0;part<3;part++)await commit(dir,{['art/part'+part+'.glb']:randomBytes(17000000)},'model '+part);
+  const sha=await git(dir,'rev-parse','HEAD');
+  assert.ok(LIMIT<52500000);
+  for(const check of ['privacy','push'])
+    await assert.rejects(transport[check]({sha,base,branch:'agent/issue-7'}),/^Error: Push too large: 52\.\d MB, and the limit is 50 MB\. Largest new files: art\/part\d\.glb 17\.0 MB.*Nothing was sent to GitHub\.$/);
+  await assert.rejects(git(remote,'rev-parse','--verify','-q','agent/issue-7'));
+});
+
+test('an HTTP error of GitHub is shown with the size of the push',async t=>{
+  const {root,dir,commit,base,transport,run,scan}=await setup(t);
+  await transport.checkout({kind:'work',number:7});
+  const sha=await commit(dir,{'b.txt':'new\n'},'work');
+  const server=createServer((request,response)=>{response.statusCode=400;response.end();});
+  await new Promise(done=>server.listen(0,'127.0.0.1',done));t.after(()=>server.close());
+  const web=(file,args,options={})=>run(file,args,{...options,env:{...(options.env||process.env),no_proxy:'127.0.0.1',NO_PROXY:'127.0.0.1'}});
+  // Only the push goes to the server: everything else reads the local copy.
+  const to='http://127.0.0.1:'+server.address().port+'/r.git';
+  const pushing=(file,args,options)=>web(file,args.includes('push')?args.map(arg=>arg==='https://github.com/o/r.git'?to:arg):args,options);
+  const other=gitTransport({repo:'o/r',container:'box',dir,run:pushing,scan,root:join(root,'state')});
+  await assert.rejects(other.push({sha,branch:'agent/issue-7',base}),error=>{
+    assert.match(error.message,/^GitHub refused the upload \(HTTP 400\)\. The push was 0\.0 MB, within the limit of 50 MB\.\n.*400/s);
+    assert.match(error.cause.cmd,/^git /);
+    return true;
+  });
 });

@@ -390,6 +390,20 @@ Before the security review, and again right before every push, BranchValet looks
 
 Personal data already in the files of the base branch does not ask again, and neither do reserved examples such as `example.com` addresses or GitHub `noreply` addresses. A clean result means that no rule matched. Unusual formats, names of people who are not in the history and text inside images can be missed. Manual pushes, and issues or comments written on GitHub or with Claude Duet, are not checked. There is no step between them and GitHub, so [whoever creates the issue](docs/new-issues.md) is responsible for checking it, also when that is an agent. The [security architecture](docs/security-architecture.md#privacy-check) has the details.
 
+## Push size
+
+BranchValet measures what a push would send before the Privacy step and the tests, and again right before the push. It counts every commit that is not on GitHub yet, so a file that a later commit deletes still counts.
+
+| Size | What happens |
+| --- | --- |
+| Up to 1 MiB | Nothing is shown |
+| Over 1 MiB | The work goes on. **f** and **e** show the size and the largest new files |
+| Over 50 MB, or a file over 100 MB | The work stops as "Push too large", with the largest files. Nothing is sent |
+
+GitHub accepts [files of up to 100 MB and pushes of up to 2 GB](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits). The 50 MB limit is BranchValet's own, `LIMIT` in `src/push-size.mjs`. To continue, ask the agent in a discussion to rebuild its unpublished commits without the large files. A new commit that deletes them does not make the push smaller.
+
+If GitHub answers a push with an HTTP error, the reason includes the size of the push. **HTTP 400 on a push over 1 MiB** usually means an old git: before 2.45 (and 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 and 2.44.1), git cuts these pushes short when it uses curl 8.7.0 or 8.7.1, as in some versions of macOS. The Issues console warns about it when it opens. Update git, for example with `brew upgrade git`.
+
 ## Shared resource scheduler
 
 Press **J** in either dashboard to inspect running jobs, elapsed time, reservations and queue reasons across both tools. Use the wheel, **↑/↓** or **PgUp/PgDn** to scroll and **Esc** to return. Start both consoles with the same OS user, Docker engine and state directory. Restart both consoles after changing [the resource settings](tools/agent-sandbox/dispatcher.config.json).

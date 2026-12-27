@@ -6,6 +6,7 @@ import {describeFinding} from './advisories.mjs';
 import {resources,agentExec} from './resource-scheduler.mjs';
 import {watched} from './turn-watch.mjs';
 import {modelEnv,turnModel,withModel} from './agent-models.mjs';
+import {sizeNote} from './push-size.mjs';
 import {createHash} from 'node:crypto';
 import {approved,oneByOne,requests,validateChange,alerts,pause} from './approvals.mjs';
 import {acceptedHashes,describe,isSecret,redact,summary as privacySummary} from './privacy.mjs';
@@ -166,7 +167,8 @@ async function scanPublished(sha,state,submission){
   if(scanned?.key!==key){
     const result=await transport.privacy({sha,base,expected:pr?expected:undefined,texts,onWait});
     for(const problem of result.problems)console.error('Privacy policy ignored in part: '+problem);
-    scanned={key,findings:result.findings};
+    scanned={key,findings:result.findings,size:sizeNote(result.size)};
+    if(scanned.size)console.log(scanned.size);
   }
   return scanned.findings;
 }
@@ -179,7 +181,9 @@ async function decideFindings(kind,name,findings,sha,state,submission){
 }
 async function checkPrivacy(sha,state,stage,submission){
   stage('Privacy scan · checking every unpublished commit');
-  await decideFindings('privacy','Privacy',(await scanPublished(sha,state,submission)).filter(item=>!isSecret(item)),sha,state,submission);
+  const findings=(await scanPublished(sha,state,submission)).filter(item=>!isSecret(item));
+  state.pushSize=scanned.size||undefined;
+  await decideFindings('privacy','Privacy',findings,sha,state,submission);
 }
 async function checkSecrets(sha,state,stage,submission){
   stage('Security scan · looking for keys and credentials in every unpublished commit');

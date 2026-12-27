@@ -9,6 +9,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {POLICY,acceptedHashes,describe,inspectFiles,isSecret,maskDiff,parsePolicy,readText,valueHash} from './privacy.mjs';
+import {checkSize,measure,refused} from './push-size.mjs';
 
 const exec=promisify(execFile);
 const hash=text=>createHash('sha256').update(text).digest('hex');
@@ -220,21 +221,25 @@ export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
     const tips=[];
     for(const id of new Set([base,expected].filter(Boolean)))if(await exists(id))tips.push(id);
     const published=[...new Set([...tips,...refs])];
+    // First, because a push that is too large is not worth checking or testing.
+    const size=await measure(feed,sha,published);
+    checkSize(size);
     const files=[...await unpublished(sha,published),...texts.map(({place,scope,text})=>({place,scope,buffer:Buffer.from(String(text||'')),before:[]}))];
     const policy=await policyAt(base);
     const findings=await inspectFiles(files,{...await collaborators(tips),policy,known:values=>already(values,tips),scan,label:repo+' privacy scan',onWait});
-    return {findings,problems:policy.problems};
+    return {findings,problems:policy.problems,size};
   }
   // approved: the key of the CI changes you accepted. Checked again here, on
   // the host, because GitHub accepts them from a token with the workflow scope.
   // cleared: the keys of the privacy findings you accepted. Everything the push
   // and its texts would publish is scanned again right before it.
   async function push({sha,branch,base,expected,approved,cleared=[],texts,onWait}){
-    const known=new Set(cleared),open=(await privacy({sha,base,expected,texts,onWait})).findings.filter(item=>!known.has(item.key));
+    const known=new Set(cleared),{findings,size}=await privacy({sha,base,expected,texts,onWait}),open=findings.filter(item=>!known.has(item.key));
     if(open.length)throw Error('Private data without your approval: '+open.slice(0,5).map(describe).join('; ')+(open.length>5?' and '+(open.length-5)+' more':'')+'. Run the security checks again.');
     const {files,key}=await changes(sha,base,expected);
     if(key&&key!==approved)throw Error('CI files changed without your approval: '+files.join(', ')+'. Run the security checks again.');
-    await host('push','-q',url,sha+':refs/heads/'+branch);
+    try{await host('push','-q',url,sha+':refs/heads/'+branch);}
+    catch(error){throw await refused(error,size);}
   }
   return {sync,checkout,privacy,push};
 }

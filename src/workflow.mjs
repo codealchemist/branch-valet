@@ -39,6 +39,7 @@ export function graph(state,{timeline=true,diagram=true,head}={}){
   const lines=[state.provider+' · '+(state.held?'Awaiting user review':stage)+(state.held||stage==='Published'?'':' · '+elapsed+'s'),
     '',...(diagram?[...flowLines(workflowSteps(state),{styled:false,frame:'▶'}),'']:[]),
     'Verification failures  '+failures+'/3',...(state.held||state.interrupted||['failed','error'].includes(check?.result)?['',...failureLines(state,head),'']:[state.reason||''])];
+  if(state.pushSize)lines.push(state.pushSize);
   if(state.privacy)lines.push(state.privacy.summary);
   if(state.secrets)lines.push(state.secrets.summary);
   if(state.security){

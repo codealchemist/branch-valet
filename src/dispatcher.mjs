@@ -56,6 +56,7 @@ import path from "node:path";
 import fs from "node:fs";
 import {spawn,execFile} from "node:child_process";
 import {promisify} from "node:util";
+import {gitWarning} from "./push-size.mjs";
 import {refresh} from "./usage.mjs";
 import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
 import {fileURLToPath} from "node:url";
@@ -1828,6 +1829,7 @@ try{
  process.once("exit",close);
  if(others.length){process.stdout.write(openWarning(others));if(await nextKey()!=="y")process.exit(0);}
 }catch(e){msg("Could not check for other open consoles: "+e.message,15000);}
+gitWarning().then(text=>text&&msg(text,30000));
 try{await ensureStandardLabels();}catch(e){console.error("Could not create or list standard issue labels. Ensure the GitHub credentials can write repository labels.\n"+(e.stderr||e.message));process.exit(1);}
 const handleShutdown=()=>{if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)return;cleanup();process.exit(0);};
 process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);
