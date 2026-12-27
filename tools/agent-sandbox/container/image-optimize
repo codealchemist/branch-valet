@@ -1,0 +1,91 @@
+#!/usr/bin/python3 -I
+"""Make a small WebP of an image for the documentation, or list the images that are too heavy."""
+import argparse
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+EDGE = 1920
+QUALITY = 85
+FORMATS = ("PNG", "JPEG", "WEBP", "BMP", "TIFF")
+FILE_LIMIT = 40 << 20
+# An image is too heavy when a new version takes at most this part of it and saves this
+# much. The margin keeps the tool's own output, and other good files, from being reported.
+PART = 0.6
+SAVES = 50_000
+
+
+def encode(data):
+    """The smaller of a WebP that looks the same and one that is the same, without metadata."""
+    with Image.open(io.BytesIO(data), formats=FORMATS) as source:
+        if source.width * source.height > 24_000_000:
+            raise ValueError("it exceeds 24 megapixels")
+        if getattr(source, "n_frames", 1) > 1:
+            raise ValueError("it has several frames, and only one would be left")
+        # The colors depend on the profile, so it stays. It says nothing private.
+        profile = source.info.get("icc_profile") if source.mode in ("RGB", "RGBA") else None
+        picture = ImageOps.exif_transpose(source).convert("RGBA")
+    if picture.getchannel("A").getextrema()[0] == 255:
+        picture = picture.convert("RGB")
+    before = picture.size
+    picture.thumbnail((EDGE, EDGE), Image.Resampling.LANCZOS)
+    versions = []
+    # The slowest lossless settings take 25 times longer and save 4%.
+    for options in ({"quality": QUALITY, "method": 6}, {"lossless": True, "quality": 75, "method": 4}):
+        output = io.BytesIO()
+        picture.save(output, "WEBP", icc_profile=profile or b"", **options)
+        versions.append(output.getvalue())
+    return min(versions, key=len), before, picture.size
+
+
+def optimize(source, target):
+    target = Path(target) if target else Path(source).with_suffix(".webp")
+    if target.suffix.lower() != ".webp":
+        raise ValueError("the destination must end in .webp")
+    data = Path(source).read_bytes()
+    if len(data) > FILE_LIMIT:
+        raise ValueError("it is over 40 MB")
+    result, before, after = encode(data)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as handle:
+        handle.write(result)
+    os.chmod(handle.name, 0o644)
+    os.replace(handle.name, target)
+    print("%s  %dx%d  %d KB, was %dx%d  %d KB" % (target, *after, len(result) // 1000, *before, len(data) // 1000))
+
+
+def check(blobs):
+    """One line of JSON for each Git blob that is too heavy. Others are not reported."""
+    for blob in blobs:
+        data = subprocess.run(["git", "--no-replace-objects", "cat-file", "blob", blob], stdout=subprocess.PIPE, check=True).stdout
+        if len(data) < SAVES or len(data) > FILE_LIMIT:
+            continue
+        try:
+            result, _, _ = encode(data)
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as error:
+            print("Not checked: %s: %s" % (blob, error), file=sys.stderr)
+            continue
+        if len(result) <= len(data) * PART and len(data) - len(result) >= SAVES:
+            print(json.dumps({"blob": blob, "size": len(data), "optimized": len(result)}))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", nargs="+", help="The image, then optionally the .webp file to write")
+    parser.add_argument("--check", action="store_true", help="Take Git blobs instead of files and list the heavy ones")
+    args = parser.parse_args()
+    if not args.check and len(args.source) > 2:
+        parser.error("one image at a time: image-optimize SOURCE [DESTINATION.webp]")
+    try:
+        if args.check:
+            check(args.source)
+        else:
+            optimize(args.source[0], args.source[1] if len(args.source) == 2 else None)
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Cannot optimize the image: {error}\n")

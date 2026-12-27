@@ -301,6 +301,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Dashboard export](docs/dashboard-export.md) covers the JSON file with the issues, PRs and runs of each repository.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Test guard](docs/test-guard.md) covers how BranchValet notices deleted, skipped or loosened tests, and what an agent has to explain.
+- [Documentation images](docs/documentation-images.md) covers how screenshots for the docs are kept small.
 - [System failures](docs/system-failures.md) covers how BranchValet tells failures of the computer from those of the work.
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.

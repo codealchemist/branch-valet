@@ -8,6 +8,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --chmod=0555 container/image-preview /usr/local/bin/image-preview
+COPY --chmod=0555 container/image-optimize /usr/local/bin/image-optimize
 COPY container/browser-tool /usr/local/bin/browser-tool
 COPY container/browser-mcp /usr/local/bin/browser-mcp
 COPY container/agent-usage /usr/local/bin/agent-usage

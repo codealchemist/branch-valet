@@ -31,6 +31,14 @@ Keep private data out of files, commit messages and summaries: keys, credentials
 
 Only for repositories with Blender scripts. Use the dispatcher's offline queue from the repository root. `blender-job --check path/to/model.py` validates a script, and `blender-job path/to/model.py [ARGUMENT] --pull OUTPUT_DIR` exports its models. A `lib_blender.py` next to the script is included automatically. Inspect the results before you move generated models into the project. A Blender MCP connection does not work in this container.
 
+## Documentation images
+
+Commit an image for documentation only when it helps the reader or the task asks for one. Optimize it before the first commit, because a push publishes every version that you committed:
+
+    image-optimize /tmp/browser-shots/LEASE/123.png docs/captures/door-open.webp
+
+It writes a WebP of at most 1920 pixels a side, without metadata, and prints the size. Open the result and check that small text is readable, then link that file. Never commit the original PNG. The dispatcher measures the documentation images of every commit and sends heavy ones back. Icons, share images and other files that the app itself loads keep the format they need.
+
 ## Test the app
 
 Use `browser-tool` in a dispatcher checkout for changes that show on screen, both when you implement and when you review. The app and Chromium start on first use and stay alive until the turn ends.

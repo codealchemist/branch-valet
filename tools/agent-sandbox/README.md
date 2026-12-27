@@ -94,6 +94,8 @@ The app must support `npm run dev -- --host 0.0.0.0 --port 4173`. Edit turns cop
 
 `browser-tool screenshot` prints the path of a PNG under `/tmp/browser-shots`. The relay writes that file, outside the agent's own sandbox, so it also works in Codex reviews, which are read-only. Claude opens it with its Read tool and Codex with `view_image`. PR reviews get the image itself from the MCP tool. Folders older than a day are removed with the next screenshot.
 
+`image-optimize SOURCE DESTINATION.webp` makes the small version of a screenshot that goes in the repository. See [documentation images](../../docs/documentation-images.md).
+
 `browser-tool run SCRIPT` runs a script from `package.json`, such as `check` or `test`, in the app container. That container has the project's dependencies and a writable `/tmp`, but no network and no credentials. Reviewers have no dependencies in their own checkout, so this is how they run the project's checks. A script stops after five minutes.
 
 GitHub Copilot does not use these containers. It works on GitHub's machines and has its own Playwright browser. To give it the project's dependencies, add `.github/workflows/copilot-setup-steps.yml` with `npm ci` to the default branch of the target repository. Copilot reviews use the same file. See [GitHub's guide](https://docs.github.com/en/copilot/how-tos/agents/copilot-coding-agent/customizing-the-development-environment-for-copilot-coding-agent).

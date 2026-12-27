@@ -27,6 +27,7 @@ import {tracked} from './pr-checks.mjs';
 import {teeOutput} from './job-logs.mjs';
 import {commentGuide,finalMessage,readable,withoutOldOutput} from './task-output.mjs';
 import {REASONS,explained,guardLog,guardRequest,guardSummary,inspectTests,readReasons,reasonsGuide,unexplained} from './test-guard.mjs';
+import {heavyImages,imageList,imageRequest} from './doc-images.mjs';
 import {gitTransport,ciDiff,ciChanges} from './git-transport.mjs';
 
 const exec=promisify(execFile);
@@ -424,7 +425,20 @@ async function prepare(state,stage){
   prepared=true;
   if(!edit&&(submission?.ready||finished)&&!instructions)return sha;
 }
-async function implement(repair,stage,state){
+// Documentation images of this work that need optimizing. It never stops the work: an
+// agent container from before this tool, or an image it cannot read, only gives a notice.
+async function findHeavyImages(sha){
+  try{
+    return await heavyImages({git,sha,published:[base,await remoteHead()],measure:blobs=>run('docker',[...docker,'image-optimize','--check',...blobs])});
+  }catch(error){
+    const old=[126,127].includes(error.code);
+    console.error('Documentation images were not checked: '+(old?'restart the agent containers to get image-optimize.':redact(String(error.stderr||error.message)).trim().slice(-300)));
+    return [];
+  }
+}
+// Turns of this run that only optimized images. They are no failed verification.
+const IMAGE_TURNS=2;
+async function implement(repair,stage,state,imageTurns=0){
   if(!prepared||state.recovery){
     for(let attempt=1;;attempt++){
       try{const ready=await prepare(state,stage);delete state.recovery;if(ready)return ready;break;}
@@ -436,7 +450,7 @@ async function implement(repair,stage,state){
       }
     }
   }
-  const phase=repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
+  const phase=imageTurns?'Implementation · optimizing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
   const message=(edit?prompt:repair||prompt+feedback)+
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
@@ -510,7 +524,15 @@ async function implement(repair,stage,state){
     state.proposal={sha,base:prBase,onto,expected,branch,provider,dir,container,requested:Boolean(ready),summary:ready||await git('log','-1','--format=%s',sha)};
     // Before the checks, because the reasons are part of what a push publishes.
     await checkTests(sha,state,onto||base);
+    const images=await findHeavyImages(sha);
+    if(images.length)console.error('Heavy documentation images: '+imageList(images)+'. Ask the agent to use image-optimize before you push.');
     return null;
+  }
+  const images=await findHeavyImages(sha);
+  if(images.length){
+    if(imageTurns<IMAGE_TURNS)return implement(imageRequest(sha,images,await remoteHead()||await git('merge-base',base,'HEAD')),stage,state,imageTurns+1);
+    console.error('These documentation images are still heavy: '+imageList(images));
+    stage('Implementation · '+images.length+' heavy image'+(images.length===1?'':'s')+' left');
   }
   await checkTests(sha,state);
   await inspect(sha,state,stage,{ready:true});
