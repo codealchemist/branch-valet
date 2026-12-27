@@ -21,6 +21,8 @@ function when(at,now){
   const near=Math.abs(at-now)<6*DAY;
   return new Date(at).toLocaleDateString('en-US',near?{weekday:'short'}:{month:'short',day:'numeric'})+' '+clock(at);
 }
+// The same without the time, for a day that is not today.
+const day=(at,now)=>when(at,now).replace(/ \d\d:\d\d$/,'');
 const minutes=ms=>{const all=Math.max(0,Math.floor(ms/MINUTE));return all<120?all+' min':Math.floor(all/60)+' h '+all%60+' min';};
 const plural=(n,word)=>n+' '+word+(n===1?'':'s');
 const oneLine=text=>clean(String(text??'')).replace(/\s+/g,' ').trim();
@@ -77,17 +79,17 @@ function systemBlock({system,now,errors},width,panel,detail=2){
   const pressure={2:'high',4:'critical'}[computer?.pressure];
   const status=found.length?found.flatMap(text=>wrap(text,width-2).map((line,i)=>[[(i?'  ':ALERT)+line,RED]])):[computer?[[WORKS,GREEN],['no problem found']]:[[WAITS+'checking',DIM]]];
   const recent=failure&&now-failure.at<60*MINUTE,late=recent?RED:DIM;
-  const failed=failure&&when(failure.at,now)+(failure.number?' · '+(failure.on==='pr'?'PR ':'issue ')+failure.number:''),often=lastHour>1?' · '+lastHour+' in an hour':'';
+  const what=failure?.number?' · '+(failure.on==='pr'?'PR ':'issue ')+failure.number:'',failed=failure&&when(failure.at,now)+what,often=lastHour>1?' · '+lastHour+' in an hour':'';
   // One that just happened is read whole, or almost.
   const reason=failure&&(recent&&detail>1?wrap(oneLine(failure.text),width-2).slice(0,3):[oneLine(failure.text)]).map(line=>[['  '+line,late]]);
   if(panel){
     const row=(name,value,tone)=>[['  '+name.padEnd(15),tone],[value,tone]];
     return {...block,edge:found.length?RED:undefined,items:[[...status,
       ...(computer?.diskFreeGB===undefined||!detail?[]:[row('Disk',computer.diskFreeGB+' GB free')]),
-      ...(pressure?[row('Memory',pressure+' pressure',YELLOW)]:[]),
-      ...(share===undefined||!detail?[]:[row('Docker memory',share+'% used ('+when(docker.at,now)+')')]),
+      ...(pressure?[row('Mac memory',pressure==='high'?'short':'critical',YELLOW)]:[]),
+      ...(share===undefined||!detail?[]:[choose(width,...[when,day].map(say=>row('Docker memory',share+'% used ('+say(docker.at,now)+')')))]),
       ...(computer?.load&&computer.cores&&detail>1?[row('Load',computer.load[1]+' for '+computer.cores+' cores')]:[]),
-      ...(failure?[choose(width,...[often,''].map(more=>[[(recent?ALERT:'  ')+'Last failure   '+failed+more,late]])),...(detail?reason:[])]:[])]]};
+      ...(failure?[choose(width,...[failed+often,failed,day(failure.at,now)+what].map(text=>[[(recent?ALERT:'  ')+'Last failure   '+text,late]])),...(detail?reason:[])]:[])]]};
   }
   const facts=[...(pressure?['memory pressure '+pressure]:[]),...(computer?.diskFreeGB===undefined?[]:['disk '+computer.diskFreeGB+' GB free']),
     ...(share===undefined?[]:['Docker memory '+share+'% used ('+when(docker.at,now)+')']),...(computer?.load&&computer.cores?['load '+computer.load[1]+' for '+computer.cores+' cores']:[])];
@@ -137,12 +139,12 @@ function usageBlock({usage,now,errors},width,panel){
       const reset=Date.parse(resetsAt);
       return {label:windowName(period||length).replace(/ hours$/,' h'),percent:availablePercent,until:when(reset,now),passed:reset<=now};
     });
-    const amount=(item,size,until=' until ')=>item.passed?[['reset at '+item.until+', not read yet',DIM]]:
+    const amount=(item,size,until=' until ')=>item.passed?choose(width-8,[['reset at '+item.until+', not read yet',DIM]],[['reset, not read yet',DIM]]):
       [...(size?[...bar(item.percent/100,size,level(item.percent)||GREEN),[' ']]:[]),[left(item.percent),level(item.percent)],...(until?[[until+item.until,DIM]]:[])];
     const rowsOf=(size,until)=>all.map(item=>[['  '+item.label.padEnd(6)],...amount(item,size,until)]);
     if(panel)return [[[name.padEnd(8),BOLD],...(stop.length?stop:[['read '+when(Date.parse(readAt),now),DIM]])],
       // The same length for all the bars, so that they can be compared.
-      ...([12,10,8,6,4].map(size=>rowsOf(size)).find(rows=>rows.every(row=>cells(row)<=width))||rowsOf(4,''))];
+      ...([...[12,10,8,6,4,0].map(size=>rowsOf(size)),rowsOf(0,' to ')].find(rows=>rows.every(row=>cells(row)<=width))||rowsOf(0,''))];
     const line=(size,until)=>[[name.padEnd(8)],...stop,...all.flatMap((item,i)=>[[(i||stop.length?'  ':'')+item.label+' '],...amount(item,size,until)])];
     return [choose(width,line(10),line(5),line(0),line(0,' to '),line(0,''))];
   });
@@ -175,6 +177,12 @@ function fitting(items,room){
 }
 const headed=(block,most)=>({...block,right:block.count?block.items.length+(most<block.items.length?' · '+(block.items.length-most)+' more':''):block.right});
 
+// The same rows in one box. at: its column in a real terminal, or 0.
+function boxed(block,rows,width,at){
+  const most=fitting(block.items,rows);
+  return box(headed(block,most),block.items.slice(0,most).flat(),width,rows,at);
+}
+
 // Two columns of boxes, or nothing when the terminal is too small for them.
 function panels(data,many,width,height,place){
   if(width<120)return;
@@ -193,32 +201,64 @@ function panels(data,many,width,height,place){
     if(waits>0&&(waits>=runs||runs<=0))top++;else middle++;
   }
   const pair=(a,b,rows)=>{
-    const one=(block,width,at)=>{
-      const most=fitting(block.items,rows);
-      return box(headed(block,most),block.items.slice(0,most).flat(),width,rows,at);
-    };
-    const sides=[one(a,wide,place?1:0),one(b,right,place?wide+2:0)];
+    const sides=[boxed(a,rows,wide,place?1:0),boxed(b,rows,right,place?wide+2:0)];
     return sides[0].map((line,i)=>line+' '+sides[1][i]);
   };
   return [...pair(waiting,system,top),...pair(running,usage,middle),...(foot?pair(...last,1):[])];
 }
 
-// One column with a rule over each part. What waits for you, the system and the running
-// jobs keep at least one item.
+// For a narrower terminal: what waits for you and the running jobs in the whole width, and
+// the system and the usage side by side between them. Under 74 columns those two cannot be
+// read side by side.
+function stacked(data,many,width,height,place){
+  if(width<74||width>=120)return;
+  const first=Math.max(37,Math.floor((width-1)*.46)),second=width-1-first,at=place?1:0,inner=width-4;
+  const waiting=waitingBlock(data,many,inner),usage=usageBlock(data,second-4,true),today=todayBlock(data);
+  const found=pullsBlock(data,many,inner),note=today&&(today.right?today.right+': ':'today: ')+today.items[0][0].map(([text])=>text).join('');
+  const pulls=found?{...found,right:note}:today;
+  const middle=size(usage.items),system=[2,1,0].map(detail=>systemBlock(data,first-4,true,detail)).find(({items},i)=>i===2||size(items)<=Math.max(6,middle));
+  const both=Math.max(middle,size(system.items));
+  // First without the bars, then with three items in each list, then without empty rows and
+  // last without the PRs.
+  for(const [gap,bars,foot,least] of [[1,true,true],[1,false,true],[1,false,true,3],[0,false,true],[0,false,true,3],[0,false,false,1]]){
+    const running=runningBlock(data,many,inner,bars),last=foot&&pulls,lists=[waiting,running];
+    const room=height-gap-(both+2)-gap-2-gap-2-(last?gap+3:0),keep=lists.map(({items})=>size(items,least));
+    if(keep[0]+keep[1]>room)continue;
+    // The rest of the rows goes to the list that lacks more.
+    for(let spare=room-keep[0]-keep[1];spare>0;spare--){
+      const [a,b]=lists.map(({items},i)=>size(items)-keep[i]);
+      if(a<=0&&b<=0)break;
+      keep[a>=b?0:1]++;
+    }
+    const sides=[boxed(system,both,first,at),boxed(usage,both,second,place?first+2:0)];
+    const groups=[boxed(waiting,keep[0],width,at),sides[0].map((line,i)=>line+' '+sides[1][i]),boxed(running,keep[1],width,at),...(last?[boxed(last,1,width,at)]:[])];
+    return groups.flatMap(lines=>[...(gap?[' '.repeat(width)]:[]),...lines]);
+  }
+}
+
+// One column with a rule over each part, and an empty row before it. Those rows stay while
+// what waits for you and the running jobs keep three items each and the system and usage are
+// whole. Without them at least one item of each stays.
 function column(data,many,width,height){
   const inner=Math.max(1,width-1);
-  let blocks=[waitingBlock(data,many,inner),systemBlock(data,inner,false,height<20?1:2),runningBlock(data,many,inner),usageBlock(data,inner),pullsBlock(data,many,inner),todayBlock(data)].filter(Boolean).map(block=>({...block,most:block.items.length}));
-  const cost=()=>blocks.reduce((sum,{items,most})=>sum+1+size(items,most),0);
-  const drop=id=>{blocks=blocks.filter(block=>block.id!==id);};
-  const shrink=least=>{
-    while(cost()>height){
+  const all=[waitingBlock(data,many,inner),systemBlock(data,inner,false,height<20?1:2),runningBlock(data,many,inner),usageBlock(data,inner),pullsBlock(data,many,inner),todayBlock(data)].filter(Boolean);
+  let blocks,gap;
+  const cost=()=>blocks.reduce((sum,{items,most})=>sum+gap+1+size(items,most),0),fits=()=>cost()<=height;
+  const drop=id=>()=>{blocks=blocks.filter(block=>block.id!==id);};
+  const shrink=least=>()=>{
+    while(!fits()){
       const [block]=blocks.filter(({id,most})=>['waiting','running'].includes(id)&&most>least).sort((a,b)=>b.most-a.most);
       if(!block)return;
       block.most--;
     }
   };
-  for(const step of [()=>drop('today'),()=>shrink(3),()=>drop('pulls'),()=>shrink(1),()=>drop('usage')])if(cost()>height)step();
-  return blocks.flatMap(block=>[rule(headed(block,block.most),width),...block.items.slice(0,block.most).flat().map(row=>' '.repeat(width-inner)+cell(row,inner))]);
+  const roomy=[drop('today'),shrink(3),drop('pulls')];
+  for(const [rows,steps] of [[1,roomy],[0,[...roomy,shrink(1),drop('usage')]]]){
+    gap=rows;blocks=all.map(block=>({...block,most:block.items.length}));
+    for(const step of steps)if(!fits())step();
+    if(fits())break;
+  }
+  return blocks.flatMap(block=>[...(gap?[' '.repeat(width)]:[]),rule(headed(block,block.most),width),...block.items.slice(0,block.most).flat().map(row=>' '.repeat(width-inner)+cell(row,inner))]);
 }
 
 // place: put the borders of the boxes by column, for a real terminal.
@@ -229,7 +269,7 @@ export function frame(data,width,height,{place=false}={}){
   const top=row=>room>12?cell(row,room)+'  '+cell(end,cells(end)):cell(row,width);
   const one=[...title,[GAP],...state],together=width>=120&&cells(one)<=room;
   const head=together?[top(one)]:[top(title),cell(state,width)];
-  const body=panels(data,many,width,height-head.length,place)||column(data,many,width,height-head.length);
+  const body=panels(data,many,width,height-head.length,place)||stacked(data,many,width,height-head.length,place)||column(data,many,width,height-head.length);
   return [...head,...body].slice(0,height);
 }
 

@@ -26,7 +26,7 @@ const save=(dir,file,data)=>{mkdirSync(dirname(join(dir,file)),{recursive:true})
 const pull=(number,merge,{review='passed',...extra}={})=>({pr:{number,headRefOid:'a'.repeat(40),baseRefOid:'b'.repeat(40),mergeable:'MERGEABLE',headRefName:'agent/issue-'+(number-20),closingIssuesReferences:[],reviews:[],statusCheckRollup:[]},
   steps:['Tests','Review','Merge'].map(name=>({name,status:{Merge:merge,Review:review}[name]||'passed'})),...extra});
 const publish=(input={},at=now)=>bridgeFiles().publishStatus(consolePart({console:'issues',repo,auto:true,readAt:at-MINUTE/2,...input}),{startedAt:iso(at),now:at});
-const lines=(options={},width=100,height=40)=>frame(gather({now,...options}),width,height);
+const lines=(options={},width=73,height=40)=>frame(gather({now,...options}),width,height);
 const text=(...args)=>lines(...args).join('\n');
 const turn=(number,extra={})=>({id:'t'+number,pid:process.pid,kind:'agent',work:'development',bucket:'development',label:repo+' #'+number,container:'branch-valet-agent-codex',running:true,created:now-5*MINUTE,...extra});
 const background=(dir,name,job,status)=>{const folder='background/'+name.repeat(36)+'/';save(dir,folder+'job.json',{repo,on:'issue',kind:'work',provider:'codex',started:now-23*MINUTE,...job});save(dir,folder+'status.json',status);};
@@ -62,7 +62,7 @@ test('jobs come from their own files, also when the console is closed',async t=>
   assert.match(screen,/issue 44  In line: its agent has all turns of this kind taken/);
   // The console closed, and the job of issue 43 ended after that.
   background(dir,'a',{number:43},{pid:process.pid,ended:now});save(dir,'resources/jobs.json',{jobs:[]});
-  screen=frame(gather({now:now+61000}),100,40).join('\n');
+  screen=frame(gather({now:now+61000}),73,40).join('\n');
   assert.match(screen,/Issues console closed · PRs and waiting items as of 12:00/);
   assert.match(screen,/RUNNING ─+ 1 ─/);assert.doesNotMatch(screen,/issue 43|issue 45|working 6/);
 });
@@ -77,7 +77,7 @@ test('usage shows what is left, a reset that passed and a limit that a run hit',
   save(dir,'usage/claude.json',reading([window(300,62,now+90*MINUTE),window(10080,71.5,now+3*1440*MINUTE)]));
   save(dir,'usage/codex.json',reading([window(300,3,now-10*MINUTE)],now-60*MINUTE));
   const screen=text();
-  assert.match(screen,/Claude  5 h █+░+ 62% left until 13:30  week █+░+ 72% left until \w{3} 12:00/);
+  assert.match(screen,/Claude  5 h 62% left until 13:30  week 72% left until \w{3} 12:00/);
   assert.match(screen,/Codex   5 h reset at 11:50, not read yet/);
   assert.match(screen,/USAGE ─+ read Claude 12:00, Codex 11:00 ──/);
   await bridgeFiles().publishStatus({...consolePart({console:'issues',repo}),capacity:{agents:[{agent:'codex',usageLimitUntil:iso(now+30*MINUTE)}]}},{startedAt:'a',now});
@@ -151,10 +151,31 @@ test('no text leaves its box, whatever the titles say',()=>{
   }
 });
 
+test('a narrower terminal has the system and the usage side by side, under what waits for you',()=>{
+  for(const title of HARD)for(const width of [74,75,80,97,119])for(const height of [22,24,30,34,50]){
+    const found=frame(base(title),width,height),place='\n'+width+'x'+height+'\n'+found.join('\n');
+    assert.ok(found.length<=height,place);
+    for(const line of found)assert.equal(stringWidth(line),width,place);
+    const start=found.findIndex(line=>/^╭─ SYSTEM ─+╮ ╭─ USAGE ─+╮$/.test(line)),end=found.findIndex((line,i)=>i>start&&/^╰─+╯ ╰─+╯$/.test(line)),split=found[start].indexOf('╮')+1;
+    assert.ok(found.findIndex(line=>/^╭─ WAITING ON YOU/.test(line))<start&&end>start,place);
+    found.slice(2).forEach((line,i)=>{
+      if(!line.trim())return;
+      assert.match(line,/^[╭│╰].*[╮│╯]$/,place);
+      if(i+2<=start||i+2>=end)return;
+      let seen=0,at=0;for(const char of line){if(seen>=split)break;seen+=stringWidth(char);at+=char.length;}
+      assert.match(line.slice(0,at),/│$/,place);assert.match(line.slice(at),/^ │/,place);
+    });
+  }
+  // With room there is an empty row between the boxes, and the numbers of the usage are whole.
+  const calm=base('Ok',{system:{...base('Ok').system,causes:[],dockerCauses:[]}}),screen=frame(calm,80,40).join('\n');
+  assert.equal(screen.match(/\n +\n╭/g).length,4);assert.match(screen,/week  █░░░ 14% left until \w{3} 12:00/);assert.match(screen,/PRs ─+ as of 11:00: 12 PRs merged · 140 runs finished ─╮/);
+  assert.match(frame(calm,74,40).join('\n'),/week  14% left until \w{3} 12:00 │/);
+});
+
 test('what needs you is never what gets cut',()=>{
   for(const title of HARD)for(const [width,height] of [[120,24],[120,40],[160,50],[80,40]]){
     const screen=frame(base(title),width,height).join('\n');
-    for(const part of [/▸ Decide on 2 privacy findings in issue 40/,/▸ Fix the conflicts of PR 62/,/▸ Approve and merge PR 61 on GitHub/,/▲ Claude  PR 64 .*no progress for 11 min/,/▲ The Mac has 3\.0 GB of disk left/,/▲ The containers use 95% of the memory/,/Docker \(12:00\)/,/conflicts 62/,/<1% left/])assert.match(screen,part);
+    for(const part of [/▸ Decide on 2 privacy findings in issue 40/,/▸ Fix the conflicts of PR 62/,/▸ Approve and merge PR 61 on GitHub/,/▲ Claude  PR 64 .*no progress for 11 min/,/▲ The Mac has 3\.0 GB of disk left/,/▲ The containers use 95% of the/,/Docker \(12:00\)/,/conflicts 62/,/<1% left/])assert.match(screen,part);
   }
   // Several projects with long names, in a narrow terminal: the action goes on in the next row.
   const long={...base(''),consoles:[1,2].map(n=>({repo:'o/a-project-with-a-long-name-'+n,console:'issues',open:true,heard:now}))};
@@ -164,12 +185,26 @@ test('what needs you is never what gets cut',()=>{
 
 test('a small terminal has rules in place of boxes, and work that is stuck stays first',()=>{
   const has=(width,height)=>/╭/.test(frame(base('Ok'),width,height).join('\n'));
-  assert.equal(has(119,40),false);assert.equal(has(120,40),true);assert.equal(has(160,12),false);
+  assert.equal(has(73,40),false);assert.equal(has(74,40),true);assert.equal(has(120,40),true);assert.equal(has(160,12),false);assert.equal(has(80,12),false);
   const running=[...Array.from({length:20},(_,i)=>({repo,on:'issue',number:i+1,agent:'codex',step:'Implementation',started:now})),base('').running[1]];
   for(const [width,height] of [[120,24],[80,24]]){
     const screen=frame(base('',{running}),width,height).join('\n');
     assert.match(screen,/RUNNING ─+ 21 · \d+ more ─/);assert.match(screen,/▲ Claude  PR 64/);
   }
+});
+
+test('in one column an empty row separates the parts, unless that hides what matters',()=>{
+  const calm={...base('Ok').system,causes:[],dockerCauses:[],failure:undefined},two=base('Ok').usage.slice(0,2);
+  const look=(width,height,extra={})=>frame(base('Ok',{system:calm,usage:two,...extra}),width,height);
+  const spaced=found=>{const rules=found.flatMap((line,i)=>/^── /.test(line)?[i]:[]);return rules.every(i=>!found[i-1].trim())&&rules.length;};
+  assert.equal(spaced(look(73,40)),6);
+  // In 80 x 24 the least important part goes, and not the empty rows.
+  const usual=look(73,24);
+  assert.equal(spaced(usual),5);assert.doesNotMatch(usual.join('\n'),/TODAY/);assert.match(usual.join('\n'),/3 ──[\s\S]*PR 61 on GitHub/);
+  // Without room for that, every row says something.
+  const small=look(73,14);
+  assert.equal(spaced(small),false);assert.ok(small.slice(2).every(line=>line.trim()));assert.ok(small.length<=14);
+  assert.match(small.join('\n'),/WAITING ON YOU[\s\S]*SYSTEM[\s\S]*RUNNING/);
 });
 
 test('the borders are placed by column in a real terminal',()=>{

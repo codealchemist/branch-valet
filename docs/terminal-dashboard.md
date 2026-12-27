@@ -31,7 +31,9 @@ BranchValet · horizon-shelter   ● Issues console open   ● Auto Send on   Gi
 ╰────────────────────────────────────────────────────────────────────────╯ ╰───────────────────────────────────────────╯
 ```
 
-The boxes need a terminal of at least 120 columns and about 20 rows, more when there is more to show. In a smaller one the same parts are in one column, with a line over each. When there is not enough room, PRs and TODAY go first. Then the lists get shorter, and the number on the right says how many more there are. With more than one project, each line names its own.
+This is how it looks in a terminal of at least 120 columns. In a narrower one, what waits for you, RUNNING and PRs use the whole width, and SYSTEM and USAGE stay side by side. With less than 74 columns, or few rows, there are no boxes: every part is in one column, with a line over it.
+
+An empty row separates the parts while there is room. In a short terminal, the lists get shorter, and the number on the right says how many more there are. TODAY and PRs go before what waits for you, the system and the running jobs. With more than one project, each line names its own.
 
 **What you need to act on is never what gets cut.** The end of a title is, with `…`. A long action goes on in the next row, and a line with several details drops whole ones. Work that is stuck or late has `▲` and is first. `○` is waiting or off.
 
