@@ -1,6 +1,7 @@
 // GitHub context for agents that cannot read GitHub: the issue comments and the
 // linked pull request. The oldest entries are left out when they do not fit.
 import {gh} from './pr-github.mjs';
+import {openRequest} from './test-labels.mjs';
 import {trusted,untrusted} from './trust.mjs';
 
 const text=(value,limit)=>{const s=String(value||'');return s.length>limit?s.slice(0,limit)+' [truncated]':s;};
@@ -29,8 +30,19 @@ async function pullFeedback(repo,pr,run){
 const omitted=count=>count?{omittedFromNonCollaborators:count}:{};
 // The feedback of a PR for the agent that fixes it. The kinds keep their own room,
 // because long reviews would push out the report of a test.
-export async function pullContext(repo,pr,body,run=gh){
+// request: a review asked for changes. It has what the last work on feedback answered,
+// or null. What is open since then comes first and apart from the older feedback.
+export async function pullContext(repo,pr,body,run=gh,{request}={}){
   const {reviews,comments,inline,outside}=await pullFeedback(repo,pr,run);
+  if(request!==undefined){
+    const dated=list=>list.map(item=>({body:item.body,state:item.state,date:item.submitted_at||item.created_at,item}));
+    const lists={reviews,comments,inline},open=openRequest({reviews:dated(reviews),comments:dated(comments),inline:dated(inline)},request||undefined);
+    const now=new Set(Object.values(open).flat().map(({item})=>item)),older=key=>lists[key].filter(item=>!now.has(item)),asked=key=>open[key].map(({item})=>item);
+    if(now.size)return '\nA review asked for changes on PR #'+pr+'. This is the request. Solve every point of it, in the review, in its inline comments and in the comments after it. If you leave one out, say which and why in the summary:\n'+
+      untrusted('github_data',JSON.stringify({reviews:latest(asked('reviews'),16000,12000),inlineComments:latest(asked('inline'),8000,4000),comments:latest(asked('comments'),12000,8000)}))+
+      '\nOlder feedback on the PR, only as background. Earlier work may have solved it:\n'+untrusted('github_data',JSON.stringify({
+        description:text(body,5000),reviews:latest(older('reviews'),5000,4000),inlineComments:latest(older('inline'),3000),comments:latest(older('comments'),5000,4000),...omitted(outside)}));
+  }
   return '\nFeedback on PR #'+pr+' by people with a role in the repository, and by Copilot:\n'+untrusted('github_data',JSON.stringify({
     description:text(body,5000),reviews:latest(reviews,15000,8000),inlineComments:latest(inline,10000,4000),comments:latest(comments,15000,8000),...omitted(outside)}));
 }

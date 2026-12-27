@@ -48,6 +48,10 @@ export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFai
       const name='PR #'+pr.number;
       if(/^Approve and merge/.test(next))return {short:'✓ Ready',text:'✓ '+name+' ready · waiting for your merge',tone:'32'};
       if(/^Wait for GitHub/.test(next))return {short:'Checking',text:name+' passed its review · GitHub is checking for conflicts',tone:'33'};
+      if(/^A review asks for changes\. Auto Send/.test(next))return {short:'Changes queued',text:name+' · '+next,tone:'33'};
+      if(/^A review asks for changes/.test(next))return {short:'! Changes asked',text:'! '+name+' · '+next,tone:'33'};
+      if(/^The requested changes are not done/.test(next))return {short:'! Needs you',text:'! '+name+' · '+next,tone:'33'};
+      if(/^Read the review comment/.test(next))return {short:'! Read comment',text:'! '+name+' · '+next,tone:'33'};
       if(/^Your test found problems/.test(next))return {short:'! Test: fix',text:'! '+name+' · '+next,tone:'33'};
       if(labels.includes('review:pending'))return {short:'✓ PR opened',text:'✓ '+name+' opened · review in progress',tone:'32'};
       if(!next)return {short:'✓ PR opened',text:'✓ '+name+' opened · checks or review in progress',tone:'32'};

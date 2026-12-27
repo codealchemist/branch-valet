@@ -1,18 +1,20 @@
-// The result of your own test of a pull request, as a label on GitHub. You, or
-// Claude Duet for you, set it. test:changes-needed sends the PR back to its agent,
-// test:passed only says that you tested this version.
+// Labels that you, or Claude Duet for you, set on a pull request. Two of them send the
+// PR back to its agent: test:changes-needed after your test, review:changes-requested
+// after a review. test:passed only says that you tested this version.
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {names,TEST} from './pr-model.mjs';
+import {names,REQUEST,TEST} from './pr-model.mjs';
 import {alive} from './resource-registry.mjs';
 import {workflow} from './workflow.mjs';
 
 // What this computer knows, apart from the workflow record, which the agent's
 // process rewrites while it works.
-// fix: {head, at, pid, state} is the last work on your report. The label is off
-// GitHub while it runs. "failed" means that the label is back and only you, a new
-// commit or a new label start it again. "lost" means that it still has to go back.
+// fix: {head, at, pid, state, labels, upTo} is the last work on your report or request.
+// labels are off GitHub while it runs. "failed" means that they are back and only you, a
+// new commit or a new label start it again. "lost" means that they still have to go back.
+// upTo is the time of the newest feedback before the work started.
 // passed: {head, at} is the version that test:passed belongs to.
+// answered: {upTo, at} is what the last such work solved, and when it ended.
 export function testRecord(repo,number){
   const {dir}=workflow(repo,number,true),file=join(dir,'test.json');
   return {
@@ -26,7 +28,32 @@ export function testRecord(repo,number){
 }
 
 // BranchValet's own summary after each push is not a report.
-const summary=/Dispatcher verification passed for [0-9a-f]{40}\.\s*$/;
+const summary=/Dispatcher verification passed for [0-9a-f]{40}\.\s*$/,merged=/^Merged \S+ [0-9a-f]{8} into the PR/;
+const written=item=>Boolean(item.body?.trim())&&!summary.test(item.body),time=item=>Date.parse(item.date)||0;
+// Approvals and the test reports of agents ask for nothing.
+const quiet=review=>['APPROVED','PENDING','DISMISSED'].includes(review.state)||/^\*\*\w+ (review · APPROVE|test)\*\*/.test(review.body||'');
+const newest=items=>Math.max(0,...items.map(time));
+const anything=lists=>Object.values(lists).some(list=>list.length>0);
+// What a review and the comments with it ask for: everything since the last work that
+// answered feedback. Merging the base answers nothing. again: with nothing new, you ask
+// for the newest review, or else the newest comment, once more. It can have come while
+// other work was about to push.
+export function openRequest({reviews=[],comments=[],inline=[]},answered,again=true){
+  const pushed=newest(comments.filter(item=>summary.test(item.body||'')&&!merged.test(item.body)));
+  // Feedback that came during that work is older than its summary, but still open.
+  const since=answered&&pushed<=answered.at?answered.upTo:pushed;
+  const after=from=>{
+    const open=item=>written(item)&&time(item)>from;
+    return {reviews:reviews.filter(item=>open(item)&&!quiet(item)),comments:comments.filter(open),inline:inline.filter(open)};
+  };
+  const open=after(since);
+  if(!again||anything(open))return open;
+  const all=after(-1);
+  return after((newest([...all.reviews,...all.inline])||newest(all.comments))-1);
+}
+export async function hasRequest(repo,pr,git){
+  return anything(openRequest(await git.discussion(pr),testRecord(repo,pr.number).read().answered));
+}
 export async function hasReport(pr,git){
   if(pr.reviews.length)return true;
   const {comments,inline}=await git.discussion(pr);
@@ -35,19 +62,43 @@ export async function hasReport(pr,git){
 
 // Takes the label off GitHub when the work starts. GitHub lets only one console
 // remove it, so the same report never starts two agents.
+// Returns the labels that this console took, or false.
 export async function claimReport(repo,pr,git){
-  const taken=await git.takeLabel(pr.number,TEST.changes);
-  if(taken)testRecord(repo,pr.number).save({fix:{head:pr.headRefOid,at:Date.now(),pid:process.pid,state:'running'}});
-  return taken;
+  const wanted=[TEST.changes,REQUEST].filter(name=>names(pr).includes(name)),labels=[];
+  // Read first, so that feedback which comes later counts as new.
+  const upTo=wanted.includes(REQUEST)?newest(Object.values(await git.discussion(pr)).flat()):undefined;
+  const save=()=>testRecord(repo,pr.number).save({fix:{head:pr.headRefOid,at:Date.now(),pid:process.pid,state:'running',labels,...(upTo?{upTo}:{})}});
+  for(const name of wanted){
+    let taken;
+    try{taken=await git.takeLabel(pr.number,name);}
+    catch(error){if(!labels.length)throw error;break;}
+    if(taken){labels.push(name);save();}
+    // Another console has the first one, and takes the second too.
+    else if(!labels.length)return false;
+  }
+  return labels.length>0&&labels;
+}
+// A review or comment that came while the agent worked is not in its commits, so the
+// request goes back and one more round starts.
+async function finished(repo,pr,git,fix){
+  const record=testRecord(repo,pr.number),answered=fix.upTo?{upTo:fix.upTo,at:Date.now()}:undefined;
+  record.save({fix:undefined,...(answered?{answered}:{})});
+  if(!answered||!fix.labels?.includes(REQUEST))return false;
+  const late=anything(openRequest(await git.discussion(pr),answered,false));
+  if(late)await git.putLabel(pr.number,REQUEST);
+  return late;
 }
 // Without new commits your report still stands, so its label goes back.
 export async function releaseReport(repo,pr,git,after){
-  const record=testRecord(repo,pr.number),fix=state=>({head:pr.headRefOid,at:Date.now(),pid:process.pid,state});
+  const record=testRecord(repo,pr.number),last=record.read().fix||{},labels=last.labels||[TEST.changes];
+  const fix=state=>({head:pr.headRefOid,at:Date.now(),pid:process.pid,state,labels});
+  let pushed=false;
   try{
-    if((after||await git.view(pr.number)).headRefOid!==pr.headRefOid)return record.save({fix:undefined});
-    await git.putLabel(pr.number,TEST.changes);
+    pushed=(after||await git.view(pr.number)).headRefOid!==pr.headRefOid;
+    if(pushed)return void await finished(repo,pr,git,last);
+    for(const name of labels)await git.putLabel(pr.number,name);
     record.save({fix:fix('failed')});
-  }catch{record.save({fix:fix('lost')});}
+  }catch{if(!pushed)record.save({fix:fix('lost')});}
 }
 
 // Corrects the labels of the PRs that were just read. asked is when that read
@@ -60,12 +111,15 @@ async function settle(repo,pr,git,asked){
   const record=testRecord(repo,pr.number),{fix,passed}=record.read(),has=name=>names(pr).includes(name);
   const drop=async name=>{await git.takeLabel(pr.number,name);pr.labels=pr.labels.filter(label=>label.name!==name);};
   if(fix&&fix.at<asked){
-    const cut=fix.state==='lost'||fix.state==='running'&&!alive(fix.pid);
-    if(fix.head!==pr.headRefOid&&(cut||fix.state==='failed'))record.save({fix:undefined});
+    const cut=fix.state==='lost'||fix.state==='running'&&!alive(fix.pid),labels=fix.labels||[TEST.changes];
+    const put=name=>{if(!has(name))pr.labels=[...pr.labels,{name}];};
+    if(fix.head!==pr.headRefOid&&fix.state==='running'&&cut){if(await finished(repo,pr,git,fix))put(REQUEST);}
+    else if(fix.head!==pr.headRefOid&&(cut||fix.state==='failed'))record.save({fix:undefined});
     else if(cut){
-      if(!has(TEST.changes)){await git.putLabel(pr.number,TEST.changes);pr.labels=[...pr.labels,{name:TEST.changes}];}
+      for(const name of labels)if(!has(name)){await git.putLabel(pr.number,name);put(name);}
       record.save({fix:{...fix,at:Date.now(),state:'failed'}});
-    }else if(fix.state==='failed'&&!has(TEST.changes))record.save({fix:undefined});
+    // A label that came off, or another one, is your new word.
+    }else if(fix.state==='failed'&&[TEST.changes,REQUEST].some(name=>has(name)!==labels.includes(name)))record.save({fix:undefined});
   }
   if(!has(TEST.passed)){if(passed)record.save({passed:undefined});return;}
   const both=has(TEST.changes);

@@ -167,7 +167,7 @@ The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` a
 | --- | --- |
 | `open`, `ready-to-merge` | `review`, `test`, `send-back` |
 | `draft` | `conflicts-push`, `conflicts-hold`, if it has conflicts |
-| `changes-requested`, `tests-failed`, `failed` | `send-back`, `review`, `test` |
+| `changes-requested`, `review-comment` (a review without a decision, for you to read), `tests-failed`, `failed` | `send-back`, `review`, `test` |
 | `test-changes-needed` | `send-back`, `review`, `test`, and `conflicts-push`, `conflicts-hold` if it has conflicts |
 | `conflicts` | `conflicts-push`, `conflicts-hold` (keeps the result for you before the push), `send-back`, `review`, `test` |
 | `update-ready` | `push`, or `check-privacy` and `check-security` to run one check without pushing |

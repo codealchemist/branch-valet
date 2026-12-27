@@ -2,10 +2,16 @@ import {hasRole} from './trust.mjs';
 export const local = ['claude','codex'];
 export const providerName = name => name.charAt(0).toUpperCase()+name.slice(1);
 export const reviewers = [...local,'copilot'];
-export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human'],test:['changes-needed','passed']};
+export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human'],test:['changes-needed','passed'],review:['changes-requested']};
 // Your own test of a PR: see test-labels.mjs.
 export const TEST = {changes:'test:changes-needed',passed:'test:passed'};
 export const testResult = pr => assignments.test.find(value=>names(pr).includes('test:'+value));
+// A review asks for changes, whoever wrote it and whatever GitHub calls it. On your own
+// PR, GitHub only allows a comment.
+export const REQUEST = 'review:changes-requested';
+export const requested = pr => names(pr).includes(REQUEST);
+// Either label sends the PR back to its agent.
+export const needsChanges = pr => requested(pr)||testResult(pr)==='changes-needed';
 // Whether the privacy check passed for a local update. Records of earlier versions
 // have one result for both checks, under security.
 export const privacyPassed = proposal => Boolean(proposal?.privacy??proposal?.security);
@@ -54,6 +60,11 @@ export function ci(pr) {
   return results.every(x=>x==='SUCCESS')?'passed':'mixed';
 }
 
+// What the first line of an agent's review recommends.
+const advises=review=>/^\*\*(?:Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(review.body||'')?.[1];
+// Someone wrote a review without a decision, so only a person can tell what it asks for.
+// The test reports of agents are no reviews.
+const undecided=review=>hasRole(review)&&review.state==='COMMENTED'&&Boolean(review.body?.trim())&&!/^\*\*(Claude|Codex) test\*\*/.test(review.body);
 export function reviewState(pr) {
   if (pr.isDraft) return 'draft';
   if (pr.legacyPending) return 'issue review';
@@ -63,10 +74,10 @@ export function reviewState(pr) {
   const current=reviews.filter(x=>x.commit?.oid===pr.headRefOid && !['DISMISSED','PENDING'].includes(x.state));
   // Only people with a role in the repository decide.
   const decision=current.filter(hasRole).findLast(x=>['APPROVED','CHANGES_REQUESTED'].includes(x.state) ||
-    (x.state==='COMMENTED' && /^\*\*(Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.test(x.body)));
-  if(decision?.state==='COMMENTED')return decision.body.startsWith('**Claude review · APPROVE')||
-    decision.body.startsWith('**Codex review · APPROVE')?'advisory OK':'advisory fixes';
+    (x.state==='COMMENTED' && advises(x)));
   if(reviews.length&&!current.length)return 'new commits';
+  if(!(decision&&(decision.state==='CHANGES_REQUESTED'||advises(decision)==='REQUEST_CHANGES'))&&current.slice(current.indexOf(decision)+1).some(undecided))return 'comment';
+  if(decision?.state==='COMMENTED')return advises(decision)==='APPROVE'?'advisory OK':'advisory fixes';
   const state=decision?.state||(!reviews.length?pr.reviewDecision:null);
   if(state==='CHANGES_REQUESTED')return 'changes';
   if(state==='APPROVED')return 'approved';

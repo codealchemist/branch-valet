@@ -36,8 +36,8 @@ import {issueContext} from "./issue-context.mjs";
 import {reasonsGuide,reviewNote} from "./test-guard.mjs";
 import {branchIssue,issuePrs,issuesOf} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
-import {local,testResult} from "./pr-model.mjs";
-import {hasReport,settleTests,testRecord} from "./test-labels.mjs";
+import {local,needsChanges,requested,testResult} from "./pr-model.mjs";
+import {hasReport,hasRequest,settleTests,testRecord} from "./test-labels.mjs";
 import {awaitingUpdate} from "./pr-flow.mjs";
 import {newIssues} from "./new-issues.mjs";
 import {outbox} from "./outbox.mjs";
@@ -312,7 +312,7 @@ function pullsView(){
   cleanMerged:()=>{s.cleanPrs=true;return cleanPrCheckouts();},
   git:{...git,list:()=>savePrs(git.list())},
   waiting:()=>waitingLine(bridge?.waiting()||[]),
-  embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),close:closePulls,jump:jumpToWork,busy:pullBlocked,paused:pausedPull,pause:pr=>pauseRequest({pr}),
+  embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),close:closePulls,jump:jumpToWork,busy:pullBlocked,paused:pausedPull,returns:pr=>autoOn()&&Boolean(testAgent(pr,workflow(s.repo,pr.number,true).read())),pause:pr=>pauseRequest({pr}),
    header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error}),
    issueWork,
    decision(pr){
@@ -458,11 +458,12 @@ function chooseNext(){
 }
 const autoReady=(q,agent)=>!q.outside&&!waitsForChoice(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
  (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
-// The agent that takes the problems of your test by itself, with Auto Send on. After an
+// The agent that takes the problems of your test, or the changes that a review asks for,
+// by itself, with Auto Send on. After an
 // attempt without new commits it waits for you, except when a usage limit stopped it.
 function testAgent(pr,state){
  const [owner]=pr.owners||[];
- if(testResult(pr)!=="changes-needed"||pr.owners.length!==1||!local.includes(owner)||!Object.hasOwn(cfg.agentCommands||{},"agent:"+owner))return null;
+ if(!needsChanges(pr)||pr.owners.length!==1||!local.includes(owner)||!Object.hasOwn(cfg.agentCommands||{},"agent:"+owner))return null;
  if(pausedPull(pr)||pr.isDraft||pr.isCrossRepository||pr.legacyPending||state.pending||awaitingUpdate(pr,state.proposal))return null;
  // The run of a requeued or unfinished issue reads the same comments.
  if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
@@ -473,7 +474,7 @@ function testAgent(pr,state){
 function reviewerWaiting(q){
  if(q.outside||find(q,"status:")!=="status:in-review"||pausedIssue(q.number)||labels(q).includes("review:complete")||labels(q).includes("review:pending")||issueAgent(q.number)||prWork(q.number)||linkedPrs().unpushed(q.number))return;
  // A review of a version that needs fixes would be out of date.
- if(linkedPrs().of(q.number).some(pr=>testResult(pr)==="changes-needed"))return;
+ if(linkedPrs().of(q.number).some(needsChanges))return;
  const agents=Object.keys(cfg.agentCommands||{}),route=labels(q).find(x=>x.startsWith("agent:")&&agents.includes(x));
  return route&&agents.find(x=>x!==route);
 }
@@ -509,12 +510,12 @@ async function sendTestedBack(on){
   if(!provider||!freeFor(agent,"development")||issueBusy(listed)||limitedUntil(agent)||s.containerOps.has(agent))continue;
   // The list can be a minute old, and another console may have taken it.
   let pr,report;
-  try{pr=await git.view(listed.number);report=testAgent(pr,state)&&pr.headRefOid===listed.headRefOid&&await hasReport(pr,git);}
+  try{pr=await git.view(listed.number);report=testAgent(pr,state)&&pr.headRefOid===listed.headRefOid&&(testResult(pr)==="changes-needed"&&await hasReport(pr,git)||requested(pr)&&await hasRequest(s.repo,pr,git));}
   catch(e){s.error="PR #"+listed.number+": "+clip(e.message,70);continue;}
   if(!testAgent(pr,state)||pr.headRefOid!==listed.headRefOid)continue;
   if(!report){
-   const id=pr.number+" "+pr.headRefOid;
-   if(!silentReports.has(id))msg("PR #"+pr.number+" has test:changes-needed, but no comment says what to fix.",15000);
+   const id=pr.number+" "+pr.headRefOid+" "+requested(pr);
+   if(!silentReports.has(id))msg("PR #"+pr.number+(requested(pr)?" has review:changes-requested, but no review or comment says what to change.":" has test:changes-needed, but no comment says what to fix."),15000);
    silentReports.add(id);continue;
   }
   if(!await ensureRuntime(agent)||!await (provider==="claude"?checkClaudeAuth():checkCodexAuth()))continue;
@@ -524,7 +525,7 @@ async function sendTestedBack(on){
   if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
   // It takes minutes, and other work goes on meanwhile.
   pullsView().app.sendTested(pr,provider).catch(e=>msg("PR #"+pr.number+": "+e.message));
-  msg("PR #"+pr.number+" goes back to "+provider+", because your test found problems.");
+  msg("PR #"+pr.number+" goes back to "+provider+", because "+(requested(pr)?"a review asks for changes.":"your test found problems."));
  }
 }
 function autoQuestion(){
@@ -1772,7 +1773,7 @@ function progress(){
   // The PR views share their work, so any of them knows it all.
   const issue=issueOf(item.pr),q=s.issues.find(x=>x.number===issue),here=(pullList||[...reviews.values()][0])?.app.about(item.pr);
   return {...item,issue,running:Boolean(issue&&active(issue))||here?.running,heldReview:here?.heldReview,reports:here?.reports,tested:here?.tested,
-   auto:Boolean(q)&&autoFor(q.number)&&find(q,"status:")!=="status:in-review",returns:autoOn()&&!pausedPull(item.pr)&&testResult(item.pr)==="changes-needed"&&(Boolean(testAgent(item.pr,item.state))||Boolean(q)&&labels(q).includes("status:ready"))};
+   auto:Boolean(q)&&autoFor(q.number)&&find(q,"status:")!=="status:in-review",returns:autoOn()&&!pausedPull(item.pr)&&needsChanges(item.pr)&&(Boolean(testAgent(item.pr,item.state))||Boolean(q)&&labels(q).includes("status:ready"))};
  });
  const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
  const agents=Object.keys(cfg.agentCommands||{}).map(agent=>({agent:runtimeProvider(agent),jobs:agentJobs(agent),until:limitedUntil(agent)}));

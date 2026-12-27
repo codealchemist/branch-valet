@@ -201,7 +201,7 @@ test('Privacy asks about personal data, then Security about keys, and neither va
   assert.deepEqual(removed(),['test:passed']);
   store.save({...store.read(),proposal:{...store.read().proposal,onlyMerge:false}});
   await run('push',sha);
-  assert.deepEqual(removed().slice(1),['test:passed','test:changes-needed']);
+  assert.deepEqual(removed().slice(1),['test:passed','test:changes-needed','review:changes-requested']);
   assert.equal((await exec('git',['-C',remote,'rev-parse','topic'])).stdout.trim(),sha);
   assert.ok(!saved().includes(token));
 });

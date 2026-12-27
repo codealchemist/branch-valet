@@ -19,7 +19,8 @@ import {fileURLToPath} from 'node:url';
 import {runTests} from './pr-workers.mjs';
 import {gh,issueTitle,publishPr,takeLabel} from './pr-github.mjs';
 import {pullContext} from './issue-context.mjs';
-import {TEST,names,privacyPassed} from './pr-model.mjs';
+import {testRecord} from './test-labels.mjs';
+import {REQUEST,TEST,names,privacyPassed} from './pr-model.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
 import {reconcile} from './divergence.mjs';
@@ -60,8 +61,8 @@ const api=path=>gh(['api','repos/'+repo+'/'+path]);
 // base is what changes are compared with. prBase is the base GitHub reports for
 // the PR, which stays behind after the base branch is merged locally.
 let prBase,base,baseName,feedback='',prepared=false;
-// Whether the commits of this run answer the report of a test on the PR.
-let answersTest=false;
+// The labels on the PR that the commits of this run answer.
+let answered=[];
 let noteSources=[{number:n,pr}];
 // The level of the issue. Conflicts and edits of a PR come without one.
 const level=process.env.DISPATCH_LEVEL,ai=turnModel(provider,level);
@@ -422,9 +423,10 @@ async function prepare(state,stage){
   const number=await pullNumber();
   if(number&&!edit){
     const {labels,body}=JSON.parse(await gh(['pr','view',String(number),'-R',repo,'--json','body,labels']));
-    feedback=await pullContext(repo,number,body,gh);
-    // Send back took the label when it started. One that is there now is a new report.
-    answersTest=!pr&&names({labels}).includes(TEST.changes);
+    // Send back took the labels when it started. One that is there now is a new report.
+    answered=pr?[]:[TEST.changes,REQUEST].filter(name=>names({labels}).includes(name));
+    const asked=answered.includes(REQUEST)||process.env.DISPATCH_REQUEST==='1';
+    feedback=await pullContext(repo,number,body,gh,asked?{request:testRecord(repo,number).read().answered||null}:{});
   }
   prepared=true;
   if(!edit&&(submission?.ready||finished)&&!instructions)return sha;
@@ -565,7 +567,7 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   progress('Posting the summary comment');
   const existing=await pullNumber();
   // The labels belong to the version that was tested.
-  if(existing)for(const name of [TEST.passed,...(answersTest?[TEST.changes]:[])])await takeLabel(gh,repo,existing,name).catch(()=>{});
+  if(existing)for(const name of [TEST.passed,...answered])await takeLabel(gh,repo,existing,name).catch(()=>{});
   await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body});
   if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
 }
@@ -649,7 +651,7 @@ async function proposalAction(action){
     if(!result.ok)throw Object.assign(Error(guard.ok?'Tests failed':'The existing tests changed without a reason'),{log:result.log,failed:true});
   }else if(action==='push'){
     if(!privacyPassed(proposal)||!proposal.security||!proposal.tests)throw Error('Run the privacy and security checks and the tests before pushing.');
-    answersTest=!proposal.onlyMerge;
+    if(!proposal.onlyMerge)answered=[TEST.changes,REQUEST];
     await publish(sha,withoutOldOutput(proposal.summary),()=>{proposal.pushed=true;store.save(state);},step);
     console.log('Pushed '+sha+' to '+branch+' and posted the summary comment.');
   }else throw Error('Unknown proposal action');

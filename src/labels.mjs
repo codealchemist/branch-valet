@@ -9,6 +9,7 @@ export const labelDefinitions=[
   {name:'status:done',color:'6E7781',description:'Work is complete and accepted.'},
   {name:'review:pending',color:'FBCA04',description:'A second agent is reviewing the pull request.'},
   {name:'review:complete',color:'0E8A16',description:'The second-agent code review is complete.'},
+  {name:'review:changes-requested',color:'D93F0B',description:'On a pull request: a review asks for changes. Its agent makes them.'},
   {name:'test:changes-needed',color:'D93F0B',description:'Tested by a person. It needs the fixes in the comments.'},
   {name:'test:passed',color:'0E8A16',description:'Tested by a person. This version works.'},
   {name:'model:light',color:'BFD4F2',description:'Small or mechanical work. Agents use their lighter model.',manual:true},

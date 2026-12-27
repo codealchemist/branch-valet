@@ -3,7 +3,7 @@
 // ids and GitHub links. Titles, branch and file names, findings, error messages
 // and agent output never enter.
 import {createHash} from 'node:crypto';
-import {ci,testResult} from './pr-model.mjs';
+import {ci,requested,reviewState,testResult} from './pr-model.mjs';
 import {detect} from './privacy.mjs';
 import {workflowSteps} from './flow.mjs';
 import {resumeAt,resumesItself} from './agent-end.mjs';
@@ -32,6 +32,7 @@ export const KINDS={
   conflicts:{type:'blocked',weak:true,say:on=>'fix the conflicts of '+on,resolve:'x'},
   tests:{type:'blocked',weak:true,say:on=>'fix the failing tests of '+on,resolve:'D'},
   changes:{type:'approval',weak:true,say:on=>'read the review of '+on+', which asks for changes',resolve:{issues:'V, or w to send it back',prs:'V, or R to send it back'}},
+  'review-comment':{type:'approval',weak:true,say:on=>'read the review comment on '+on,resolve:{issues:'V',prs:'V'}},
   draft:{type:'approval',weak:true,where:'GitHub',say:on=>'mark '+on+' as ready',resolve:'Ready for review'},
   merge:{type:'approval',weak:true,where:'GitHub',say:on=>'approve and merge '+on,resolve:'merge'},
   'sign-in':{type:'blocked',say:on=>'sign in to '+on,resolve:'c or C, then 6'}
@@ -102,10 +103,12 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
     if(returns)return;
     if(['failed','held'].includes(changes?.status))return find('stopped',[head,state.updated]);
     if(pr.isDraft)return find('draft',head);
+    if(requested(pr))return find('changes',[head,'label']);
     if(testResult(pr)==='changes-needed')return find('test-changes',head);
     if(merge.status==='failed')return find('conflicts',[head,pr.baseRefOid]);
     if(tests.status==='failed')return find('tests',head);
     if(review.status==='failed')return auto?undefined:find('changes',head);
+    if(review.status==='held'&&reviewState(pr)==='comment')return find('review-comment',[head,pr.reviews.length]);
     // Not ready while GitHub has not said whether it has conflicts.
     if(review.status==='passed'&&pr.mergeable!=='UNKNOWN')return find('merge',head);
   }
@@ -179,7 +182,7 @@ export function describeWaiting(item,{many=false}={}){
 // The Issues console reaches a pull request through its PR list, which has the keys of PR Dispatcher.
 export function howTo(item){
   const {resolve:how,where}=KINDS[item.kind]||{};
-  if(typeof how==='object'&&(item.on!=='pr'||item.console==='prs'||item.kind==='changes'))return how[item.console];
+  if(typeof how==='object'&&(item.on!=='pr'||item.console==='prs'||['changes','review-comment'].includes(item.kind)))return how[item.console];
   const key=typeof how==='object'?how.prs:how;
   return key&&item.on==='pr'&&item.console==='issues'&&!where?'p, then '+key:key;
 }

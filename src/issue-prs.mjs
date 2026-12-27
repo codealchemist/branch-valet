@@ -4,7 +4,7 @@ import {color} from './dashboard.mjs';
 import {flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {prLog} from './pr-log.mjs';
 import {awaitingUpdate,changesOf,compactSteps,stepOf,prSteps,prTimeline,timelineLines} from './pr-flow.mjs';
-import {clean,reviewState,testResult} from './pr-model.mjs';
+import {clean,requested,reviewState,testResult} from './pr-model.mjs';
 import {textLines} from './markdown.mjs';
 import {workflow} from './workflow.mjs';
 
@@ -30,10 +30,16 @@ export function nextForIssue(pr,state,steps,status,returns=false){
   if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
   if(changesOf(steps)?.status==='running')return '';
   if(pr.isDraft)return 'Mark the draft ready on GitHub';
+  if(requested(pr)){
+    if(returns)return 'A review asks for changes. Auto Send sends it to its agent';
+    const changes=changesOf(steps);
+    return ['failed','held'].includes(changes?.status)?'The requested changes are not done: '+changes.detail+' · p, then R':'A review asks for changes. Send it to its agent · p, then R';
+  }
   if(testResult(pr)==='changes-needed')return returns?'Your test found problems. Auto Send sends it back to its agent':'Your test found problems. Send it back to its agent · p, then R';
   if(merge.status==='failed')return 'Fix the conflicts · x';
   if(tests.status==='failed')return inPrs('D','Fix the failing tests');
-  if(review.status==='failed')return 'Read the review · V'+(status==='status:ready'?', or send it back to its agent · w':', then D to fix it');
+  if(review.status==='failed')return 'A review asks for changes · V reads it, '+(status==='status:ready'?'w sends it to its agent':'then R sends it back');
+  if(reviewState(pr)==='comment')return 'Read the review comment · V, then merge or send it back';
   if(review.status==='running'||tests.status==='running')return '';
   if(review.status==='passed'&&pr.mergeable==='UNKNOWN')return pr.mergeCheck==='late'?'Check on GitHub whether it has conflicts · f, then o':'Wait for GitHub to check for conflicts';
   if(review.status==='passed')return 'Approve and merge on GitHub · f, then o';

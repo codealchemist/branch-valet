@@ -34,8 +34,8 @@ test('the next step names the key that works in this console',()=>{
   assert.match(next({}),/independent review · v$/);
   assert.match(next({reviews:[verdict('APPROVE','b'.repeat(40))]}),/new commits · v$/);
   assert.match(next({reviews:[verdict('APPROVE')]}),/merge on GitHub · f, then o$/);
-  assert.equal(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready'),'Read the review · V, or send it back to its agent · w');
-  assert.match(next({reviews:[verdict('REQUEST_CHANGES')]}),/V, then D to fix it$/);
+  assert.equal(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready'),'A review asks for changes · V reads it, w sends it to its agent');
+  assert.match(next({reviews:[verdict('REQUEST_CHANGES')]}),/V reads it, then R sends it back$/);
   const edited={state:{proposal:{sha:'edit',expected:head}}};
   assert.match(next({reviews:[verdict('REQUEST_CHANGES')]},'status:ready',edited),/push the local update · V, then u$/);
   assert.deepEqual([links([pr(31)],edited).unpushed(7),links([pr(31)]).unpushed(7)],[true,false]);

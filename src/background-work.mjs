@@ -1,10 +1,9 @@
 // Updates and fixes of pull requests as background jobs, for the PR views of the
 // Issues console. resumed is the job of a console that closed, see background.mjs.
 import {readFileSync,rmSync} from 'node:fs';
-import {levelEnv} from './agent-models.mjs';
 import {startJob} from './background.mjs';
 import {newLog} from './job-logs.mjs';
-import {reworkCommand} from './pr-runtime.mjs';
+import {reworkCommand,reworkEnv} from './pr-runtime.mjs';
 import {haltLost} from './push-pipeline.mjs';
 import {testRecord} from './test-labels.mjs';
 
@@ -26,11 +25,11 @@ export function consoleJobs(repo){
     },
     // Resolves to the end of the output, like rework() of pr-runtime.mjs.
     async rework(provider,pr,{resumed,claimed,started}){
-      const {command,args}=resumed?{}:reworkCommand(provider,pr,{tested:claimed});
-      const job=resumed||startJob({repo,on:'pr',number:pr.number,kind:'fix',provider,pr,claimed,logfile:newLog(repo,'pr'+pr.number,'fix',provider)+'.live'},{command,args},{env:levelEnv(pr.level)});
+      const {command,args}=resumed?{}:reworkCommand(provider,pr,{claimed});
+      const job=resumed||startJob({repo,on:'pr',number:pr.number,kind:'fix',provider,pr,claimed,logfile:newLog(repo,'pr'+pr.number,'fix',provider)+'.live'},{command,args},{env:reworkEnv(pr,claimed)});
       started(job);
       // Your test report goes back only when this process ended, not with the console.
-      if(claimed&&!resumed)testRecord(repo,pr.number).save({fix:{head:pr.headRefOid,at:Date.now(),pid:job.pid,state:'running'}});
+      if(claimed&&!resumed){const record=testRecord(repo,pr.number);record.save({fix:{...record.read().fix,pid:job.pid}});}
       const {code,lost}=await job.ended;
       const output=read(job.logfile).replace(/\n\[Process ended · .*\]\s*$/,'').slice(-3000).trim();
       rmSync(job.logfile,{force:true});

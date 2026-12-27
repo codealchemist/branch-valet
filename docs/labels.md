@@ -82,10 +82,10 @@ Resolve multiple `status:` labels before starting work. The picker leaves unrela
 
 ## PR Dispatcher labels
 
-On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:human` identifies the author. **Review** uses one of `reviewer:claude`, `reviewer:codex` or `reviewer:copilot`. Test assignments use `tester:claude` or `tester:codex`. `test:` holds the [result of your own test](#test-result-labels). Each assignment replaces only labels in its own family. PR Dispatcher leaves linked issue workflow labels to the Issues console.
+On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:human` identifies the author. **Review** uses one of `reviewer:claude`, `reviewer:codex` or `reviewer:copilot`. Test assignments use `tester:claude` or `tester:codex`. `test:` holds the [result of your own test](#test-result-labels) and `review:changes-requested` a [request for changes](#requesting-changes). Each assignment replaces only labels in its own family. PR Dispatcher leaves linked issue workflow labels to the Issues console.
 
 
-The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. An assignment label alone never launches a PR job. The only PR label that can is `test:changes-needed`, with Auto Send on.
+The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. An assignment label alone never launches a PR job. The only PR labels that can are `test:changes-needed` and `review:changes-requested`, with Auto Send on.
 
 **D** starts a discussion with the assigned local reviewer highlighted when available. **R** defaults to the identified local author for follow-up work. Neither action changes labels. A manual provider override lasts for that run. After an override, verify the next reviewer is independent of the person or agent who made the fixes.
 
@@ -113,6 +113,26 @@ BranchValet keeps the labels true to the version on GitHub:
 Auto Send leaves the PR to you if it is a draft, comes from a fork, has no single Claude or Codex author, has an unpushed update or waits for a decision. If its issue has `status:ready` or `status:in-progress`, the work on the issue reads the same comments instead.
 
 **Who can start work this way.** GitHub lets only people with at least the triage role, and apps or workflows with write access, set labels. Anyone can comment on a public repository, but the agent only gets comments by [people with a role in it](security-architecture.md#who-can-take-part). The usual checks run before every push, and you merge.
+
+## Requesting changes
+
+Put `review:changes-requested` on a pull request when a review asks for changes. Its author, Claude or Codex, then makes them. GitHub does not let you formally request changes on your own pull request, so any review counts here, also one that is only a comment. So do inline comments and plain comments.
+
+**Write the review first, then add the label**, on GitHub, with **l → Review result** in a PR list, or through Claude Duet if its GitHub access allows it. **l** also takes it off. The label goes on the pull request. On an issue it does nothing.
+
+**The agent gets the request apart from older feedback**: every review, inline comment and comment since the last fixes, without approvals. If there is nothing new since then, it gets the newest review and the comments after it. Without any review or comment, nothing starts.
+
+It starts, waits and comes off like `test:changes-needed`:
+
+- **With Auto Send on**, the open Issues console starts the agent on its next poll. With it off, press **R** on the PR.
+- **The label comes off when the work starts**, so one request starts one agent. It comes back if the work ends without new commits, and then waits for you.
+- **If you write more while the agent works**, the label comes back after the push and one more round starts for the new part. This does not cover work that runs on the issue: add the label again.
+- **Merging the base branch** keeps it.
+- **With `test:changes-needed` too**, one agent takes both.
+
+While the label is there, the PR never shows as ready to merge, also after an approval or `test:passed`.
+
+**A review without the label starts nothing**, except the reviews that the Issues console runs itself. If its first line is not a recommendation of Claude or Codex, only you can tell what it asks for. The PR then shows **Read comment** instead of **Ready**, until a newer review decides. A review with only inline comments does not change the state, so use the label.
 
 ## State labels for Claude Duet
 

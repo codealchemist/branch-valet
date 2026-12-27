@@ -4,7 +4,7 @@
 import {pendingText} from './approvals.mjs';
 import {color,fitWidth} from './dashboard.mjs';
 import {workflowSteps} from './flow.mjs';
-import {ci,clean,privacyPassed,providerName,reviewState,testResult} from './pr-model.mjs';
+import {ci,clean,needsChanges,privacyPassed,providerName,requested,reviewState} from './pr-model.mjs';
 
 const MISSING='No record for this commit';
 const short=sha=>String(sha||'').slice(0,8);
@@ -37,6 +37,7 @@ function reviewStep(pr,local,reports){
   if(local)return {status:'pending',detail:'After the update is pushed'};
   if(reports?.review?.complete&&!reports.review.published)return {status:'held',detail:'Local report is not posted · e Reports'};
   const state=reviewState(pr);
+  if(requested(pr)&&!['draft','issue review','Copilot queued','new commits'].includes(state))return {status:'failed',detail:'Changes requested on GitHub'};
   const last=pr.reviews?.findLast(review=>review.commit?.oid)?.commit.oid;
   return {
     draft:{status:'pending',detail:'Draft'},
@@ -48,6 +49,7 @@ function reviewStep(pr,local,reports){
     'advisory fixes':{status:'failed',detail:'Advisory review requests changes'},
     changes:{status:'failed',detail:'Changes requested'},
     approved:{status:'passed',detail:'Approved'},
+    comment:{status:'held',detail:'Review comment to read'},
     reviewed:{status:'passed',detail:'Reviewed without a decision'}
   }[state]||{status:'pending',detail:'Not reviewed yet'};
 }
@@ -93,9 +95,9 @@ function changeSteps(run,{since,live,cause,review}){
 // PR, or a new run of its issue. Returns null when there is nothing to address.
 // jobs lists the live jobs of this console; without it only the records tell.
 function feedbackStep({pr,state,issues,log,jobs,review,now}){
-  const tested=testResult(pr)==='changes-needed';
+  const tested=needsChanges(pr);
   const times=(pr.reviews||[]).filter(review=>review.state!=='PENDING').map(review=>Date.parse(review.submittedAt)).filter(Number.isFinite);
-  // A report from your test can be the only feedback. Work on the issue then says nothing about it.
+  // The label of a test or a request can be the only sign of feedback. Work on the issue then says nothing about it.
   const reviewed=times.length>0;
   if(!reviewed&&!tested&&!jobs?.some(([,job])=>job.role==='fix')&&!log.some(line=>parseLog(line).role==='fix'))return null;
   const first=reviewed?Math.min(...times):0,latest=reviewed?Math.max(...times):0;
@@ -172,8 +174,9 @@ function feedbackStep({pr,state,issues,log,jobs,review,now}){
   // Without the label nothing asks for more, whatever became of an earlier attempt.
   if(!reviewed&&!tested&&attempt?.ended)return null;
   // The label comes back when an attempt changed nothing, and with a new report.
+  if(attempt&&requested(pr)&&/found nothing to change$/.test(attempt.detail))attempt.status='held';
   if(attempt&&!(tested&&attempt.status==='passed'))return {name:CHANGES,short:'Changes',...pickStep(attempt),ended:undefined,...(attempt.children?{children:attempt.children}:{}),...(attempt.issue?{issue:attempt.issue}:{})};
-  if(tested)return {name:CHANGES,short:'Changes',status:'pending',detail:'Your test found problems · R Send back'};
+  if(tested)return {name:CHANGES,short:'Changes',status:'pending',detail:(requested(pr)?'Requested on GitHub':'Your test found problems')+' · R Send back'};
   return ['changes','advisory fixes'].includes(reviewState(pr))?{name:CHANGES,short:'Changes',status:'pending',detail:'Not started · R Send back'}:null;
 }
 

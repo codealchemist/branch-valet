@@ -14,9 +14,9 @@ import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,reviewerOf,route,sameRevision,testResult,OUTSIDE_PR} from './pr-model.mjs';
+import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
-import {claimReport,hasReport,releaseReport} from './test-labels.mjs';
+import {claimReport,hasReport,hasRequest,releaseReport} from './test-labels.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
 import {issueOf} from './bridge-state.mjs';
@@ -520,12 +520,12 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     }).filter(Boolean));
   }
   function labels(pr){
-    push('Assign PR label',Object.entries(assignments).map(([key,providers],i)=>pick(String(i+1),key==='agent'?'Author':key==='test'?'Test result':providerName(key),()=>{
-      push('Set '+key,providers.map((provider,j)=>pick(String(j+1),key+':'+provider,async()=>{
+    push('Assign PR label',Object.entries(assignments).map(([key,providers],i)=>pick(String(i+1),{agent:'Author',test:'Test result',review:'Review result'}[key]||providerName(key),()=>{
+      push('Set '+key,providers.map((provider,j)=>pick(String(j+1),(key==='review'&&requested(pr)?'Remove ':'')+key+':'+provider,async()=>{
         closeMenu();
         const fresh=await git.view(pr.number);
         if(!sameRevision(pr,fresh))throw Error('Revision changed. Refresh.');
-        if(!['agent','test'].includes(key)){
+        if(!['agent','test','review'].includes(key)){
           const reason=block(fresh,key==='reviewer'?'review':'test',provider);
           if(reason)throw Error(reason);
         }
@@ -533,6 +533,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         const previous=route(pr,key),current=route(fresh,key);
         if(previous.length!==current.length||previous.some((value,i)=>value!==current[i]))
           throw Error('Assignment changed. Refresh and check the labels.');
+        if(key==='review'&&current.includes(provider)){await git.takeLabel(pr.number,REQUEST);show('Removed '+REQUEST);return void await refresh();}
         if(current.length!==1||current[0]!==provider)await git.assign(fresh,key,provider);
         show('Assigned '+key+':'+provider);await refresh();
       })));
@@ -581,10 +582,9 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       return startDiscussion(pr,state.provider,'edit');
     return fix(pr,state.provider);
   }
-  // Reviews, or your test with its problems in a comment, are what an agent can address.
-  const needsFixes=pr=>testResult(pr)==='changes-needed';
-  const canSendBack=pr=>pr.reviews.length>0||needsFixes(pr);
-  // automatic: Auto Send starts it for the label, and only for the label.
+  // Reviews, or a label with the problems in a comment, are what an agent can address.
+  const canSendBack=pr=>pr.reviews.length>0||needsChanges(pr);
+  // automatic: Auto Send starts it for a label, and only for a label.
   // resumed is the background job of a console that closed.
   async function fix(pr,provider,{automatic=false,resumed}={}){
     if(!resumed&&awaitingUpdate(pr,workflow(repo,pr.number,true).read().proposal)){
@@ -598,7 +598,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       closeMenu();
     }
     const job={number:pr.number,issues:issuesOf(pr),role:'fix',started:resumed?.started||Date.now(),head:pr.headRefOid,phase:'Checking PR'};
-    let claimed=Boolean(resumed?.claimed),after,run;
+    let claimed=resumed?.claimed||false,after,run;
     const started=job_=>{run=job_;job.background=true;};
     if(!resumed)record(pr,provider,'fix',job.phase);
     const end=begin(provider,job);paint();
@@ -606,14 +606,15 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       if(ready)await ready(provider);
       const fresh=await git.view(pr.number);
       if(!sameRevision(pr,fresh)||fresh.headRefName!==pr.headRefName||fresh.state!=='OPEN'||fresh.isDraft||
-         fresh.isCrossRepository||pending(fresh)||!canSendBack(fresh)||automatic&&!needsFixes(fresh))throw Error('PR changed or unavailable. Refresh first.');
-      if(needsFixes(fresh)){
-        if(!await hasReport(fresh,git))throw Error('Write what to fix in a comment on the PR first.');
+         fresh.isCrossRepository||pending(fresh)||!canSendBack(fresh)||automatic&&!needsChanges(fresh))throw Error('PR changed or unavailable. Refresh first.');
+      if(needsChanges(fresh)){
+        // Your own R also takes a request without a new comment, for another try.
+        if(!(requested(fresh)&&await hasRequest(repo,fresh,git)||(!automatic||testResult(fresh)==='changes-needed')&&await hasReport(fresh,git)))throw Error('Write what to fix in a comment on the PR first.');
         claimed=await claimReport(repo,fresh,git);
-        if(!claimed)throw Error('Another console has just taken this test report.');
+        if(!claimed)throw Error('Another console has just taken this request.');
       }
       job.phase='Addressing reviews and comments';record(pr,provider,'fix',job.phase);paint();
-      return background?background.rework(provider,fresh,{claimed,started}):rework(provider,fresh,...(claimed?[{tested:true}]:[]));
+      return background?background.rework(provider,fresh,{claimed,started}):rework(provider,fresh,...(claimed?[{claimed}]:[]));
     }
     try{
       if(resumed)job.phase='Addressing reviews and comments';
@@ -622,7 +623,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       if(after.headRefOid!==pr.headRefOid)await embed?.pushed(pr);
       record(pr,provider,'fix',after.headRefOid===pr.headRefOid?'Finished without new commits':'New head '+after.headRefOid);
       if(after.headRefOid===pr.headRefOid&&selected()?.number===pr.number){
-        modal('Nothing to fix · #'+pr.number,providerName(provider)+' made no new commits. '+(claimed?'Your test report still stands. If it is solved, change the label to test:passed.':'The review status stays as it is until a new review runs.')+'\n\n'+(output?diagnostic(output):''),null,[newReview(pr)]);
+        modal('Nothing to fix · #'+pr.number,providerName(provider)+' made no new commits. '+(claimed?claimed!==true&&claimed.includes(REQUEST)?'The request still stands. If it is solved, take the label '+REQUEST+' off.':'Your test report still stands. If it is solved, change the label to '+TEST.passed+'.':'The review status stays as it is until a new review runs.')+'\n\n'+(output?diagnostic(output):''),null,[newReview(pr)]);
       }
       show('#'+pr.number+(after.headRefOid===pr.headRefOid?' · no new commits · v Re-review to update the review status':' · new commits, review again'));
     }catch(err){
@@ -1063,7 +1064,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       if(embed.reviewRequest(pr))actions.push(reviewButton(pr));
     }else if(startable.includes('review')||locked(pr,'review')){
       const [reviewer]=route(pr,'reviewer');
-      const again=report?.review||['new commits','reviewed','approved','changes','advisory OK','advisory fixes'].includes(reviewState(pr));
+      const again=report?.review||['new commits','reviewed','approved','changes','comment','advisory OK','advisory fixes'].includes(reviewState(pr));
       const title=(again?'Re-review':'Review')+(reviewer?' · '+reviewer:'');
       actions.push(reviewButton(pr,title,()=>choose(pr,'review')));
     }
@@ -1082,9 +1083,11 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const p=workflow(repo,pr.number,true).read().proposal;
     if(awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid))
       return 'Local update '+p.sha.slice(0,8)+' is not pushed yet · u Review update to test and push it';
-    if(needsFixes(pr))return (keys.has('R')?'R Send back · ':'')+'your test found problems, and its comments say what to fix';
+    if(requested(pr))return (keys.has('R')?'R Send back · ':'')+'a review asks for changes'+(keys.has('V')?' · V reads it':'');
+    if(needsChanges(pr))return (keys.has('R')?'R Send back · ':'')+'your test found problems, and its comments say what to fix';
     if(conflicted(pr))return (keys.has('x')?'x Fix conflicts · ':'')+'conflicts with '+clean(pr.baseRefName||'the base branch')+(reviewState(pr)==='new commits'?' · re-review after they are fixed':'');
     if(pr.mergeable==='UNKNOWN'&&reviewState(pr)!=='new commits')return pr.mergeCheck==='late'?'o Open GitHub · GitHub has not said whether it has conflicts':'GitHub is checking for conflicts';
+    if(reviewState(pr)==='comment')return 'V Read the review comment, then merge or send it back';
     if(reviewState(pr)!=='new commits')return testResult(pr)==='passed'?'Your test of this version passed':'';
     const reviewed=pr.reviews.findLast(x=>x.commit?.oid)?.commit.oid.slice(0,8);
     return [...(keys.has('v')?['v Re-review']:[]),...(keys.has('b')?['b Live test']:[]),
@@ -1235,14 +1238,15 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         elsewhere?'issue '+elsewhere.kind:
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
         embed?.paused?.(item)?'paused':
-        needsFixes(item)?'test: fix':
+        requested(item)?(embed?.returns?.(item)?'changes queued':'changes asked'):
+        needsChanges(item)?'test: fix':
         review&&!review.published?'not posted [L]':
         state!=='unattended'?state:
         review?.published?(review.decision==='APPROVE'?'advisory OK':'advisory fixes'):
         reports?.test?(reports.test.tests.ok?'tests passed':'tests failed'):state);
       const steps=stepsFor(item,saved),tests=steps.find(step=>step.short==='Tests').status;
       const reviewing=active.find(([,job])=>job.role==='review')?.[0]||(elsewhere?.kind==='review'?elsewhere.provider:'');
-      return {item,steps,reviewer:reviewing||reviewerOf(item)||'—',tests:{pending:'waiting',skipped:'—'}[tests]||tests,status:status==='changes'?'changes needed':status==='new commits'?'needs re-review':status,working:Boolean(running||elsewhere),
+      return {item,steps,reviewer:reviewing||reviewerOf(item)||'—',tests:{pending:'waiting',skipped:'—'}[tests]||tests,status:status==='changes'?'changes needed':status==='comment'?'read comment':status==='new commits'?'needs re-review':status,working:Boolean(running||elsewhere),
         wide:!held&&!long&&!heldRole(item)&&!both&&running&&pullStatus(running[1]).wide};
     });
     // The Review column only grows for a text that asks for it. The titles give way.
@@ -1253,7 +1257,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       const columns=compact?field(shorten(reviewer,11),12):field(item.owners.join('/')||'?',10)+
         field(shorten(reviewer,12),13)+field(tests,10)+field(ci(item)==='none'?'no CI':ci(item),9);
       const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(steps.slice(0,5)),11)+field(status,statusWidth)+item.title;
-      const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||['changes needed','advisory fixes','not posted [L]','test: fix'].includes(status)?'31':
+      const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||['changes needed','advisory fixes','not posted [L]','test: fix','changes asked'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(field(row,width),item===pr?'30;103':tone));
     }
@@ -1426,7 +1430,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const job=nextJob(pullJobs(s.busy),{on:'pr',number:selected()?.number});
     return job?reveal(job.number):show('No PR work is running.');
   }
-  // For Auto Send: your test report goes back, and the screen stays as it is.
+  // For Auto Send: your test report or a request goes back, and the screen stays as it is.
   const sendTested=(pr,provider)=>apart(()=>fix(pr,provider,{automatic:true}));
   return {resume,sendTested,conflictMenu,remote,remoteAll,agents,reveal,s,key,wheel,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

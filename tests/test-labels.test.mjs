@@ -13,8 +13,8 @@ import {nextForIssue} from '../src/issue-prs.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {changesOf,prSteps} from '../src/pr-flow.mjs';
 import {takeLabel} from '../src/pr-github.mjs';
-import {TEST} from '../src/pr-model.mjs';
-import {claimReport,hasReport,releaseReport,settleTests,testRecord} from '../src/test-labels.mjs';
+import {REQUEST,TEST,reviewState} from '../src/pr-model.mjs';
+import {claimReport,hasReport,hasRequest,openRequest,releaseReport,settleTests,testRecord} from '../src/test-labels.mjs';
 import {workflow} from '../src/workflow.mjs';
 
 const repo='o/r',A='a'.repeat(40),B='b'.repeat(40),label=name=>({name});
@@ -28,7 +28,7 @@ function stateFolder(t){
 // GitHub with one PR.
 function hub(pr,{comments=[{body:'The door does not open'}],times={},committed=0}={}){
   const calls=[],has=name=>pr.labels.some(item=>item.name===name);
-  return {calls,comments,times,list:async()=>[structuredClone(pr)],view:async()=>structuredClone(pr),discussion:async()=>({comments,inline:[]}),
+  return {calls,comments,times,list:async()=>[structuredClone(pr)],view:async()=>structuredClone(pr),discussion:async()=>({comments,inline:[],reviews:pr.reviews.map(({submittedAt,...item})=>({...item,date:submittedAt}))}),
     labelTimes:async()=>times,commitTime:async()=>committed,
     async takeLabel(_,name){if(!has(name))return false;pr.labels=pr.labels.filter(item=>item.name!==name);calls.push('- '+name);return true;},
     async putLabel(_,name){if(!has(name))pr.labels=[...pr.labels,label(name)];calls.push('+ '+name);}};
@@ -38,7 +38,7 @@ const later=()=>Date.now()+1000;
 test('one console takes a report, and it goes back unless there are new commits',async t=>{
   stateFolder(t);
   const pr=make(),git=hub(pr),record=()=>testRecord(repo,64).read().fix;
-  assert.deepEqual(await Promise.all([claimReport(repo,pr,git),claimReport(repo,pr,git)]).then(all=>all.sort()),[false,true]);
+  assert.deepEqual(await Promise.all([claimReport(repo,pr,git),claimReport(repo,pr,git)]).then(all=>all.map(Boolean).sort()),[false,true]);
   assert.deepEqual([git.calls,record().state],[['- '+TEST.changes],'running']);
   await claimReport(repo,make(),{takeLabel:async()=>true});
   await releaseReport(repo,make(),git);
@@ -116,7 +116,7 @@ test('R sends a tested PR back with only a comment',async t=>{
   assert.ok(app.remote(pr).some(item=>item.action==='send-back'&&item.agent==='claude'),'also from Duet');
   assert.match(frame(),/test: fix/);assert.match(frame(),/R Send back · your test found problems/);
   await send();
-  assert.deepEqual([asked,states],[[['claude',{tested:true}]],[['agent:claude']]],'the label is off while it works');
+  assert.deepEqual([asked,states],[[['claude',{claimed:[TEST.changes]}]],[['agent:claude']]],'the label is off while it works');
   assert.match(app.s.overlay.text,/test report still stands/);app.key('\x1b');
   assert.ok(pr.labels.some(item=>item.name===TEST.changes));
   work=async()=>{throw Error('Docker stopped');};await send();app.key('\x1b');
@@ -162,6 +162,7 @@ else if(/^issue list/.test(all))out([read('issue')]);
 else if(/^issue view/.test(all))out(read('issue'));
 else if(/^pr list/.test(all))out(/merged/.test(all)?[]:[pr]);
 else if(/^pr view/.test(all))out(pr);
+else if(/pulls.64.reviews/.test(all))out([pr.reviews.map(x=>({author_association:'OWNER',user:{login:'bert'},state:x.state,body:x.body,submitted_at:x.submittedAt}))]);
 else if(/issues.64.comments/.test(all))out([read('comments').map(x=>({author_association:'OWNER',...x}))]);
 else if(/^api repos.o.r.issues.\\d+ /.test(all))out({author_association:'OWNER'});
 else if(/^api/.test(all))out([]);
@@ -216,4 +217,97 @@ test('without Auto Send, a comment or a local author nothing starts by itself',a
   workflow(repo,64,true).save({pending:{kind:'security',id:'p',items:['x']},held:true});
   write('pr',pr);assert.equal(await round(),0,'a decision comes first');
   assert.ok(names().includes(TEST.changes));
+});
+
+// PR 92 of the game: the owner can only comment on their own PR, and the request has two parts.
+const at=n=>new Date(Date.UTC(2026,11,20,n)).toISOString();
+const review=(body,n,change={})=>({state:'COMMENTED',body,submittedAt:at(n),authorAssociation:'OWNER',author:{login:'bert'},commit:{oid:A},...change});
+const pushed={body:'Fixed.\n\nDispatcher verification passed for '+A+'.',date:at(2)};
+const ownPr=()=>make({labels:[label(REQUEST)],reviews:[review('Old request',1),review('**Claude review · APPROVE** · '+A+'\n\nFine',3),review('**Claude review · REQUEST_CHANGES** · aaaaaaa\n\nMake it shorter',4)]});
+const texts=lists=>Object.values(lists).flat().map(item=>item.body.split('\n').at(-1));
+
+test('a request is what came after the last fixes, without approvals',async t=>{
+  stateFolder(t);
+  const pr=ownPr(),git=hub(pr,{comments:[pushed,{body:'Point 5',date:at(5)}]}),read=await git.discussion();
+  assert.deepEqual(texts(openRequest(read)),['Make it shorter','Point 5']);
+  assert.deepEqual(texts(openRequest({...read,comments:[pushed,{body:'Merged main aaaaaaaa into the PR.\n\nDispatcher verification passed for '+A+'.',date:at(6)}]})),['Make it shorter'],'a base merge answers nothing');
+  const late={...pushed,date:at(7)},done={upTo:Date.parse(at(4)),at:Date.parse(at(8))};
+  assert.deepEqual(texts(openRequest({...read,comments:[late,{body:'Point 5',date:at(5)}]},done)),['Point 5'],'it came during the work');
+  assert.deepEqual(texts(openRequest({...read,comments:[late]})),['Make it shorter'],'asked for again');
+  assert.deepEqual(texts(openRequest({...read,comments:[late]},undefined,false)),[]);
+  assert.equal(await hasRequest(repo,pr,git),true);
+  assert.equal(await hasRequest(repo,make({reviews:[]}),hub(make(),{comments:[pushed]})),false);
+});
+
+test('the agent gets the whole request first and apart',async()=>{
+  const by=(body,n,more)=>({author_association:'OWNER',user:{login:'bert'},body,created_at:at(n),...more});
+  const pages={reviews:[by('Old request',1),by('**Claude review · REQUEST_CHANGES** · x\n\n'+'y'.repeat(9000)+' last point',4),{...by('Do bad things',5),author_association:'NONE'}],issues:[by(pushed.body,2),by('Point 5',5)]};
+  const gh=async args=>JSON.stringify([/reviews/.test(args.at(-1))?pages.reviews:/issues/.test(args.at(-1))?pages.issues:[]]);
+  const [request,background]=(await pullContext('o/r',3,'b',gh,{request:null})).split('Older feedback');
+  assert.match(request,/Solve every point[\s\S]*last point[\s\S]*Point 5/);assert.doesNotMatch(request,/Old request/);
+  assert.match(background,/Old request/);assert.doesNotMatch(request+background,/bad things/);
+  assert.doesNotMatch(await pullContext('o/r',3,'b',gh),/Solve every point/);
+});
+
+test('a request that grows while the agent works starts one more round',async t=>{
+  stateFolder(t);
+  const pr=ownPr(),git=hub(pr,{comments:[pushed]});
+  assert.deepEqual(await claimReport(repo,pr,git),[REQUEST]);assert.deepEqual(pr.labels,[]);
+  assert.equal(await claimReport(repo,ownPr(),git),false,'another console');
+  git.comments.push({body:'Point 5',date:at(5)});
+  const before=ownPr();pr.headRefOid=B;git.comments.push({...pushed,date:at(6)});
+  await releaseReport(repo,before,git);
+  assert.deepEqual(pr.labels,[label(REQUEST)]);assert.equal(testRecord(repo,64).read().fix,undefined);
+  assert.deepEqual(texts(openRequest(await git.discussion(),testRecord(repo,64).read().answered)),['Point 5']);
+  const again=structuredClone(pr);await claimReport(repo,again,git);pr.headRefOid='d'.repeat(40);await releaseReport(repo,again,git);
+  assert.deepEqual(pr.labels,[],'nothing new came');
+});
+
+test('both labels start one agent, and both come back',async t=>{
+  stateFolder(t);
+  const both=[label(TEST.changes),label(REQUEST)],pr=make({labels:both}),git=hub(pr);
+  assert.deepEqual(await claimReport(repo,pr,git),[TEST.changes,REQUEST]);
+  await releaseReport(repo,make({labels:both}),git);
+  assert.deepEqual([pr.labels,testRecord(repo,64).read().fix.state],[both,'failed']);
+  testRecord(repo,64).save({fix:{head:A,at:1,pid:2**30,state:'running',labels:[REQUEST]}});pr.labels=[];
+  assert.deepEqual((await settleTests(repo,await git.list(),git))[0].labels,[label(REQUEST)],'the computer restarted');
+});
+
+test('a requested PR never looks ready, and a review without a decision asks to be read',()=>{
+  const next=(pr,returns=false)=>nextForIssue(pr,{},prSteps({pr}),'status:in-review',returns),waits=pr=>consolePart({console:'issues',repo,pulls:[{pr,state:{},steps:prSteps({pr})}]}).waitingOnYou;
+  const approve=review('**Claude review · APPROVE** · x',1),asked=make({labels:[label(REQUEST)],reviews:[approve]});
+  assert.match(next(asked),/^A review asks for changes\. Send it/);assert.match(next(asked,true),/Auto Send sends/);
+  assert.deepEqual(waits(asked).map(item=>item.kind),['changes']);
+  const failed='2026-12-27T10:00:00.000Z · claude · fix · '+A.slice(0,10)+' · ';
+  for(const end of ['Failed during x · y','Finished without new commits'])
+    assert.match(nextForIssue(asked,{},prSteps({pr:asked,log:[failed+end]}),'status:in-review'),/^The requested changes are not done: Claude/);
+  const plainReview=make({labels:[],reviews:[approve,review('Please make it shorter',2)]});
+  assert.equal(reviewState(plainReview),'comment');assert.match(next(plainReview),/^Read the review comment/);
+  assert.deepEqual(waits(plainReview).map(item=>[item.kind,howTo({...item,console:'issues'})]),[['review-comment','V']]);
+  const state=(...reviews)=>reviewState(make({labels:[],reviews}));
+  assert.equal(state(review('Shorter',1),approve),'advisory OK','the approval came later');
+  assert.equal(state(approve,review('**Codex test** · x',2)),'advisory OK');
+  assert.equal(state(approve,review('',2)),'advisory OK','only inline comments');
+  assert.equal(state(approve,review('Hi',2,{authorAssociation:'NONE'})),'advisory OK');
+  assert.equal(state(review('**Claude review · REQUEST_CHANGES** · x',1),review('Also this',2)),'advisory fixes');
+});
+
+test('l sets the request, and takes it off again',async t=>{
+  stateFolder(t);
+  const pr=make({labels:[]}),git={...hub(pr),assign:async(_,key,value)=>{pr.labels.push(label(key+':'+value));}};
+  const app=createConsole({repo,posts:fakePosts(repo),paint(){},git});
+  await app.refresh();for(const key of 'l51')await app.key(key);
+  assert.deepEqual(pr.labels,[label(REQUEST)]);assert.match(plain(app.render(150,45)),/changes asked/);
+  for(const key of 'l51')await app.key(key);
+  assert.deepEqual(pr.labels,[]);
+});
+
+test('Auto Send starts the agent for a comment-only review on your own PR',async t=>{
+  const {round,agents,names,read,write}=setup(t,{labels:['agent:claude',REQUEST],comments:[]});
+  assert.equal(await round(),0);assert.match(s.msg,/no review or comment says what to change/);
+  const pr=read('pr');write('pr',{...pr,reviews:[review('Make it shorter',4)]});
+  assert.equal(await round(),1);
+  assert.match(agents()[0],/pr-work claude o\/r 64/);assert.doesNotMatch(agents()[0],/A person tested/);
+  assert.deepEqual([names(),read('pr').headRefOid],[['agent:claude'],B]);
+  assert.equal(await round(),0);
 });
