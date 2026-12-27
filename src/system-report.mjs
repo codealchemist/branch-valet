@@ -15,7 +15,7 @@ export function readingLines(r){
     ...(inside?[row('Docker disk',inside.diskFreeGB+' GB free','problem under '+limits.dockerDiskGB)]:[]),
     ...(r.swapMiBPerMinute===undefined?[]:[row('Written to swap',r.swapMiBPerMinute+' MiB per minute','problem over '+limits.swapMiBPerMinute)]),
     ...(r.pressure===undefined?[]:[row('Memory pressure',{1:'normal',2:'warning',4:'critical'}[r.pressure]||String(r.pressure))]),
-    ...(containers&&docker?.memoryMiB?[row('Docker memory',containers.usedMiB+' of '+docker.memoryMiB+' MiB, '+Math.round(containers.usedMiB/docker.memoryMiB*100)+'%','problem over '+limits.dockerMemoryPercent+'%')]:[]),
+    ...(containers&&docker?.memoryMiB?[row('Docker memory',containers.usedMiB+' of '+docker.memoryMiB+' MiB, '+Math.round(containers.usedMiB/docker.memoryMiB*100)+'% used','problem over '+limits.dockerMemoryPercent+'%')]:[]),
     ...(load&&cores?[row('Processor',load[1]+' tasks for '+cores+' cores in 5 minutes','problem over '+cores*limits.loadPerCore)]:[]),
     ...(docker?[row('Docker',{ok:'answered in '+docker.ms+' ms',silent:'does not answer',down:'is not running'}[docker.state])]:[]),
     ...(r.dockerMachine?[row('Docker machine',r.dockerMachine)]:[]),

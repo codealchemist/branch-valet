@@ -284,7 +284,7 @@ function tasksView(){
   const column=(key,text,right)=>el('th',{class:right?'n':undefined,'aria-sort':s.sort===key?s.down?'descending':'ascending':undefined},el('button',{type:'button',onclick:()=>set(s.sort===key?{down:!s.down}:{sort:key,down:true})},text+(s.sort===key?s.down?' ↓':' ↑':'')));
   const toggle=key=>{if(!s.open.delete(key))s.open.add(key);draw();};
   const failed=row=>{const n=row.runs.filter(run=>!run.ok).length;return n?el('div',{class:'soft small'},n+' failed'):null;};
-  const table=el('table',{},el('thead',{},el('tr',{},column('title','Work'),el('th',{},'State'),column('last','Last run'),column('count','Runs',true),column('fresh','New',true),column('cached','Cached',true),column('output','Written',true),column('window','5-hour window (est.)',true),el('th',{},'Where it went'))),
+  const table=el('table',{},el('thead',{},el('tr',{},column('title','Work'),el('th',{},'State'),column('last','Last run'),column('count','Runs',true),column('fresh','New',true),column('cached','Cached',true),column('output','Written',true),column('window','Used of 5 hours (est.)',true),el('th',{},'Where it went'))),
     el('tbody',{},rows.flatMap(row=>{
       const open=s.open.has(row.key),{task}=row,sum=Object.values(row.parts).reduce((total,value)=>total+value,0),shares=KINDS.map((text,i)=>[COLORS[i],row.parts[text]||0,text]).filter(([,value])=>value>0);
       const share=value=>Math.round(value/sum*100)+'%';

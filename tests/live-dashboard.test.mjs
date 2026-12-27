@@ -76,13 +76,13 @@ test('usage shows what is left, a reset that passed and a limit that a run hit',
   save(dir,'usage/claude.json',reading([window(300,62,now+90*MINUTE),window(10080,71.5,now+3*1440*MINUTE)]));
   save(dir,'usage/codex.json',reading([window(300,3,now-10*MINUTE)],now-60*MINUTE));
   const screen=text();
-  assert.match(screen,/Claude  5 hours 62%, resets 13:30 +week 71.5%, resets \w{3} 12:00 +read 12:00/);
-  assert.match(screen,/Codex   5 hours reset at 11:50, not read yet +read 11:00/);
+  assert.match(screen,/Claude  12:00  5 h 62% left, resets 13:30 +week 72% left, resets \w{3} 12:00/);
+  assert.match(screen,/Codex   11:00  5 h reset at 11:50, not read yet/);
   await bridgeFiles().publishStatus({...consolePart({console:'issues',repo}),capacity:{agents:[{agent:'codex',usageLimitUntil:iso(now+30*MINUTE)}]}},{startedAt:'a',now});
-  assert.match(text(),/Codex   ! limit reached until 12:30/);
+  assert.match(text(),/Codex   11:00  ! limit reached until 12:30/);
   assert.doesNotMatch(screen,/Copilot/);
   save(dir,'usage/copilot.json',reading([{period:'month',availablePercent:62,resetsAt:iso(now+20*1440*MINUTE),credits:{included:1500,used:570}}]));
-  assert.match(text(),/Copilot month 62%, resets \w{3} \d+ 12:00 +read 12:00/);
+  assert.match(text(),/Copilot 12:00  month 62% left, resets \w{3} \d+ 12:00/);
 });
 
 test('the system shows present causes, dated Docker readings and only its own failures',t=>{
@@ -91,7 +91,7 @@ test('the system shows present causes, dated Docker readings and only its own fa
   save(dir,'system/failures.jsonl',[failure(1500),failure(50),failure(40),failure(5,{system:false,text:'A test failed'}),failure(4,{skipped:'The Mac had just woken up'})].join('\n')+'\n{half');
   const computer={at:now,diskFreeGB:3,load:[1,1,1],cores:8,pressure:1,missing:[]};
   const screen=text({computer});
-  assert.match(screen,/SYSTEM  ! The Mac has 3.0 GB of disk left · disk 3 GB free · Docker memory 25% \(11:40\)/);
+  assert.match(screen,/SYSTEM  ! The Mac has 3.0 GB of disk left · disk 3 GB free · Docker memory 25% used \(11:40\)/);
   assert.match(screen,/! Last failure 11:20 \(2 in an hour\) · issue 37 · Docker did not answer in time/);
   assert.match(text(),/SYSTEM  checking/);
 });

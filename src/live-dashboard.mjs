@@ -64,7 +64,7 @@ function systemBlock({system,now,errors}){
   const share=docker?.containers&&docker.docker?.memoryMiB?Math.round(docker.containers.usedMiB/docker.docker.memoryMiB*100):undefined;
   const facts=[...(computer?.diskFreeGB===undefined?[]:['disk '+computer.diskFreeGB+' GB free']),
     ...({2:['memory pressure high'],4:['memory pressure critical']}[computer?.pressure]||[]),
-    ...(share===undefined?[]:['Docker memory '+share+'% ('+when(docker.at,now)+')']),
+    ...(share===undefined?[]:['Docker memory '+share+'% used ('+when(docker.at,now)+')']),
     ...(computer?.load&&computer.cores?['load '+computer.load[1]+' for '+computer.cores+' cores']:[])];
   const bad=[...causes,...dockerCauses.map(text=>text+' ('+when(docker.at,now)+')')];
   const recent=failure&&now-failure.at<60*MINUTE;
@@ -85,17 +85,19 @@ function runningBlock({running,now,titleOf,errors},many){
   })};
 }
 
+// Whole percents, as the apps of the agents show them.
+const left=percent=>(percent>0&&percent<1?'<1':Math.round(percent))+'% left';
 function usageBlock({usage,now,errors}){
   if(errors.includes('usage'))return {id:'usage',head:['USAGE  could not be read',RED],rows:[]};
-  return {id:'usage',title:'USAGE LEFT',plain:true,tone:TITLE,rows:usage.map(({agent,windows,readAt,limitUntil})=>{
-    const name='  '+providerName(agent).padEnd(8),stop=limitUntil>now?'! limit reached until '+when(limitUntil,now)+' · ':'';
+  return {id:'usage',title:'USAGE     READ',plain:true,tone:TITLE,rows:usage.map(({agent,windows,readAt,limitUntil})=>{
+    const name='  '+providerName(agent).padEnd(8)+(windows?.length?when(Date.parse(readAt),now)+'  ':''),stop=limitUntil>now?'! limit reached until '+when(limitUntil,now)+' · ':'';
     if(!windows?.length)return [name+stop+'no reading yet',stop?RED:DIM];
     const parts=windows.map(({minutes:length,period,availablePercent,resetsAt})=>{
       const reset=Date.parse(resetsAt);
-      return (windowName(period||length)+' '+(reset<=now?'reset at '+when(reset,now)+', not read yet':availablePercent+'%, resets '+when(reset,now))).padEnd(26);
+      return (windowName(period||length).replace(/ hours$/,' h')+' '+(reset<=now?'reset at '+when(reset,now)+', not read yet':left(availablePercent)+', resets '+when(reset,now))).padEnd(26);
     });
     const least=Math.min(...windows.filter(item=>Date.parse(item.resetsAt)>now).map(item=>item.availablePercent));
-    return [name+stop+parts.join('  ').trimEnd()+'  read '+when(Date.parse(readAt),now),stop||least<=5?RED:least<=20?YELLOW:''];
+    return [name+stop+parts.join('  ').trimEnd(),stop||least<=5?RED:least<=20?YELLOW:''];
   })};
 }
 

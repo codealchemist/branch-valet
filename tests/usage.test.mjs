@@ -109,7 +109,7 @@ test('the status of each account is a private file that an older reading never r
   assert.deepEqual(lastReading('claude',root),{agent:'claude',plan:'pro',readAt:'2026-12-26T10:00:00.000Z',source:'request',
     windows:[{minutes:300,usedPercent:12.9,availablePercent:87.1,resetsAt:'2026-12-26T15:00:00.000Z'}]});
   assert.equal(statSync(join(root,'claude.json')).mode&0o777,0o600);assert.equal(records('readings',0,root).length,2);
-  assert.match(status('claude',lastReading('claude',root),T),/87.1% available/);assert.match(status('claude',lastReading('claude',root),T+301*MINUTE),/not read since/);
+  assert.match(status('claude',lastReading('claude',root),T),/87.1% left/);assert.match(status('claude',lastReading('claude',root),T+301*MINUTE),/not read since/);
 });
 test('readings are shared, also failed ones, and old months are removed',async t=>{
   const root=temp(t);let asked=0,now=T;
@@ -180,7 +180,7 @@ test('Codex tokens are weighed by what they cost, and a Claude run without a pri
 test('the report lists the runs with estimates and the use outside BranchValet',()=>{
   const full={...run('a',0,10,1),work:'review',on:'pr',number:7,level:'deep',ok:true,complete:true,tokens:{input:1000,cacheRead:2000,cacheWrite:500,output:300}};
   const text=runsReport([full,{...run('talk',30,40),work:'discussion',ok:false}],[at(0,10),at(10,12.5),at(20,15)].map(item=>({agent:'claude',...item})));
-  assert.match(text,/deep +review +PR #7 +10 +1,500 +2,000 +300 +~2.5%/);assert.match(text,/discussion \(failed\)[^\n]*\? +\? +\? +-/);assert.match(text,/~2.5% outside BranchValet/);
+  assert.match(text,/deep +review +PR #7 +10 +1,500 +2,000 +300 +~2.5%/);assert.match(text,/discussion \(failed\)[^\n]*\? +\? +\? +-/);assert.match(text,/~2.5% used outside BranchValet/);
   assert.match(runsReport([],[]),/No run/);
 });
 
@@ -210,7 +210,7 @@ test('the month of Copilot comes from the sign-in of gh and resets with the cale
   assert.deepEqual(asked,[['api','copilot_internal/user']]);
   const saved=readFileSync(join(root,'copilot.json'),'utf8');
   assert.deepEqual(JSON.parse(saved).windows,[{period:'month',usedPercent:97.4,availablePercent:2.6,resetsAt:'2027-01-01T00:00:00.000Z',credits:{included:1500,used:1461}}]);
-  assert.doesNotMatch(saved,/someone/);assert.match(status('copilot',JSON.parse(saved),T),/month +2.6% available \(1,461 of 1,500 credits used\), resets/);
+  assert.doesNotMatch(saved,/someone/);assert.match(status('copilot',JSON.parse(saved),T),/month +2.6% left \(1,461 of 1,500 credits used\), resets/);
   now+=59*MINUTE;assert.equal(await refreshCopilot(60*MINUTE,{ask,root,now:()=>now}),false);
   assert.equal(await refreshCopilot(0,{minutes:0,ask,root}),false);assert.equal(asked.length,1);
   await assert.rejects(askCopilot(async()=>snapshot(0,{unlimited:true})),/no monthly allowance/);
