@@ -8,18 +8,18 @@
 //   runs-2026-12.jsonl        one line per run
 import {spawn,execFile} from 'node:child_process';
 import {appendFileSync,readdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {locked} from './resource-registry.mjs';
 import {settings} from './settings.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const MINUTE=60000,AGENTS=['claude','codex'],MONTHS=13;
 const config=settings.usage;
 // Several runs that start together share one reading.
 const SHARED=5*MINUTE,AFTER_RUN=MINUTE;
 export const IDLE=config.readingMinutes*MINUTE;
-export const usageRoot=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'usage');
+export const usageRoot=()=>join(stateRoot(),'usage');
 const month=at=>new Date(at).toISOString().slice(0,7);
 const agentOf=container=>AGENTS.find(agent=>container==='branch-valet-agent-'+agent);
 // A window is known by its length, or by its period when that is a calendar month.

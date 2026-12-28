@@ -5,12 +5,12 @@
 // (hooks, config, attributes) runs on the host.
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {archiveCommand} from './commit-archive.mjs';
 import {POLICY,acceptedHashes,describe,inspectFiles,isSecret,maskDiff,ownSettings,parsePolicy,readText,valueHash} from './privacy.mjs';
 import {checkSize,measure,refused} from './push-size.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
 const hash=text=>createHash('sha256').update(text).digest('hex');
@@ -83,7 +83,7 @@ else git switch -q --no-track -c "$branch" "refs/remotes/origin/$default"; fi
 `;
 
 const zero=text=>String(text).split('\0');
-const state=()=>process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
+const state=()=>stateRoot();
 // The private bare repository of a GitHub repository.
 export function bareRepository({repo,run,root}){
   if(!/^[-\w.]+\/[-\w.]+$/.test(repo))throw Error('Invalid repository.');

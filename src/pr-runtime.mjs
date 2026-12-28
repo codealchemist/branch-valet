@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {connectBlender} from './blender.mjs';
 import {local,REQUEST,TEST} from './pr-model.mjs';
+import {noAnswer,signedIn} from './sign-in.mjs';
 import {commentGuide} from './task-output.mjs';
 
 const exec=promisify(execFile);
@@ -22,11 +23,7 @@ export async function status(provider){
   const state={agent,proxy,outdated:old==='true',other};
   if(agent==='running'){
     connectBlender(provider);
-    const args=provider==='claude'?['claude','auth','status']:['codex','login','status'];
-    try{
-      await exec('docker',['exec',container(provider),...args],{timeout:10000});
-      state.auth=true;
-    }catch{state.auth=false;}
+    state.auth=await signedIn(provider);
   }
   return state;
 }
@@ -36,6 +33,7 @@ export async function ready(provider){
   if(state.agent!=='running'||state.proxy!=='running')throw Error('Press '+key+' then 1 to start '+provider+' and its proxy.');
   if(state.other)throw Error('The '+provider+' container belongs to '+state.other+'. Press '+key+' then 1 to start a clean one.');
   if(state.outdated)throw Error('Restart the outdated '+provider+' container first.');
+  if(state.auth===null)throw Error(noAnswer(provider));
   if(!state.auth)throw Error('Press '+key+' then 5 to set up '+provider+' sign-in.');
 }
 export function interactive(file,args,env=process.env){

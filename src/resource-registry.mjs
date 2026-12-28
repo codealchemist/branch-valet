@@ -1,8 +1,8 @@
 import {mkdirSync,readFileSync,readdirSync,writeFileSync,renameSync,unlinkSync,rmdirSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {stateRoot} from './state-root.mjs';
 
 export function alive(pid){
   try{process.kill(pid,0);return true;}catch(e){return e.code!=='ESRCH';}
@@ -38,7 +38,7 @@ export async function locked(dir,run,busy='Resource registry busy'){
   }
 }
 
-export function registry(dir=join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'resources')){
+export function registry(dir=join(stateRoot(),'resources')){
   const file=join(dir,'jobs.json');
   function read(){
     try{return JSON.parse(readFileSync(file,'utf8'));}

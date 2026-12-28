@@ -2,12 +2,12 @@
 // BranchValet. Two on one repository could start the same issue.
 import {execFile} from 'node:child_process';
 import {mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
-const root=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'consoles');
+const root=()=>join(stateRoot(),'consoles');
 // After a crash, another program can get the number of the old process.
 export async function runs(pid,script){
   try{return script.test((await exec('ps',['-p',String(pid),'-o','args='],{timeout:5000})).stdout);}

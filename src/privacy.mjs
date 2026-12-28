@@ -3,10 +3,10 @@
 // preview and a keyed hash. They never carry the value itself.
 import {createHmac,randomBytes} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,linkSync,rmSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {clean} from './pr-model.mjs';
 import {scanSecrets} from './secret-scanner.mjs';
+import {stateRoot} from './state-root.mjs';
 
 export const POLICY='.branch-valet/privacy.json';
 // Everything here changes what BranchValet does for all who work on the repository.
@@ -39,7 +39,7 @@ export const allowable=Object.keys(TYPES).filter(type=>!TYPES[type].strict);
 // The hashes are keyed with a local secret. Without it, a hash of an email or a
 // phone number could be reversed by trying candidates.
 let secret;
-export function hashKey(root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet')){
+export function hashKey(root=stateRoot()){
   const file=join(root,'privacy.key');
   const read=()=>{const key=readFileSync(file);if(key.length!==32)throw Error('Invalid privacy key in '+file+'.');return key;};
   try{return read();}catch(e){if(e.code!=='ENOENT')throw e;}

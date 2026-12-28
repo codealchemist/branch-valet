@@ -5,6 +5,7 @@ import {gitTransport} from './git-transport.mjs';
 import {container,control,interactive,status} from './pr-runtime.mjs';
 import {consult,docker} from './pr-workers.mjs';
 import {agentExec,resources} from './resource-scheduler.mjs';
+import {noAnswer} from './sign-in.mjs';
 import {repoKey} from './task-output.mjs';
 import {modelArgs,turnModel,withModel} from './agent-models.mjs';
 import {analysisPrompt,discussionPrompt,extractionPrompt,parseDraft,parseItems} from './issue-drafts.mjs';
@@ -53,6 +54,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
       onStage('Starting '+provider);
       await start(provider);now=await state(provider);
     }
+    if(now.auth===null)throw Error(noAnswer(provider));
     if(!now.auth)throw Error('Sign in to '+provider+' first: press Esc for the issue list, then '+(provider==='claude'?'c':'C')+' and 6.');
   }
   return {

@@ -27,6 +27,7 @@ import {withWheel,wheelRows} from "./wheel.mjs";
 import {nextKey,openConsole,openWarning} from "./open-consoles.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
+import {noAnswer,signedIn} from "./sign-in.mjs";
 import {busyText,capacity,freeSlots} from "./agent-capacity.mjs";
 import {jobFor,jobsNow,longStatus,turnText} from "./turn-view.mjs";
 import {resourceStats} from "./resource-stats.mjs";
@@ -418,18 +419,18 @@ async function managePr(provider,action){
  if(action==="shell")return inTerminal(()=>control(provider,action));
  if(s.containerOps.has(agent))throw Error(agent+" is "+(s.containerStates[agent]?.operation||"busy")+".");
  if(["stop","force-stop","restart","force-restart"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
- const signedIn=async()=>{await (provider==="claude"?checkClaudeAuth():checkCodexAuth());await loadRuntimeSessions();maybeAutoDispatch();};
+ const afterSignIn=async()=>{await checkAuth(agent);await loadRuntimeSessions();maybeAutoDispatch();};
  // Replacing the container of another repository takes long, so it shows its steps.
  if(["start","force-start"].includes(action)&&s.containerStates[agent]?.other){
   s.resetHeld.delete(agent);
   if(!await startRuntimeContainer(agent,action))throw s.startError||Error("The "+provider+" container is busy.");
-  return signedIn();
+  return afterSignIn();
  }
  s.containerOps.add(agent);
  try{return await (action==="setup"?inTerminal(()=>control(provider,action)):control(provider,action));}
  finally{
   s.containerOps.delete(agent);await refreshContainerStatus(agent);
-  if(["start","force-start","setup","restart","force-restart"].includes(action)&&s.containerStates[agent]?.agent==="running")await signedIn();
+  if(["start","force-start","setup","restart","force-restart"].includes(action)&&s.containerStates[agent]?.agent==="running")await afterSignIn();
  }
 }
 // Fixes pushed from the review go back to review instead of to the agent.
@@ -487,7 +488,7 @@ async function chooseAgent(q){
  choosing.add(number);msg("Opus reads issue #"+number+" to choose its agent and model level.");
  const key=triedKey(q);
  try{
-  if(!await ensureRuntime(analyst)||!await checkClaudeAuth())throw Error("Claude is not running or not signed in.");
+  if(!await ensureRuntime(analyst)||!await checkAuth(analyst))throw Error(s.claudeAuthReady===null&&s.containerStates[analyst]?.agent==="running"?noAnswer("Claude"):"Claude is not running or not signed in.");
   const d=await readIssue(q);if(!d)throw Error("Could not read the issue.");
   if(barred(q))return msg(barred(q));
   if(!await claimIssue(q))return;
@@ -582,7 +583,7 @@ async function sendTestedBack(on){
    if(!silentReports.has(id))msg("PR #"+pr.number+(requested(pr)?" has review:changes-requested, but no review or comment says what to change.":" has test:changes-needed, but no comment says what to fix."),15000);
    silentReports.add(id);continue;
   }
-  if(!await ensureRuntime(agent)||!await (provider==="claude"?checkClaudeAuth():checkCodexAuth()))continue;
+  if(!await ensureRuntime(agent)||!await checkAuth(agent))continue;
   if(!on())return;
   if(!freeFor(agent,"development")||issueBusy(pr))continue;
   const store=workflow(s.repo,pr.number,true),held=store.read();
@@ -1145,7 +1146,7 @@ async function refreshContainerStatus(agent){
 async function refreshContainerStatuses(){await Promise.all([refreshBlender(),...Object.keys(cfg.agentCommands||{}).map(refreshContainerStatus)]);draw();}
 function openContainerMenu(agent){
  if(s.menuMode!=="container-mode")parentMenu={menuMode:s.menuMode,pendingAgent:s.pendingAgent,menuRow:s.menuRow,menuIndexes:s.menuIndexes};
- s.forceStop=null;s.pendingAgent=agent;s.menuMode="container-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();if(!interactive)return;refreshContainerStatus(agent).then(state=>{if(state.agent==="running"){if(agent==="agent:claude")return checkClaudeAuth();if(agent==="agent:codex")return checkCodexAuth();}}).then(draw);}
+ s.forceStop=null;s.pendingAgent=agent;s.menuMode="container-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();if(!interactive)return;refreshContainerStatus(agent).then(state=>{if(state.agent==="running")return checkAuth(agent);}).then(draw);}
 function latestRunnerForAgent(agent){return [...s.runners.values()].filter(r=>r.agent===agent).at(-1);}
 async function setContainerPower(agent,action){
  if(s.containerOps.has(agent))return;
@@ -1154,7 +1155,7 @@ async function setContainerPower(agent,action){
  if(action!=="start"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting or analyzing issues.");
  if(action!=="stop"&&action!=="force-stop"){
   s.resetHeld.delete(agent);
-  const ok=await startRuntimeContainer(agent,action);if(ok){if(!s.wasReset)msg(agent+" containers "+(action.endsWith("restart")?"restarted.":"started."));if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
+  const ok=await startRuntimeContainer(agent,action);if(ok){if(!s.wasReset)msg(agent+" containers "+(action.endsWith("restart")?"restarted.":"started."));await checkAuth(agent);maybeAutoDispatch();}return;
  }
  s.containerOps.add(agent);s.containerStates[agent]={...(s.containerStates[agent]||{}),operation:"stopping"};draw();
  try{await exec(runtimeCommand(agent),[action,runtimeProvider(agent)],{cwd:project,timeout:300000});msg(agent+" containers stopped.");}
@@ -1349,8 +1350,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
  const spec=cfg.agentCommands&&cfg.agentCommands[agent];
  if(!spec||typeof spec.command!=="string"||!Array.isArray(spec.args))return msg("No work command configured for "+agent+".");
  if(!await ensureRuntime(agent))return;
- if(agent==="agent:claude"&&!await checkClaudeAuth())return msg("Complete Claude sign-in from the container menu first.");
- if(agent==="agent:codex"&&!await checkCodexAuth())return msg("Complete Codex sign-in from the container menu first.");
+ if(!await checkAuth(agent))return msg(authNeeded(agent));
  // Work of this computer can go on without its session: a clean container has none.
  const known=resume&&workflow(s.repo,q.number).read();
  if(resume&&!known.held&&!known.events?.length){
@@ -1531,8 +1531,7 @@ async function startReview(agent,issueNumber,pr){
  const q=s.issues.find(x=>x.number===issueNumber);if(!q||!freeFor(agent,"review"))return false;
  const spec=cfg.agentCommands[agent];if(!spec||!Array.isArray(spec.reviewArgs))return false;
  if(!await ensureRuntime(agent))return false;
- if(agent==="agent:claude"&&!await checkClaudeAuth())return false;
- if(agent==="agent:codex"&&!await checkCodexAuth())return false;
+ if(!await checkAuth(agent))return false;
  const d=await readIssue(q);if(!d)return false;
  if(barred(q)){msg(barred(q));return false;}
  let context;
@@ -1613,8 +1612,7 @@ async function discuss(agent,edit){
  const spec=cfg.agentCommands&&cfg.agentCommands[agent];
  if(!spec||typeof spec.command!=="string"||!Array.isArray(spec.discussionArgs))return msg("Configure discussionArgs for "+agent+" to use an interactive issue session.");
  if(!await ensureRuntime(agent))return;
- if(agent==="agent:claude"&&!await checkClaudeAuth())return msg("Complete Claude sign-in from the container menu first.");
- if(agent==="agent:codex"&&!await checkCodexAuth())return msg("Complete Codex sign-in from the container menu first.");
+ if(!await checkAuth(agent))return msg(authNeeded(agent));
  const d=await readIssue(q);if(!d)return;
  if(barred(q))return msg(barred(q));
  let context;
@@ -1685,15 +1683,15 @@ function openIssue(){const q=s.flow&&openPr()||currentIssue();if(q)openUrl(q.url
 // The page is live while this console is open.
 function showUsage(){return openUsage().then(()=>msg("Usage opened in the browser. It stays live until you close this console.",6000),e=>msg("Usage: "+e.message,8000));}
 function openUrl(url){const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",url]:[url],{stdio:"ignore",detached:true}).unref();}
-async function checkClaudeAuth(){
- if(!Object.hasOwn(cfg.agentCommands||{},"agent:claude")){s.claudeAuthReady=true;return true;}
- try{
-  if(s.containerStates["agent:claude"]?.agent!=="running"){s.claudeAuthReady=null;return false;}
-  await exec("docker",["exec","branch-valet-agent-claude","claude","auth","status"],{timeout:10000});
-  s.claudeAuthReady=true;
- }catch{s.claudeAuthReady=false;}
- return s.claudeAuthReady;
+// Saves whether an agent is signed in: true, false, or null when that is not known.
+async function checkAuth(agent){
+ const name=runtimeProvider(agent),key=name+"AuthReady";
+ if(!Object.hasOwn(cfg.agentCommands||{},agent))return s[key]=true;
+ if(s.containerStates[agent]?.agent!=="running")return s[key]=null;
+ return s[key]=await signedIn(name);
 }
+// Why work cannot start after checkAuth did not say yes.
+const authNeeded=agent=>s[runtimeProvider(agent)+"AuthReady"]===null?noAnswer(providerName(runtimeProvider(agent))):"Complete "+providerName(runtimeProvider(agent))+" sign-in from the container menu first.";
 function runClaudeSetup(){
  if(s.claudeSetupRunning)return;
  s.claudeSetupRunning=true;suspendTerminal();
@@ -1707,21 +1705,12 @@ function runClaudeSetup(){
   process.stdin.setRawMode(true);process.stdin.resume();
   await new Promise(resolve=>process.stdin.once("data",resolve));
   process.stdin.setRawMode(false);process.stdin.pause();
-  s.claudeSetupRunning=false;await refreshContainerStatus("agent:claude");s.claudeAuthReady=await checkClaudeAuth();await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
+  s.claudeSetupRunning=false;await refreshContainerStatus("agent:claude");await checkAuth("agent:claude");await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
   resumeTerminal();s.menuRow=0;
   msg(s.claudeAuthReady?"Claude sign-in verified.":"Claude sign-in is not verified. Review setup output and try again if needed.");
  };
  child.on("error",e=>finish(null,e.message));
  child.on("exit",code=>finish(code,null));
-}
-async function checkCodexAuth(){
- if(!Object.hasOwn(cfg.agentCommands||{},"agent:codex")){s.codexAuthReady=true;return true;}
- try{
-  if(s.containerStates["agent:codex"]?.agent!=="running"){s.codexAuthReady=null;return false;}
-  await exec("docker",["exec","branch-valet-agent-codex","codex","login","status"],{timeout:10000});
-  s.codexAuthReady=true;
- }catch{s.codexAuthReady=false;}
- return s.codexAuthReady;
 }
 function runCodexSetup(){
  if(s.codexSetupRunning)return;
@@ -1736,7 +1725,7 @@ function runCodexSetup(){
   process.stdin.setRawMode(true);process.stdin.resume();
   await new Promise(resolve=>process.stdin.once("data",resolve));
   process.stdin.setRawMode(false);process.stdin.pause();
-  s.codexSetupRunning=false;try{await exec(runtimeCommand("agent:codex"),["start","codex"],{cwd:project,timeout:300000});}catch{}await refreshContainerStatus("agent:codex");s.codexAuthReady=await checkCodexAuth();await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
+  s.codexSetupRunning=false;try{await exec(runtimeCommand("agent:codex"),["start","codex"],{cwd:project,timeout:300000});}catch{}await refreshContainerStatus("agent:codex");await checkAuth("agent:codex");await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
   resumeTerminal();s.menuRow=0;
   msg(s.codexAuthReady?"Codex ChatGPT sign-in verified.":"Codex sign-in is not verified. Review setup output and try again if needed.");
  };
@@ -1941,7 +1930,7 @@ function duetActions(){
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 export const useAnalysis=run=>{analysis=run;};
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
+export {authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 requireSettings();

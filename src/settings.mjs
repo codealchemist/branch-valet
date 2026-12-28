@@ -6,11 +6,10 @@
 // 2. The personal file of this computer, ~/.branch-valet/config.json.
 // See docs/settings.md.
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
+import {stateRoot} from './state-root.mjs';
 
 export const SHARED_FILE='.branch-valet/config.json';
-export const stateRoot=()=>process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
 export const personalFile=()=>join(stateRoot(),'config.json');
 export const PROVIDERS=['claude','codex'],AGENTS=[...PROVIDERS,'copilot'];
 export const DEFAULTS=JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8'));

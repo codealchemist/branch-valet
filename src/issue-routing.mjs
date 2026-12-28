@@ -4,7 +4,6 @@
 // The choice becomes labels. The reason and how the work went stay on this computer.
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {agentEnd} from './agent-end.mjs';
 import {LEVELS,analyzer,levelsOf,modelArgs} from './agent-models.mjs';
@@ -16,6 +15,7 @@ import {agentExec,resources} from './resource-scheduler.mjs';
 import {repoKey} from './task-output.mjs';
 import {untrusted} from './trust.mjs';
 import {measured} from './usage.mjs';
+import {stateRoot} from './state-root.mjs';
 
 export const ANALYZER='claude';
 const line=(value,limit)=>clean(value).replace(/\s+/g,' ').trim().slice(0,limit);
@@ -116,7 +116,7 @@ export function raisedLevel({record,labels,state,resume}){
 }
 
 // {number: {agent, level, reason, why, files, dependsOn, at, cost, starts, ends, reviews, raised}}
-export function routingRecords(repo,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet')){
+export function routingRecords(repo,root=stateRoot()){
   const dir=join(root,'routing'),file=join(dir,createHash('sha256').update(repo).digest('hex')+'.json');
   const read=()=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {};throw e;}};
   function update(number,change){

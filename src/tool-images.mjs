@@ -2,8 +2,8 @@
 // Another project can have downloaded the same image, so only the downloads that
 // BranchValet made itself are recorded, and only those are ever removed.
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
+import {stateRoot} from './state-root.mjs';
 
 // Official ghcr.io/google/osv-scanner v2.8.0 multi-platform manifest.
 export const scannerImage='ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e';
@@ -13,7 +13,7 @@ export const toolImages=[scannerImage,secretImage];
 // Work started before an update still needs the previous image.
 const GRACE=48*3600000;
 
-const root=()=>process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
+const root=()=>stateRoot();
 const file=()=>join(root(),'images.json');
 function read(){
   try{return JSON.parse(readFileSync(file(),'utf8'));}

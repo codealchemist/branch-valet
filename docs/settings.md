@@ -89,5 +89,5 @@ Auto Send is not in these files. You turn it on and off with **a** in the Issues
 
 | Variable | Meaning |
 | --- | --- |
-| `DISPATCH_STATE_DIR` | Another folder instead of `~/.branch-valet`. It also moves the personal settings |
+| `DISPATCH_STATE_DIR` | Another folder instead of `~/.branch-valet`. It also moves the personal settings. Only the security database stays |
 | `DISPATCH_OSV_DIR` | Another folder for the security database |

@@ -8,7 +8,8 @@ import {fileURLToPath} from 'node:url';
 import {promisify,stripVTControlCharacters} from 'node:util';
 import {clean} from './pr-model.mjs';
 import {compareVersions} from './release-guard.mjs';
-import {personal,stateRoot} from './settings.mjs';
+import {personal} from './settings.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
 export const NAME='branch-valet',REPOSITORY='codealchemist/branch-valet';

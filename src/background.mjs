@@ -5,16 +5,16 @@
 import {execFile,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,readdirSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {isConsole} from './open-consoles.mjs';
 import {alive,locked} from './resource-registry.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
 const host=fileURLToPath(new URL('./job-host.mjs',import.meta.url));
-const root=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'background');
+const root=()=>join(stateRoot(),'background');
 const ID=/^[0-9a-f-]{36}$/;
 
 export function readFile(folder,name){

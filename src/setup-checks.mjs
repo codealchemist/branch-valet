@@ -13,6 +13,7 @@ import {canWrite} from './project.mjs';
 import {gitWarning} from './push-size.mjs';
 import {toolImages} from './tool-images.mjs';
 import {NAME,installed} from './updates.mjs';
+import {signedIn} from './sign-in.mjs';
 
 const exec=promisify(execFile);
 const quiet=async(file,args,timeout=15000)=>(await exec(file,args,{timeout,maxBuffer:16<<20})).stdout.trim();
@@ -112,7 +113,10 @@ export function checks({project={},agents=[],run=quiet,find=which,platform=proce
   // Never starts a container only to look. A saved sign-in is checked when its agent starts.
   async function account(agent){
     const name='branch-valet-agent-'+agent,state=await run('docker',['container','inspect','--format','{{.State.Status}}',name]).catch(()=>'');
-    if(state==='running')return run('docker',['exec',name,...(agent==='claude'?['claude','auth','status']:['codex','login','status'])]).then(()=>ok('signed in'),()=>missing('not signed in'));
+    if(state==='running'){
+      const found=await signedIn(agent,args=>run('docker',args));
+      return found===null?{state:'warning',detail:'Docker did not answer, so the sign-in was not checked'}:found?ok('signed in'):missing('not signed in');
+    }
     return await savedSignIn(agent,run)?ok('set up before · checked when it starts'):missing('not set up yet');
   }
   return id=>all[id]().catch(error=>({state:'failed',detail:firstLine(error)}));

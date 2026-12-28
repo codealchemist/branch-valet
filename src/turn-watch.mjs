@@ -3,7 +3,6 @@
 // alerts. It runs in the process that owns the turn, so it goes on without a console.
 import {execFile} from 'node:child_process';
 import {readFileSync,renameSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {clean} from './pr-model.mjs';
@@ -11,6 +10,7 @@ import {withoutKeys} from './pr-log.mjs';
 import {locked,registry} from './resource-registry.mjs';
 import {probe} from './turn-probe.mjs';
 import {settings} from './settings.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile),MINUTE=60000;
 export const TICK=30000;
@@ -40,7 +40,7 @@ export function normalFor(type,runs,config=defaults){
 
 // The last turns by type of work and agent: {at, ms, result, quiet}. quiet is the
 // longest time without progress.
-export function history(dir=join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'durations')){
+export function history(dir=join(stateRoot(),'durations')){
   const file=join(dir,'turns.json');
   const read=()=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {};throw e;}};
   return {

@@ -37,7 +37,7 @@ Dependabot does not know the digests in `tool-images.mjs`. Change those by hand,
 Do not wait three days for a fix of a vulnerability that is being used. Change the version by hand:
 
 1. For an npm package, run `npm install --package-lock-only --save-exact NAME@VERSION` in the folder of its `package.json`. For an image, copy the new digest from its registry.
-2. Read what changed and run `node --test tests/*.test.mjs`.
+2. Read what changed and run `npm test`.
 3. Restart the agent containers.
 
 The wait does not apply to the pull requests that Dependabot opens for known vulnerabilities, if you turn on **Dependabot security updates** in the settings of the repository.

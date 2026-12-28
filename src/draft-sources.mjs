@@ -5,6 +5,7 @@ import {mkdirSync,readFileSync,readdirSync,renameSync,statSync,writeFileSync} fr
 import {homedir} from 'node:os';
 import {basename,dirname,join,relative,resolve} from 'node:path';
 import {markTodo,parseTodo} from './issue-drafts.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const hash=text=>createHash('sha256').update(text).digest('hex');
 const LIMIT=200*1024;
@@ -65,7 +66,7 @@ export function findFiles(project,query='',home=homedir()){
 }
 
 // Saved outside the project, so drafts survive a restart.
-export function draftSources(repo,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet')){
+export function draftSources(repo,root=stateRoot()){
   const dir=join(root,'drafts'),path=join(dir,hash(repo)+'.json');
   let data={sources:[],entries:{}};
   try{data=JSON.parse(readFileSync(path,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}

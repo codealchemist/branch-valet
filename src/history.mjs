@@ -5,7 +5,6 @@
 // drop it, so it also has the work that ended while no console was open. Only numbers,
 // dates and fixed words are kept, and the titles that GitHub has.
 import {closeSync,fstatSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,renameSync,appendFileSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {activeJobs} from './background.mjs';
 import {routingRecords} from './issue-routing.mjs';
@@ -17,9 +16,9 @@ import {jobLogs,repoKey} from './task-output.mjs';
 import {shownReview} from './trust.mjs';
 import {target} from './usage.mjs';
 import {workflow} from './workflow.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const MINUTE=60000,LIMIT=1000;
-export const stateRoot=()=>process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
 export const validRepo=repo=>/^[\w.-]+\/[\w.-]+$/.test(repo||'');
 export const historyDir=repo=>{
   if(!validRepo(repo))throw Error('Invalid repository: '+repo);

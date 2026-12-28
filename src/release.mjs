@@ -23,6 +23,7 @@ import {runs} from './open-consoles.mjs';
 import {trusted,untrusted} from './trust.mjs';
 import {CHANGELOG,RELEASE_BRANCH,RELEASE_CONFIG,RELEASE_LEVELS,addEntry,changelogEntry,chooseLevel,chosenIn,commitSignal,compareVersions,entryOf,headingOf,listedIn,nextVersion,
   parseConfig,parseNotes,parseSummary,plainVersion,releaseBody,renameEntry,signal} from './release-plan.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
 // The check for GitHub: where a project has it, and the file here that it is a copy of.
@@ -37,7 +38,7 @@ const problem=message=>Object.assign(Error(message),{expected:true});
 // {pr, url, version, level, forced, base, head, agent, notes, summary, held,
 //  job: {pid, step, started}, last: {ok, text, at}, history: {version: {pr, run}},
 //  run: {agent, started, ended, pr, version, deploy, prs, steps: {id: {status, detail, agent, started, ended}}}}
-export function releaseStore(repo,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet')){
+export function releaseStore(repo,root=stateRoot()){
   const dir=join(root,'releases'),file=join(dir,createHash('sha256').update(repo.toLowerCase()).digest('hex')+'.json');
   const read=()=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {};throw e;}};
   function save(change){
@@ -63,7 +64,7 @@ const graph=async args=>JSON.parse((await exec('gh',args,{timeout:60000,maxBuffe
 
 // Git in the private bare repository: reading history and writing the release commit.
 export function releaseGit({repo,run=exec,scan,root,bare=bareRepository,transport=gitTransport}){
-  const dir=root||process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
+  const dir=root||stateRoot();
   const {url,host,open,feed,path}=bare({repo,run,root:dir}),checks=transport({repo,container:null,dir:'/release',run,scan,root:dir}),{space}=checks;
   const text=async(...args)=>(await host('--no-replace-objects',...args)).trim();
   async function fetch(base){

@@ -6,10 +6,10 @@ import {noteFailure,systemPart} from './system-failure.mjs';
 import {lastCheck} from './pr-checks.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
+import {recordsRoot} from './state-root.mjs';
 
-export function workflow(repo,number,pr=false,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet','verification')){
+export function workflow(repo,number,pr=false,root=recordsRoot()){
   const dir=join(root,createHash('sha256').update(repo).digest('hex'),(pr?'pr-':'issue-')+Number(number));
   const file=join(dir,'state.json');
   function read(){

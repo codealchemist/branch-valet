@@ -9,7 +9,6 @@
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
@@ -17,6 +16,7 @@ import {promisify} from 'node:util';
 import {alive,registry} from './resource-registry.mjs';
 import {forget,replaced} from './tool-images.mjs';
 import {settings} from './settings.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
 const docker=async(args,timeout=30000)=>(await exec('docker',args,{timeout,maxBuffer:8<<20})).stdout;
@@ -28,7 +28,7 @@ const IMAGES=[...['branch-valet','issue-dispatcher'].flatMap(name=>['io.'+name+'
 const NAME=/^[\w-][\w.-]{0,99}$/;
 const MINUTES=10;
 
-const state=()=>process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
+const state=()=>stateRoot();
 const folder=()=>join(state(),'leases');
 // Another installation can share this Docker, and its leases are not visible from here.
 const stateLabel=()=>STATE+'='+createHash('sha256').update(state()).digest('hex').slice(0,16);

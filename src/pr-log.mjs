@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {redact} from './privacy.mjs';
 import {maskTokens,readable} from './task-output.mjs';
+import {stateRoot} from './state-root.mjs';
 
 // Keys, passwords and tokens that the built-in rules know.
 export function withoutKeys(text){
@@ -15,7 +15,7 @@ export function withoutKeys(text){
 export const diagnostic=value=>withoutKeys(readable(String(value))).slice(-3000);
 
 // Keep the last 100 events per PR, including incomplete runs across restarts.
-export function prLog(repo,root=join(homedir(),'.branch-valet','pr-logs')){
+export function prLog(repo,root=join(stateRoot(),'pr-logs')){
   const dir=join(root,createHash('sha256').update(repo).digest('hex'));
   function file(number){
     if(!Number.isSafeInteger(number)||number<1)throw Error('Invalid PR number');

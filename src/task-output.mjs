@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {stateRoot} from './state-root.mjs';
 
 // Workspace folder key for a repository, matching the container scripts.
 export const repoKey=repo=>createHash('sha256').update(repo).digest('hex').slice(0,20);
 const key=repoKey;
 const limit=64*1024;
 
-export const jobLogs=()=>path.join(process.env.DISPATCH_STATE_DIR||path.join(os.homedir(),'.branch-valet'),'job-logs');
+export const jobLogs=()=>path.join(stateRoot(),'job-logs');
 export const logPrefix=(repo,item)=>'branch-valet-'+key(repo)+'-'+item+'-';
 // The last line of a finished log.
 export const ended=(code,signal)=>'\n[Process ended · '+(signal?'signal '+signal:'exit '+code)+' · '+new Date().toISOString()+']\n';

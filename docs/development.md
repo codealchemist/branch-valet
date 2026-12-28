@@ -29,10 +29,10 @@ A checkout does not look for new versions. Update it with Git.
 ## Tests
 
 ```sh
-node --test tests/*.test.mjs
+npm test
 ```
 
-The tests read your personal settings unless `DISPATCH_STATE_DIR` is set. Unset `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` first if your shell exports them.
+`npm test` gives each test file an empty home folder of its own, so your personal settings and data neither change the result nor get touched. For one file, run `node --test --import ./tests/clean-home.mjs tests/NAME.test.mjs`. Without `--import`, a test reads your own settings.
 
 ## Try the installed command
 

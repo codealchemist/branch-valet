@@ -3,7 +3,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {stateRoot} from './settings.mjs';
+import {stateRoot} from './state-root.mjs';
 
 export const REPOSITORY=/^[-\w.]+\/[-\w.]+$/;
 export function repositoryFolder(repo,root=stateRoot()){

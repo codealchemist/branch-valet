@@ -23,6 +23,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
+    "test": "node --test --import ./tests/clean-home.mjs \"tests/*.test.mjs\"",
     "security:setup": "node src/cli.mjs --dev security-setup",
     "security:update": "node src/cli.mjs --dev security-update",
     "cleanup": "node src/cli.mjs --dev cleanup",

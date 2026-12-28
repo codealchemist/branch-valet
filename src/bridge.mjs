@@ -3,7 +3,6 @@
 // only its own part. Only the labels of github-labels.mjs leave this computer, for
 // the repositories where you turned them on.
 import {appendFileSync,mkdirSync,readFileSync,renameSync,statSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {locked} from './resource-registry.mjs';
 import {allWaiting,changes,consolePart,describeAll,live,screen,withheld} from './bridge-state.mjs';
@@ -11,8 +10,9 @@ import {failures} from './failure.mjs';
 import {alertYou} from './alerts.mjs';
 import {labelSync} from './github-labels.mjs';
 import {actionFiles,actionRunner,published} from './duet-actions.mjs';
+import {stateRoot} from './state-root.mjs';
 
-export const bridgeRoot=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'bridge');
+export const bridgeRoot=()=>join(stateRoot(),'bridge');
 const HEARTBEAT=15000,GROUP=30000,ROTATE=1<<20,FORGET=14*86400000;
 const readJson=(file,fallback)=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}};
 

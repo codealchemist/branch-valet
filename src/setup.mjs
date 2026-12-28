@@ -15,7 +15,8 @@ import {applyLabels} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {readRepository,updateRepository} from './repositories.mjs';
 import {readShared} from './shared-settings.mjs';
-import {AGENTS,personal,saveAgents,stateRoot} from './settings.mjs';
+import {AGENTS,personal,saveAgents} from './settings.mjs';
+import {stateRoot} from './state-root.mjs';
 import {short} from './project.mjs';
 import {PROGRAMS,checks,completePath,runtime,savedSignIn,signIn,stepsFor,which} from './setup-checks.mjs';
 

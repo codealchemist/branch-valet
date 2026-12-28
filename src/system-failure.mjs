@@ -16,13 +16,14 @@ import {promisify} from 'node:util';
 import {memoryMiB} from './resource-policy.mjs';
 import {target} from './usage.mjs';
 import {settings} from './settings.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
 const SECOND=1000,MINUTE=60*SECOND,HOUR=60*MINUTE,MiB=2**20,GB=1e9;
 const AGENTS=['branch-valet-agent-claude','branch-valet-agent-codex'];
 const HOSTS={GitHub:'https://api.github.com/',npm:'https://registry.npmjs.org/'};
 export const limits=settings.system;
-export const systemRoot=()=>join(process.env.DISPATCH_STATE_DIR||join(os.homedir(),'.branch-valet'),'system');
+export const systemRoot=()=>join(stateRoot(),'system');
 
 // What failed, when the command or its exit code already says it.
 export const KINDS={

@@ -1,13 +1,13 @@
 // The dashboard and the Duet connector open once each on this computer. Each one leaves its
 // process number in a small file while it is open.
 import {mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {bridgeRoot} from './bridge.mjs';
 import {runs} from './open-consoles.mjs';
 import {locked} from './resource-registry.mjs';
+import {stateRoot} from './state-root.mjs';
 
-const folder=()=>join(process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet'),'open');
+const folder=()=>join(stateRoot(),'open');
 export const SINGLE={
   dashboard:{name:'The dashboard',script:/live-dashboard\.mjs/,file:()=>join(folder(),'dashboard.pid')},
   duet:{name:'BranchValet Duet',script:/duet\.mjs/,file:()=>join(bridgeRoot(),'duet.pid')}

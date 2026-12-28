@@ -11,7 +11,6 @@
 // that is not on this computer.
 import {execFile} from 'node:child_process';
 import {mkdirSync,readFileSync,readdirSync,realpathSync,renameSync,writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
@@ -19,10 +18,11 @@ import {gitTransport} from './git-transport.mjs';
 import {isConsole} from './open-consoles.mjs';
 import {blocker} from './runtime-idle.mjs';
 import {repoKey} from './task-output.mjs';
+import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
 const SHA=/^[a-f0-9]{40}$/,CHECKOUT=/^\/workspace\/([a-f0-9]{20}(?:-pr)?)\/issue-(\d{1,9})-work$/;
-const root=()=>process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
+const root=()=>stateRoot();
 const same=(a,b)=>a?.toLowerCase()===b?.toLowerCase();
 const container=provider=>'branch-valet-agent-'+provider;
 const volume=(provider,name)=>container(provider)+'-'+name;
