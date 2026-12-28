@@ -23,7 +23,7 @@ export const needsMigration=(home=homedir())=>existsSync(oldFolder(home))&&!exis
 // Starting without the old data would look like a lost sign-in, so the consoles stop here.
 export function requireMigrated(){
   if(!needsMigration())return;
-  console.error('Saved data from Issue Dispatcher, the old name of BranchValet, was found. Run: npm run migrate');
+  console.error('Saved data from Issue Dispatcher, the old name of BranchValet, was found. Run: branch-valet migrate');
   process.exit(2);
 }
 

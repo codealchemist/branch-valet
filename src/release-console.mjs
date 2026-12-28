@@ -74,7 +74,7 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     last=step=text;
     if(active)return;
     if(result&&result.at!==seen){seen=result.at;say((result.ok?'Release · ':'✗ The release stopped · ')+result.text.split('\n')[0],30000);}
-    else if(over)say('✗ The release ended without saying why. Run npm run release in a terminal to see more.',30000);
+    else if(over)say('✗ The release ended without saying why. Run branch-valet release in a terminal to see more.',30000);
     if(over)ended();
   }
   // After each refresh: tags a merged release, and brings an open one up to date after

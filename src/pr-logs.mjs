@@ -7,7 +7,7 @@ import {clean} from './pr-model.mjs';
 
 const [folder,number]=process.argv.slice(2);
 if(!folder||!/^[1-9]\d*$/.test(number||'')){
-  console.error('Usage: npm run logs -- <project-folder> <PR number>');
+  console.error('Usage: branch-valet logs <PR number>');
   process.exit(2);
 }
 requireMigrated();

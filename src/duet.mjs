@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// npm run duet             opens the BranchValet Duet session, after checking its limits once
-// npm run duet:alerts      tries the sound and the notification
-// npm run duet:scheduled   optional: can a scheduled Duet task read the session?
-// npm run duet -- clean    signs out and deletes the session
+// branch-valet duet             opens the BranchValet Duet session, after checking its limits once
+// branch-valet duet alerts      tries the sound and the notification
+// branch-valet duet scheduled   optional: can a scheduled Duet task read the session?
+// branch-valet duet clean       signs out and deletes the session
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {existsSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
@@ -123,7 +123,7 @@ async function ensureChecked(){
   try{last=JSON.parse(read(passed)||'{}');}catch{}
   if(last.rules===rules)return session;
   rmSync(passed,{force:true});
-  if(!await quickCheck())throw Error('Not every limit was confirmed, so the session stays closed. The consoles work without it. To try again: npm run duet');
+  if(!await quickCheck())throw Error('Not every limit was confirmed, so the session stays closed. The consoles work without it. To try again: branch-valet duet');
   writeFileSync(passed,JSON.stringify({version,at:new Date().toISOString(),rules})+'\n',{mode:0o600});
   return session;
 }
@@ -167,7 +167,7 @@ try{
     if(await isOpen('duet'))throw Error('Close '+NAME+' first.');
     duetSession(folder,files.root).signOut();rmSync(passed,{force:true});
     console.log('Signed out and deleted '+folder);
-  }else if(command&&!['alerts','scheduled'].includes(command))throw Error('Usage: npm run duet [-- alerts | scheduled | clean]');
+  }else if(command&&!['alerts','scheduled'].includes(command))throw Error('Usage: branch-valet duet [alerts | scheduled | clean]');
   else if(!process.stdin.isTTY||!process.stdout.isTTY)throw Error('Interactive terminal required.');
   else if(command==='alerts')await checkAlerts();
   else{

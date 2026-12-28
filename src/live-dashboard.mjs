@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// npm run dashboard: what happens now in every project on this computer, on one screen
+// branch-valet dashboard: what happens now in every project on this computer, on one screen
 // that keeps itself up to date. It shows and never acts, so it can stay open beside the
 // Issues console. dashboard-data.mjs reads what it shows.
 import {realpathSync} from 'node:fs';

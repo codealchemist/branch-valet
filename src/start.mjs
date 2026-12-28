@@ -1,0 +1,57 @@
+// What the branch-valet command does: finds the repository, reads its settings and opens
+// the menu or one tool. The menu and the tools never look for the repository again in
+// another way, so all of them work on the same one.
+import {spawn} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {COMMANDS,helpText,parse} from './commands.mjs';
+import {chooseTool} from './menu.mjs';
+import {requireMigrated} from './migrate.mjs';
+import {identify,locate,short} from './project.mjs';
+import {requireSettings} from './settings.mjs';
+
+export const VERSION=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
+export const systemProblem=(platform=process.platform)=>platform==='darwin'?'':'BranchValet only supports macOS for now. Here some parts can fail.';
+
+// Runs a tool in this terminal and ends with its result.
+export function launch(script,args,env={}){
+  const child=spawn(process.execPath,[fileURLToPath(new URL(script,import.meta.url)),...args],{stdio:'inherit',env:{...process.env,...env}});
+  // Ctrl+C reaches the tool by itself, and it decides what to do with it.
+  process.on('SIGINT',()=>{});
+  for(const signal of ['SIGTERM','SIGHUP'])process.on(signal,()=>child.kill(signal));
+  return new Promise((resolve,reject)=>{
+    child.on('error',reject);
+    child.on('exit',(code,signal)=>resolve(signal?1:code??1));
+  });
+}
+
+// The repository of a folder: {root, repo, base, permission}, or with problem {kind, text}.
+export async function readProject(folder){
+  const {root,folder:at,problem}=await locate(folder);
+  if(problem)return {root,folder:at,problem};
+  if(!root)return {root:'',folder:at,problem:{kind:'folder',text:short(at)+' is not inside a Git repository. Go into one with cd, or name it: branch-valet -C <folder>'}};
+  try{return {root,folder:at,...await identify(root)};}
+  catch(error){if(!error.problem)throw error;return {root,folder:at,problem:error.problem};}
+}
+export const environment=project=>project.repo?{BRANCH_VALET_REPO:project.repo}:{};
+
+export async function start(argv){
+  const asked=parse(argv);
+  if(asked.help)return console.log(helpText(asked.command));
+  if(asked.version)return console.log(VERSION);
+  if(asked.error){console.error(asked.error+' See: branch-valet --help');process.exitCode=2;return;}
+  requireSettings();
+  const command=COMMANDS.find(item=>item.name===asked.command),system=systemProblem();
+  if(system)console.error(system);
+  if(command?.name!=='migrate')requireMigrated();
+  if(command&&!command.project){process.exitCode=await launch(command.script,[...(command.first||[]),...asked.args],await environment({}));return;}
+  if(!command&&(!process.stdin.isTTY||!process.stdout.isTTY)){console.error('Interactive terminal required.');process.exitCode=2;return;}
+  // In a checkout without a folder, the current one is BranchValet itself.
+  const project=asked.dev&&asked.folder===undefined?{root:'',folder:process.cwd(),problem:{kind:'folder',text:'Name the folder of a repository: npm start -- <project-folder>'}}:await readProject(asked.folder);
+  if(command){
+    if(command.project===true&&project.problem){console.error(project.problem.text);process.exitCode=1;return;}
+    process.exitCode=await launch(command.script,[...(project.root?[project.root]:[]),...asked.args],environment(project));return;
+  }
+  const tool=await chooseTool(project);
+  if(tool)process.exitCode=await launch(tool.script,tool.project&&project.root?[project.root]:[],environment(project));
+}

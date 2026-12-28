@@ -50,7 +50,7 @@ async function showPage(){
 }
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
   const args=process.argv.slice(2),text=args.includes('--text'),[given]=args.filter(arg=>arg!=='--text'),days=Number(given??1);
-  if(!(days>0&&days<=366)){console.error('Usage: npm run usage -- [days] [--text]');process.exit(2);}
+  if(!(days>0&&days<=366)){console.error('Usage: branch-valet usage [days] [--text]');process.exit(2);}
   requireMigrated();
   try{
     const since=Date.now()-days*DAY,{runs,readings,shares}=load(since);

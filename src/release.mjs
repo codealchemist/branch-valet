@@ -375,7 +375,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     if(await git.tag(chosen))throw problem('The tag v'+chosen+' already exists on GitHub. Choose another version.');
   }
   async function ours(open,remote){
-    if(await git.author(remote)!==IDENTITY.email)throw problem('The release pull request #'+open.number+' has commits that BranchValet did not make. Updating it would replace them. Merge it as it is, or run npm run release with --prepare --replace.');
+    if(await git.author(remote)!==IDENTITY.email)throw problem('The release pull request #'+open.number+' has commits that BranchValet did not make. Updating it would replace them. Merge it as it is, or run branch-valet release --prepare --replace.');
   }
   // Only another version for the open pull request: the number in the npm files, in the
   // heading of the changelog and in the pull request. The rest was written and tested
@@ -563,7 +563,7 @@ export function previewText({version,next,level,why,prs,others,unknown,from,tagg
 export const rootOf=async folder=>(await exec('git',['rev-parse','--show-toplevel'],{cwd:folder,timeout:20000})).stdout.trim();
 export const repositoryOf=async folder=>(await exec('gh',['repo','view','--json','nameWithOwner','--jq','.nameWithOwner'],{cwd:folder,timeout:20000})).stdout.trim();
 
-const USAGE=`Usage: npm run release -- <project-folder> [option]
+const USAGE=`Usage: branch-valet release [option]
   (none)        show what the next release would be, without writing anything
   --prepare     open the release pull request, or bring the open one up to date
   --version X   with --prepare: use exactly this version, such as 1.2.0. auto goes back to the calculated one

@@ -32,7 +32,7 @@ export async function scanLock(lock,path,options={}){
         output=await exec('docker',scanArgs(job.container,path,file,labels),{timeout:240000,maxBuffer:32<<20});
       }catch(e){
         if(e.killed)await finish(job.container,{containers:[job.container]});
-        if(e.code===125)throw Error('OSV container unavailable. Check Docker and run npm run security:setup. '+String(e.stderr||'').slice(-300),{cause:e});
+        if(e.code===125)throw Error('OSV container unavailable. Check Docker and run branch-valet security-setup. '+String(e.stderr||'').slice(-300),{cause:e});
         if(e.code!==1)throw Error('OSV scanner failed ('+e.code+'). '+String(e.stderr||e.message).slice(-800),{cause:e});
         output=e;
       }

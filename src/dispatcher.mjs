@@ -72,7 +72,7 @@ import {readRepository,updateRepository} from "./repositories.mjs";
 const exec=promisify(execFile),dispatcherRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const interactive=!!process.argv[1]&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url);
 const arg=interactive?process.argv[2]:dispatcherRoot;
-if(!arg||arg.startsWith("-")){console.error("Usage: npm start -- <project-folder>");process.exit(2);}
+if(!arg||arg.startsWith("-")){console.error("Usage: branch-valet issues");process.exit(2);}
 const project=path.resolve(arg.replace(/^~(?=$|\/)/,os.homedir()));
 if(!fs.existsSync(project)||!fs.statSync(project).isDirectory()){console.error("Invalid project folder: "+project);process.exit(2);}
 // Agents that you did not choose for this repository are left out everywhere.

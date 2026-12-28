@@ -168,7 +168,7 @@ export function keepClean(say,{run=sweep,minutes=MINUTES}={}){
   return now;
 }
 
-// npm run cleanup, or npm run cleanup -- --list to only show what it would remove.
+// branch-valet cleanup, or branch-valet cleanup --list to only show what it would remove.
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
     if(process.argv[2]==='--list')

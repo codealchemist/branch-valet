@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Adds the release check to a project: choose the project, read what would happen, confirm.
-// It does the same as npm run release with --install-check, which is in release.mjs.
+// It does the same as branch-valet release --install-check, which is in release.mjs.
 import {execFile} from 'node:child_process';
 import {existsSync,readdirSync,realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -18,7 +18,7 @@ const home=fileURLToPath(new URL('..',import.meta.url));
 export const expand=text=>resolve(text.trim().replace(/^~(?=$|\/)/,homedir()));
 const short=folder=>folder.startsWith(homedir()+'/')?'~'+folder.slice(homedir().length):folder;
 
-// The projects to offer: the one that npm start got, then the folders next to it and next
+// The projects to offer: the repository of the current folder, then the folders next to it and next
 // to BranchValet that come from GitHub. Returns [{folder, repo}].
 export async function findProjects(given,beside=home){
   const first=given&&resolve(given),folders=new Set(first?[first]:[]);

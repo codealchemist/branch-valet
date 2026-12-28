@@ -1,4 +1,4 @@
-// The live usage page, opened with u in the Issues console or with npm run usage: a small server that only this computer can reach. It
+// The live usage page, opened with u in the Issues console or with branch-valet usage: a small server that only this computer can reach. It
 // only reads the files that BranchValet saves anyway, and never asks GitHub, Docker or the
 // accounts. The page is in web/, as plain files that need no build.
 import {createHash,randomBytes} from 'node:crypto';

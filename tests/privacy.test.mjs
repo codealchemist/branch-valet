@@ -169,7 +169,7 @@ test('a scan that fails or finds nothing at all is never a clean result',async()
   await assert.rejects(scan(()=>({code:0,report:[]})),/did not confirm/);
   await assert.rejects(scan(()=>({code:9,report:'{'})),/invalid JSON/);
   await assert.rejects(scan(()=>({code:1,report:[]})),/failed \(1\)/);
-  await assert.rejects(scan(()=>({code:125,report:[]})),/security:setup/);
+  await assert.rejects(scan(()=>({code:125,report:[]})),/branch-valet security-setup/);
   assert.ok(!existsSync(dir));
   assert.deepEqual(await scanSecrets([],{run(){throw Error('not needed');}}),[]);
 });

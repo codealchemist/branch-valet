@@ -25,7 +25,7 @@ export function report(records){
 }
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
   const [folder]=process.argv.slice(2);
-  if(!folder){console.error('Usage: npm run routing -- <project-folder>');process.exit(2);}
+  if(!folder){console.error('Usage: branch-valet routing');process.exit(2);}
   requireMigrated();
   try{
     const repo=execFileSync('gh',['repo','view','--json','nameWithOwner','--jq','.nameWithOwner'],{cwd:folder,encoding:'utf8',timeout:15000,stdio:['ignore','pipe','pipe']}).trim();

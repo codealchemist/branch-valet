@@ -19,7 +19,7 @@ fi
 
 if [ -z "${CODEX_AUTH_VOLUME:-}" ] && docker volume inspect issue-dispatcher-codex-auth >/dev/null 2>&1 &&
   ! docker volume inspect "$auth_volume" >/dev/null 2>&1; then
-  echo "Old sign-in found. Run npm run migrate first." >&2
+  echo "Old sign-in found. Run branch-valet migrate first." >&2
   exit 1
 fi
 

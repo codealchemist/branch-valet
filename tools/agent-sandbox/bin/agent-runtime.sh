@@ -75,7 +75,7 @@ require_idle() {
 # Saved sign-ins and sessions of the old project name must be copied first.
 require_migrated() {
   if docker volume inspect "issue-dispatcher-agent-$agent-home" >/dev/null 2>&1 && ! docker volume inspect "$home_volume" >/dev/null 2>&1; then
-    echo "Old data found. Run npm run migrate first." >&2; exit 1
+    echo "Old data found. Run branch-valet migrate first." >&2; exit 1
   fi
 }
 

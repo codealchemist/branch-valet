@@ -2,7 +2,7 @@
 // Writes what BranchValet did in each repository to one file for a dashboard,
 // ~/.branch-valet/export/dashboard.json. docs/dashboard-export.md describes it and
 // docs/dashboard.schema.json is its format. The Issues console keeps its repository up
-// to date, and npm run export rebuilds all of them. The file stays on this computer.
+// to date, and branch-valet export rebuilds all of them. The file stays on this computer.
 import {readFileSync,realpathSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -136,10 +136,10 @@ export function knownRepos(){
 }
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
   const asked=process.argv.slice(2);
-  if(asked.some(repo=>!validRepo(repo))){console.error('Usage: npm run export -- [owner/name ...]');process.exit(2);}
+  if(asked.some(repo=>!validRepo(repo))){console.error('Usage: branch-valet export [owner/name ...]');process.exit(2);}
   requireMigrated();
   const repos=[...new Set([...asked,...(asked.length?[]:knownRepos())])];
-  if(!repos.length){console.error('No repository is known yet. Name it: npm run export -- owner/name');process.exit(2);}
+  if(!repos.length){console.error('No repository is known yet. Name it: branch-valet export owner/name');process.exit(2);}
   for(const repo of repos)try{
     const part=await refresh(repo,{all:true});
     await write([part]);

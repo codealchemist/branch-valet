@@ -45,7 +45,7 @@ export async function scanSecrets(files,{image=secretImage,run=exec,schedule=res
       try{output=await run('docker',secretArgs(job.container,dir,image,labels),{timeout:240000,maxBuffer:64<<20});}
       catch(e){
         if(e.killed)await finish(job.container,{containers:[job.container]});
-        if(e.code===125)throw Error('Privacy scanner unavailable. Check Docker and run npm run security:setup. '+String(e.stderr||'').slice(-300),{cause:e});
+        if(e.code===125)throw Error('Privacy scanner unavailable. Check Docker and run branch-valet security-setup. '+String(e.stderr||'').slice(-300),{cause:e});
         // The output can hold secrets, so only the error stream is reported.
         if(e.code!==FOUND)throw Error('Privacy scanner failed ('+e.code+'). '+String(e.stderr||'').slice(-500),{cause:e});
         output=e;
