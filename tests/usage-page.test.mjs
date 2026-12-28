@@ -10,6 +10,7 @@ import {render} from 'preact';
 import {html} from '../web/html.js';
 import {lookup,tasksOfDay} from '../web/usage.js';
 import {Page,TABS} from '../web/app.js';
+import {spending} from '../web/spending.js';
 import {windowLine} from '../web/parts/window-line.js';
 import {taskRows} from '../web/tabs/tasks.js';
 import {estimate} from '../src/usage-estimates.mjs';
@@ -140,6 +141,18 @@ test('the use of a run goes to the hours when it worked, and to its issue',()=>{
   assert.equal(taskRows(usage,{...filters,text:'#8'},NOON).length,1);assert.equal(taskRows(usage,{...filters,state:'merged'},NOON).length,0);
 });
 
+test('the use of a period is split by what it was for, and a discussion gets what rose beside it',()=>{
+  const at=(from,to,more)=>({from:NOON+from*MINUTE,to:NOON+to*MINUTE,runs:{},outside:0,unknown:0,...more}),runs=[run('a',0,10),run('b',20,30,{work:'review'}),run('c',40,50,{work:'discussion',tokens:null}),run('d',60,70,{agent:'codex',work:'draft'})];
+  const day=24*60,pieces=[at(-3*day,-3*day+10,{outside:50}),at(0,10,{runs:{a:4}}),at(20,30,{runs:{b:3},outside:1}),at(40,50,{unknown:2}),at(80,90,{unknown:5})];
+  const usage=lookup({tasks:{},accounts:[],runs,windows:{claude:[{window:300,points:[],pieces}],codex:[{window:300,points:[],pieces:[at(60,70,{runs:{d:5}})]}],copilot:[{window:'month',points:[],pieces:[at(0,1,{outside:900})]}]}});
+  const now=NOON+2*HOUR,of=(who,days)=>Object.fromEntries(spending(usage,who,days,now).parts.map(part=>[part.key,part.value]));
+  assert.deepEqual(of('claude',1),{development:4,review:3,discussion:2,outside:6});
+  assert.deepEqual(of('all',7),{development:4,review:3,discussion:2,preparation:5,outside:56});
+  assert.deepEqual(of('copilot',1),{outside:900});
+  const {total,parts}=spending(usage,'all',1,now);near(total,20);near(parts.reduce((sum,part)=>sum+part.share,0),1);assert.deepEqual(parts.at(-1).by,{claude:6});
+  assert.deepEqual(spending(usage,'claude',1,now+3*day*MINUTE),{agents:['claude'],total:0,parts:[]});
+});
+
 test('the line of a window starts again at its reset',()=>{
   const same=value=>value,points=[[10,20,50],[40,60,50],[70,10,350]];
   assert.deepEqual(windowLine({points,window:300/60000,start:0,end:100,x:same,y:same}),{line:'M10 20L10 20L40 60L50 60L50 0L70 10',area:'M10 20L10 20L40 60L50 60L50 0L70 10L70 0L10 0Z',resets:[50]});
@@ -159,8 +172,11 @@ test('every tab draws, with titles as text, and an hour opens its runs',async t=
     assert.equal(root.all(node=>node.getAttribute('aria-selected')==='true')[0].getAttribute('id'),'tab-'+id);
     assert.equal(root.all(node=>node.getAttribute('class')?.includes('panel')).length,1,id);
     assert.equal(root.all(node=>node.localName==='script').length,0);
-    if(id!=='month')assert.ok(root.textContent.includes('#7 '+BAD),id);
+    if(!['month','spent'].includes(id))assert.ok(root.textContent.includes('#7 '+BAD),id);
   }
+  await press(button('Day'));await press(root.all(node=>node.getAttribute('class')==='mini')[0]);
+  assert.match(root.textContent,/What it was forShare.*Development40%0\.0.*Review60%/);await press(button('30 days'));assert.match(root.textContent,/30 d/);
+  await press(button('By task'));
   await press(button('▸ #7'));assert.match(root.textContent,/Review on PR #8 · failed/);
   await press(button('Day'));await press(button('Table'));assert.match(root.textContent,/12:004\.0%4\.0%13:006\.0%6\.0%/);
   await press(button('Table'));await press(root.all(node=>node.localName==='rect').at(13));

@@ -1,6 +1,6 @@
 import {compact,duration,name,stamp,unit} from '../format.js';
 import {html} from '../html.js';
-import {kind} from '../usage.js';
+import {kindOf} from '../usage.js';
 
 export function TokenCells({tokens,complete=true}){
   const values=tokens?[
@@ -15,7 +15,7 @@ function Row({run,usage,withTask,used}){
   return html`<tr>
     <td class="date">${stamp(run.started)}</td>
     ${withTask&&html`<td class="w">${usage.label(run.task)}</td>`}
-    <td>${kind(run)}${run.on==='pr'&&!withTask&&' on PR #'+run.number}${!run.ok&&' · failed'}</td>
+    <td>${kindOf(run).text}${run.on==='pr'&&!withTask&&' on PR #'+run.number}${!run.ok&&' · failed'}</td>
     <td class="models">
       ${name(run.agent)}${run.level&&' '+run.level}
       <div class="soft small">${run.models.join(', ')}</div>

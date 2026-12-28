@@ -10,6 +10,7 @@ import {hideTip,Tip} from './parts/tip.js';
 import {Day} from './tabs/day.js';
 import {Month} from './tabs/month.js';
 import {Runs} from './tabs/runs.js';
+import {Spent} from './tabs/spent.js';
 import {Tasks} from './tabs/tasks.js';
 import {lookup} from './usage.js';
 
@@ -18,12 +19,14 @@ export const TABS=[
   {id:'day',text:'Day',view:Day,controls:['agent','day']},
   {id:'runs',text:'Runs of the day',view:Runs,controls:['agent','day']},
   {id:'month',text:'Last 30 days',view:Month,controls:['agent']},
-  {id:'tasks',text:'By task',view:Tasks,controls:[]}
+  {id:'tasks',text:'By task',view:Tasks,controls:[]},
+  {id:'spent',text:'Where it went',view:Spent,controls:[]}
 ];
 const START={
   // Without a day it is today, also after midnight.
   agent:null,day:null,hour:null,table:false,
-  range:30,state:'all',who:'all',repo:'all',text:'',sort:'last',down:true,open:[]
+  range:30,state:'all',who:'all',repo:'all',text:'',sort:'last',down:true,open:[],
+  days:7,spentBy:null
 };
 
 function State({live}){
@@ -76,7 +79,15 @@ export function Page({live,now,first}){
   const tab=TABS.find(item=>item.id===view),agent=chosen.agent||usage?.agents[0],day=chosen.day??midnight(now);
   return html`
     <header><h1>BranchValet usage</h1><${State} live=${live} /></header>
-    ${usage&&html`<${Strip} usage=${usage} work=${live.work} now=${now} stopped=${live.state==='closed'?live.closedAt:0} />`}
+    ${usage&&html`<${Strip}
+      usage=${usage}
+      work=${live.work}
+      now=${now}
+      stopped=${live.state==='closed'?live.closedAt:0}
+      days=${chosen.days}
+      open=${()=>go('spent',{hour:null})}
+      shown=${view==='spent'}
+    />`}
     <nav>
       <${Tabs} open=${view} pick=${id=>go(id,{hour:null})} />
       ${usage&&tab.controls.includes('agent')&&html`<${Choice}

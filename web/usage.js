@@ -3,17 +3,18 @@
 import {HOUR} from './format.js';
 
 const AGENTS=['claude','codex','copilot'];
-const KIND={
-  development:'Development',
-  work:'Development',
-  review:'Review',
-  fix:'Fixes',
-  conflicts:'Fixes',
-  security:'Security',
-  test:'Tests',
-  discussion:'Discussion'
-};
-export const kind=run=>KIND[run.work]||'Preparation';
+// What a run was for. The order gives the colors, and keeps two that look alike apart.
+export const KINDS=[
+  {key:'development',text:'Development',about:'Work on issues',color:'var(--s1)',works:['development','work']},
+  {key:'review',text:'Review',about:'Reviews of pull requests',color:'var(--s2)',works:['review']},
+  {key:'fixes',text:'Fixes',about:'Changes that a review or a test asked for',color:'var(--s3)',works:['fix']},
+  {key:'tests',text:'Tests',about:'Analysis of tests',color:'var(--s4)',works:['test']},
+  {key:'discussion',text:'Discussion',about:'Discussions with an agent',color:'var(--s5)',works:['discussion']},
+  {key:'security',text:'Security',about:'Checks before a push',color:'var(--s6)',works:['security']},
+  {key:'conflicts',text:'Conflicts',about:'Conflicts with the base branch',color:'var(--s7)',works:['conflicts']},
+  {key:'preparation',text:'Preparation',about:'Drafts, choice of the agent and release notes',color:'var(--s8)',works:[]}
+];
+export const kindOf=run=>KINDS.find(item=>item.works.includes(run?.work))||KINDS.at(-1);
 
 // Between two readings the use is spread over the time that the run was active, or over
 // the whole time when no run was.

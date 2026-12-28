@@ -3,7 +3,7 @@
   --page:#f9f9f9;--card:#fff;--ink:#191919;--soft:#666;
   --grid:#e7e7e7;--axis:#c2c2c2;--edge:rgba(11,11,11,.1);--wash:rgba(11,11,11,.05);
   /* Series, then the steps of the heat map. */
-  --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--rest:#8d8d8d;--outside:#cfcfcf;
+  --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;--rest:#8d8d8d;--outside:#cfcfcf;
   --h0:#efefef;--h1:#cce3fd;--h2:#84b9f3;--h3:#338ced;--h4:#1b64be;--h5:#0e3d7e;
   --track:#cce3fd;--good:#0aac23;
 }
@@ -12,7 +12,7 @@
     color-scheme:dark;
     --page:#0b0b0b;--card:#191919;--ink:#efefef;--soft:#9c9c9c;
     --grid:#303030;--axis:#474747;--edge:rgba(255,255,255,.1);--wash:rgba(255,255,255,.07);
-    --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--rest:#7d7d7d;--outside:#4a4a4a;
+    --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--rest:#7d7d7d;--outside:#4a4a4a;
     --h0:#262626;--h1:#0e3d7e;--h2:#1b64be;--h3:#338ced;--h4:#84b9f3;--h5:#cce3fd;
     --track:#0f4a96;
   }
@@ -72,14 +72,46 @@ nav .group{margin-bottom:7px}
 .tabs [aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--s1)}
 
 /* Accounts and running work */
-.strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);background:var(--card);border:1px solid var(--edge);border-radius:10px;margin-bottom:12px}
+.strip{display:flex;overflow:hidden;background:var(--card);border:1px solid var(--edge);border-radius:10px;margin-bottom:12px}
 .strip>div{padding:10px 14px;border-left:1px solid var(--grid);min-width:0;font-size:12px}
+.strip>*{flex:1 1 0}
+.strip>.wide{flex-grow:1.3}
 .strip>div:first-child{border:0}
 .strip b{font-size:16px;font-weight:600}
 .strip .two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:2px}
 .meter{height:5px;border-radius:4px;background:var(--track);margin:4px 0}
 .meter i{display:block;height:5px;border-radius:4px;background:var(--s1)}
 .job{margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+
+.strip>.mini{flex-grow:1.25;display:flex;gap:12px;align-items:center;min-width:0;padding:6px 14px;border:0;border-left:1px solid var(--grid);border-radius:0;background:none;font-size:12px;text-align:left}
+.strip>.mini:hover,.strip>.mini.on{background:var(--wash)}
+.mini svg{flex:none}
+.mini text{fill:var(--ink);font-weight:600}
+.mini .top{min-width:0}
+.mini .kind{display:flex;align-items:center;gap:6px;margin-top:3px}
+.mini .kind b{font-size:12px}
+.mini .kind span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Where it went */
+#view>.spent{flex-direction:row;gap:28px}
+.spent>.wheel{flex:0 1 460px;min-width:200px;min-height:0;display:grid;place-items:center}
+.spent>.panel{flex:1;min-width:0}
+.spent .total{fill:var(--ink);font-size:44px;font-weight:650}
+.spent .unit{font-size:13px}
+.spent .share{fill:#191919;font-size:13px;font-weight:600;pointer-events:none}
+.spent .share:is(.development,.security,.conflicts,.preparation){fill:#fff}
+.spent .share.outside{fill:var(--ink)}
+.spent td{padding:5px 10px 5px 0}
+.spent td:first-child{white-space:nowrap}
+.spent td .key{display:inline-block;margin-right:8px}
+.spent .bar{width:26%;vertical-align:middle}
+.spent .bar i{display:block;height:8px;border-radius:4px;min-width:2px}
+.spent .panel h2{margin:14px 0 4px}
+.period{display:flex;align-items:center;gap:12px;width:100%;padding:4px 8px 4px 0;border:0;background:none!important;color:inherit!important}
+.period>span:first-child{width:62px;text-align:left}
+.period[aria-pressed=true]>span:first-child{font-weight:600}
+.stack{display:flex;gap:2px;flex:1;height:16px}
+.stack i{border-radius:3px;min-width:2px}
 
 /* Day chart */
 svg{display:block}
@@ -127,7 +159,11 @@ tr.sub th,tr.sub td td{padding:5px 10px}
 
 /* Small windows: first the strip gets shorter, and only in a very low one the page scrolls. */
 @media (max-width:900px){
-  .strip{grid-auto-flow:row;grid-template-columns:1fr 1fr}
+  .strip{display:grid;grid-template-columns:1fr 1fr}
+  .strip>.mini{grid-column:1/-1;border-left:0;border-top:1px solid var(--grid)}
+  #view>.spent{flex-direction:column;gap:10px;overflow:auto}
+  .spent>.wheel{flex:0 0 240px}
+  .spent>.panel{flex:none;overflow:visible}
   .strip>div{padding:6px 12px}
   .strip .meter,.strip .more{display:none}
   nav{flex-wrap:wrap}
@@ -142,6 +178,9 @@ tr.sub th,tr.sub td td{padding:5px 10px}
   .strip>div{padding:6px 12px}
   .strip .meter,.strip .more{display:none}
   nav{margin-bottom:8px}
+  .strip>.mini{gap:8px;padding:4px 6px 4px 12px}
+  .mini svg{width:50px;height:50px}
+  .mini text,.mini .kind:last-child{display:none}
   .card{padding:10px 14px}
   .note{display:none}
 }
@@ -150,4 +189,7 @@ tr.sub th,tr.sub td td{padding:5px 10px}
   main{height:auto}
   #view>.card>.panel{flex:none;overflow-y:hidden}
   #view>.card>.chart{height:240px}
+  .spent>.wheel{height:240px}
+  #view>.spent>.panel{flex:1 1 0}
+  #view>.spent{flex:none}
 }

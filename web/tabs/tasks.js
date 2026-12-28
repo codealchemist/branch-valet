@@ -3,14 +3,8 @@ import {html} from '../html.js';
 import {Choice,Legend,Select} from '../parts/controls.js';
 import {RunTable,TokenCells} from '../parts/run-table.js';
 import {withTip} from '../parts/tip.js';
-import {kind} from '../usage.js';
+import {KINDS,kindOf} from '../usage.js';
 
-const KINDS=[
-  {text:'Development',color:'var(--s1)'},
-  {text:'Review',color:'var(--s2)'},
-  {text:'Fixes',color:'var(--s3)'},
-  {text:'Other',color:'var(--rest)'}
-];
 const COLUMNS=[
   {key:'title',text:'Work'},
   {text:'State'},
@@ -43,8 +37,8 @@ export function taskRows(usage,{range,who,state,repo,text,sort,down},now){
       const value=run.used[usage.windowOf(run.agent)?.window];
       if(value!==undefined)use[run.agent]=(use[run.agent]||0)+value;
       if(value!==undefined&&run.agent!=='copilot'){
-        const group=KINDS.some(item=>item.text===kind(run))?kind(run):'Other';
-        parts[group]=(parts[group]||0)+value;
+        const {text}=kindOf(run);
+        parts[text]=(parts[text]||0)+value;
       }
       if(run.tokens)for(const item in sum)sum[item]+=run.tokens[item];
     }

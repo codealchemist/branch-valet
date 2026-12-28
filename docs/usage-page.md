@@ -4,7 +4,7 @@ Press **u** in the Issues console to open a live page in the browser. It needs n
 
 Without the console, `npm run usage` prints the last runs and opens the same page until you press **q**.
 
-What is left of each account and the running work stay at the top. The tabs below fill the rest of the window, and long lists scroll inside their panel.
+What is left of each account, the running work and a small ring stay at the top. The ring shows what the usage was for, with its three largest parts. Select it to open **Where it went**. The tabs below fill the rest of the window, and long lists scroll inside their panel.
 
 | Tab | What it shows |
 |---|---|
@@ -12,8 +12,27 @@ What is left of each account and the running work stay at the top. The tabs belo
 | Runs of the day | Each run with its time, tokens and estimated use |
 | Last 30 days | The use of every hour. Pick a day or an hour to open it |
 | By task | One row per issue or PR for up to 90 days, with filters. Open a row to see each run |
+| Where it went | What the usage was for today or in the last 7, 30 or 90 days, for one agent or for Claude and Codex together |
 
-Claude, Codex and Copilot are always apart, because their windows cannot be compared.
+Claude, Codex and Copilot are apart, because their windows cannot be compared. Only **Where it went** can add Claude and Codex, as windows of 5 hours: 2.5 means two full windows and a half, of either account. Copilot counts in credits and is never added.
+
+## What the usage was for
+
+| Part | What it has |
+|---|---|
+| Development | Work on issues |
+| Review | Reviews of pull requests |
+| Fixes | Changes that a review or a test asked for |
+| Tests | Analysis of tests |
+| Discussion | Discussions with an agent |
+| Security | Checks before a push |
+| Conflicts | Conflicts with the base branch |
+| Preparation | Drafts, the choice of an agent, release notes and any other work |
+| Outside BranchValet | Your own use of the same accounts |
+
+All of these are estimates. Discussions report no tokens, so their part is what rose while one was open and no other run explains. It can include your own use at that time. The same goes for any other run that ended without a count.
+
+The records begin when BranchValet first recorded usage, so longer periods show only what there is.
 
 ## How fresh it is
 
@@ -35,7 +54,8 @@ A small server in `src/usage-server.mjs` gives the page and sends each change wi
 |---|---|
 | One tab | Its file in `web/tabs/` |
 | The list of tabs and the controls beside them | `web/app.js` |
-| The accounts and the running work | `web/parts/strip.js` and `web/parts/running.js` |
+| The accounts, the running work and the small ring | `web/parts/strip.js`, `web/parts/running.js` and `web/parts/mini-ring.js` |
+| The parts of the usage and their colors | `KINDS` in `web/usage.js`, added up in `web/spending.js` |
 | Tables, charts and tooltips | The other files of `web/parts/` |
 | How numbers and dates are written | `web/format.js` |
 | Colors and sizes | `web/style.css` |

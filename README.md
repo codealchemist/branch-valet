@@ -491,7 +491,7 @@ The last 200 turns of each type of work and agent are in `~/.branch-valet/durati
 
 BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. Press **u** in the Issues console to open a live page with charts in the browser. It needs no other terminal, and its server ends when you close the console. Without the console, `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens the same page until you press **q**. Add `--text` for only the text.
 
-What is left and the running work stay at the top of the page. Its tabs show a day hour by hour, the runs of that day, the last 30 days, and the use by issue or PR. It follows the files of BranchValet and never asks GitHub or the accounts. Only this computer can open it. See the [usage page](docs/usage-page.md) for how fresh each part is and how it is built.
+What is left, the running work and a small ring of what the usage was for stay at the top of the page. Its tabs show a day hour by hour, the runs of that day, the last 30 days, the use by issue or PR, and where the usage went in up to 90 days. It follows the files of BranchValet and never asks GitHub or the accounts. Only this computer can open it. See the [usage page](docs/usage-page.md) for how fresh each part is and how it is built.
 
 The records are in `~/.branch-valet/usage`, readable only by your user. They hold numbers, model names and the repository and number of the issue or PR, but no titles, prompts or answers. Monthly files are removed after about 13 months.
 
