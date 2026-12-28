@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {api,releaseRunning,releaseStore} from './release.mjs';
 import {RELEASE_LEVELS} from './release-plan.mjs';
-import {local} from './pr-model.mjs';
+import {chosen as local} from './pr-model.mjs';
 import {cancelDrafts} from './resource-scheduler.mjs';
 
 const program=fileURLToPath(new URL('./release.mjs',import.meta.url));

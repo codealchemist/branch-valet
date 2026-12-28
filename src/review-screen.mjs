@@ -9,7 +9,7 @@ import {color,fitWidth as fit,footerRow,loadingFrame,menuButton,menuDivider,wrap
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {duration} from './flow.mjs';
 import {literalLines,markdown} from './markdown.mjs';
-import {clean,local,providerName} from './pr-model.mjs';
+import {clean,chosen as local,providerName} from './pr-model.mjs';
 import {contentKey,groupFindings,parseReview,reviewPrompt} from './security-review.mjs';
 
 export {findingFile,groupFindings} from './security-review.mjs';

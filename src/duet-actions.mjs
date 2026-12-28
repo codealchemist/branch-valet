@@ -7,7 +7,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,readdirSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {choose,decide,oneByOne} from './approvals.mjs';
-import {labelDefinitions} from './labels.mjs';
+import {repositoryLabels} from './labels.mjs';
+import {settings} from './settings.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {TYPES,detect,redact} from './privacy.mjs';
 import {SLOTS} from './agent-capacity.mjs';
@@ -184,7 +185,7 @@ export function decisions(repo,{on,number,store,saved,posts=false,reject=true}){
 
 // The labels that you can set in the console. The session works out the same list
 // from the status, so they are not saved for every issue.
-const manual=labelDefinitions.filter(label=>label.manual).map(label=>label.name);
+const manual=repositoryLabels(settings.labels).filter(label=>label.manual).map(label=>label.name);
 export const manualLabels=labels=>labels.filter(name=>manual.includes(name));
 export function labelActions(repo,{number,status,labels=[]},apply){
   const put=(add,remove)=>offer(repo,{action:'label',on:'issue',number,add,remove,derived:true,run:apply&&(()=>apply(number,add,remove))});

@@ -16,7 +16,7 @@ import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
+import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport} from './test-labels.mjs';
 import {diagnostic} from './pr-log.mjs';
@@ -862,7 +862,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const reason=embed?.busy?.(pr)||conflictBlock(pr,workflow(repo,pr.number,true).read());
     if(reason)return {reason};
     const agents=conflictAgents(pr),{own,preferred,available}=agents,chosen=choose?null:provider||preferred;
-    if(!available.length)return {reason:(own?providerName(own)+' is':'Both providers are')+' busy.'};
+    if(!available.length)return {reason:(own?providerName(own)+' is busy.':local.length?'Every agent is busy.':'You chose no agent that works on this computer. Add one with branch-valet setup.')};
     if(chosen&&own&&chosen!==own)return {reason:providerName(own)+' has an unpushed update of #'+pr.number+', so it has to fix the conflicts.'};
     if(local.includes(chosen)&&!available.includes(chosen))return {reason:busyText(chosen,'development',agentJobs(chosen))+'. x lets you choose another agent.'};
     const start=async(provider,actions)=>{
@@ -881,7 +881,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   }
   function fixConflicts(pr){
     const agents=conflictAgents(pr),{own,available}=agents;
-    if(!available.length)return show((own?providerName(own)+' is':'Both providers are')+' busy.');
+    if(!available.length)return show((own?providerName(own)+' is busy.':local.length?'Every agent is busy.':'You chose no agent that works on this computer. Add one with branch-valet setup.'));
     const start=(provider,actions)=>{
       const from=s.menus[0]?.from;
       closeMenu();s.overlay=from||null;

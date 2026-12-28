@@ -5,7 +5,7 @@
 import stringWidth from 'string-width';
 import {color,fitWidth as fit,footerRow,loadingFrame,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
 import {markdown,textLines} from './markdown.mjs';
-import {clean,local,providerName} from './pr-model.mjs';
+import {clean,chosen as local,providerName} from './pr-model.mjs';
 import {decided,pendingDecision} from './outbox.mjs';
 import {describe} from './privacy.mjs';
 import {privacyView} from './privacy-view.mjs';
@@ -22,7 +22,7 @@ const BACK='Issue list',PARALLEL=2;
 const ELSEWHERE='Issues created in Claude Duet or on GitHub are not checked for private data here. Whoever creates one checks its text first.';
 // deps: {repo, sources, files(query), inspect(path), agent, issues(), check({texts,cleared}), create({title,body,labels}), created(), editText(text), open(url), stop(), announce(text), paint()}
 export function createNewIssuesView({repo,sources,files,inspect,agent,issues,check,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
-  const s={items:[],entries:sources.read(),provider:'claude',index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
+  const s={items:[],entries:sources.read(),provider:local[0]||'claude',index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
   let page=8;
 
   const save=()=>sources.save();

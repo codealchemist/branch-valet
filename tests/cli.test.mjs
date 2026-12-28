@@ -1,8 +1,9 @@
-import {execFileSync,spawnSync} from 'node:child_process';
-import {existsSync,mkdirSync,mkdtempSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {execFileSync,spawn,spawnSync} from 'node:child_process';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {setTimeout as wait} from 'node:timers/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {COMMANDS,helpText,parse} from '../src/commands.mjs';
@@ -68,4 +69,52 @@ test('without access it stops and names the reason',t=>{
   const {run}=setup(t,'echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4');
   const {status,stderr}=run(['logs','12']);
   assert.equal(status,1);assert.match(stderr,/not signed in\. Run: gh auth login/);
+});
+
+// The real command in a terminal of 110 by 40.
+const terminal=`
+import fcntl,os,pty,select,struct,sys,termios
+pid,master=pty.fork()
+if pid==0:
+    fcntl.ioctl(0,termios.TIOCSWINSZ,struct.pack('HHHH',40,110,0,0))
+    os.execvp(sys.argv[1],sys.argv[1:])
+while True:
+    ready,_,_=select.select([0,master],[],[])
+    if master in ready:
+        try: data=os.read(master,65536)
+        except OSError: break
+        if not data: break
+        os.write(1,data)
+    if 0 in ready:
+        data=os.read(0,1024)
+        if not data: break
+        os.write(master,data)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))
+`;
+test('the first time it asks, then it creates the labels and opens the menu, and later only the menu',{timeout:60000},async t=>{
+  const {dir,root,bin}=setup(t,`case "$*" in
+  *"label list"*) echo '[]';; *"label create"*) echo "$3" >> "$HOME.labels";; *--help*) echo --slurp;; "api user"*) echo someone;;
+  *) ${answers.split('\n')[1]} ;; esac\n`);
+  writeFileSync(join(bin,'docker'),'#!/bin/sh\necho "29.9.0|Docker Desktop 4.99.0 (1)"\n',{mode:0o755});
+  mkdirSync(join(dir,'state/osv'),{recursive:true});
+  const open=()=>{
+    const child=spawn('python3',['-c',terminal,process.execPath,cli],{cwd:join(root,'src/deep'),stdio:['pipe','pipe','inherit'],
+      env:{...process.env,HOME:join(dir,'home'),DISPATCH_STATE_DIR:join(dir,'state'),DISPATCH_OSV_DIR:join(dir,'state/osv'),PATH:bin+':'+process.env.PATH,TERM:'xterm'}});
+    let text='';child.stdout.setEncoding('utf8').on('data',part=>{text+=part;});
+    const exit=new Promise(resolve=>child.on('close',resolve));t.after(()=>child.kill('SIGKILL'));
+    return {exit,text:()=>text,type:keys=>child.stdin.write(keys),async seen(wanted){for(let i=0;i<300;i++){if(wanted.test(text))return;await wait(50);}assert.fail('Not shown: '+wanted+'\n'+text.slice(-3000));}};
+  };
+  const first=open();
+  await first.seen(/First time in o\/game[\s\S]*Which agents/);first.type('\r');
+  await first.seen(/Continue/);
+  assert.ok(!existsSync(join(dir,'home.labels')),'nothing before the answer');
+  first.type('\r');
+  // The npm database is not there, and it can wait.
+  await first.seen(/Download them/);first.type('\x1b[B\r');
+  await first.seen(/BranchValet · o\/game[\s\S]*Issues console/);first.type('q');
+  assert.equal(await first.exit,0);
+  assert.match(readFileSync(join(dir,'home.labels'),'utf8'),/status:ready/);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'state/config.json'),'utf8')).agents,['claude','codex','copilot']);
+  const second=open();
+  await second.seen(/BranchValet · o\/game[\s\S]*Issues console/);assert.doesNotMatch(second.text(),/First time/);second.type('q');assert.equal(await second.exit,0);
 });

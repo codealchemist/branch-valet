@@ -24,3 +24,35 @@ export const labelDefinitions=[
   {name:'priority:medium',color:'FBCA04',description:'Normal priority issue.',manual:true},
   {name:'priority:low',color:'0E8A16',description:'Low priority issue.',manual:true}
 ];
+
+// The labels of one repository: the standard ones, with the colors and descriptions that its
+// own settings change, and the ones they add. The names of the standard ones stay, because
+// the work depends on them.
+export function repositoryLabels(own=[]){
+  const list=labelDefinitions.map(label=>({...label})),find=name=>list.find(label=>label.name.toLowerCase()===name.toLowerCase());
+  for(const label of own){
+    const known=find(label.name),{name,...changes}=label;
+    if(known)Object.assign(known,changes,{own:Object.keys(changes)});
+    else list.push({color:'EDEDED',description:'',...label,manual:true,own:Object.keys(changes)});
+  }
+  return list;
+}
+const readLabels=async(repo,run)=>JSON.parse(await run(['label','list','--repo',repo,'--limit','1000','--json','name,color,description']));
+// What opening the repository would change: labels to create, and labels whose color or
+// description the settings of the repository say otherwise.
+export async function labelPlan(repo,run,own=[]){
+  const existing=await readLabels(repo,run),create=[],edit=[];
+  for(const label of repositoryLabels(own)){
+    const found=existing.find(item=>item.name.toLowerCase()===label.name.toLowerCase());
+    if(!found)create.push(label);
+    else if(label.own?.some(key=>(found[key]||'').toLowerCase()!==label[key].toLowerCase()))edit.push({...label,name:found.name});
+  }
+  return {existing,create,edit};
+}
+// Returns the names of all labels of the repository.
+export async function applyLabels(repo,run,own=[]){
+  const {existing,create,edit}=await labelPlan(repo,run,own);
+  for(const [action,list] of [['create',create],['edit',edit]])for(const label of list)
+    await run(['label',action,label.name,'--repo',repo,'--color',label.color,'--description',label.description]);
+  return [...existing,...create].map(label=>label.name);
+}

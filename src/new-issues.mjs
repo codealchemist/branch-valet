@@ -7,7 +7,8 @@ import {promisify} from 'node:util';
 import {draftAgent} from './draft-agent.mjs';
 import {textPrivacy} from './git-transport.mjs';
 import {draftSources,findFiles,inspect} from './draft-sources.mjs';
-import {labelDefinitions} from './labels.mjs';
+import {repositoryLabels} from './labels.mjs';
+import {settings} from './settings.mjs';
 import {createNewIssuesView} from './new-issues-view.mjs';
 import {gh} from './pr-github.mjs';
 import {interactive} from './pr-runtime.mjs';
@@ -18,7 +19,7 @@ const exec=promisify(execFile);
 async function createIssue(repo,{title,body,labels}){
   if(labels.length){
     const known=JSON.parse(await gh(['label','list','-R',repo,'--limit','1000','--json','name'])).map(label=>label.name);
-    for(const {name,color,description} of labelDefinitions)
+    for(const {name,color,description} of repositoryLabels(settings.labels))
       if(labels.includes(name)&&!known.includes(name))await gh(['label','create',name,'-R',repo,'--color',color,'--description',description]);
   }
   const task=exec('gh',['issue','create','-R',repo,'--title='+title,'--body-file','-',...labels.flatMap(name=>['--label',name])],{timeout:45000});

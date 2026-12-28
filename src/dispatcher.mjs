@@ -53,7 +53,7 @@ import {releaseConsole} from "./release-console.mjs";
 import {createReleaseView} from "./release-view.mjs";
 import {queueHold,stayAwake} from "./stay-awake.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
-import {labelDefinitions} from "./labels.mjs";
+import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mjs";
 import {analyzer,highestLevel,levelEnv,levelsOf} from "./agent-models.mjs";
 import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,settle} from "./issue-routing.mjs";
 import os from "node:os";
@@ -127,7 +127,7 @@ function setLabels(q,names){
  q.labels=names;if(listed)listed.labels=names;
  relabeled.set(q.number,{at:Date.now(),names});
 }
-const manualLabels=new Set(labelDefinitions.filter(x=>x.manual).map(x=>x.name));
+const manualLabels=new Set(repositoryLabels(cfg.labels).filter(x=>x.manual).map(x=>x.name));
 const isManuallyAssignable=name=>manualLabels.has(name);
 const find=(q,p)=>labels(q).find(x=>x.startsWith(p))||"—";
 const clip=(x,n)=>{x=String(x||"").replace(/[\r\n\t]/g," ");return x.length>n?x.slice(0,n-1)+"…":x;};
@@ -1017,7 +1017,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
  if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 // Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
-function readUsage(){if(interactive)for(const reading of [refresh("claude"),refresh("codex"),refreshCopilot()])void reading.catch(()=>{});}
+function readUsage(){if(interactive)for(const reading of [...["claude","codex"].filter(agent=>usesAgent(agent)).map(agent=>refresh(agent)),...(usesAgent("copilot")?[refreshCopilot()]:[])])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
 function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.agent===agent)&&["running","stopping","discussing","reviewing"].includes(x.status));}
 // Agents only work on issues of people with a role in the repository. Anyone can open
@@ -1612,20 +1612,17 @@ async function discuss(agent,edit){
  child.on("error",e=>finish("failed","Discussion agent failed to start: "+e.message,true));
  child.on("close",code=>finish(code===0?"discussed":"discussion-ended",code===0?"Discussion ended. Issue #"+q.number+" remains at its current GitHub status.":"Discussion exited with code "+code+".",code!==0));
 }
+// Only in a repository that you accepted: the first-time screen creates them there.
 async function ensureStandardLabels(){
- const read=async()=>JSON.parse((await exec("gh",["label","list","--repo",s.repo,"--limit","1000","--json","name"],{cwd:project,timeout:20000})).stdout);
- const list=await read(),existing=new Set(list.map(x=>x.name));
- for(const label of labelDefinitions)if(!existing.has(label.name)){
-  await exec("gh",["label","create",label.name,"--repo",s.repo,"--color",label.color,"--description",label.description],{cwd:project,timeout:20000});
-  existing.add(label.name);
- }
- return read();
+ const run=async args=>(await exec("gh",args,{cwd:project,timeout:20000})).stdout;
+ if(!readRepository(s.repo).accepted)return JSON.parse(await run(["label","list","--repo",s.repo,"--limit","1000","--json","name"])).map(x=>x.name);
+ return applyRepositoryLabels(s.repo,run,cfg.labels);
 }
 async function openLabels(){
  const q=currentIssue();if(!q)return msg("Select an issue first.");
  try{
   const list=await ensureStandardLabels();
-  const current=new Set(labels(q).filter(isManuallyAssignable));s.labelPicker={names:list.map(x=>x.name).filter(isManuallyAssignable),before:new Set(current),checked:current,index:0,issue:q.number,focus:"options"};s.menuIndexes=[0,0,0];s.menuRow=0;
+  const current=new Set(labels(q).filter(isManuallyAssignable));s.labelPicker={names:list.filter(isManuallyAssignable),before:new Set(current),checked:current,index:0,issue:q.number,focus:"options"};s.menuIndexes=[0,0,0];s.menuRow=0;
   s.menuMode="labels";draw();
  }catch(e){msg("Could not list labels: "+clip(e.stderr||e.message,70));}
 }

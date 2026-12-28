@@ -9,6 +9,7 @@ import {chooseTool} from './menu.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {identify,locate,short} from './project.mjs';
 import {requireSettings} from './settings.mjs';
+import {needsSetup,setup} from './setup.mjs';
 
 export const VERSION=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 export const systemProblem=(platform=process.platform)=>platform==='darwin'?'':'BranchValet only supports macOS for now. Here some parts can fail.';
@@ -47,7 +48,14 @@ export async function start(argv){
   if(command&&!command.project){process.exitCode=await launch(command.script,[...(command.first||[]),...asked.args],await environment({}));return;}
   if(!command&&(!process.stdin.isTTY||!process.stdout.isTTY)){console.error('Interactive terminal required.');process.exitCode=2;return;}
   // In a checkout without a folder, the current one is BranchValet itself.
-  const project=asked.dev&&asked.folder===undefined?{root:'',folder:process.cwd(),problem:{kind:'folder',text:'Name the folder of a repository: npm start -- <project-folder>'}}:await readProject(asked.folder);
+  let project=asked.dev&&asked.folder===undefined?{root:'',folder:process.cwd(),problem:{kind:'folder',text:'Name the folder of a repository: npm start -- <project-folder>'}}:await readProject(asked.folder);
+  // The first time in a repository, or with something missing that every tool needs.
+  const read=()=>readProject(asked.folder),screen=command?.name==='setup'||(!command||command.name==='issues')&&needsSetup(project);
+  if(screen){
+    if(!process.stdin.isTTY||!process.stdout.isTTY){console.error((project.problem?.text||'BranchValet has not been set up for '+project.repo+' yet.')+' Open it in an interactive terminal: branch-valet setup');process.exitCode=2;return;}
+    project=await setup(project,{read,always:command?.name==='setup'});
+    if(!project||command?.name==='setup')return;
+  }
   if(command){
     if(command.project===true&&project.problem){console.error(project.problem.text);process.exitCode=1;return;}
     process.exitCode=await launch(command.script,[...(project.root?[project.root]:[]),...asked.args],environment(project));return;

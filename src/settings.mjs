@@ -5,7 +5,7 @@
 //    the open folder. It only has labels, models and limits of the agents.
 // 2. The personal file of this computer, ~/.branch-valet/config.json.
 // See docs/settings.md.
-import {readFileSync} from 'node:fs';
+import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
@@ -152,3 +152,17 @@ export function requireSettings(){
 // The agents that you chose, for one repository or for all. Without a choice, all of them.
 export const agentsFor=(repo,own=personal)=>own.repositories[String(repo||'').toLowerCase()]?.agents||own.agents||AGENTS;
 export const usesAgent=(agent,repo=process.env.BRANCH_VALET_REPO)=>agentsFor(repo).includes(agent);
+// Writes your choice into the personal file and keeps the rest of it. Without a repository
+// it counts for all of them.
+export function saveAgents(agents,repo=''){
+  const text=readText(personalFile()),data=text.trim()?parse(text,personalFile()):{};
+  if(repo){
+    const known=Object.keys(data.repositories||{}).find(name=>name.toLowerCase()===repo.toLowerCase())||repo;
+    data.repositories={...data.repositories,[known]:{...data.repositories?.[known],agents}};
+  }else data.agents=agents;
+  const next=JSON.stringify(data,null,2)+'\n';
+  personal=parsePersonal(next);
+  mkdirSync(stateRoot(),{recursive:true,mode:0o700});
+  const temp=personalFile()+'.new';
+  writeFileSync(temp,next,{mode:0o600});renameSync(temp,personalFile());
+}

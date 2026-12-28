@@ -6,6 +6,7 @@ export const COMMANDS=[
   {name:'dashboard',project:false,script:'live-dashboard.mjs',about:'Open the dashboard: what is happening now, read-only'},
   {name:'duet',project:false,script:'duet.mjs',usage:'duet [alerts|scheduled|clean]',about:'Open the Claude Duet connector'},
   {name:'duet-labels',project:false,script:'duet-labels.mjs',usage:'duet-labels [on|off owner/name]',about:'Show the state of the work as GitHub labels for Duet'},
+  {name:'setup',project:'optional',about:'Check what is installed, choose agents and sign in'},
   {name:'release',project:true,script:'release.mjs',usage:'release [options]',about:'Prepare or finish a release'},
   {name:'release-check',project:'optional',script:'install-check.mjs',about:'Add the release check to a project on GitHub'},
   {name:'logs',project:true,script:'pr-logs.mjs',usage:'logs <PR>',about:'Read the log of a pull request'},

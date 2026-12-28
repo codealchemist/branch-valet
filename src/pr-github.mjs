@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {labelDefinitions} from './labels.mjs';
+import {repositoryLabels} from './labels.mjs';
+import {settings} from './settings.mjs';
 import {highestLevel} from './agent-models.mjs';
 import {shownReview,trusted} from './trust.mjs';
 import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,block,keepMergeable} from './pr-model.mjs';
@@ -99,7 +100,7 @@ export function github(repo, run=gh) {
     if (existing.length===1 && existing[0]===value) return;
     const label=key+':'+value;
     const known=await json(['label','list','-R',repo,'--limit','1000','--json','name']);
-    const {color='4665A7',description}=labelDefinitions.find(x=>x.name===label)||{};
+    const {color='4665A7',description}=repositoryLabels(settings.labels).find(x=>x.name===label)||{};
     if (!known.some(x=>x.name===label)) await run(['label','create',label,'-R',repo,'--color',color,...(description?['--description',description]:[])]);
     const args=['pr','edit',String(pr.number),'-R',repo,'--add-label',label];
     for (const old of existing) {

@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {agentEnd} from './agent-end.mjs';
 import {LEVELS,analyzer,levelsOf,modelArgs} from './agent-models.mjs';
 import {gitTransport} from './git-transport.mjs';
-import {clean,local,providerName} from './pr-model.mjs';
+import {clean,chosen as local,providerName} from './pr-model.mjs';
 import {container} from './pr-runtime.mjs';
 import {docker} from './pr-workers.mjs';
 import {agentExec,resources} from './resource-scheduler.mjs';
@@ -96,13 +96,14 @@ export function settle({labels,body,number,found,others,records={},free,waiting,
   const near=taken.find(item=>sameFiles(found.files,records[item.number]?.files));
   if(near)return done(near.agent,'same agent as #'+near.number+', which changes the same files');
   let agent=found.agent,why='';
+  if(agent!=='either'&&!local.includes(agent)&&local.length)return done(local[0],'the only agent that you use here');
   if(agent==='either'){
     // A tie goes to Codex, because Claude also does the analysis.
     agent=[...local].sort((a,b)=>free(b)-free(a)||waiting(a)-waiting(b)||(a==='codex'?-1:1))[0];
     why='both fit, and '+providerName(agent)+' has more room';
   }
   const other=local.find(name=>name!==agent);
-  if(limited(agent)&&!limited(other))return done(other,providerName(agent)+' reached its usage limit');
+  if(other&&limited(agent)&&!limited(other))return done(other,providerName(agent)+' reached its usage limit');
   return done(agent,why);
 }
 

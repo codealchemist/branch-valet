@@ -1,5 +1,8 @@
+import {usesAgent} from './settings.mjs';
 import {hasRole} from './trust.mjs';
 export const local = ['claude','codex'];
+// Of those, the ones that you chose for this repository.
+export const chosen = local.filter(agent=>usesAgent(agent));
 export const providerName = name => name.charAt(0).toUpperCase()+name.slice(1);
 export const reviewers = [...local,'copilot'];
 export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human'],test:['changes-needed','passed'],review:['changes-requested']};
@@ -43,6 +46,7 @@ export const OUTSIDE_PR='Its author is not a collaborator, so agents do not work
 export function block(pr,role,provider) {
   if (pr.state !== 'OPEN' || pr.isDraft) return 'Only open, non-draft PRs can be dispatched.';
   if (!(role==='review'?reviewers:local).includes(provider)) return 'Choose an eligible provider.';
+  if (!usesAgent(provider)) return 'You did not choose '+providerName(provider)+'. Add it with branch-valet setup.';
   if (pr.outside) return OUTSIDE_PR;
   if (pr.owners.length!==1 || !assignments.agent.includes(pr.owners[0]))
     return 'Verify authorship. Set one agent label on the PR and resolve any linked issue conflicts.';
