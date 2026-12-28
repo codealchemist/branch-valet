@@ -31,7 +31,7 @@ test('without a repository, what works on one is unavailable',()=>{
 test('the detail follows the selection, and gives way in a small terminal',()=>{
   const show=(selected,width,height)=>menuLines({repo:'o/game',selected,width,height}),text=(...args)=>show(...args).join('\n').replace(/\n *│ /g,' ');
   assert.match(text(3,100,30),/add it to this project[^]*protects the releases of this project[^]*pull request with two files/);
-  assert.doesNotMatch(text(1,100,30),/protects the releases/);assert.match(text(1,100,30),/waits for you, the running jobs/);
+  assert.doesNotMatch(text(1,100,30),/protects the releases/);assert.match(text(1,100,30),/every repository that you use[^]*waits for you, the running jobs/);
   assert.match(text(3,80,18),/protects the releases/);assert.doesNotMatch(text(3,80,14),/two files/);
   for(const width of [40,60,80,120])for(let height=8;height<40;height++){
     const sizes=TOOLS.map((_,i)=>show(i,width,height).length);

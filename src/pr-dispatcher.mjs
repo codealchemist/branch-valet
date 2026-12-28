@@ -24,7 +24,7 @@ import {agentPull} from './bridge-state.mjs';
 import {startBridge,waitingLine} from './bridge.mjs';
 import {stayAwake} from './stay-awake.mjs';
 
-const LEAVING='npm run prs is going away. Use branch-valet, then p.';
+const LEAVING='npm run prs is going away. Use the Issues console of branch-valet and press 2.';
 async function main(){
   const [folder,command,provider]=process.argv.slice(2);
   if(!folder||folder==='--help'){

@@ -1,6 +1,6 @@
 # BranchValet PR Dispatcher
 
-Open the PR list with **p** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which is in the menu of `branch-valet`. On its own it only opens from a [checkout](development.md):
+Open the PR list with **2** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which is in the menu of `branch-valet`. On its own it only opens from a [checkout](development.md):
 
 ```sh
 npm ci
@@ -11,7 +11,7 @@ Starting this console leaves the issue queue and Auto Send setting unchanged. Th
 
 ## Inside the Issues console
 
-Press **p** in the Issues console to switch from the issues to all open PRs, including PRs without an issue. It opens on the PR of the selected issue. **i** or **Esc** returns to the issues. Everything on this page works there, with these differences:
+Press **2** or **p** in the Issues console to switch from the issues to all open PRs, including PRs without an issue. **p** opens it on the PR of the selected issue. **1**, **i** or **Esc** returns to the issues, and **3** goes to the releases. Everything on this page works there, with these differences:
 
 - **Issue work goes on.** Polling, Auto Send and running agents continue while the list is open, and PR work continues when you leave it. The header is the one of the issue list: Auto Send, the number of agents and a line for each job, also those on issues. Messages from the issues appear at the bottom, marked **Issues**.
 - **One task per PR.** While an agent works on an issue, its PRs show **issue work**, **issue review** or **issue discussion**, and no review, test, discussion, fix or push starts on them. While a PR is being worked on, no agent starts on its issues. This covers the PR list, the review view (**V** on an issue) and Auto Send. It does not cover PR Dispatcher in another terminal, so use one of the two for a PR.

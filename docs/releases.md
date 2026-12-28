@@ -6,7 +6,7 @@ It works the same in every project with a `package.json` and a version such as `
 
 ## Make a release
 
-1. In the Issues console, press **R** to open the [releases](#the-release-view), then **w**, and choose Claude or Codex. You can also ask Claude Duet for `release`, or use the [command](#from-the-command-line).
+1. In the Issues console, press **3** to open the [releases](#the-release-view), then **w**, and choose Claude or Codex. You can also ask Claude Duet for `release`, or use the [command](#from-the-command-line).
 2. The agent reads what was merged since the last version, and BranchValet opens the pull request. You see each step as it happens. It goes on if you quit the console.
 3. Read the pull request on GitHub. Edit the changelog there if you want other words, or [change the version](#change-the-version).
 4. Merge it. An open Issues console tags the merge commit and creates the GitHub release on its next poll. If none is open, that happens when you open one.
@@ -66,9 +66,9 @@ The highest level decides the version. A commit without a pull request or a type
 
 ### Change the version
 
-Put `release:major`, `release:minor` or `release:patch` on the release pull request. An open console updates it after five minutes. To do it at once, press **R**, then **w**. The branch keeps its first name, such as `release/v1.0.1`, but the version, the title and the changelog change.
+Put `release:major`, `release:minor` or `release:patch` on the release pull request. An open console updates it after five minutes. To do it at once, press **3**, then **w**. The branch keeps its first name, such as `release/v1.0.1`, but the version, the title and the changelog change.
 
-**To set an exact version**, for example because you already published `1.2.0` by hand, press **R**, then **v**. **←** and **→** choose Major, Minor or Patch, **↑** and **↓** raise or lower it, and digits set it. A higher Major or Minor sets the numbers to its right to 0. Nothing changes until **Enter**, and **Esc** leaves it as it was. It takes seconds, because **only the number changes**: in the two npm files, in the heading of the changelog and in the title and text of the pull request. No agent and no tests run, and your CI still runs on the pull request. The push keeps its automatic privacy check. Later updates keep your version, also with a `release:` label. **c** goes back to the calculated one. The version must be higher than the one in `package.json` on the base branch, and its tag must not exist yet. Only the open release can change. Once it is merged, its version stays.
+**To set an exact version**, for example because you already published `1.2.0` by hand, press **3**, then **v**. **←** and **→** choose Major, Minor or Patch, **↑** and **↓** raise or lower it, and digits set it. A higher Major or Minor sets the numbers to its right to 0. Nothing changes until **Enter**, and **Esc** leaves it as it was. It takes seconds, because **only the number changes**: in the two npm files, in the heading of the changelog and in the title and text of the pull request. No agent and no tests run, and your CI still runs on the pull request. The push keeps its automatic privacy check. Later updates keep your version, also with a `release:` label. **c** goes back to the calculated one. The version must be higher than the one in `package.json` on the base branch, and its tag must not exist yet. Only the open release can change. Once it is merged, its version stays.
 
 A pull request that was merged after the last update does not come in with a version change. The console adds it with the next update, five minutes after the last merge, or at once with **w**. That update asks the agent about the new pull requests, runs the tests and keeps your version.
 
@@ -131,12 +131,12 @@ The agent has no tools and no GitHub access. It gets the pull requests, their is
 | Message | What to do |
 | --- | --- |
 | The release pull request has commits that BranchValet did not make | You or someone else edited it, so it is not updated. Merge it as it is, or replace those commits with `--prepare --replace` |
-| The version was not tagged, because a pull request was merged before it and is not in its changelog | Something was merged between the last update and your merge. Press **R**, then **t**, to tag it and add those pull requests to the notes on GitHub. Duet offers the same as `release-tag`, with a confirmation button |
+| The version was not tagged, because a pull request was merged before it and is not in its changelog | Something was merged between the last update and your merge. Press **3**, then **t**, to tag it and add those pull requests to the notes on GitHub. Duet offers the same as `release-tag`, with a confirmation button |
 | The tag already exists on another commit | A tag is never moved. Find out where it comes from, and delete it yourself if it is wrong |
 | The release would change more than the version and the changelog | The message names the file or value. Nothing was pushed. Fix the base branch if the cause is there, for example a `package-lock.json` that is not valid, and prepare the release again |
 | The checks of the project failed | Fix them on the base branch with a normal pull request, then prepare the release again |
 
-A failed step is not repeated by itself. Press **R** to see why it stopped and try again. The answers of the agent are kept, so a second try does not ask for them again.
+A failed step is not repeated by itself. Press **3** to see why it stopped and try again. The answers of the agent are kept, so a second try does not ask for them again.
 
 If you close the release pull request without merging it, BranchValet forgets it. The next one takes the version that fits by then.
 

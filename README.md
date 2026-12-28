@@ -6,8 +6,8 @@ Install it once and run `branch-valet` in any repository. See [quick start](#qui
 
 | Tool | Open it with | Use it for |
 | --- | --- | --- |
-| Issues console | `branch-valet`, then **i** | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **p** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console): inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
-| [Dashboard](docs/terminal-dashboard.md) | `branch-valet`, then **d** | Read-only. Keep in view what waits for you, system failures, running jobs, usage left and PRs, in a second terminal. |
+| Issues console | `branch-valet`, then **i** | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **2** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console): inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. **3** switches to the [releases](docs/releases.md#the-release-view). |
+| [Dashboard](docs/terminal-dashboard.md) | `branch-valet`, then **d** | Read-only, for every repository that you use on this computer. Keep in view what waits for you, system failures, running jobs, usage left and PRs, in a second terminal. |
 
 [PR Dispatcher](docs/pr-dispatcher.md), the PR list on its own, is **going away** and only opens from a [checkout](docs/development.md).
 
@@ -99,7 +99,7 @@ To update, run `branch-valet update`, or choose it when the start offers a [new 
 
 ### Open the console
 
-All the work happens in the Issues console: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on in this repository, agents can start work as soon as the console opens.**
+All the work happens in the Issues console. Navigate between its views with **1** for the issues, **2** for the pull requests and **3** for the releases. **If you left Auto Send on in this repository, agents can start work as soon as the console opens.**
 
 If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
@@ -138,11 +138,11 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 
 1. [Create the issue](docs/new-issues.md) in Claude Duet or on GitHub. In the Issues console, select it and press **l** to assign `status:ready`. You can also set the route, `agent:claude` or `agent:codex`, and the model level. Auto Send can claim the issue. With Auto Send off, press **w** to start it.
 2. The agent commits on `agent/issue-N`. After the privacy and security checks and isolated tests pass, the dispatcher pushes the branch, opens or updates the PR under the issue's title and moves the issue to `status:in-review`. Existing tests that got [weaker without a reason](docs/test-guard.md) send the work back to the agent first.
-3. Choose the review path below. In the PR list (**p** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a discussion: **D → 1 → 1/2** is read-only, and **D → e → 1/2** is an edit discussion where the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
+3. Choose the review path below. In the PR list (**2** in the Issues console, or PR Dispatcher), **d** shows the diff, **t** starts isolated npm tests and **D** opens a discussion: **D → 1 → 1/2** is read-only, and **D → e → 1/2** is an edit discussion where the agent can try changes, run tests and commit. When you ask it to update the PR, the dispatcher checks, pushes and comments. Commits it leaves unpushed open in **u** Review update, where **P** runs the privacy and security checks, tests and the push as one pipeline.
 4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
 5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **Y S T P R** steps as PR Dispatcher (Privacy, Security, Tests, Push, Review). The column before it says how the work stands: `✓ PR opened`, `✓ Ready` to merge, `Checking` while GitHub looks for conflicts, `Changes queued` or `! Changes asked` when a review [asks for changes](docs/labels.md#requesting-changes), `! Read comment` for a review without a decision, `! Check PR` when the PR needs you for something else, `Interrupted`, `✗ Failed` or a decision for you. The selected issue shows the whole sentence, such as `✓ PR #61 opened · review next`, with the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
-**To release a version**, press **R** in the issue list, then **w**, and choose Claude or Codex. BranchValet opens a pull request with the new version and a changelog of everything merged since the last one. When you merge it, it tags the version and creates the GitHub release. It never deploys. See [releases](docs/releases.md).
+**To release a version**, press **3** in the Issues console, then **w**, and choose Claude or Codex. BranchValet opens a pull request with the new version and a changelog of everything merged since the last one. When you merge it, it tags the version and creates the GitHub release. It never deploys. See [releases](docs/releases.md).
 
 ### After a usage limit
 

@@ -13,18 +13,20 @@ import {VERSION} from './updates.mjs';
 // that explains the rest, only for a tool that needs it.
 export const TOOLS=[
   {key:'i',name:'Issues console',about:'plan, assign, review and push',script:'dispatcher.mjs',project:true,detail:[
-    'Shows the open issues of this repository and the agents that work on them. Here you hand issues to Claude or Codex, follow their work, answer what waits for you and push what passed the checks.',
-    'Inside, p opens the pull requests and R prepares a release. Agents start by themselves only if you left Auto Send on in this repository.']},
+    'The place to work on this repository: hand issues to Claude or Codex, follow their work, answer what waits for you and push what passed the checks.',
+    'Navigate between its three views with the number keys:\n1 Issues: plan, assign and discuss the work.\n2 Pull requests: review them, test them and send them back for fixes.\n3 Releases: prepare the next version and see the earlier ones.',
+    'Agents start by themselves only if you left Auto Send on in this repository.']},
   {key:'d',name:'Dashboard',about:'what is happening now, read-only',script:'live-dashboard.mjs',single:'dashboard',detail:[
-    'Shows in one place what waits for you, the running jobs, the usage that is left, the state of this computer and the pull requests, for all your repositories.',
-    'It only reads, so it can stay open in a second terminal while you work in the Issues console.']},
+    'Brings together every repository that you use with BranchValet on this computer, not only this one: what waits for you, the running jobs and the pull requests.',
+    'It also shows what they share: the usage that is left of each agent and the state of this computer.',
+    'It only reads, so it can stay open in a second terminal while you work in the Issues console, which is only for this repository.']},
   {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs',single:'duet',more:'duet-connection.md',detail:[
     'Opens a Claude Code session on this computer that Claude Duet can talk to. In Duet you can then ask what waits for you, or ask for an action such as resuming an issue.',
     'It is optional and needs Claude Code with Remote Control. Keep it open together with an Issues console. Sensitive actions also need a button that you press.']},
   {key:'r',name:'Release check',about:'add it to this project',script:'install-check.mjs',project:true,more:'releases.md#only-the-version-and-the-changelog',detail:[
     'Adds a check on GitHub that protects the releases of this project. It fails when a release pull request changes anything besides the version and the changelog, such as code or a dependency.',
     'BranchValet already checks this before it pushes a release. The check on GitHub also covers what somebody pushes later. You add it once.',
-    'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and make the check required in the rules of the repository. To prepare a release, press R in the Issues console.']}
+    'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and make the check required in the rules of the repository. To prepare a release, open the Issues console and press 3.']}
 ];
 // The dashboard and the connector open once. A second Issues console asks first, because the
 // one that is open can belong to other work.
