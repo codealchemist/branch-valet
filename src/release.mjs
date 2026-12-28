@@ -489,23 +489,26 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     const {default_branch:base}=await ask('repos/'+repo),tip=await git.fetch(base),files=Object.fromEntries(CHECK_FILES.map(([path,source])=>[path,readFileSync(source,'utf8')]));
     const has=async commit=>(await Promise.all(Object.entries(files).map(async([path,text])=>await git.file(commit,path)===text))).every(Boolean);
     const left=await git.branch(CHECK_BRANCH),open=(await ask('repos/'+repo+'/pulls?state=open&sort=updated&direction=desc&per_page=100')).find(pull=>!forkOf(pull,repo)&&pull.head.ref===CHECK_BRANCH);
-    return {base,tip,files,has,left,open,installed:await has(tip),outdated:Boolean(await git.file(tip,CHECK_FILES[0][0]))};
+    // The pull request has the current files, and everything of the base branch.
+    const same=Boolean(left)&&await has(left),behind=Boolean(left)&&!await git.has(tip,left);
+    return {base,tip,files,left,open,same,behind,installed:await has(tip),outdated:Boolean(await git.file(tip,CHECK_FILES[0][0]))};
   }
   async function checkStatus(){
-    const {base,installed,outdated,open}=await readCheck();
-    return {base,installed,outdated,pr:open?.number,url:open?.html_url};
+    const {base,installed,outdated,open,same,behind}=await readCheck();
+    return {base,installed,outdated,...(open?{pr:open.number,url:open.html_url,same,behind}:{})};
   }
   // Offers it as a pull request. The owner merges it.
   async function installCheck(){
     say('Reading GitHub');
-    const {base,tip,files,has,left,open,installed}=await readCheck();
+    const {base,tip,files,left,open,same,behind,installed}=await readCheck();
+    const current=same&&!behind;
     if(installed)return {text:'The base branch already has the current release check.'};
     if(left&&await git.author(left)!==IDENTITY.email)throw problem('The branch '+CHECK_BRANCH+' has commits that BranchValet did not make. Merge or delete it first.');
     const title='Check that release pull requests change only the version',body=[
       'Adds a check for the release pull requests of BranchValet, the ones from a `'+RELEASE_BRANCH+'` branch. It fails if they change anything but the version in `package.json` and `package-lock.json`, and a new entry in `'+CHANGELOG+'`. For other pull requests it is skipped, which counts as passed.',
       'It runs the script of the base branch, with read-only permission and without secrets. It does not check out or run anything of the pull request.',
       '**After you merge this**, make it required: in the [rules of the repository](https://github.com/'+repo+'/settings/rules), add the status check `Release check` to the rule of `'+base+'`. It may only be listed after it ran once.'].join('\n\n');
-    if(!left||!await has(left)||!await git.has(tip,left)){
+    if(!current){
       const {sha}=await git.commit({onto:tip,files,message:title+'\n',parents:left?[left,tip]:[tip]});
       say('Pushing the check');
       // You asked for exactly these CI files, so there is nothing else to confirm.
@@ -515,7 +518,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
       });
     }
     const pull=open||await ask('repos/'+repo+'/pulls',{method:'POST',body:{title,body,head:CHECK_BRANCH,base}});
-    return {pr:pull.number,url:pull.html_url,text:'The release check is ready to review in PR #'+pull.number+'. After the merge, make "Release check" a required status check.'};
+    return {pr:pull.number,url:pull.html_url,text:(open&&current?'PR #'+pull.number+' already has the current release check, so nothing was pushed. Review and merge it. ':'The release check is ready to review in PR #'+pull.number+'. ')+'After the merge, make "Release check" a required status check.'};
   }
   // One run at a time for each repository, whoever starts it.
   async function job(work){

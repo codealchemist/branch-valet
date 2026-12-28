@@ -10,15 +10,18 @@ import {color,fitWidth} from './dashboard.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {clean} from './pr-model.mjs';
 import {short} from './project.mjs';
+import {openPage} from './usage-page.mjs';
 import {release,repositoryOf,rootOf,writeCheck} from './release.mjs';
 
 const exec=promisify(execFile);
-// inspect() only reads: {folder, repo, branch, base, installed, outdated, pr, url}.
+// inspect() only reads: {folder, repo, branch, base, installed, outdated, pr, url, same, behind}.
+// same: the open pull request has the current files. behind: the base branch moved on since.
 // install(target, say) opens the pull request. write(target) writes into the folder.
+// open(url) shows a page in the browser.
 // menu says that leaving goes back to the start menu. quit(true) leaves BranchValet at once.
-export function createInstaller({inspect,install,write,menu=false,paint=()=>{},quit=()=>{}}){
-  const s={stage:'reading',option:0,target:null,text:'',error:false,url:'',step:'Reading the project and GitHub',offerFiles:false};
-  const go=(stage,change={})=>{Object.assign(s,{stage,option:0,text:'',error:false,url:'',step:'',offerFiles:false},change);paint();};
+export function createInstaller({inspect,install,write,open=()=>{},menu=false,paint=()=>{},quit=()=>{}}){
+  const s={stage:'reading',option:0,target:null,text:'',error:false,url:'',step:'Reading the project and GitHub',offerFiles:false,opened:false};
+  const go=(stage,change={})=>{Object.assign(s,{stage,option:0,text:'',error:false,url:'',step:'',offerFiles:false,opened:false},change);paint();};
   const reason=error=>clean(error.stderr||error.message).trim()||'It failed without a reason.';
   const working=()=>['reading','working'].includes(s.stage);
   async function read(){
@@ -32,10 +35,16 @@ export function createInstaller({inspect,install,write,menu=false,paint=()=>{},q
     catch(error){go('done',{error:true,text:reason(error),offerFiles:Boolean(error.workflows)});}
   }
   const files=()=>({label:'Write the two files into '+short(s.target.folder)+' instead',run:()=>run(write,'Writing the files')});
+  const see=url=>({label:'Open the pull request on GitHub',run(){open(url);s.opened=true;paint();}});
   const close={label:menu?'Back to the menu':'Quit',run:()=>quit()};
   function options(){
-    if(s.stage==='plan')return s.target.installed?[close]:[{label:s.target.pr?'Bring pull request #'+s.target.pr+' up to date':'Open the pull request',run:()=>run(install,'Reading GitHub')},files(),close];
-    return s.stage==='done'?[...(s.offerFiles?[files()]:[]),...(s.error?[{label:'Try again',run:read}]:[]),close]:[];
+    if(s.stage==='plan'){
+      const {installed,pr,url,same,behind}=s.target,change=()=>run(install,'Reading GitHub');
+      if(installed)return [close];
+      if(!pr)return [{label:'Create the pull request',run:change},files(),close];
+      return [see(url),...(same&&!behind?[]:[{label:'Bring pull request #'+pr+' up to date',run:change},files()]),close];
+    }
+    return s.stage==='done'?[...(s.url?[see(s.url)]:[]),...(s.offerFiles?[files()]:[]),...(s.error?[{label:'Try again',run:read}]:[]),close]:[];
   }
   function key(k){
     if(k==='\x03')return quit(true);
@@ -50,14 +59,18 @@ export function createInstaller({inspect,install,write,menu=false,paint=()=>{},q
     const out=[color(fitWidth('BranchValet · Release check',width),'1;36'),''];
     if(working())return [...out,...wrap(s.step+'…')];
     if(s.stage==='plan'){
-      const {repo,folder,branch,base,installed,outdated,pr}=s.target;
+      const {repo,folder,branch,base,installed,outdated,pr,url,same,behind}=s.target;
       out.push(repo+' · '+short(folder),'');
       if(installed)out.push(...wrap('The check is installed: '+base+' has its current version. If GitHub does not require it yet, add "Release check" as a required status check in the rules of the repository.'));
+      else if(pr&&same&&!behind)out.push(...wrap('Pull request #'+pr+' is already open, with the current version of the check. There is nothing to update.'),'',url,'',
+        ...wrap('Review and merge it on GitHub. Then add "Release check" as a required status check in the rules of the repository.'));
       else out.push(...wrap(outdated?'An older version of the check is in '+base+'. This updates it.':'The check is not in '+base+' yet.'),'',
-        ...wrap((pr?'Pull request #'+pr+' already offers it. Bringing it up to date':'Opening the pull request')+' pushes the branch branch-valet/release-check to GitHub, with two files: .github/workflows/release-guard.mjs and release-guard.yml. You review and merge it. Your folder does not change.'),'',
+        ...(pr?[...wrap('Pull request #'+pr+' is already open, but '+(same?base+' moved on since. You can merge it like that, unless your rules ask for an up-to-date branch.':'it has an older version of the check.')),'',url,'']:[]),
+        ...wrap((pr?'Bringing it up to date':'Creating the pull request')+' pushes the branch branch-valet/release-check to GitHub, with two files: .github/workflows/release-guard.mjs and release-guard.yml. You review and merge it. Your folder does not change.'),'',
         ...wrap('Writing the files instead changes only your folder, on '+(branch?'the branch '+branch:'the commit that is checked out')+'. You commit and push them. Use it if your GitHub token has no Workflows permission.'));
     }else out.push(...wrap((s.error?'✗ ':'✓ ')+s.text).map(line=>color(line,s.error?'31':'32')),...(s.url?['',s.url]:[]),
       ...(s.offerFiles?['',...wrap('The files can go into your folder instead, on '+(s.target.branch?'the branch '+s.target.branch:'the commit that is checked out')+'. The token needs no new permission.')]:[]));
+    if(s.opened)out.push('',...wrap('Opened in the browser. If it did not open, use the link above.'));
     return [...out,'',...options().map((item,i)=>row(item.label,i===s.option)),'',fitWidth('↑/↓ move   Enter choose   '+(menu?'Esc back to the menu':'q quit'),width)];
   }
   return {key,lines,read};
@@ -71,7 +84,7 @@ async function main(){
   let app;
   const draw=()=>{if(app)stdout.write('\x1b[2J\x1b[H'+app.lines(stdout.columns||80).join('\n'));};
   function quit(now){stdin.setRawMode(false);stdout.write('\x1b[2J\x1b[H');process.exit(now?130:0);}
-  app=createInstaller({menu:process.env.BRANCH_VALET_MENU==='1',paint:draw,quit,
+  app=createInstaller({open:openPage,menu:process.env.BRANCH_VALET_MENU==='1',paint:draw,quit,
     async inspect(){
       const root=await rootOf(folder).catch(()=>{throw Error(short(folder)+' is not a folder of a Git project.');}),repo=await repositoryOf(root);
       const branch=(await exec('git',['branch','--show-current'],{cwd:root,timeout:20000})).stdout.trim();
