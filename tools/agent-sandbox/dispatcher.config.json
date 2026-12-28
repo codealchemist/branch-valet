@@ -1,7 +1,6 @@
 {
   "pollIntervalSeconds": 60,
   "maxIssues": 100,
-  "autoDispatch": false,
   "keepAwake": true,
   "security": {
     "databaseRefreshHours": 24,

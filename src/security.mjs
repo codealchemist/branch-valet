@@ -7,10 +7,11 @@ import {audit} from './dependency-tool.mjs';
 import {database} from './osv-database.mjs';
 import {parseScan,scanLock,scannerImage,validateDatabase} from './osv-scanner.mjs';
 import {clean} from './pr-model.mjs';
+import {settings} from './settings.mjs';
 
 const exec=promisify(execFile);
 const fingerprint=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const {security}=JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url)));
+const {security}=settings;
 if(!Number.isFinite(security.databaseRefreshHours)||security.databaseRefreshHours<=0||
    !Number.isFinite(security.cacheHours)||security.cacheHours<=0||
    typeof security.npmAudit.enabled!=='boolean'||typeof security.npmAudit.required!=='boolean'||

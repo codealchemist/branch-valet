@@ -23,10 +23,7 @@ if [ -z "${CODEX_AUTH_VOLUME:-}" ] && docker volume inspect issue-dispatcher-cod
   exit 1
 fi
 
-docker build --tag "$image" --file "$tool_dir/Dockerfile" "$tool_dir"
-docker build --build-arg MODEL_DOMAIN=api.openai.com --build-arg AUTH_DOMAIN=auth.openai.com \
-  --build-arg SERVICE_DOMAIN=chatgpt.com \
-  --tag "$proxy_image" --file "$tool_dir/proxy.Dockerfile" "$tool_dir"
+"$tool_dir/bin/agent-runtime.sh" build codex
 docker volume create "$auth_volume" >/dev/null
 docker run --rm --user 0 --entrypoint sh --mount "type=volume,source=$auth_volume,target=/auth" \
   "$image" -c 'chown 10001:10001 /auth'

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readRepository} from '../src/repositories.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -127,21 +128,20 @@ test('new issues open from the issue list',()=>{
 });
 
 test('turning Auto on needs a confirmation, turning it off does not',t=>{
- const saved=[];
- t.mock.method(fs,'writeFileSync',(_,text)=>{saved.push(JSON.parse(text).autoDispatch);});
- t.mock.method(fs,'renameSync',()=>{});
- s.runners.clear();s.issues=[];s.autoDispatch=false;s.menuMode='main';
+ const root=fs.mkdtempSync(join(tmpdir(),'auto-')),before=process.env.DISPATCH_STATE_DIR;process.env.DISPATCH_STATE_DIR=root;
+ t.after(()=>{if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;fs.rmSync(root,{recursive:true,force:true});});
+ s.repo='o/r';s.runners.clear();s.issues=[];s.autoDispatch=false;s.menuMode='main';
  for(const keys of [['a','\r'],['a',esc],['a','a',esc]]){
   for(const k of keys)key(k);
-  assert.deepEqual([s.autoDispatch,s.menuMode,saved.length],[false,'main',0],'not turned on by '+JSON.stringify(keys));
+  assert.deepEqual([s.autoDispatch,s.menuMode,fs.readdirSync(root).length],[false,'main',0],'not turned on by '+JSON.stringify(keys));
  }
  key('a');
  assert.deepEqual(menuRows()[0].map(item=>item.label),['Back','Turn Auto on']);
  assert.match(footerLines()[0],/Turn Auto on/);
  key('y');
- assert.deepEqual([s.autoDispatch,s.menuMode,saved],[true,'main',[true]]);
+ assert.deepEqual([s.autoDispatch,s.menuMode,readRepository('o/r').autoSend],[true,'main',true]);
  key('a');
- assert.deepEqual([s.autoDispatch,saved],[false,[true,false]]);
+ assert.deepEqual([s.autoDispatch,readRepository('o/r').autoSend],[false,false]);
 });
 
 test('unchecking a label removes it, and only changes are sent',async t=>{

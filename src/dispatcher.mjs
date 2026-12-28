@@ -67,17 +67,18 @@ import {openUsage,usageOpen} from "./usage-server.mjs";
 import {refresh} from "./usage.mjs";
 import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
 import {fileURLToPath} from "node:url";
-const exec=promisify(execFile),dispatcherRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),".."),cfgPath=path.join(dispatcherRoot,"tools/agent-sandbox/dispatcher.config.json");
+import {requireSettings,settings,usesAgent} from "./settings.mjs";
+import {readRepository,updateRepository} from "./repositories.mjs";
+const exec=promisify(execFile),dispatcherRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const interactive=!!process.argv[1]&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url);
 const arg=interactive?process.argv[2]:dispatcherRoot;
 if(!arg||arg.startsWith("-")){console.error("Usage: npm start -- <project-folder>");process.exit(2);}
 const project=path.resolve(arg.replace(/^~(?=$|\/)/,os.homedir()));
 if(!fs.existsSync(project)||!fs.statSync(project).isDirectory()){console.error("Invalid project folder: "+project);process.exit(2);}
-let cfg={pollIntervalSeconds:60,maxIssues:100,agentCommands:{}};
-try { if (fs.existsSync(cfgPath)) cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgPath, "utf8")) }; } catch (e) { console.error(e.message); process.exit(2); }if(!Number.isFinite(cfg.pollIntervalSeconds)||cfg.pollIntervalSeconds<15){console.error("Poll interval minimum is 15 seconds.");process.exit(2);}
-const localStatePath=path.join(dispatcherRoot,".dispatcher-state.json");
-try{const saved=JSON.parse(fs.readFileSync(localStatePath,"utf8"));if(typeof saved.autoDispatch==="boolean")cfg.autoDispatch=saved.autoDispatch;}catch(e){if(e.code!=="ENOENT"){console.error("Could not read dispatcher state: "+e.message);process.exit(2);}}
-const s={repo:"",issues:[],sel:0,paused:false,autoDispatch:cfg.autoDispatch===true,launching:false,autoScheduling:false,recovered:false,polling:false,last:"starting",error:"",runners:new Map(),sessionIssues:new Set(),recoveryIssues:new Set(),containerStates:{},resetHeld:new Map(),containerOps:new Set(),containerTasks:new Map(),containerDetails:null,msg:"",msgUntil:0,menuIndexes:[0,0,0],menuRow:0,menuMode:"main",pendingAgent:"",labelPicker:null,errorViewer:null,errorLoading:false,issueDetails:null,detailsFor:null,detailsVersion:null,detailsLoading:false,detailScroll:0,detailRequest:0,detailCache:new Map(),discussion:false,codexAuthReady:null,codexSetupRunning:false,claudeAuthReady:null,claudeSetupRunning:false};
+// Agents that you did not choose for this repository are left out everywhere.
+const cfg={...settings,agentCommands:Object.fromEntries(Object.entries(settings.agentCommands).filter(([agent])=>usesAgent(agent.slice(6))))};
+if(!Number.isFinite(cfg.pollIntervalSeconds)||cfg.pollIntervalSeconds<15){console.error("Poll interval minimum is 15 seconds.");process.exit(2);}
+const s={repo:"",issues:[],sel:0,paused:false,autoDispatch:false,launching:false,autoScheduling:false,recovered:false,polling:false,last:"starting",error:"",runners:new Map(),sessionIssues:new Set(),recoveryIssues:new Set(),containerStates:{},resetHeld:new Map(),containerOps:new Set(),containerTasks:new Map(),containerDetails:null,msg:"",msgUntil:0,menuIndexes:[0,0,0],menuRow:0,menuMode:"main",pendingAgent:"",labelPicker:null,errorViewer:null,errorLoading:false,issueDetails:null,detailsFor:null,detailsVersion:null,detailsLoading:false,detailScroll:0,detailRequest:0,detailCache:new Map(),discussion:false,codexAuthReady:null,codexSetupRunning:false,claudeAuthReady:null,claudeSetupRunning:false};
 const stats=resourceStats(["Machine"],interactive?usage:null,draw);
 const sample=()=>stats.sample();
 // Open PRs linked to the listed issues. Read after each poll, without delaying it.
@@ -466,7 +467,7 @@ const triedKey=q=>q.number+" "+q.updatedAt;
 const routesOf=q=>labels(q).filter(x=>x.startsWith("agent:"));
 // Why the agent and the level of an issue cannot be chosen, or nothing.
 function choiceBlocked(q){
- if(!analyzer.enabled||!Object.hasOwn(cfg.agentCommands||{},analyst))return "The analysis is turned off in dispatcher.config.json.";
+ if(!analyzer.enabled||!Object.hasOwn(cfg.agentCommands||{},analyst))return analyzer.enabled?"The analysis uses Claude, which you did not choose.":"The analysis is turned off in the settings.";
  if(q.outside)return outsideText(q);
  const routes=routesOf(q);
  if(find(q,"status:")!=="status:ready")return "Only a ready issue is analyzed. Add status:ready first.";
@@ -595,9 +596,8 @@ function autoQuestion(){
  return "Turn Auto on? Agents start work and reviews without asking. "+(s.paused?"Paused, so nothing starts until you resume. ":"")+(now?"Waiting: "+now:"Nothing is waiting now.");
 }
 function setAutoDispatch(next){
- const temp=localStatePath+".tmp";
- try{fs.writeFileSync(temp,JSON.stringify({autoDispatch:next},null,2)+"\n",{mode:0o600});fs.renameSync(temp,localStatePath);}
- catch(e){try{fs.rmSync(temp,{force:true});}catch{}return msg("Could not save Auto Send preference: "+e.message);}
+ try{updateRepository(s.repo,{autoSend:next});}
+ catch(e){return msg("Could not save Auto Send preference: "+e.message);}
  s.autoDispatch=next;msg("Automatic sending "+(s.autoDispatch?"enabled.":"disabled."));if(s.autoDispatch)maybeAutoDispatch();
 }
 function latestRunner(issue){return [...s.runners.values()].filter(x=>x.issue===issue).at(-1);}
@@ -1915,6 +1915,7 @@ export const useReviewPosts=posts=>{heldReviews=posts;};
 export {queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
+requireSettings();
 try{s.repo=await repo();process.env.BRANCH_VALET_REPO=s.repo;}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
 if(!process.stdin.isTTY||!process.stdout.isTTY){console.error("Interactive TTY required.");process.exit(2);}
 try{
@@ -1922,6 +1923,7 @@ try{
  process.once("exit",close);
  if(others.length){process.stdout.write(openWarning(others));if(await nextKey()!=="y")process.exit(0);}
 }catch(e){msg("Could not check for other open consoles: "+e.message,15000);}
+try{s.autoDispatch=readRepository(s.repo).autoSend;}catch(e){msg("Auto Send is off, because its saved choice could not be read: "+e.message,30000);}
 gitWarning().then(text=>text&&msg(text,30000));
 dockerProblem().then(text=>text&&msg(text,30000));
 try{await ensureStandardLabels();}catch(e){console.error("Could not create or list standard issue labels. Ensure the GitHub credentials can write repository labels.\n"+(e.stderr||e.message));process.exit(1);}

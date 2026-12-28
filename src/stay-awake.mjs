@@ -2,9 +2,9 @@
 // Only idle sleep is held back: the screen still locks and turns off, and closing the
 // lid, choosing Sleep or an empty battery still put the computer to sleep.
 import {spawn} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {settings} from './settings.mjs';
 
-const enabled=()=>JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8')).keepAwake!==false;
+const enabled=()=>settings.keepAwake!==false;
 export const GRACE=30*60000,LONGEST=6*3600000;
 
 // set(needed) can be called often. It returns whether the Mac is being kept awake.

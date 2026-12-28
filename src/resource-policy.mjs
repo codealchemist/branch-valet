@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs';
+import {settings} from './settings.mjs';
 
 export function policy(config){
   for(const value of [config.budgetMiB,config.headroomMiB])
@@ -13,8 +13,7 @@ export function policy(config){
   }
   return config;
 }
-export const defaults=policy(JSON.parse(readFileSync(
-  new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8')).resources);
+export const defaults=policy(settings.resources);
 
 export function memoryMiB(value){
   const match=/^([0-9.]+)\s*([KMGT]?i?B)$/i.exec(value.trim());

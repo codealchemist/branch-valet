@@ -6,8 +6,9 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {crc32,deflateSync} from 'node:zlib';
 import {gh} from './pr-github.mjs';
+import {settings} from './settings.mjs';
 
-const config=JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8')).captures;
+const config=settings.captures;
 export const SIZES=config.sizes;
 const RECORD='.captures.json',DAY=86400000;
 const root=()=>process.env.DISPATCH_CAPTURES_DIR||join(homedir(),'Pictures','BranchValet');

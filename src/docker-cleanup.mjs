@@ -16,6 +16,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {alive,registry} from './resource-registry.mjs';
 import {forget,replaced} from './tool-images.mjs';
+import {settings} from './settings.mjs';
 
 const exec=promisify(execFile);
 const docker=async(args,timeout=30000)=>(await exec('docker',args,{timeout,maxBuffer:8<<20})).stdout;
@@ -110,7 +111,7 @@ async function oldImages(run){
 // The build cache belongs to all projects on this Docker, and nothing says which part
 // is whose. So only the excess goes, and only what no build used for days. Losing it
 // makes a later build slower, never wrong. At most once a day, while no job runs.
-const config=JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8')).buildCache;
+const config=settings.buildCache;
 export async function trimCache({run=docker,rule=config,force=false,now=Date.now(),busy=()=>registry().read().jobs.some(job=>alive(job.pid))}={}){
   if(!rule?.enabled||busy())return '';
   const stamp=join(state(),'build-cache-trimmed');

@@ -7,9 +7,10 @@ import {gh} from './pr-github.mjs';
 import {copilotRequested,login} from './pr-model.mjs';
 import {locked} from './resource-registry.mjs';
 import {refresh,saveRun,usageRoot} from './usage.mjs';
+import {settings} from './settings.mjs';
 
 const MINUTE=60000,HOUR=60*MINUTE;
-const {copilotMinutes}=JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8')).usage;
+const {copilotMinutes}=settings.usage;
 // A month begins at midnight in UTC, wherever you are.
 export const monthEnd=at=>{const day=new Date(at);return Date.UTC(day.getUTCFullYear(),day.getUTCMonth()+1);};
 

@@ -12,9 +12,10 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {locked} from './resource-registry.mjs';
+import {settings} from './settings.mjs';
 
 const MINUTE=60000,AGENTS=['claude','codex'],MONTHS=13;
-const config=JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8')).usage;
+const config=settings.usage;
 // Several runs that start together share one reading.
 const SHARED=5*MINUTE,AFTER_RUN=MINUTE;
 export const IDLE=config.readingMinutes*MINUTE;

@@ -3,7 +3,7 @@ set -eu
 
 tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 image=${AGENT_SANDBOX_IMAGE:-branch-valet-agent-sandbox:local}
-action=${1:?Usage: agent-runtime.sh status|start|force-start|stop|force-stop|restart|force-restart|work|pr-work|discuss|review|cleanup|list AGENT ...}
+action=${1:?Usage: agent-runtime.sh status|build|start|force-start|stop|force-stop|restart|force-restart|work|pr-work|discuss|review|cleanup|list AGENT ...}
 agent=${2:?Agent must be claude or codex}
 case "$agent" in claude|codex) ;; *) echo "Agent must be claude or codex" >&2; exit 2 ;; esac
 
@@ -17,7 +17,8 @@ exchange_volume="branch-valet-agent-$agent-exchange"
 proxy_image=${AGENT_SANDBOX_PROXY_IMAGE:-branch-valet-egress-proxy:$agent}
 proxy_url=http://agent-egress:3128
 repo_key_for() { node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.argv[1]).digest("hex").slice(0,20))' "$1"; }
-source_fingerprint() { node -e 'const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),files=[];function walk(p){const st=fs.statSync(p);if(st.isDirectory())for(const n of fs.readdirSync(p))walk(path.join(p,n));else files.push(p)}for(const p of process.argv.slice(1))walk(p);files.sort();const h=crypto.createHash("sha256");for(const f of files){h.update(f);h.update(fs.readFileSync(f));}process.stdout.write(h.digest("hex"))' "$@"; }
+# The same files give the same mark wherever BranchValet is installed.
+source_fingerprint() { node -e 'const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),files=[];function walk(p){const st=fs.statSync(p);if(st.isDirectory())for(const n of fs.readdirSync(p))walk(path.join(p,n));else files.push(p)}const root=process.argv[1];for(const p of process.argv.slice(2))walk(path.join(root,p));files.sort();const h=crypto.createHash("sha256");for(const f of files){h.update(path.relative(root,f));h.update(fs.readFileSync(f));}process.stdout.write(h.digest("hex"))' "$@"; }
 
 if [ "$agent" = claude ]; then
   model_domain=api.anthropic.com; auth_domain="claude.ai platform.claude.com"; service_domain=invalid.invalid
@@ -26,17 +27,19 @@ else
 fi
 
 build_images() {
-  agent_fingerprint=$(source_fingerprint "$tool_dir/Dockerfile" "$tool_dir/clis" "$tool_dir/container" "$tool_dir/agents")
+  agent_fingerprint=$(source_fingerprint "$tool_dir" Dockerfile clis container agents)
   agent_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$image" 2>/dev/null || true)
   if [ "$agent_fingerprint" != "$agent_image_fingerprint" ]; then
     docker build --label "io.branch-valet.agent-source=$agent_fingerprint" --tag "$image" --file "$tool_dir/Dockerfile" "$tool_dir"
   fi
-  proxy_fingerprint=$(source_fingerprint "$tool_dir/proxy.Dockerfile" "$tool_dir/proxy")
-  proxy_fingerprint=$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.argv.slice(1).join("\n")).digest("hex"))' "$proxy_fingerprint" "$model_domain" "$auth_domain" "$service_domain")
+  # Other addresses that you allowed in your personal settings.
+  extra_domains=$(node "$tool_dir/../../src/network.mjs")
+  proxy_fingerprint=$(source_fingerprint "$tool_dir" proxy.Dockerfile proxy)
+  proxy_fingerprint=$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.argv.slice(1).join("\n")).digest("hex"))' "$proxy_fingerprint" "$model_domain" "$auth_domain" "$service_domain" $extra_domains)
   proxy_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.proxy-source"}}' "$proxy_image" 2>/dev/null || true)
   if [ "$proxy_fingerprint" != "$proxy_image_fingerprint" ]; then
     docker build --build-arg "MODEL_DOMAIN=$model_domain" --build-arg "AUTH_DOMAIN=$auth_domain" \
-      --build-arg "SERVICE_DOMAIN=$service_domain" --label "io.branch-valet.proxy-source=$proxy_fingerprint" \
+      --build-arg "SERVICE_DOMAIN=$service_domain" --build-arg "EXTRA_DOMAINS=${extra_domains:-invalid.invalid}" --label "io.branch-valet.proxy-source=$proxy_fingerprint" \
       --tag "$proxy_image" --file "$tool_dir/proxy.Dockerfile" "$tool_dir"
   fi
 }
@@ -158,7 +161,7 @@ if [ "$action" = status ]; then
   if [ -n "$actual" ]; then
     expected=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
     built=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$actual" 2>/dev/null || true)
-    source=$(source_fingerprint "$tool_dir/Dockerfile" "$tool_dir/clis" "$tool_dir/container" "$tool_dir/agents")
+    source=$(source_fingerprint "$tool_dir" Dockerfile clis container agents)
     if [ "$actual" != "$expected" ] || [ "$built" != "$source" ]; then outdated=true; fi
   fi
   other=
@@ -166,6 +169,7 @@ if [ "$action" = status ]; then
   printf '%s|%s|%s|%s\n' "$(state_or_missing "$container")" "$(state_or_missing "$proxy")" "$outdated" "$other"
   exit 0
 fi
+if [ "$action" = build ]; then require_migrated; node "$tool_dir/../../src/docker-version.mjs"; build_images; exit 0; fi
 if [ "$action" = has-work ]; then
   repo_key=$(repo_key_for "${3:?Repository required}")
   issue=${4:?Issue required}

@@ -10,6 +10,7 @@ import {clean} from './pr-model.mjs';
 import {withoutKeys} from './pr-log.mjs';
 import {locked,registry} from './resource-registry.mjs';
 import {probe} from './turn-probe.mjs';
+import {settings} from './settings.mjs';
 
 const exec=promisify(execFile),MINUTE=60000;
 export const TICK=30000;
@@ -20,10 +21,10 @@ export function limits(config){
   const {normalMinutes,minimumMinutes,maximumMinutes,runsNeeded,runsUsed,long,overdue}=config||{};
   const positive=value=>Number.isFinite(value)&&value>0;
   if(![...TYPES.map(type=>normalMinutes?.[type]),minimumMinutes,maximumMinutes,long].every(positive)||minimumMinutes>maximumMinutes||
-    ![runsNeeded,runsUsed].every(value=>Number.isSafeInteger(value)&&value>0)||runsNeeded>runsUsed||!(long>=1&&overdue>long))throw Error('Invalid turn durations in dispatcher.config.json');
+    ![runsNeeded,runsUsed].every(value=>Number.isSafeInteger(value)&&value>0)||runsNeeded>runsUsed||!(long>=1&&overdue>long))throw Error('Invalid turn durations in the settings');
   return config;
 }
-export const defaults=limits(JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8')).turns);
+export const defaults=limits(settings.turns);
 
 export const stageOf=(active,normal,config=defaults)=>active>=normal*config.overdue?'overdue':active>=normal*config.long?'long':'normal';
 // Half the normal duration, but long enough for a slow answer of the model.
