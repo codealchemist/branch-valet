@@ -8,6 +8,7 @@ import {COMMANDS,helpText,parse} from './commands.mjs';
 import {chooseTool} from './menu.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {identify,locate,short} from './project.mjs';
+import {readShared} from './shared-settings.mjs';
 import {requireSettings} from './settings.mjs';
 import {needsSetup,setup} from './setup.mjs';
 
@@ -34,7 +35,12 @@ export async function readProject(folder){
   try{return {root,folder:at,...await identify(root)};}
   catch(error){if(!error.problem)throw error;return {root,folder:at,problem:error.problem};}
 }
-export const environment=project=>project.repo?{BRANCH_VALET_REPO:project.repo}:{};
+// What the tools get: the repository, and the copy of its shared settings.
+export async function environment(project){
+  if(!project.repo)return {};
+  const {file,problems}=await readShared(project);
+  return {BRANCH_VALET_REPO:project.repo,BRANCH_VALET_SHARED:file,BRANCH_VALET_NOTICE:problems.join('\n')};
+}
 
 export async function start(argv){
   const asked=parse(argv);
@@ -45,7 +51,7 @@ export async function start(argv){
   const command=COMMANDS.find(item=>item.name===asked.command),system=systemProblem();
   if(system)console.error(system);
   if(command?.name!=='migrate')requireMigrated();
-  if(command&&!command.project){process.exitCode=await launch(command.script,[...(command.first||[]),...asked.args],await environment({}));return;}
+  if(command&&!command.project){process.exitCode=await launch(command.script,[...(command.first||[]),...asked.args]);return;}
   if(!command&&(!process.stdin.isTTY||!process.stdout.isTTY)){console.error('Interactive terminal required.');process.exitCode=2;return;}
   // In a checkout without a folder, the current one is BranchValet itself.
   let project=asked.dev&&asked.folder===undefined?{root:'',folder:process.cwd(),problem:{kind:'folder',text:'Name the folder of a repository: npm start -- <project-folder>'}}:await readProject(asked.folder);
@@ -58,8 +64,8 @@ export async function start(argv){
   }
   if(command){
     if(command.project===true&&project.problem){console.error(project.problem.text);process.exitCode=1;return;}
-    process.exitCode=await launch(command.script,[...(project.root?[project.root]:[]),...asked.args],environment(project));return;
+    process.exitCode=await launch(command.script,[...(project.root?[project.root]:[]),...asked.args],await environment(project));return;
   }
   const tool=await chooseTool(project);
-  if(tool)process.exitCode=await launch(tool.script,tool.project&&project.root?[project.root]:[],environment(project));
+  if(tool)process.exitCode=await launch(tool.script,tool.project&&project.root?[project.root]:[],await environment(project));
 }

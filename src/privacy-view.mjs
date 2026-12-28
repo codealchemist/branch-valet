@@ -145,7 +145,7 @@ export function privacyView(store,tools={}){
       if(item.published)say('This value is already in a published file. Removing it here does not help: revoke or replace it now.','31');
       else say('Reject it unless it is a test value. If it was ever published or shared, revoke or replace it too.');
     }else if(item.type==='public-key')say('A public key gives no access by itself, but it can identify a person or a server.');
-    else if(item.type==='policy')say('After the merge, this file lets the listed personal data through without asking. Check every entry.');
+    else if(item.type==='policy')say(item.path===POLICY?'After the merge, this file lets the listed personal data through without asking. Check every entry.':'After the merge, this file changes how BranchValet works for everyone in this repository. Agents should only change it when you asked for that.');
     else if(['image','file'].includes(item.type))say((pictures.includes(item)?'Press v to see it before you decide.':'Open it before you decide.')+' Images can show names, tokens or private screens.');
     if(hasDiff(item)){
       out.push('',color('Diff in commit '+item.commit.slice(0,10)+(item.line?' · ⚑ marks the finding':'')+(reveal?' · personal data is visible':''),reveal?'1;33':'1;36'));

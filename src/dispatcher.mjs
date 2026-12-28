@@ -67,7 +67,7 @@ import {openUsage,usageOpen} from "./usage-server.mjs";
 import {refresh} from "./usage.mjs";
 import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
 import {fileURLToPath} from "node:url";
-import {requireSettings,settings,usesAgent} from "./settings.mjs";
+import {requireSettings,settings,sharedProblems,usesAgent} from "./settings.mjs";
 import {readRepository,updateRepository} from "./repositories.mjs";
 const exec=promisify(execFile),dispatcherRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const interactive=!!process.argv[1]&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url);
@@ -1921,6 +1921,8 @@ try{
  if(others.length){process.stdout.write(openWarning(others));if(await nextKey()!=="y")process.exit(0);}
 }catch(e){msg("Could not check for other open consoles: "+e.message,15000);}
 try{s.autoDispatch=readRepository(s.repo).autoSend;}catch(e){msg("Auto Send is off, because its saved choice could not be read: "+e.message,30000);}
+const notices=[...new Set([process.env.BRANCH_VALET_NOTICE,...sharedProblems].filter(Boolean).join("\n").split("\n"))].filter(Boolean);
+if(notices.length)msg(notices.join(" · "),30000);
 gitWarning().then(text=>text&&msg(text,30000));
 dockerProblem().then(text=>text&&msg(text,30000));
 try{await ensureStandardLabels();}catch(e){console.error("Could not create or list standard issue labels. Ensure the GitHub credentials can write repository labels.\n"+(e.stderr||e.message));process.exit(1);}

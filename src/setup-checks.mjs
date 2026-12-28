@@ -52,7 +52,7 @@ async function present(program,{run,find,platform}){
 const ok=detail=>({state:'ok',detail}),missing=(detail,more)=>({state:'missing',detail,...more});
 const firstLine=error=>String(error.stderr||error.message).trim().split('\n').at(-1).slice(0,200);
 // Checks one step. again has the results so far, because agents need Docker first.
-export function checks({project={},agents=[],run=quiet,find=which,platform=process.platform,exists=existsSync,database=async()=>(await import('./security.mjs')).advisories.current(),shared=[]}={}){
+export function checks({project={},agents=[],run=quiet,find=which,platform=process.platform,exists=existsSync,database=async()=>(await import('./security.mjs')).advisories.current(),shared=async()=>[]}={}){
   const tools={run,find,platform},exist=(...args)=>run('docker',args).then(()=>true,error=>{
     if(/no such/i.test(String(error.stderr||error.message)))return false;
     throw error;
@@ -100,7 +100,7 @@ export function checks({project={},agents=[],run=quiet,find=which,platform=proce
     codex:()=>account('codex'),
     async labels(){
       if(!canWrite(project.permission))return {state:'blocked',detail:'your GitHub account cannot write in this repository'};
-      const {create,edit}=await labelPlan(project.repo,args=>run('gh',args),shared);
+      const {create,edit}=await labelPlan(project.repo,args=>run('gh',args),await shared());
       return create.length||edit.length?missing([create.length&&create.length+' to create',edit.length&&edit.length+' to change'].filter(Boolean).join(' · ')):ok('all there');
     }
   };

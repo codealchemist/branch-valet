@@ -179,3 +179,10 @@ test('a new image has its own label, and earlier acceptances of files still coun
   assert.equal((await inspectFiles([{...image,path:'a.zip'}],{scan}))[0].type,'file');
   for(const type of ['file','image'])assert.deepEqual(await inspectFiles([image],{scan,policy:parsePolicy(JSON.stringify({allow:[{path:'docs/**',type,reason:'r'}]}))}),[]);
 });
+
+test('every change to the settings of BranchValet stops, also with a policy that allows everything',async()=>{
+  const policy=parsePolicy(JSON.stringify({allow:[{path:'**',type:['email','file'],reason:'All'}]}));
+  const items=await inspect([file('.branch-valet/config.json','{"agents":{"review":9}}'),file('.branch-valet/release.json','{}'),{...file('.branch-valet/privacy.json','(deleted)'),deleted:true},file('docs/.branch-valet/config.json','{}')],{policy});
+  assert.deepEqual(items.map(item=>[item.type,item.path,item.allowable]).sort(),[['policy','.branch-valet/config.json',false],['policy','.branch-valet/privacy.json',false],['policy','.branch-valet/release.json',false]]);
+  assert.match(items.find(item=>/privacy/.test(item.path)).title,/^Deletes/);
+});

@@ -12,6 +12,7 @@ import {color,fitWidth,loadingFrame} from './dashboard.mjs';
 import {applyLabels} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {readRepository,updateRepository} from './repositories.mjs';
+import {readShared} from './shared-settings.mjs';
 import {AGENTS,personal,saveAgents,stateRoot} from './settings.mjs';
 import {short} from './project.mjs';
 import {DOCS,PROGRAMS,checks,completePath,runtime,savedSignIn,signIn,stepsFor,which} from './setup-checks.mjs';
@@ -256,7 +257,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export const needsSetup=project=>['git','gh','sign-in'].includes(project.problem?.kind)||Boolean(project.repo)&&!readRepository(project.repo).accepted;
 
 // Opens the screen in this terminal. Returns the project, ready to use, or null after q.
-export async function setup(project,{read,always=false,shared=()=>[]}){
+export async function setup(project,{read,always=false}){
   const {stdin,stdout}=process;
   completePath();
   const saved=personal.repositories[project.repo?.toLowerCase()]?.agents||personal.agents;
@@ -272,10 +273,13 @@ export async function setup(project,{read,always=false,shared=()=>[]}){
   const onKeys=text=>{for(const key of text.match(/\x1b\[[A-Z]|./gsu)||[])app.key(key);};
   const take=()=>{stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',onKeys);stdout.write('\x1b[?1049h\x1b[?25l');lent=false;};
   const give=()=>{lent=true;stdin.off('data',onKeys);stdin.setRawMode(false);stdin.pause();stdout.write('\x1b[?25h\x1b[?1049l');};
+  // The labels that the repository adds, from its shared settings.
+  let own;
+  const labelsOf=current=>current.repo?(own??=readShared(current).then(({shared})=>shared.labels)):Promise.resolve([]);
   const env=current=>({...process.env,...(current.repo?{BRANCH_VALET_REPO:current.repo}:{})});
   const gh=async args=>(await exec('gh',args,{timeout:30000,maxBuffer:16<<20})).stdout;
   const deps={
-    check:(agents,current)=>checks({project:current,agents,shared:shared()}),
+    check:(agents,current)=>checks({project:current,agents,shared:()=>labelsOf(current)}),
     run:(id,command,output)=>background(id,command,output,{env:env(app.s.project)}),
     async terminal({file,args,shown},title){
       give();stdout.write('\n'+title+'\n$ '+shown+'\n\n');
@@ -299,7 +303,7 @@ export async function setup(project,{read,always=false,shared=()=>[]}){
       return false;
     },
     open:url=>{spawn('open',[url],{stdio:'ignore',detached:true}).on('error',()=>{}).unref();},
-    labels:current=>applyLabels(current.repo,gh,shared()),
+    labels:current=>labelsOf(current).then(list=>applyLabels(current.repo,gh,list)),
     accept:repo=>updateRepository(repo,{accepted:readRepository(repo).accepted||Date.now()}),
     save:saveAgents,read
   };

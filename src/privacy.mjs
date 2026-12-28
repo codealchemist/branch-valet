@@ -9,6 +9,8 @@ import {clean} from './pr-model.mjs';
 import {scanSecrets} from './secret-scanner.mjs';
 
 export const POLICY='.branch-valet/privacy.json';
+// Everything here changes what BranchValet does for all who work on the repository.
+export const ownSettings=path=>/^\.branch-valet\//i.test(path||'');
 // strict: accepted one by one, and a project policy cannot allow it.
 // secret: a push shows it in the Security step, and the rest in Privacy.
 export const TYPES={
@@ -25,7 +27,7 @@ export const TYPES={
   host:{label:'Internal host or IP address',low:true},
   image:{label:'New image to look at'},
   file:{label:'File to check by hand'},
-  policy:{label:'Privacy policy change',strict:true}
+  policy:{label:'BranchValet settings change',strict:true}
 };
 // Only a person can tell what it shows.
 const unread=({type})=>['image','file'].includes(type);
@@ -240,7 +242,7 @@ export async function inspectFiles(files,{people=[],emails=[],policy=parsePolicy
     const {path='',buffer}=file;
     if(buffer===null){add(file,{type:'file',title:'File too large to check',value:file.id});continue;}
     const {text,binary}=readText(buffer),before=file.before.map(old=>readText(old).text),fresh=value=>!before.some(old=>old.includes(value));
-    if(path===POLICY)add(file,{type:'policy',title:parsePolicy(text).problems[0]||'Changes which personal data is allowed after the merge',value:text||'(empty)'});
+    if(ownSettings(path))add(file,{type:'policy',title:file.deleted?'Deletes a file with settings of BranchValet':path!==POLICY?'Changes the settings of BranchValet for everyone after the merge':parsePolicy(text).problems[0]||'Changes which personal data is allowed after the merge',value:text||'(empty)'});
     const key=keyFile(buffer);
     if(key)add(file,{type:key[0],title:key[1],value:buffer.toString('base64')});
     else if(ENV_FILE.test(path)&&/^\s*(?:export\s+)?\w+\s*=\s*\S/m.test(text))add(file,{type:'credential',title:'Environment file with values',value:text});

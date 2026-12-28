@@ -9,7 +9,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {archiveCommand} from './commit-archive.mjs';
-import {POLICY,acceptedHashes,describe,inspectFiles,isSecret,maskDiff,parsePolicy,readText,valueHash} from './privacy.mjs';
+import {POLICY,acceptedHashes,describe,inspectFiles,isSecret,maskDiff,ownSettings,parsePolicy,readText,valueHash} from './privacy.mjs';
 import {checkSize,measure,refused} from './push-size.mjs';
 
 const exec=promisify(execFile);
@@ -220,7 +220,9 @@ export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
       for(let i=0;i+1<parts.length;i+=2){
         const fields=parts[i].replace(/^:+/,'').split(' '),parents=(fields.length-3)/2;
         const mode=fields[parents],ids=fields.slice(parents+1,parents*2+2),id=ids.pop();
-        // Deleted files and submodule links publish no content.
+        // Deleted files and submodule links publish no content. Without its settings,
+        // BranchValet goes back to the defaults, so that is a change to look at.
+        if(mode==='000000'&&ownSettings(parts[i+1]))files.push({commit,path:parts[i+1],id,deleted:true,buffer:Buffer.from('(deleted)'),before:[]});
         if(mode==='000000'||mode==='160000')continue;
         const old=ids.filter((_,n)=>!['000000','160000'].includes(fields[n]));
         versions.push({commit,path:parts[i+1],id,old});
@@ -284,11 +286,11 @@ export function findingReader({repo,run=exec,root=state()}){
   // reveal shows personal data. Keys and credentials always stay masked.
   async function diff(item,state,{reveal=false}={}){
     await check(item);
-    const {pending}=state,{commit,path}=item,buffer=await file(commit,path),{text}=readText(buffer);
+    const {pending}=state,{commit,path}=item,buffer=await file(commit,path).catch(error=>{if(ownSettings(path))return Buffer.alloc(0);throw error;}),{text}=readText(buffer);
     const near=pending.items.filter(other=>other.commit===commit&&other.path===path);
     const hidden=[...(pending.secrets||[]),...acceptedHashes(state),...pending.items.filter(other=>!reveal||isSecret(other)).map(other=>other.hash)];
     // The whole file is the secret, such as an .env file.
-    if(path!==POLICY&&(near.some(other=>isSecret(other)&&!other.line)||[text,buffer.toString('base64')].some(value=>hidden.includes(valueHash(value)))))
+    if(!ownSettings(path)&&(near.some(other=>isSecret(other)&&!other.line)||[text,buffer.toString('base64')].some(value=>hidden.includes(valueHash(value)))))
       throw Error('The whole file is a key or a credential, so its contents are not shown.');
     const parent=await host('rev-parse','--verify','-q',commit+'^1').then(out=>out.trim(),()=>EMPTY_TREE);
     const raw=await host('--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames',parent,commit,'--',path);

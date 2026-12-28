@@ -313,3 +313,12 @@ test('an HTTP error of GitHub is shown with the size of the push',async t=>{
     return true;
   });
 });
+
+test('deleting the settings of BranchValet stops too, and the deletion can be read',async t=>{
+  const {root,dir,commit,remove,base,transport}=await gate(t),name='.branch-valet/config.json';
+  await commit(dir,{[name]:'{"agents":{"review":1}}\n'},'settings');
+  const sha=await remove(name),{findings}=await transport.privacy({sha,base});
+  assert.deepEqual(where({findings}),[['policy',name],['policy',name]]);
+  const gone=findings.find(item=>/^Deletes/.test(item.title)),reader=findingReader({repo:'o/r',run:exec,root:join(root,'state')});
+  assert.match(await reader.diff(gone,{pending:{sha,base,items:findings}}),/-\{"agents"/);
+});
