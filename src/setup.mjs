@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {promisify,stripVTControlCharacters} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import wrapAnsi from 'wrap-ansi';
+import {banner} from './banner.mjs';
 import {color,fitWidth,loadingFrame} from './dashboard.mjs';
 import {applyLabels} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
@@ -222,7 +223,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
       AGENTS.forEach((name,i)=>out.push(pick('['+(s.marks.has(name)?'x':' ')+'] '+providerName(name).padEnd(9)+ABOUT[name],i===s.at)));
       out.push('',...wrap(consequence(AGENTS.filter(name=>s.marks.has(name)))),...wrap(s.scope?'Only for '+s.scope+'.':repo?'For all your repositories. r changes it only for '+repo+'.':''),...(s.error?wrap(s.error).map(line=>color(line,'31')):[]),'',
         fitWidth('↑/↓ move   Space mark   Enter continue   q quit',width));
-      return out;
+      return [...banner(width,height-out.length),...out];
     }
     const about=[...wrap((s.stage==='done'?'Everything that you chose is ready.':'Continuing helps to install what is missing, builds the Docker images where the agents work, opens their sign-ins'+(repo?' and creates the missing labels in '+repo:'')+'. It asks before each install. No agent starts working on issues.')),fitWidth('  What each step does: '+DOCS,width),''];
     const table=rows(width),tail=[];
@@ -232,8 +233,9 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
     }else if(['overview','done'].includes(s.stage))tail.push('',...(s.project.problem?[...wrap(s.project.problem.text),'']:[]),...options().map((item,i)=>pick('  '+item.label,i===s.option)));
     const hint=s.stage==='running'?(s.output?'l full output   ':'')+(s.job?'x cancel':''):s.stage==='checking'?'Checking. Nothing changes':'↑/↓ move   Enter choose   a change agents   '+(s.output?'l output   ':'')+'q quit';
     tail.push('',fitWidth('  '+hint,width));
-    // A low window keeps the steps and the question.
-    return [...out,...(out.length+about.length+table.length+tail.length<=height?about:[]),...table,...tail].slice(-Math.max(height,10));
+    // A low window keeps the steps and the question. The drawing goes first, then the text.
+    const room=height-out.length-table.length-tail.length,text=about.length<=room?about:[];
+    return [...(text.length?banner(width,room-text.length):[]),...out,...text,...table,...tail].slice(-Math.max(height,10));
   }
   return {s,key,lines,begin,stopped:()=>s.ended};
 }

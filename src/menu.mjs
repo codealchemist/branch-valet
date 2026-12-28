@@ -1,7 +1,7 @@
 // The start menu of branch-valet: chooses what to open in this terminal. Nothing starts
 // before that, not even Auto Send. Each tool can also be opened directly, see commands.mjs.
-import {readFileSync} from 'node:fs';
 import wrapAnsi from 'wrap-ansi';
+import {banner} from './banner.mjs';
 import {color,fitWidth} from './dashboard.mjs';
 import {openFor} from './open-consoles.mjs';
 import {isOpen} from './open-tools.mjs';
@@ -27,8 +27,8 @@ export function press(key,selected,repo,open=[]){
   return {selected:at,open:(direct>=0||['\r','\n','\x1b[C'].includes(key))&&usable(TOOLS[at],repo,open)};
 }
 
-export function menuLines({repo='',problem='',selected,open=[],width=80,art=''}){
-  const lines=[...(art?[...art.split('\n').map(line=>color(line,'36')),'']:[]),'BranchValet'+(repo?' · '+repo:''),''];
+export function menuLines({repo='',problem='',selected,open=[],width=80,room=0}){
+  const lines=[...banner(width,room),'BranchValet'+(repo?' · '+repo:''),''];
   TOOLS.forEach((tool,i)=>{
     const note=open.includes(tool.key)?'already open':!usable(tool,repo)?'needs a GitHub repository':'';
     const row=fitWidth((i===selected?'> ':'  ')+tool.key.toUpperCase()+'  '+tool.name.padEnd(17)+tool.about+(note?' · '+note:''),width);
@@ -46,13 +46,12 @@ async function openNow(folder){
 // Resolves to the chosen tool, or to nothing after q.
 export function chooseTool({root,repo='',problem}){
   const {stdin,stdout}=process;
-  const art=readFileSync(new URL('../assets/branch-valet.txt',import.meta.url),'utf8').trimEnd();
   let selected=repo?0:1,open=[],done=false,timer;
   const clear=()=>stdout.write('\x1b[2J\x1b[H');
   function draw(){
     if(done)return;
     const width=stdout.columns||80;
-    clear();stdout.write(menuLines({repo,problem:problem?.text,selected,open,width,art:(stdout.rows||24)>=18&&width>=60?art:''}).join('\n'));
+    clear();stdout.write(menuLines({repo,problem:problem?.text,selected,open,width,room:(stdout.rows||24)-12}).join('\n'));
   }
   return new Promise(resolve=>{
     function leave(tool){done=true;clearTimeout(timer);stdin.off('data',onKey);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();clear();resolve(tool);}
