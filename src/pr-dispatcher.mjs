@@ -18,6 +18,7 @@ import {analyze,runTests,discuss} from './pr-workers.mjs';
 import {loadingAnimation,screen} from './dashboard.mjs';
 import {withWheel} from './wheel.mjs';
 import {clean} from './pr-model.mjs';
+import {readPeople} from './owners.mjs';
 import {settleTests} from './test-labels.mjs';
 import {agentPull} from './bridge-state.mjs';
 import {startBridge,waitingLine} from './bridge.mjs';
@@ -38,6 +39,7 @@ async function main(){
   const repo=(await gh(['repo','view','--json','nameWithOwner','--jq','.nameWithOwner'])).trim();
   if(!/^[\w.-]+\/[\w.-]+$/.test(repo))throw Error('Expected a GitHub owner/repository.');
   process.env.BRANCH_VALET_REPO=repo;
+  await readPeople(repo,gh);
   const log=prLog(repo);
   if(command==='logs'){
     console.log(clean(log.read(Number(provider)).join('\n\n')||'No recorded events for this PR.'));

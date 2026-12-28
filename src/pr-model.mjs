@@ -42,12 +42,14 @@ export function authors(pr, issues) {
   return [...found];
 }
 
+export const otherPrText=pr=>'PR #'+pr.number+' belongs to @'+pr.other+'. Its reviews and fixes run on their computer. Change its assignee on GitHub to take it over.';
 export const OUTSIDE_PR='Its author is not a collaborator, so agents do not work on this PR.';
 export function block(pr,role,provider) {
   if (pr.state !== 'OPEN' || pr.isDraft) return 'Only open, non-draft PRs can be dispatched.';
   if (!(role==='review'?reviewers:local).includes(provider)) return 'Choose an eligible provider.';
   if (!usesAgent(provider)) return 'You did not choose '+providerName(provider)+'. Add it with branch-valet setup.';
   if (pr.outside) return OUTSIDE_PR;
+  if (pr.other) return otherPrText(pr);
   if (pr.owners.length!==1 || !assignments.agent.includes(pr.owners[0]))
     return 'Verify authorship. Set one agent label on the PR and resolve any linked issue conflicts.';
   if (pr.owners.includes(provider)) return 'Choose a provider other than the author.';

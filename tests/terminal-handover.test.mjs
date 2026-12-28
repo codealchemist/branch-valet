@@ -38,6 +38,7 @@ else if(args.startsWith('issue edit')){if(args.includes('status:in-progress'))fs
 else if(args.startsWith('issue view'))console.log(JSON.stringify(issue));
 else if(args.startsWith('issue list'))console.log(JSON.stringify([issue]));
 else if(args.includes("issues/7 "))console.log(JSON.stringify({author_association:"OWNER"}));
+else if(args.startsWith('api user')||args.includes('/collaborators'))console.log('someone');
 else console.log('[]');
 `;
 const failing=`#!/bin/sh

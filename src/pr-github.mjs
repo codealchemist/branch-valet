@@ -1,13 +1,14 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {repositoryLabels} from './labels.mjs';
+import {otherPullOwner} from './owners.mjs';
 import {settings} from './settings.mjs';
 import {highestLevel} from './agent-models.mjs';
 import {shownReview,trusted} from './trust.mjs';
 import {assignments,roleKey,linkedHere,authors,bot,names,route,sameRevision,block,keepMergeable} from './pr-model.mjs';
 
 const execute=promisify(execFile);
-const fields='number,title,url,author,state,isDraft,isCrossRepository,headRefOid,headRefName,baseRefOid,baseRefName,labels,closingIssuesReferences,reviewRequests,reviews,reviewDecision,mergeable,statusCheckRollup,changedFiles,additions,deletions,updatedAt';
+const fields='number,title,url,author,assignees,state,isDraft,isCrossRepository,headRefOid,headRefName,baseRefOid,baseRefName,labels,closingIssuesReferences,reviewRequests,reviews,reviewDecision,mergeable,statusCheckRollup,changedFiles,additions,deletions,updatedAt';
 export async function gh(args) {
   try {
     return (await execute('gh',args,{timeout:45000,maxBuffer:16<<20})).stdout;
@@ -22,7 +23,9 @@ export async function issueTitle(gh,repo,issue){
 // A PR of an issue always carries the issue's title. PRs from other branches
 // have no title here and keep their own.
 export async function publishPr(gh,{repo,existing,issue,title,branch,base,body}){
-  if(!existing)return gh(['pr','create','-R',repo,'--head',branch,'--base',base,'--title',title,'--body',body+'\n\nFixes #'+issue]);
+  // With several people in the repository, the pull request belongs to who has the issue.
+  const owner=process.env.BRANCH_VALET_ASSIGN;
+  if(!existing)return gh(['pr','create',...(owner?['--assignee',owner]:[]),'-R',repo,'--head',branch,'--base',base,'--title',title,'--body',body+'\n\nFixes #'+issue]);
   if(title)await gh(['pr','edit',String(existing),'-R',repo,'--title',title]);
   await gh(['pr','comment',String(existing),'-R',repo,'--body',body]);
 }
@@ -64,6 +67,7 @@ export function github(repo, run=gh) {
     pr.outsideReviews=pr.reviews.filter(review=>!shownReview(review));
     pr.reviews=pr.reviews.filter(shownReview);
     pr.owners=authors(pr,issues);
+    pr.other=otherPullOwner(pr,pr.closingIssuesReferences.map(ref=>issues.get(ref.number)).filter(Boolean));
     // Work on a PR uses the model of its issue.
     pr.level=highestLevel(pr.closingIssuesReferences.flatMap(ref=>names(issues.get(ref.number)||{})));
     pr.legacyPending=pr.closingIssuesReferences.some(ref=>names(issues.get(ref.number)||{}).includes('review:pending'));
@@ -73,7 +77,7 @@ export function github(repo, run=gh) {
   async function list(known){
     const [prs,issues]=await Promise.all([
       json(['pr','list','-R',repo,'--state','open','--limit','100','--json',fields]),
-      known||json(['issue','list','-R',repo,'--state','open','--limit','200','--json','number,labels'])
+      known||json(['issue','list','-R',repo,'--state','open','--limit','200','--json','number,labels,assignees'])
     ]);
     const byId=new Map(issues.map(i=>[i.number,i]));
     return Promise.all(prs.map(pr=>item(pr,byId)));
@@ -83,7 +87,7 @@ export function github(repo, run=gh) {
     const issues=new Map();
     await Promise.all(pr.closingIssuesReferences.map(async ref=>{
       if (!linkedHere(ref,repo)) return;
-      issues.set(ref.number,await json(['issue','view',String(ref.number),'-R',repo,'--json','labels']));
+      issues.set(ref.number,await json(['issue','view',String(ref.number),'-R',repo,'--json','labels,assignees']));
     }));
     return item(pr,issues);
   }

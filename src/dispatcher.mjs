@@ -67,6 +67,7 @@ import {openUsage,usageOpen} from "./usage-server.mjs";
 import {refresh} from "./usage.mjs";
 import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
 import {fileURLToPath} from "node:url";
+import {claim,mine,otherOwner,people,readPeople} from "./owners.mjs";
 import {requireSettings,settings,sharedProblems,usesAgent} from "./settings.mjs";
 import {readRepository,updateRepository} from "./repositories.mjs";
 const exec=promisify(execFile),dispatcherRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
@@ -456,7 +457,7 @@ function limitedUntil(agent,now=Date.now()){
 // Work that a usage limit stopped, once the limit has reset.
 function limitReady(q,agent,now=Date.now()){
  const state=workflow(s.repo,q.number).read(),routes=labels(q).filter(x=>x.startsWith("agent:"));
- return !q.outside&&!issueAgent(q.number)&&!pausedIssue(q.number)&&resumesItself(state,true)&&resumeAt(state.limit)<=now&&"agent:"+state.provider===agent&&routes.length===1&&routes[0]===agent&&find(q,"status:")==="status:in-progress"&&!prWork(q.number)&&!linkedPrs().unpushed(q.number);
+ return !barred(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&resumesItself(state,true)&&resumeAt(state.limit)<=now&&"agent:"+state.provider===agent&&routes.length===1&&routes[0]===agent&&find(q,"status:")==="status:in-progress"&&!prWork(q.number)&&!linkedPrs().unpushed(q.number);
 }
 // The analysis that chooses who takes a ready issue, see issue-routing.mjs. choosing has
 // the issues that are analyzed now, tried how often it failed for a version of an issue.
@@ -468,7 +469,7 @@ const routesOf=q=>labels(q).filter(x=>x.startsWith("agent:"));
 // Why the agent and the level of an issue cannot be chosen, or nothing.
 function choiceBlocked(q){
  if(!analyzer.enabled||!Object.hasOwn(cfg.agentCommands||{},analyst))return analyzer.enabled?"The analysis uses Claude, which you did not choose.":"The analysis is turned off in the settings.";
- if(q.outside)return outsideText(q);
+ if(barred(q))return barred(q);
  const routes=routesOf(q);
  if(find(q,"status:")!=="status:ready")return "Only a ready issue is analyzed. Add status:ready first.";
  if(routes.length>1||routes.length&&!Object.hasOwn(cfg.agentCommands,routes[0]))return "Its agent label does not name one local agent.";
@@ -487,7 +488,8 @@ async function chooseAgent(q){
  try{
   if(!await ensureRuntime(analyst)||!await checkClaudeAuth())throw Error("Claude is not running or not signed in.");
   const d=await readIssue(q);if(!d)throw Error("Could not read the issue.");
-  if(d.outside)return msg(outsideText(q));
+  if(barred(q))return msg(barred(q));
+  if(!await claimIssue(q))return;
   const found=await analysis(s.repo,{number,title:d.title,body:d.body});
   // You may have changed the issue meanwhile.
   const now=s.issues.find(x=>x.number===number),fresh=now&&await readIssue(now);
@@ -511,17 +513,20 @@ async function chooseAgent(q){
 // One at a time, so that each choice knows the ones before it.
 function chooseNext(){
  if(choosing.size||!autoOn()||limitedUntil(analyst)||s.containerOps.has(analyst))return;
- const q=s.issues.find(needsChoice);
+ // The analysis assigns an issue to you. With several people, that only happens when an agent
+ // of yours is free and nothing of yours waits, so that others get issues too.
+ const waits=people.several&&(s.issues.some(q=>mine(q)&&find(q,"status:")==="status:ready"&&!needsChoice(q)&&!barred(q))||!Object.keys(cfg.agentCommands).some(agent=>freeFor(agent,"development")));
+ const q=s.issues.find(q=>needsChoice(q)&&(!waits||mine(q)));
  if(q)void chooseAgent(q).finally(()=>maybeAutoDispatch());
 }
-const autoReady=(q,agent)=>!q.outside&&!waitsForChoice(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
+const autoReady=(q,agent)=>!barred(q)&&!waitsForChoice(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
  (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
 // The agent that takes the problems of your test, or the changes that a review asks for,
 // by itself, with Auto Send on. After an
 // attempt without new commits it waits for you, except when a usage limit stopped it.
 function testAgent(pr,state){
  const [owner]=pr.owners||[];
- if(!needsChanges(pr)||pr.owners.length!==1||!local.includes(owner)||!Object.hasOwn(cfg.agentCommands||{},"agent:"+owner))return null;
+ if(pr.other||!needsChanges(pr)||pr.owners.length!==1||!local.includes(owner)||!Object.hasOwn(cfg.agentCommands||{},"agent:"+owner))return null;
  if(pausedPull(pr)||pr.isDraft||pr.isCrossRepository||pr.legacyPending||state.pending||awaitingUpdate(pr,state.proposal))return null;
  // The run of a requeued or unfinished issue reads the same comments.
  if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
@@ -530,7 +535,7 @@ function testAgent(pr,state){
 }
 // The agent that reviews an issue for Auto Send, when its PR needs a review now.
 function reviewerWaiting(q){
- if(q.outside||find(q,"status:")!=="status:in-review"||pausedIssue(q.number)||labels(q).includes("review:complete")||labels(q).includes("review:pending")||issueAgent(q.number)||prWork(q.number)||linkedPrs().unpushed(q.number))return;
+ if(barred(q)||find(q,"status:")!=="status:in-review"||pausedIssue(q.number)||labels(q).includes("review:complete")||labels(q).includes("review:pending")||issueAgent(q.number)||prWork(q.number)||linkedPrs().unpushed(q.number))return;
  // A review of a version that needs fixes would be out of date.
  if(linkedPrs().of(q.number).some(needsChanges))return;
  const agents=Object.keys(cfg.agentCommands||{}),route=labels(q).find(x=>x.startsWith("agent:")&&agents.includes(x));
@@ -607,7 +612,7 @@ function statusFor(q, requested) {
  const runner=latestRunner(q.number);
  if(["running","stopping","discussing","reviewing"].includes(runner?.status))
   return {...work,state:runner.status,reason:"This issue already has an active agent."};
- if(q.outside)return {...work,reason:outsideText(q)};
+ if(barred(q))return {...work,reason:barred(q)};
  if(work.reason)return work;
  if(prWork(q.number))return {...work,reason:prWork(q.number)};
  const agent=work.agent,state=s.containerStates[agent];
@@ -645,7 +650,7 @@ function shownStatus(q,state,work=statusFor(q)){
  if(choosing.has(q.number))return CHOOSING;
  if(pausedIssue(q.number)&&!undecided(state))return {short:"Paused",text:"Paused · Space resumes it",tone:"35"};
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
- const status=issueStatus({labels:labels(q),state,work,outside:q.outside,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
+ const status=issueStatus({labels:labels(q),state,work,outside:q.outside,other:q.other,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
  const left=gone.get(q.number);
  return left&&left.at>=issuesAsked&&status.short==="No open PR"?left.status:status;
 }
@@ -799,7 +804,7 @@ function flowNow(q){
 }
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
- return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),outside:q.outside?outsideText(q):"",state,paused:pausedIssue(q.number),auto:autoFor(q.number),
+ return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),outside:barred(q),state,paused:pausedIssue(q.number),auto:autoFor(q.number),
   chosen:choiceLine(q),choice:choosing.has(q.number)?"now":waitsForChoice(q)?"next":choiceBlocked(q)?"":"possible",
   canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)||pullRuns(q)?null:shownStatus(q,state),
   running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
@@ -824,7 +829,7 @@ const reviewButtons=()=>[reviewButtonFor(currentIssue())].filter(Boolean);
 function reviewButtonFor(q){
  if(!q||find(q,"status:")!=="status:in-review")return null;
  const agent=reviewerFor(q);if(!agent)return null;
- const reason=q.outside?outsideText(q):["running","stopping","discussing","reviewing"].includes(latestRunner(q.number)?.status)?"This issue already has an active agent.":
+ const reason=barred(q)?barred(q):["running","stopping","discussing","reviewing"].includes(latestRunner(q.number)?.status)?"This issue already has an active agent.":
   reviewHeld(q.number)?"A review waits for your privacy decision. Press U.":
   prWork(q.number)?prWork(q.number):s.paused?"Dispatch paused. Press A to resume.":pausedIssue(q.number)?PAUSED:s.launching?"Preparing another launch.":agentFull(agent,"review");
  return {label:(labels(q).includes("review:complete")?"Review again":"Review")+" · "+runtimeProvider(agent),shortcut:"v",provider:runtimeProvider(agent),disabled:!!reason,reason,action:()=>reviewIssue(q,agent)};
@@ -1005,12 +1010,14 @@ function manualPoll(){
 let issuesReady;
 const issuesRead=new Promise(resolve=>{issuesReady=resolve;});
 async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();readUsage();const asked=Date.now();try{
+ const peopleRead=refreshPeople().catch(e=>{s.error="People of the repository: "+clip(e.stderr||e.message,70);});
  const authors=readAuthors().catch(e=>{s.error="Issue authors: "+clip(e.stderr||e.message,70);return null;});
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
- const list=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number),known=await authors;
+ const list=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number),known=await authors;await peopleRead;
  // Without the authors, each issue keeps what was known of its own.
  for(const q of list){
   q.outside=(known?known.get(q.number):s.issues.find(x=>x.number===q.number)?.outside)||null;
+  q.other=otherOwner(q);
   if(relabeled.get(q.number)?.at>=asked)q.labels=relabeled.get(q.number).names;
  }
  const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
@@ -1025,15 +1032,38 @@ function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.a
 // a label on it. outside is the author's name, or null.
 const authorFields="{number,author_association,user:{login:.user.login,type:.user.type}}";
 const outsideText=q=>"Issue #"+q.number+" was opened by @"+terminalSafe(q.outside)+", who is not a collaborator. Agents do not work on it. Open an issue of your own with what you want done.";
+// An issue of another person, see owners.mjs. Their computer has its agent and its commits.
+const otherText=q=>"Issue #"+q.number+" belongs to @"+terminalSafe(q.other)+". To take it over, change its assignee on GitHub."+(linkedPrs().unpushed(q.number)||!["","Published",undefined].includes(workflow(s.repo,q.number).read().stage)?" This computer has work on it that may not be on GitHub.":"");
+// Why no agent of this computer works on an issue, or "".
+const barred=q=>q.outside?outsideText(q):q.other?otherText(q):"";
+const gh=async args=>(await exec("gh",args,{cwd:project,timeout:20000,maxBuffer:5e6})).stdout;
+// Who else works here changes rarely, so it is read once an hour.
+async function refreshPeople(){
+ if(!interactive||Date.now()-people.read<3600000)return;
+ await readPeople(s.repo,gh);
+ process.env.BRANCH_VALET_ASSIGN=people.several?people.me:"";
+}
+// Assigns an issue to you before an agent touches it. False when another person has it.
+async function claimIssue(q){
+ let other;
+ try{other=await claim(s.repo,q.number,gh);}
+ catch(e){msg("Issue #"+q.number+" was not started, because its owner could not be read: "+clip(e.stderr||e.message,90));return false;}
+ q.other=other;
+ if(other){msg(otherText(q),15000);return false;}
+ if(people.several&&!mine(q))q.assignees=[{login:people.me}];
+ return true;
+}
 async function readAuthors(){
  const {stdout}=await exec("gh",["api","--paginate","repos/"+s.repo+"/issues?state=open&per_page=100","--jq",".[]|select(.pull_request|not)|"+authorFields],{cwd:project,timeout:30000,maxBuffer:5e6});
  return new Map(stdout.split("\n").filter(Boolean).map(line=>JSON.parse(line)).map(item=>[item.number,trusted(item)?null:authorOf(item)]));
 }
 async function readIssue(q){
  try{
-  const [d,author]=(await Promise.all([exec("gh",["issue","view",String(q.number),"--repo",s.repo,"--json","title,body,url,labels,updatedAt,state"],{cwd:project,timeout:20000}),
+  const [d,author]=(await Promise.all([exec("gh",["issue","view",String(q.number),"--repo",s.repo,"--json","title,body,url,labels,updatedAt,state,assignees"],{cwd:project,timeout:20000}),
    exec("gh",["api","repos/"+s.repo+"/issues/"+q.number,"--jq",authorFields],{cwd:project,timeout:20000})])).map(r=>JSON.parse(r.stdout));
   d.outside=q.outside=trusted(author)?null:authorOf(author);
+  if(d.assignees)q.assignees=d.assignees;
+  q.other=otherOwner(q);
   s.detailCache.set(q.number,d);return d;
  }
  catch(e){msg("Issue read failed: "+clip(e.stderr||e.message,70));return null;}
@@ -1327,9 +1357,10 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
   catch{return msg("Cannot verify a saved work session for "+agent+" #"+q.number+". Check the workspace before requeueing.");}
  }
  const d=await readIssue(q);if(!d)return;
- if(d.outside)return msg(outsideText(q));
+ if(barred(q))return msg(barred(q));
  const live=workState(labels(d),Object.keys(cfg.agentCommands),agent);
  if(d.state!=="OPEN"||live.reason||live.resume!==resume||find(d,"agent:")!==find(q,"agent:"))return msg("Issue changed. Refresh first.");
+ if(!await claimIssue(q))return;
  // Work that failed at the level of the analysis gets the next one.
  const store=workflow(s.repo,q.number),higher=!submitted&&raisedLevel({record:records().read()[q.number],labels:labels(d),state:store.read(),resume}),lower=higher&&levelsOf(labels(d));
  if(higher&&await changeReviewLabels(q,["model:"+higher],lower.map(level=>"model:"+level))){
@@ -1502,7 +1533,7 @@ async function startReview(agent,issueNumber,pr){
  if(agent==="agent:claude"&&!await checkClaudeAuth())return false;
  if(agent==="agent:codex"&&!await checkCodexAuth())return false;
  const d=await readIssue(q);if(!d)return false;
- if(d.outside){msg(outsideText(q));return false;}
+ if(barred(q)){msg(barred(q));return false;}
  let context;
  try{context=await issueContext(s.repo,q.number,pr.number);}catch(e){msg("Could not read PR #"+pr.number+" for the review: "+clip(e.stderr||e.message,200));return false;}
  if(!await changeReviewLabels(q,["review:pending"],["review:complete"]))return false;
@@ -1584,7 +1615,7 @@ async function discuss(agent,edit){
  if(agent==="agent:claude"&&!await checkClaudeAuth())return msg("Complete Claude sign-in from the container menu first.");
  if(agent==="agent:codex"&&!await checkCodexAuth())return msg("Complete Codex sign-in from the container menu first.");
  const d=await readIssue(q);if(!d)return;
- if(d.outside)return msg(outsideText(q));
+ if(barred(q))return msg(barred(q));
  let context;
  try{context=await issueContext(s.repo,q.number,(await findOpenPullRequest(q.number))?.number);}catch(e){return msg("Could not read issue #"+q.number+": "+clip(e.stderr||e.message,200));}
  const prompt=makePrompt(q,d,agent,edit?"discuss":"read")+haltContext(q.number,edit)+context.text,v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,model:highestLevel(labels(q))||"standard"};

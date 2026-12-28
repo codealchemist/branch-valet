@@ -587,7 +587,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     return fix(pr,state.provider);
   }
   // Reviews, or a label with the problems in a comment, are what an agent can address.
-  const canSendBack=pr=>pr.reviews.length>0||needsChanges(pr);
+  const canSendBack=pr=>!pr.other&&(pr.reviews.length>0||needsChanges(pr));
   // automatic: Auto Send starts it for a label, and only for a label.
   // resumed is the background job of a console that closed.
   async function fix(pr,provider,{automatic=false,resumed}={}){
@@ -648,6 +648,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const no=(note,reason)=>({note,reason:'PR #'+pr.number+' cannot be edited: '+reason});
     if(pr.state!=='OPEN')return no('PR closed','it is not open.');
     if(pr.outside)return no('not a collaborator','its author is not a collaborator.');
+    if(pr.other)return no('@'+pr.other,'it belongs to @'+pr.other+'. Change its assignee on GitHub to take it over.');
     if(pr.isDraft)return no('draft','it is a draft. Mark it ready on GitHub first.');
     if(pr.isCrossRepository!==false||!pr.headRefName)return no('fork','its branch is not in this repository.');
     if(pr.legacyPending)return no('review pending','a review of its issue is pending. Wait for it to end.');
@@ -832,7 +833,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(jobs(pr).length)return 'PR #'+pr.number+' is being worked on. p shows it.';
     if(state.pending)return 'PR #'+pr.number+' waits for your decision · p, then U';
     if(awaitingUpdate(pr,state.proposal)&&state.proposal.onto)return 'The conflicts of #'+pr.number+' are fixed in a local update · p, then u to check and push it';
-    return editable(pr)?'':'PR #'+pr.number+' cannot be edited here. Check that it is open, not a draft and from this repository.';
+    return pr.other?editBlock(pr).reason:editable(pr)?'':'PR #'+pr.number+' cannot be edited here. Check that it is open, not a draft and from this repository.';
   }
   const canFixConflicts=(pr,state)=>conflicted(pr)&&!conflictBlock(pr,state);
   // Who can fix them. Unpushed commits live in one provider's checkout, so the
