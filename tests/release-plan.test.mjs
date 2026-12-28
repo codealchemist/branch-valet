@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {addEntry,changelogEntry,chooseLevel,commitSignal,compareVersions,entryOf,listedIn,nextVersion,parseConfig,parseNotes,parseSummary,plainText,releaseBody,signal} from '../src/release-plan.mjs';
+import {addEntry,changelogEntry,chooseLevel,chosenIn,commitSignal,compareVersions,entryOf,listedIn,nextVersion,parseConfig,parseNotes,parseSummary,plainText,releaseBody,signal} from '../src/release-plan.mjs';
 
 const pr=(change={})=>({number:1,title:'A change',labels:[],issues:[],messages:[],...change}),issue=(...labels)=>({number:9,labels});
 const level=change=>signal(pr(change))?.level;
@@ -63,13 +63,16 @@ test('the changelog keeps the text above and below, and gives back one version',
   assert.throws(()=>addEntry(both,entry,'1.1.0'),/already has an entry/);
 });
 
-test('the description says what is a guess and what the agent doubts, and never closes an issue',()=>{
+test('the description does not discuss single levels, and never closes an issue',()=>{
   const prs=[{number:7,level:'minor',why:'label enhancement',doubt:'major',reason:'Old saves stop loading.'},{number:8,level:'patch',guessed:true}];
   const body=releaseBody({entry,previous:'1.0.0',version:'1.1.0',level:'minor',why:'1 pull request at this level',prs,checks:'fine'});
-  assert.match(body,/PR 7 is minor \(label enhancement\), and the agent says major: Old saves stop loading\./);
-  assert.match(body,/so the agent chose the level:\*\* PR 8 \(patch\)/);
+  assert.doesNotMatch(body,/agent|Old saves/);
   assert.deepEqual(listedIn(body),[7,8]);
   assert.doesNotMatch(body,/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? (?:\[?#|https?:)/i);
+  assert.equal(chosenIn(body),undefined);
+  const chosen=releaseBody({entry,previous:'1.0.0',version:'1.2.0',level:'minor',why:'x',prs,checks:'fine',chosen:true});
+  assert.match(chosen,/1\.0\.0 → 1\.2\.0\*\*, the version that you chose\. The changes alone would make it 1\.1\.0 \(minor\)/);
+  assert.deepEqual([chosenIn(chosen),listedIn(chosen)],['1.2.0',[7,8]]);
   const long=releaseBody({entry:entry+('- line\n').repeat(20000),previous:'1.0.0',version:'1.1.0',level:'minor',why:'x',prs,checks:'fine'});
   assert.ok(long.length<65536&&/The rest is in/.test(long));assert.deepEqual(listedIn(long),[7,8]);
 });

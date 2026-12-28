@@ -121,19 +121,21 @@ export function entryOf(changelog,version){
 }
 
 const BODY=60000;
+const CHOSEN=/<!-- branch-valet-version: (\d+\.\d+\.\d+) -->/;
+// The version that the owner chose for this release, kept in its description.
+export const chosenIn=body=>CHOSEN.exec(body||'')?.[1];
 const MARK=/<!-- branch-valet-release: ([\d,]*) -->/;
 export const listedIn=body=>(MARK.exec(body||'')?.[1]||'').split(',').filter(Boolean).map(Number);
-// The description of the release pull request.
-export function releaseBody({entry,previous,version,level,why,prs,checks}){
-  const doubts=prs.filter(pr=>pr.doubt),guessed=prs.filter(pr=>pr.guessed),name=pr=>'PR '+pr.number;
+// The description of the release pull request. It says nothing about how single levels
+// were found: the owner does not want that there.
+// chosen: the owner set the exact version, whatever the changes say.
+export function releaseBody({entry,previous,version,level,why,prs,checks,chosen}){
   const top=[
     'Merging this pull request approves the release. BranchValet then tags the merge commit and creates the GitHub release. It does not deploy anything.',
-    '**'+previous+' → '+version+' ('+level+')**, because of '+why+'. To change it, put `release:major`, `release:minor` or `release:patch` on this pull request.',
-    ...(doubts.length?['**The agent does not agree with these levels:**\n'+doubts.map(pr=>'- '+name(pr)+' is '+pr.level+' ('+pr.why+'), and the agent says '+pr.doubt+': '+pr.reason).join('\n')]:[]),
-    ...(guessed.length?['**Without a label or a commit type, so the agent chose the level:** '+guessed.map(pr=>name(pr)+' ('+pr.level+')').join(', ')+'.']:[]),
+    chosen?'**'+previous+' → '+version+'**, the version that you chose. '+(level?'The changes alone would make it '+nextVersion(previous,level)+' ('+level+').':'The changes alone would not need a new version.'):'**'+previous+' → '+version+' ('+level+')**, because of '+why+'. To change it, press **R** in the Issues console and then **v**, or put `release:major`, `release:minor` or `release:patch` on this pull request.',
     '**Checks:** '+checks
   ].join('\n\n')+'\n\n';
-  const mark='\n<!-- branch-valet-release: '+prs.map(pr=>pr.number).join(',')+' -->',room=BODY-top.length-mark.length;
+  const mark='\n<!-- branch-valet-release: '+prs.map(pr=>pr.number).join(',')+' -->'+(chosen?'\n<!-- branch-valet-version: '+version+' -->':''),room=BODY-top.length-mark.length;
   return top+(entry.length>room?entry.slice(0,entry.lastIndexOf('\n',room))+'\n\nThe rest is in `'+CHANGELOG+'`.\n':entry)+mark;
 }
 

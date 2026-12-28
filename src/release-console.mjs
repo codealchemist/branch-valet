@@ -3,7 +3,7 @@
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {api,releaseRunning,releaseStore} from './release.mjs';
-import {RELEASE_LEVELS} from './release-plan.mjs';
+import {RELEASE_LEVELS,plainVersion} from './release-plan.mjs';
 
 const program=fileURLToPath(new URL('./release.mjs',import.meta.url));
 // Several merges in a row give one update of the pull request.
@@ -57,14 +57,17 @@ export function releaseConsole({repo,folder,agent='claude',say=()=>{},open=()=>{
       tried.add(key);run(['--prepare']);
     }finally{ticking=false;}
   }
-  // For the console's question: {title, items: [{label, shortcut, run}]}.
+  // For the console's question: {title, items: [{label, shortcut, run}]}. An item with ask
+  // needs a text first: {text, run(value)}.
   function question(){
     const {pr,url,version,held,last}=store.read(),failed=last&&!last.ok?' Last time it stopped: '+last.text.split('\n')[0]:'';
     if(working())return {title:'A release is running · '+step+'. It goes on after you quit.',items:pr?[{label:'Open PR #'+pr,shortcut:'o',run:()=>open(url)}]:[]};
     if(held)return {title:'v'+held.version+' is merged but not tagged: '+list(held.prs)+' came in before it and the changelog does not have '+(held.prs.length===1?'it':'them')+'. Tag it anyway and add '+(held.prs.length===1?'it':'them')+' to the notes on GitHub?',
       items:[{label:'Tag v'+held.version,shortcut:'t',run:()=>run(['--finish','--anyway'])}]};
     if(pr)return {title:'Release v'+version+' waits for you in PR #'+pr+'. Merging it creates the tag and the GitHub release.'+failed,
-      items:[{label:'Open PR #'+pr,shortcut:'o',run:()=>open(url)},{label:'Update it now',shortcut:'u',run:()=>run(['--prepare'])}]};
+      items:[{label:'Open PR #'+pr,shortcut:'o',run:()=>open(url)},{label:'Change version',shortcut:'v',ask:{text:'Exact version for this release, now '+version+'. auto goes back to the calculated one',
+        run:value=>value==='auto'||plainVersion(value)?run(['--prepare','--version',value]):say('A version has to be of the form 1.2.3.')}},
+        {label:'Update it now',shortcut:'u',run:()=>run(['--prepare'])}]};
     return {title:'Prepare the next release? '+(agent==='codex'?'Codex':'Claude')+' describes what was merged, and a pull request opens with the version and the changelog. Nothing is merged or deployed.'+failed,
       items:[{label:'Prepare release',shortcut:'y',run:()=>run(['--prepare'])}]};
   }

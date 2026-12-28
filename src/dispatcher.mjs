@@ -261,7 +261,19 @@ let releasing;
 const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agent:Object.hasOwn(cfg.agentCommands||{},"agent:claude")?"claude":"codex",say:msg,open:openUrl,busy:()=>s.paused?"BranchValet is paused, so no work starts":""});
 function askRelease(){
  const {title,items}=releases().question();
- confirmFirst({title,label:"Release",items:items.map(item=>({label:item.label,shortcut:item.shortcut,disabled:s.paused&&item.shortcut!=="o",reason:s.paused?"Dispatch paused. Press A to resume.":"",action:()=>{mainMenu();item.run();}}))});
+ confirmFirst({title,label:"Release",items:items.map(item=>({label:item.label,shortcut:item.shortcut,disabled:s.paused&&item.shortcut!=="o",reason:s.paused?"Dispatch paused. Press A to resume.":"",action:()=>item.ask?askText(item.ask):(mainMenu(),item.run())}))});
+}
+// A question that is answered with a short text, on the line of the other questions.
+function askText({text,run}){
+ let value="";
+ const show=()=>{confirmFirst({title:value?text.split(",")[0]+": "+value+"▏ Enter applies it, Esc goes back":text+": ▏",label:"Release",items:[]});s.confirm.type=type;};
+ const type=k=>{
+  if(k==="\u001b")return askRelease();
+  if(k==="\r"){if(value){mainMenu();run(value);}return;}
+  value=k==="\x7f"||k==="\b"?value.slice(0,-1):/^[\w.]+$/.test(k)?(value+k).slice(0,20):value;
+  show();
+ };
+ show();
 }
 function askPauseAll(){
  confirmFirst({label:s.paused?"Resume all":"Pause all",
@@ -1704,6 +1716,7 @@ function key(k){
   try{if(!openHeldReview(currentIssue().number)&&!openIssueApproval(currentIssue().number))msg("No undecided request for issue #"+currentIssue().number+".");}catch(e){msg(e.message);}
   return;
  }
+ if(s.menuMode==="confirm"&&s.confirm.type)return s.confirm.type(k);
  // Esc leaves a question before it closes the flow that was open under it.
  if(k==="\u001b"&&s.menuMode==="confirm")return back();
  if(paneKey(k))return;

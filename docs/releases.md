@@ -31,15 +31,19 @@ Each pull request gets a level. The first of these that says something decides:
 1. A label `release:major`, `release:minor`, `release:patch` or `release:none`, on the pull request or on its issue. `release:none` lists it without counting it.
 2. A commit type such as `feat:` or `fix:` in its title, or in all its commits. `feat!:` or `BREAKING CHANGE:` is major, also in only one commit.
 3. The labels of its issues: `enhancement` is minor. `bug`, `cleanup` and `documentation` are patch.
-4. If nothing says it, the agent proposes a level, and the pull request marks it as the agent's choice.
+4. If nothing says it, the agent proposes a level.
 
 The highest level decides the version. A commit without a pull request or a type counts as patch. Before `1.0.0`, a breaking change raises the minor number.
 
-**The agent never overrules a label or a commit type.** If it thinks that one is wrong, for example a breaking change with the label `enhancement`, the pull request says so at the top and you decide.
+**The agent never overrules a label or a commit type.** If it finds a breaking change that is labelled as something smaller, the console says so when the pull request is ready, and you decide. The pull request itself does not discuss levels.
 
 ### Change the version
 
 Put `release:major`, `release:minor` or `release:patch` on the release pull request. An open console updates it after five minutes. To do it at once, press **R**, then **u**. The branch keeps its first name, such as `release/v1.0.1`, but the version, the title and the changelog change.
+
+**To set an exact version**, for example because you already published `1.2.0` by hand, press **R**, then **v**, type `1.2.0` and press Enter. The version, the title and the changelog of the open pull request change, and the project's checks run again. The agent is not asked again. Later updates keep your version, also with a `release:` label. Type `auto` to go back to the calculated one. The version must be higher than the one in `package.json` on the base branch, and its tag must not exist yet.
+
+The release still lists everything merged since the last known version. If you published by hand from an older commit, what was merged after it is listed under your version too.
 
 ### Where a release starts
 
@@ -93,6 +97,7 @@ All are optional, in `.branch-valet/release.json` on the base branch:
 ```bash
 npm run release -- ../horizon-shelter              # Show the next version and why. Writes nothing
 npm run release -- ../horizon-shelter --prepare    # Open or update the release pull request
+npm run release -- ../horizon-shelter --prepare --version 1.2.0    # Same, with this exact version
 npm run release -- ../horizon-shelter --finish     # Tag and release a merged one
 ```
 
