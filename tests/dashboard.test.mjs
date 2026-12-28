@@ -249,6 +249,10 @@ test('p lists all PRs over the issues while issue work goes on',async t=>{
  await key('P');assert.ok(s.review,'the earlier key still works');key(esc);assert.equal(s.review,null);
 });
 
+test('u opens the usage page from the issues',()=>{
+ assert.ok(menuRows().flat().some(item=>item.label==='Usage'&&item.shortcut==='u'));
+});
+
 test('issues, pull requests and releases are one key apart, and each keeps its place',async t=>{
  const dir=fs.mkdtempSync(join(tmpdir(),'views-')),before=process.env.DISPATCH_STATE_DIR,path=process.env.PATH;process.env.DISPATCH_STATE_DIR=dir;
  fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\necho "[]"\n',{mode:0o755});fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});process.env.PATH=dir+':'+path;

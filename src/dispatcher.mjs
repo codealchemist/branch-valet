@@ -61,6 +61,7 @@ import fs from "node:fs";
 import {spawn,execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {gitWarning} from "./push-size.mjs";
+import {openUsage,usageOpen} from "./usage-server.mjs";
 import {refresh} from "./usage.mjs";
 import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
 import {fileURLToPath} from "node:url";
@@ -743,6 +744,7 @@ function menuRows(){
   {label:s.paused?"Resume all":"Pause all",shortcut:"A",active:s.paused,action:askPauseAll},
   {label:"Releases",shortcut:"R",active:releases().working(),action:openReleases},
   {label:"Stop",shortcut:"s",action:()=>stop()},
+  {label:"Usage",shortcut:"u",active:usageOpen(),action:showUsage},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
   {label:s.flow&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
   {label:"Quit",shortcut:"q",action:quit}
@@ -1614,6 +1616,8 @@ function stop(q=currentIssue()){
  try{r.status="stopping";r.job?.stopping();cancelAgent(r.job?.status().child??r.pid,runtimeProvider(r.agent)).catch(e=>msg("Agent cancellation: "+e.message));if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");msg("Stop requested.");setTimeout(()=>{if(r.status==="stopping")try{if(process.platform!=="win32")process.kill(-r.pid,"SIGKILL");else r.child.kill("SIGKILL");}catch{}},5000).unref();}catch(e){r.status=r.kind==="review"?"reviewing":"running";msg(e.message);}
 }
 function openIssue(){const q=s.flow&&openPr()||currentIssue();if(q)openUrl(q.url);}
+// The page is live while this console is open.
+function showUsage(){return openUsage().then(()=>msg("Usage opened in the browser. It stays live until you close this console.",6000),e=>msg("Usage: "+e.message,8000));}
 function openUrl(url){const c=process.platform==="darwin"?"open":process.platform==="win32"?"cmd":"xdg-open";spawn(c,process.platform==="win32"?["/c","start","",url]:[url],{stdio:"ignore",detached:true}).unref();}
 async function checkClaudeAuth(){
  if(!Object.hasOwn(cfg.agentCommands||{},"agent:claude")){s.claudeAuthReady=true;return true;}

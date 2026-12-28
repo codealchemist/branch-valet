@@ -10,21 +10,21 @@ import {openFor} from '../src/open-consoles.mjs';
 
 const down='\x1b[B',up='\x1b[A';
 test('the menu starts on the Issues console, and only Enter or a letter opens',()=>{
-  assert.deepEqual(TOOLS.map(tool=>tool.name),['Issues console','Dashboard','Duet connector','Usage charts']);
+  assert.deepEqual(TOOLS.map(tool=>tool.name),['Issues console','Dashboard','Duet connector']);
   for(const {script} of TOOLS)assert.ok(existsSync(fileURLToPath(new URL('../src/'+script,import.meta.url))));
   assert.deepEqual(press('\r',0,'/game'),{selected:0,open:true});
   assert.equal(press(down,0,'/game').selected,1);assert.ok(!press(down,0,'/game').open);
-  assert.equal(press(up,0,'/game').selected,3);assert.equal(press(down,3,'/game').selected,0);
-  assert.deepEqual(press('D',0,'/game'),{selected:1,open:true});assert.deepEqual(press('c',0,'/game'),{selected:2,open:true});assert.deepEqual(press('u',0,'/game'),{selected:3,open:true});
+  assert.equal(press(up,0,'/game').selected,2);assert.equal(press(down,2,'/game').selected,0);
+  assert.deepEqual(press('D',0,'/game'),{selected:1,open:true});assert.deepEqual(press('c',0,'/game'),{selected:2,open:true});
   assert.ok(!press('x',0,'/game').open);
   assert.equal(press('q',1).quit,true);assert.equal(press('\x03',1).quit,true);
 });
 
 test('without a project folder, only the Issues console is unavailable',()=>{
   assert.equal(press('i',1,undefined).open,false);assert.equal(press('\r',0,undefined).open,false);assert.equal(press('d',0,undefined).open,true);
-  assert.deepEqual(TOOLS.map(tool=>usable(tool)),[false,true,true,true]);
+  assert.deepEqual(TOOLS.map(tool=>usable(tool)),[false,true,true]);
   assert.match(menuLines({selected:1}).join('\n'),/Issues console .* · needs a project folder[\s\S]*npm start -- <project-folder>/);
-  assert.deepEqual(TOOLS.map(tool=>argsFor(tool,['/game'])),[['/game'],[],[],[]]);
+  assert.deepEqual(TOOLS.map(tool=>argsFor(tool,['/game'])),[['/game'],[],[]]);
 });
 
 test('it says what is already open',async t=>{

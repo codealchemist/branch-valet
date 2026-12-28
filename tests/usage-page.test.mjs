@@ -14,7 +14,7 @@ import {windowLine} from '../web/parts/window-line.js';
 import {taskRows} from '../web/tabs/tasks.js';
 import {estimate} from '../src/usage-estimates.mjs';
 import {pageData} from '../src/usage-page.mjs';
-import {fileFor,serve,workNow} from '../src/usage-server.mjs';
+import {fileFor,openUsage,serve,usageOpen,workNow} from '../src/usage-server.mjs';
 import {fakePage} from './fake-page.mjs';
 
 const MINUTE=60000,HOUR=60*MINUTE,NOON=new Date(2026,11,26,12).getTime(),RESET=NOON+3*HOUR;
@@ -117,6 +117,14 @@ test('a new run in the records reaches the page',async t=>{
   assert.deepEqual((await page.until(3))[1].data.runs.map(item=>item.id),['a','b']);
 });
 
+test('a console opens the page again on the same server, and tries again after a failure',async()=>{
+  const opened=[],open=url=>opened.push(url);let started=0;
+  await assert.rejects(openUsage({start:async()=>{throw Error('no port');},open}),/no port/);assert.equal(usageOpen(),false);
+  const start=async()=>({url:'http://127.0.0.1:'+ ++started+'/key/',async close(){}});
+  await Promise.all([openUsage({start,open}),openUsage({start,open})]);await openUsage({start,open});
+  assert.equal(started,1);assert.deepEqual(opened,Array(3).fill('http://127.0.0.1:1/key/'));assert.equal(usageOpen(),true);
+});
+
 test('the running work has its title and no more than the page shows',()=>{
   const work=workNow({errors:[],consoles:[{open:false},{open:true}],titleOf:item=>'Title of '+item.number,running:[{repo:'acme/game',on:'issue',number:7,agent:'claude',started:1,step:'Tests',turn:{container:'x'},inLine:'the next free slot'}]});
   assert.deepEqual(work,{errors:[],console:true,running:[{repo:'acme/game',on:'issue',number:7,agent:'claude',started:1,step:'Tests',inLine:true,title:'Title of 7'}]});
@@ -158,6 +166,6 @@ test('every tab draws, with titles as text, and an hour opens its runs',async t=
   await press(button('Table'));await press(root.all(node=>node.localName==='rect').at(13));
   assert.match(root.textContent,/Runs of Sat, Dec 26 from 13:00 to 14:00/);assert.equal(root.all(node=>node.localName==='tr').length,2);
   await draw({...live,work:{errors:[],console:false,running:[]}});assert.match(root.textContent,/Issues console is closed.*Nothing/);
-  await draw({...live,state:'closed',closedAt:now});assert.match(root.textContent,/Not live since 14:00\. Run npm run usage/);
+  await draw({...live,state:'closed',closedAt:now});assert.match(root.textContent,/Not live since 14:00\. Press u in the Issues console/);
   await draw({state:'live',usage:{data:pageData({projects:[],accounts:[],runs:[],readings:[],shares:estimate([],[])},now)}});assert.match(root.textContent,/Nothing is recorded yet/);
 });

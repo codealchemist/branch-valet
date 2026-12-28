@@ -77,7 +77,7 @@ gh auth status
 npm start -- ../horizon-shelter
 ```
 
-`npm start` opens a menu with the Issues console, the [dashboard](docs/terminal-dashboard.md), the [Duet connector](#connect-claude-duet) and the [usage charts](#usage-of-the-agents). Nothing starts until you choose. Press Enter for the Issues console. To skip the menu, use `npm run issues -- ../horizon-shelter`, `npm run dashboard`, `npm run duet` or `npm run usage`. Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message.
+`npm start` opens a menu with the Issues console, the [dashboard](docs/terminal-dashboard.md) and the [Duet connector](#connect-claude-duet). Nothing starts until you choose. Press Enter for the Issues console. To skip the menu, use `npm run issues -- ../horizon-shelter`, `npm run dashboard` or `npm run duet`. Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message.
 
 All the work happens in the Issues console: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
 
@@ -257,7 +257,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **n** | New issues: draft one from an idea or import from a file | — |
 | **U** | Review privacy or security findings or package requests, or compare diverged versions | Same |
 | **v** | Independent review of an issue in review, by the other provider | Start review or re-review |
-| **u** | — | Review an unpushed edit and run the push pipeline (**P**) |
+| **u** | Open the [usage page](#usage-of-the-agents) in the browser | Review an unpushed edit and run the push pipeline (**P**) |
 | **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
 | **l** | Edit issue labels | Set author, reviewer, tester or the result of your test |
 | **e** | Last task output | Local reports for this revision |
@@ -489,7 +489,7 @@ The last 200 turns of each type of work and agent are in `~/.branch-valet/durati
 
 ## Usage of the agents
 
-BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens a live page with charts until you press **q**. It is also **Usage charts** in the menu of `npm start`. Add `--text` for only the text.
+BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. Press **u** in the Issues console to open a live page with charts in the browser. It needs no other terminal, and its server ends when you close the console. Without the console, `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens the same page until you press **q**. Add `--text` for only the text.
 
 What is left and the running work stay at the top of the page. Its tabs show a day hour by hour, the runs of that day, the last 30 days, and the use by issue or PR. It follows the files of BranchValet and never asks GitHub or the accounts. Only this computer can open it. See the [usage page](docs/usage-page.md) for how fresh each part is and how it is built.
 

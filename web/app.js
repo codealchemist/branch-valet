@@ -28,8 +28,8 @@ const START={
 
 function State({live}){
   const {state,closedAt,work,usage}=live;
-  if(state==='closed')return html`<p>Not live since ${clock(closedAt)}. Run <code>npm run usage</code> to open it again.</p>`;
-  if(state==='lost')return html`<p>Connection lost. Trying again…</p>`;
+  if(state==='closed')return html`<p>Not live since ${clock(closedAt)}. Press <b>u</b> in the Issues console to open it again.</p>`;
+  if(state==='lost')return html`<p>Not live: the connection was lost. If you closed the console, open it and press <b>u</b> there.</p>`;
   if(state==='opening')return html`<p class="soft">Opening…</p>`;
   const damaged=work?.errors.length||usage?.failed;
   return html`

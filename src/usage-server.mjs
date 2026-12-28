@@ -1,4 +1,4 @@
-// The live page of npm run usage: a small server that only this computer can reach. It
+// The live usage page, opened with u in the Issues console or with npm run usage: a small server that only this computer can reach. It
 // only reads the files that BranchValet saves anyway, and never asks GitHub, Docker or the
 // accounts. The page is in web/, as plain files that need no build.
 import {createHash,randomBytes} from 'node:crypto';
@@ -8,7 +8,7 @@ import {extname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gather} from './dashboard-data.mjs';
 import {exportFile} from './export.mjs';
-import {readPage} from './usage-page.mjs';
+import {openPage,readPage} from './usage-page.mjs';
 import {usageRoot} from './usage.mjs';
 
 const EVERY=2000,WAITING=16*1024*1024;
@@ -46,6 +46,9 @@ export function workNow({errors,consoles,running,titleOf}=gather()){
 }
 
 export async function serve({every=EVERY,read=readPage,work=workNow,changed=version}={}){
+  // Better now than when the page asks for them.
+  try{for(const path in PACKAGES)readFileSync(fileFor(path));}
+  catch{throw Error('The packages of the usage page are missing. Run npm install in the BranchValet folder.');}
   // Another program or web page of this computer does not know the key. It changes each time.
   const key=randomBytes(24).toString('base64url'),pages=new Set(),last={};
   let seen,address;
@@ -80,7 +83,7 @@ export async function serve({every=EVERY,read=readPage,work=workNow,changed=vers
     const name=path.slice(start.length)||'index.html';
     if(name==='events'){
       response.writeHead(200,{...headers,'content-type':'text/event-stream'});
-      response.on('close',()=>pages.delete(response));
+      response.on('error',()=>{}).on('close',()=>pages.delete(response));
       // Nothing is read while no page is open, so what is known can be old.
       if(!pages.size)look();
       pages.add(response);
@@ -109,4 +112,17 @@ export async function serve({every=EVERY,read=readPage,work=workNow,changed=vers
       await closed;
     }
   };
+}
+
+// The page of a console that stays open. All its pages share one server, which ends with
+// the console.
+let shared;
+export const usageOpen=()=>Boolean(shared);
+export async function openUsage({start=serve,open=openPage}={}){
+  shared||=start().then(server=>{
+    process.once('exit',()=>void server.close());
+    return server;
+  });
+  try{open((await shared).url);}
+  catch(error){shared=undefined;throw error;}
 }

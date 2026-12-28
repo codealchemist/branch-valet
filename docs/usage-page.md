@@ -1,6 +1,8 @@
 # Usage page
 
-`npm run usage` prints the last runs and opens a live page in the browser. It is also **Usage charts** in the menu of `npm start`. Press **q** in the terminal to close it: the page keeps what it shows and says that it is no longer live.
+Press **u** in the Issues console to open a live page in the browser. It needs no other terminal and is live while that console is open. After that, the page keeps what it shows and says that it is no longer live.
+
+Without the console, `npm run usage` prints the last runs and opens the same page until you press **q**.
 
 What is left of each account and the running work stay at the top. The tabs below fill the rest of the window, and long lists scroll inside their panel.
 
@@ -39,7 +41,7 @@ A small server in `src/usage-server.mjs` gives the page and sends each change wi
 | Colors and sizes | `web/style.css` |
 | The data | `src/usage-page.mjs`. The use of each run is worked out in `src/usage.mjs` |
 
-After a change in `web/`, reload the page. After a change in `src/`, run the command again.
+After a change in `web/`, reload the page. After a change in `src/`, open the console again.
 
 Keep one part per file and one element per line, so that two changes rarely touch the same lines. `tests/usage-page.test.mjs` draws every tab without a browser and fails when a file does not load.
 
