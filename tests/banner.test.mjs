@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import stringWidth from 'string-width';
 import {banner} from '../src/banner.mjs';
 import {menuLines} from '../src/menu.mjs';
@@ -15,6 +16,8 @@ test('the start menu and the first-time screen show it, and the questions stay',
   const app=createSetup({project:{repo:'o/game',root:'/x/game'},agents:['claude'],choose:true,deps:{}});
   const has=lines=>lines.join('\n').includes('╠╩╗');
   assert.ok(has(app.lines(80,24)));assert.ok(has(menuLines({repo:'o/game',selected:0,height:24})));
+  const {version}=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
+  for(const lines of [app.lines(80,24),menuLines({repo:'o/game',selected:0,height:24})])assert.match(lines.join('\n'),RegExp('╩[^]*BranchValet v'+version.replaceAll('.','\\.')+' · '),'the version next to the name');
   for(const height of [12,16,18,20,24]){
     const lines=app.lines(80,height),text=lines.join('\n');
     assert.match(text,/Which agents[\s\S]*q quit/);

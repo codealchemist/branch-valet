@@ -6,7 +6,7 @@ import {color,fitWidth} from './dashboard.mjs';
 import {docsLink,moreLine,openLink} from './docs-link.mjs';
 import {openFor} from './open-consoles.mjs';
 import {isOpen} from './open-tools.mjs';
-import {VERSION} from './updates.mjs';
+import {TITLE,VERSION} from './updates.mjs';
 
 // detail says what the selected tool does and what it is for. Its first paragraph has to be
 // enough by itself, because a low terminal shows only that one. more is the page of docs/
@@ -44,7 +44,7 @@ export function press(key,selected,repo,open=[]){
 }
 
 export function menuLines({repo='',problem='',selected,open=[],width=80,height=24}){
-  const lines=[fitWidth('BranchValet'+(repo?' · '+repo:''),width),''];
+  const lines=[fitWidth(TITLE+(repo?' · '+repo:''),width),''];
   TOOLS.forEach((tool,i)=>{
     const note=open.includes(tool.key)?'already open':!usable(tool,repo)?'needs a GitHub repository':'';
     const row=fitWidth((i===selected?'> ':'  ')+tool.key.toUpperCase()+'  '+tool.name.padEnd(17)+tool.about+(note?' · '+note:''),width);

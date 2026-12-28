@@ -42,7 +42,7 @@ test('the detail follows the selection, and gives way in a small terminal',()=>{
 
 test('it says what is already open',async t=>{
   const text=menuLines({repo:'o/game',selected:0,open:['c']}).join('\n');
-  assert.match(text,/BranchValet · o\/game/);assert.match(text,/Duet connector .* · already open/);assert.doesNotMatch(text,/Issues console .*already open/);
+  assert.match(text,/BranchValet v\d+\.\d+\.\d+ · o\/game/);assert.match(text,/Duet connector .* · already open/);assert.doesNotMatch(text,/Issues console .*already open/);
   const dir=mkdtempSync(join(tmpdir(),'menu-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   writeFileSync(join(dir,'7.json'),JSON.stringify({repo:'o/r',folder:'/x/game'}));writeFileSync(join(dir,'8.json'),'{');
   assert.equal(await openFor('/x/game',{dir,running:async id=>id===7}),true);

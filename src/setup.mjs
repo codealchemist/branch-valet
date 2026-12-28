@@ -18,6 +18,7 @@ import {readShared} from './shared-settings.mjs';
 import {AGENTS,personal,saveAgents} from './settings.mjs';
 import {stateRoot} from './state-root.mjs';
 import {short} from './project.mjs';
+import {TITLE} from './updates.mjs';
 import {PROGRAMS,checks,completePath,runtime,savedSignIn,signIn,stepsFor,which} from './setup-checks.mjs';
 
 const exec=promisify(execFile);
@@ -219,7 +220,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
   }
   function lines(width=80,height=24){
     const wrap=text=>text?wrapAnsi(text,Math.max(20,width-4),{hard:true}).split('\n').map(line=>'  '+line):[],pick=(text,on)=>on?color(fitWidth('> '+text,width),'30;103'):fitWidth('  '+text,width);
-    const {repo,root}=s.project,out=[color(fitWidth('BranchValet · '+(always?'Setup':repo?'First time in '+repo:'First time on this computer'),width),'1;36'),...(root?[fitWidth(short(root),width)]:[]),''];
+    const {repo,root}=s.project,out=[color(fitWidth(TITLE+' · '+(always?'Setup':repo?'First time in '+repo:'First time on this computer'),width),'1;36'),...(root?[fitWidth(short(root),width)]:[]),''];
     if(s.stage==='output')return [color(fitWidth('BranchValet · '+(s.title||'Output'),width),'1;36'),'',...outputLines(s.output).slice(-Math.max(3,height-4)).map(line=>fitWidth(line,width)),'',fitWidth('Esc back'+(s.back==='running'?', it goes on':''),width)];
     if(s.stage==='agents'){
       out.push('  Which agents do you want to use?','');

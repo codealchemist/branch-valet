@@ -15,6 +15,8 @@ const exec=promisify(execFile);
 export const NAME='branch-valet',REPOSITORY='codealchemist/branch-valet';
 export const home=realpathSync(fileURLToPath(new URL('..',import.meta.url))).replace(/[/\\]$/,'');
 export const VERSION=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
+// The name with the version, for the title of the start menu and the first-time screen.
+export const TITLE='BranchValet v'+VERSION;
 export const installed=(folder=home)=>folder.endsWith(sep+join('node_modules',NAME));
 const PLAIN=/^\d{1,6}\.\d{1,6}\.\d{1,6}$/,HOUR=3600000,MINUTE=60000;
 const file=()=>join(stateRoot(),'update.json');

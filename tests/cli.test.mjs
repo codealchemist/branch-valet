@@ -112,10 +112,10 @@ test('the first time it asks, then it creates the labels and opens the menu, and
   first.type('\r');
   // The npm database is not there, and it can wait.
   await first.seen(/Download them/);first.type('\x1b[B\r');
-  await first.seen(/BranchValet · o\/game[\s\S]*Issues console/);first.type('q');
+  await first.seen(/BranchValet v\d+\.\d+\.\d+ · o\/game[\s\S]*Issues console/);first.type('q');
   assert.equal(await first.exit,0);
   assert.match(readFileSync(join(dir,'home.labels'),'utf8'),/status:ready/);
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'state/config.json'),'utf8')).agents,['claude','codex','copilot']);
   const second=open();
-  await second.seen(/BranchValet · o\/game[\s\S]*Issues console/);assert.doesNotMatch(second.text(),/First time/);second.type('q');assert.equal(await second.exit,0);
+  await second.seen(/BranchValet v\d+\.\d+\.\d+ · o\/game[\s\S]*Issues console/);assert.doesNotMatch(second.text(),/First time/);second.type('q');assert.equal(await second.exit,0);
 });
