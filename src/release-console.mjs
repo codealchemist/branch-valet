@@ -44,7 +44,7 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     return run(['--prepare','--agent',name,...(version?['--version',version]:[])]);
   }
   const tag=()=>run(['--finish','--anyway']);
-  const canStop=()=>{const {run:now,job}=saved();return Boolean(working()&&job?.pid&&Object.entries(now?.steps||{}).find(([id,item])=>item.status==='running'&&STOPPABLE.includes(id)));};
+  const canStop=()=>{const {run:now,job}=saved();return Boolean(working()&&job?.pid&&!now?.renaming&&Object.entries(now?.steps||{}).find(([id,item])=>item.status==='running'&&STOPPABLE.includes(id)));};
   async function stop(){
     const {job}=store.read();reload();
     if(!canStop()||!await running({job}))return say('The release cannot be stopped at this step.');

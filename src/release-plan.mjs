@@ -112,6 +112,16 @@ export function addEntry(changelog,entry,version){
   if(at<0)return changelog.replace(/\r\n/g,'\n').trimEnd()+'\n\n'+entry;
   return [...lines.slice(0,at),...entry.trimEnd().split('\n'),'',...lines.slice(at)].join('\n');
 }
+// The same changelog with another version in the heading of one entry. The date and
+// every edit stay.
+export function renameEntry(changelog,from,to){
+  const lines=String(changelog||'').replace(/\r\n/g,'\n').split('\n'),at=lines.findIndex(line=>heading(line)===from);
+  if(at<0)return '';
+  if(lines.some(line=>heading(line)===to))throw Error(CHANGELOG+' already has an entry for '+to+'.');
+  lines[at]=lines[at].replace(from,()=>to);
+  return lines.join('\n');
+}
+export const headingOf=(changelog,version)=>String(changelog||'').split('\n').find(line=>heading(line)===version)?.trim();
 // The text of one version, without its heading. Edits that you made in the pull request count.
 export function entryOf(changelog,version){
   const lines=String(changelog||'').replace(/\r\n/g,'\n').split('\n'),at=lines.findIndex(line=>heading(line)===version);

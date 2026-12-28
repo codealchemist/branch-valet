@@ -19,8 +19,8 @@ import {describe} from './privacy.mjs';
 import {locked} from './resource-registry.mjs';
 import {runs} from './open-consoles.mjs';
 import {trusted,untrusted} from './trust.mjs';
-import {CHANGELOG,RELEASE_BRANCH,RELEASE_CONFIG,RELEASE_LEVELS,addEntry,changelogEntry,chooseLevel,chosenIn,commitSignal,compareVersions,entryOf,listedIn,nextVersion,
-  parseConfig,parseNotes,parseSummary,plainVersion,releaseBody,signal} from './release-plan.mjs';
+import {CHANGELOG,RELEASE_BRANCH,RELEASE_CONFIG,RELEASE_LEVELS,addEntry,changelogEntry,chooseLevel,chosenIn,commitSignal,compareVersions,entryOf,headingOf,listedIn,nextVersion,
+  parseConfig,parseNotes,parseSummary,plainVersion,releaseBody,renameEntry,signal} from './release-plan.mjs';
 
 const exec=promisify(execFile);
 const IDENTITY={name:'BranchValet',email:'branch-valet@users.noreply.github.com'};
@@ -236,7 +236,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
   // How the step that was running ended.
   const settle=(status,text)=>change(run=>{
     for(const item of Object.values(run.steps))if(item.status==='running')Object.assign(item,{status,ended:Date.now(),...(text?{detail:text}:{})});
-    run.ended=Date.now();
+    run.ended=Date.now();delete run.renaming;
   });
   const twice=async run=>{try{return await run();}catch(error){step('Asking the agent once more · '+error.message);return run();}};
 
@@ -256,7 +256,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
   async function finish({anyway=false,context}={}){
     // Inside prepare(), the steps on screen belong to the next release.
     const mark=text=>context?step(text):at('tag',text);
-    const {base,tip,config}=context||await look(),closed=await releasePulls('closed'),clear=Object.fromEntries(['pr','url','held','forced','head','base','version','chosen','level','run'].map(key=>[key,undefined]));
+    const {base,tip,config}=context||await look(),closed=await releasePulls('closed'),clear=Object.fromEntries(['pr','url','held','forced','head','base','version','chosen','level','why','run'].map(key=>[key,undefined]));
     // You closed it without merging, so there is no release to follow.
     if(closed.some(pull=>pull.number===store.read().pr&&!pull.merged_at))store.save(clear);
     const pull=closed.filter(pull=>pull.merged_at&&pull.base.ref===base).sort((a,b)=>Date.parse(b.merged_at)-Date.parse(a.merged_at))[0];
@@ -347,6 +347,48 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     return '`npm run '+(scripts.check?'check':'test')+'` passed in isolation, the privacy check found nothing, and only the version and the changelog change.';
   }
 
+  const forcedBy=pull=>pull&&RELEASE_LEVELS.find(level=>pull.labels.some(label=>label.name==='release:'+level));
+  async function usable(chosen,version){
+    if(compareVersions(chosen,version)<=0)throw problem('The version '+chosen+' is not higher than the current one, '+version+'. Choose another one.');
+    if(await git.tag(chosen))throw problem('The tag v'+chosen+' already exists on GitHub. Choose another version.');
+  }
+  async function ours(open,remote){
+    if(await git.author(remote)!==IDENTITY.email)throw problem('The release pull request #'+open.number+' has commits that BranchValet did not make. Updating it would replace them. Merge it as it is, or run npm run release with --prepare --replace.');
+  }
+  // Only another version for the open pull request: the number in the npm files, in the
+  // heading of the changelog and in the pull request. The rest was written and tested
+  // before, so no agent and no tests run. What was merged since stays out until the next
+  // update. Returns null if the pull request does not have what this needs.
+  async function rename({open,wanted,context:{base,tip}}){
+    const state=store.read(),remote=await git.branch(open.head.ref),version=await git.versionAt(tip),old=remote&&await git.versionAt(remote);
+    if(!plainVersion(version)||!plainVersion(old))return null;
+    const forced=forcedBy(open),level=forced||(state.pr===open.number?state.level:undefined),chosen=wanted!=='auto',next=chosen?wanted:level&&nextVersion(version,level);
+    if(!next)return null;
+    if(chosen)await usable(next,version);
+    await ours(open,remote);
+    const before=await git.file(remote,CHANGELOG),changelog=next===old?before:renameEntry(before,old,next),checks=/^\*\*Checks:\*\* (.*)$/m.exec(open.body||'')?.[1],entry=entryOf(changelog,next);
+    if(!entry||!checks)return null;
+    change(run=>{run.renaming=true;});
+    at('version',old+' → '+next+' · '+(chosen?'your choice':level)+' · only the number changes');
+    let sha=remote;
+    if(next!==old){
+      const files={...await bump({manifest:await git.file(remote,'package.json'),lock:await git.file(remote,'package-lock.json'),version:next}),[CHANGELOG]:changelog};
+      ({sha}=await git.commit({onto:remote,files,message:'Release v'+next+'\n',parents:[remote]}));
+      const touched=await git.changed(remote,sha);
+      if(touched.some(file=>!Object.hasOwn(files,file)))throw problem('The release commit changes other files: '+touched.join(', '));
+    }
+    const said=' Only the version number changed after that.';
+    const body=releaseBody({entry:headingOf(changelog,next)+'\n\n'+entry+'\n',previous:version,version:next,level,why:state.why||'what was merged',prs:listedIn(open.body).map(number=>({number})),checks:checks.replace(said,'')+said,chosen});
+    // The same base as before, so that the console still sees what was merged since.
+    const from=state.pr===open.number&&state.base||await git.text('merge-base',tip,remote);
+    // The push itself checks the commit and the text for private data.
+    if(sha!==remote)await git.push({sha,branch:open.head.ref,base:from,expected:remote,texts:[{place:'PR description',scope:'github:pulls',text:body}]});
+    const pull=await ask('repos/'+repo+'/pulls/'+open.number,{method:'PATCH',body:{title:'Release v'+next,body}});
+    store.save({pr:pull.number,url:pull.html_url,version:next,chosen,level,base:from,head:sha,...(state.pr===open.number?{}:{forced:forced||null})});
+    change(run=>{run.version=next;});
+    return {pr:pull.number,url:pull.html_url,version:next,level,text:'PR #'+pull.number+' is now v'+next+' ('+(chosen?'your choice':level)+'). Only the number changed, so no agent or tests ran.'+(from===tip?'':' What was merged since its last update comes in with the next one.')};
+  }
+
   // Creates the release pull request, or brings the open one up to date.
   // version: the exact version for this release, or 'auto' to go back to the one that its
   // changes give. Without it, a version chosen earlier stays.
@@ -357,22 +399,22 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     if(finished?.held)throw problem(finished.text+' Decide on that first.');
     // The new tag is the start of the next release.
     if(finished)context.tip=await git.fetch(context.base);
+    const open=(await releasePulls('open')).find(pull=>pull.base.ref===context.base);
+    // The version was meant for that pull request, not for the one after it.
+    if(wanted&&!open&&(finished||followed))throw problem('The release pull request #'+(followed||finished.pr)+' is not open any more, so its version cannot change. A new release can be prepared.');
+    const renamed=wanted&&open&&!replace&&await rename({open,wanted,context});
+    if(renamed)return renamed;
     store.save({agent,run:{agent,started:Date.now(),steps:{}}});
     at('find','reading GitHub');
     const found=await plan(context),{base,tip,config,version,from}=found;
     change(run=>{run.from=version;run.deploy=config.deploy;run.prs=found.prs.map(pr=>({number:pr.number,title:pr.title,level:pr.signal?.level}));});
     detail('find',count(found.prs.length,'pull request')+(found.others.length?' and '+count(found.others.length,'commit'):'')+' since v'+version);
-    const open=(await releasePulls('open')).find(pull=>pull.base.ref===base);
-    // The version was meant for that pull request, not for the one after it.
-    if(wanted&&!open&&(finished||followed))throw problem('The release pull request #'+(followed||finished.pr)+' is not open any more, so its version cannot change. A new release can be prepared.');
     if(!found.prs.length&&!found.others.length)return {text:'Nothing was merged since v'+version+', so there is nothing to release.',finished};
-    const forced=open&&RELEASE_LEVELS.find(level=>open.labels.some(label=>label.name==='release:'+level));
+    const forced=forcedBy(open);
     const chosen=wanted==='auto'?undefined:wanted||chosenIn(open?.body);
-    if(chosen&&compareVersions(chosen,version)<=0)throw problem('The version '+chosen+' is not higher than the current one, '+version+'. Choose another one.');
-    if(chosen&&await git.tag(chosen))throw problem('The tag v'+chosen+' already exists on GitHub. Choose another version.');
+    if(chosen)await usable(chosen,version);
     const branch=open?.head.ref,remote=open?await git.branch(branch):'';
-    if(remote&&!replace&&await git.author(remote)!==IDENTITY.email)
-      throw problem('The release pull request #'+open.number+' has commits that BranchValet did not make. Updating it would replace them. Merge it as it is, or run npm run release with --prepare --replace.');
+    if(remote&&!replace)await ours(open,remote);
     const prs=await notesFor(found.prs,config),{level,why}=chooseLevel({version,prs,others:found.others,forced});
     if(!level&&!chosen)return {text:'Nothing merged since v'+version+' changes the version.',finished};
     const next=chosen||nextVersion(version,level),label=repo+' release v'+next;
@@ -408,7 +450,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     at('pull',open?'updating PR #'+open.number:'opening it');
     if(!same)await git.push({sha,branch:name,base:tip,expected:left||undefined,texts:[{place:'PR description',scope:'github:pulls',text:body}]});
     const pull=open?await ask('repos/'+repo+'/pulls/'+open.number,{method:'PATCH',body:{title,body}}):await ask('repos/'+repo+'/pulls',{method:'POST',body:{title,body,head:name,base}});
-    store.save({pr:pull.number,url:pull.html_url,version:next,chosen:Boolean(chosen),level,forced:forced||null,base:tip,head:sha,held:undefined});
+    store.save({pr:pull.number,url:pull.html_url,version:next,chosen:Boolean(chosen),level,why,forced:forced||null,base:tip,head:sha,held:undefined});
     change(run=>{run.pr=pull.number;run.version=next;run.steps.pull.detail='PR #'+pull.number;});
     // Only in the console, and only what would make this a breaking release.
     const breaking=level==='major'||chosen?[]:prs.filter(pr=>pr.doubt==='major');

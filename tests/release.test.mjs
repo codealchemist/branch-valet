@@ -180,20 +180,33 @@ test('a label on the release pull request changes the version in the same branch
 });
 
 test('you can set the exact version of an open release, and updates keep it',async t=>{
-  const {merge,make,pulls,show,asked,approve,at,remote,releases,git,checked}=await setup(t);
+  const {merge,make,pulls,show,asked,approve,at,remote,releases,git,checked,store}=await setup(t);
   await merge(10,{body:'Closes #30'});await make().prepare();
-  const item=pulls.find(pull=>pull.state==='open'),questions=asked.length,runs=checked.length;
+  const item=pulls.find(pull=>pull.state==='open'),questions=asked.length,runs=checked.length,first=await show('release/v1.1.0','CHANGELOG.md'),body=item.body;
   for(const [version,error] of [['1.0.0',/not higher/],['0.9.0',/not higher/],['v2',/of the form/]])await assert.rejects(make().prepare({version}),error);
   await make().prepare({version:'1.2.0'});
   assert.deepEqual([item.title,item.head.ref,pulls.filter(pull=>pull.state==='open').length],['Release v1.2.0','release/v1.1.0',1]);
   assert.equal(JSON.parse(await show('release/v1.1.0','package-lock.json')).packages[''].version,'1.2.0');
   assert.match(await show('release/v1.1.0','CHANGELOG.md'),/## v1\.2\.0/);
   assert.doesNotMatch(await show('release/v1.1.0','CHANGELOG.md'),/v1\.1\.0/);
-  assert.deepEqual([asked.length,checked.length],[questions,runs+1],'the checks run again, the agent does not');
-  await merge(11);item.labels=[{name:'release:major'}];await make().prepare();
-  assert.equal(item.title,'Release v1.2.0');
+  assert.equal(await show('release/v1.1.0','CHANGELOG.md'),first.replace('v1.1.0','v1.2.0'),'only the number');
+  assert.match(item.body,/1\.0\.0 → 1\.2\.0\*\*, the version that you chose[^]*passed in isolation[^\n]*Only the version number changed after that\.\n[^]*## v1\.2\.0/);
+  assert.ok(store.read().run.steps.tests.ended&&!store.read().run.renaming);
+  await make().prepare({version:'auto'});assert.equal(item.title,'Release v1.1.0');
+  assert.doesNotMatch(item.body,/that you chose|branch-valet-version/);assert.equal(item.body.replace(/ Only the version number changed after that\./,''),body);
+
+  // What is merged meanwhile waits for the next update, which keeps the version.
+  await merge(11);const base=store.read().base,made=await make().prepare({version:'1.2.0'});
+  assert.match(made.text,/merged since its last update comes in with the next one/);
+  assert.doesNotMatch(await show('release/v1.1.0','CHANGELOG.md'),/Change 11/);assert.equal(store.read().base,base,'so the console still sees that it is behind');
+  assert.deepEqual([asked.length,checked.length],[questions,runs],'no agent and no tests');
+  item.labels=[{name:'release:major'}];await make().prepare();
+  assert.equal(item.title,'Release v1.2.0');assert.match(await show('release/v1.1.0','CHANGELOG.md'),/Change 11/);
+  assert.ok(asked.length>questions&&checked.length===runs+1);
   await make().prepare({version:'auto'});assert.equal(item.title,'Release v2.0.0');
-  await make().prepare({version:'1.2.0'});
+  // Another computer knows only the pull request.
+  store.save({pr:undefined,base:undefined,level:undefined,run:undefined});
+  await make().prepare({version:'1.2.0'});assert.equal(checked.length,runs+1);assert.equal(store.read().pr,item.number);
   await approve(item);await merge(12);
   await assert.rejects(make().prepare({version:'1.4.0'}),/#\d+ is not open any more, so its version cannot change/);
   assert.equal(pulls.filter(pull=>pull.state==='open').length,0);
@@ -209,7 +222,7 @@ test('your own commits on the release branch are not replaced',async t=>{
   await git('fetch','-q',remote,item.head.ref);await git('switch','-qc','edit','FETCH_HEAD');
   const text=(await show('release/v1.1.0','CHANGELOG.md')).replace('About this release.','My own words.');
   await commit({'CHANGELOG.md':text+'\n'},'Better words');await git('push','-q',remote,'edit:release/v1.1.0');await git('switch','-q','main');
-  await assert.rejects(make().prepare(),/did not make/);
+  await assert.rejects(make().prepare(),/did not make/);await assert.rejects(make().prepare({version:'1.5.0'}),/did not make/);
   assert.match(await show('release/v1.1.0','CHANGELOG.md'),/My own words/);
   await approve(item,'squash');
   await make().finish();
