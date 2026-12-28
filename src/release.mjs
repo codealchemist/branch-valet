@@ -484,13 +484,22 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
       step('Another pull request was merged meanwhile · starting again');
     }
   }
-  // Offers the project the check for GitHub, as a pull request. The owner merges it.
-  async function installCheck(){
-    say('Reading GitHub');
+  // Whether the project has the check for GitHub, or a pull request for it. Only reads.
+  async function readCheck(){
     const {default_branch:base}=await ask('repos/'+repo),tip=await git.fetch(base),files=Object.fromEntries(CHECK_FILES.map(([path,source])=>[path,readFileSync(source,'utf8')]));
     const has=async commit=>(await Promise.all(Object.entries(files).map(async([path,text])=>await git.file(commit,path)===text))).every(Boolean);
-    if(await has(tip))return {text:'The base branch already has the current release check.'};
     const left=await git.branch(CHECK_BRANCH),open=(await ask('repos/'+repo+'/pulls?state=open&sort=updated&direction=desc&per_page=100')).find(pull=>!forkOf(pull,repo)&&pull.head.ref===CHECK_BRANCH);
+    return {base,tip,files,has,left,open,installed:await has(tip),outdated:Boolean(await git.file(tip,CHECK_FILES[0][0]))};
+  }
+  async function checkStatus(){
+    const {base,installed,outdated,open}=await readCheck();
+    return {base,installed,outdated,pr:open?.number,url:open?.html_url};
+  }
+  // Offers it as a pull request. The owner merges it.
+  async function installCheck(){
+    say('Reading GitHub');
+    const {base,tip,files,has,left,open,installed}=await readCheck();
+    if(installed)return {text:'The base branch already has the current release check.'};
     if(left&&await git.author(left)!==IDENTITY.email)throw problem('The branch '+CHECK_BRANCH+' has commits that BranchValet did not make. Merge or delete it first.');
     const title='Check that release pull requests change only the version',body=[
       'Adds a check for the release pull requests of BranchValet, the ones from a `'+RELEASE_BRANCH+'` branch. It fails if they change anything but the version in `package.json` and `package-lock.json`, and a new entry in `'+CHANGELOG+'`. For other pull requests it is skipped, which counts as passed.',
@@ -501,7 +510,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
       say('Pushing the check');
       // You asked for exactly these CI files, so there is nothing else to confirm.
       await git.push({sha,branch:CHECK_BRANCH,base:tip,expected:left||undefined,approved:await git.ciKey(sha,tip,left),texts:[{place:'PR description',scope:'github:pulls',text:body}]}).catch(error=>{
-        if(/refus[^]*workflow/i.test(error.stderr||error.message))throw problem('GitHub does not let your token add workflow files, so nothing was pushed. That is the safe setting. Run the same command with --here: it writes the files into the project folder, and you commit and push them yourself.');
+        if(/refus[^]*workflow/i.test(error.stderr||error.message))throw Object.assign(problem('GitHub does not let your token add workflow files, so nothing was pushed. That is the safe setting.'),{workflows:true});
         throw error;
       });
     }
@@ -529,7 +538,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
       throw error;
     }
   }
-  return {preview,installCheck,finish:options=>job(()=>finish(options)),prepare:options=>job(()=>untilCurrent(options))};
+  return {preview,checkStatus,installCheck,finish:options=>job(()=>finish(options)),prepare:options=>job(()=>untilCurrent(options))};
 }
 
 // For a token that may not push workflow files. The owner commits them.
@@ -551,6 +560,9 @@ export function previewText({version,next,level,why,prs,others,unknown,from,tagg
     ...(others.length?['','  Commits without a pull request:',...others.map(item=>'  '+item.sha.slice(0,7)+'  '+clean(item.subject).slice(0,90))]:[])].join('\n');
 }
 
+export const rootOf=async folder=>(await exec('git',['rev-parse','--show-toplevel'],{cwd:folder,timeout:20000})).stdout.trim();
+export const repositoryOf=async folder=>(await exec('gh',['repo','view','--json','nameWithOwner','--jq','.nameWithOwner'],{cwd:folder,timeout:20000})).stdout.trim();
+
 const USAGE=`Usage: npm run release -- <project-folder> [option]
   (none)        show what the next release would be, without writing anything
   --prepare     open the release pull request, or bring the open one up to date
@@ -567,10 +579,10 @@ async function main(argv){
   if(!folder||!local.includes(agent)||flags.some(flag=>!['--prepare','--replace','--finish','--anyway','--install-check','--here',...valued].includes(flag))||version!==undefined&&(!version||!flags.includes('--prepare'))||flags.includes('--here')&&!flags.includes('--install-check')||flags.includes('--install-check')&&flags.some(flag=>!['--install-check','--here'].includes(flag))){console.error(USAGE);process.exitCode=2;return;}
   requireMigrated();
   const cwd=resolve(folder.replace(/^~(?=$|\/)/,homedir()));
-  if(flags.includes('--here'))return console.log(writeCheck((await exec('git',['rev-parse','--show-toplevel'],{cwd,timeout:20000})).stdout.trim()));
-  const repo=(await exec('gh',['repo','view','--json','nameWithOwner','--jq','.nameWithOwner'],{cwd,timeout:20000})).stdout.trim();
+  if(flags.includes('--here'))return console.log(writeCheck(await rootOf(cwd)));
+  const repo=await repositoryOf(cwd);
   const work=release({repo,agent,say:text=>console.error(text)});
-  if(flags.includes('--install-check')){const result=await work.installCheck();console.log(result.text+(result.url?'\n'+result.url:''));}
+  if(flags.includes('--install-check')){const result=await work.installCheck().catch(error=>{if(error.workflows)error.message+=' Run the same command with --here: it writes the files into the project folder, and you commit and push them yourself.';throw error;});console.log(result.text+(result.url?'\n'+result.url:''));}
   else if(flags.includes('--prepare')||flags.includes('--finish')){
     const result=flags.includes('--prepare')?await work.prepare({replace:flags.includes('--replace'),version}):await work.finish({anyway:flags.includes('--anyway')});
     if(result?.finished)console.log(result.finished.text);

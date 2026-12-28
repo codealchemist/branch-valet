@@ -77,7 +77,7 @@ gh auth status
 npm start -- ../horizon-shelter
 ```
 
-`npm start` opens a menu with the Issues console, the [dashboard](docs/terminal-dashboard.md) and the [Duet connector](#connect-claude-duet). Nothing starts until you choose. Press Enter for the Issues console. To skip the menu, use `npm run issues -- ../horizon-shelter`, `npm run dashboard` or `npm run duet`. Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message.
+`npm start` opens a menu with the Issues console, the [dashboard](docs/terminal-dashboard.md), the [Duet connector](#connect-claude-duet) and the [release check](docs/releases.md#only-the-version-and-the-changelog), which it adds to a project on GitHub. Nothing starts until you choose. Press Enter for the Issues console. To skip the menu, use `npm run issues -- ../horizon-shelter`, `npm run dashboard` or `npm run duet`. Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message.
 
 All the work happens in the Issues console: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
 

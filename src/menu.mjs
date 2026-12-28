@@ -14,10 +14,11 @@ import {isOpen} from './open-tools.mjs';
 export const TOOLS=[
   {key:'i',name:'Issues console',about:'plan, assign, review and push',script:'dispatcher.mjs'},
   {key:'d',name:'Dashboard',about:'what is happening now, read-only',script:'live-dashboard.mjs',single:'dashboard'},
-  {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs',single:'duet'}
+  {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs',single:'duet'},
+  {key:'r',name:'Release check',about:'add it to a project on GitHub',script:'install-check.mjs'}
 ];
-// The Issues console is the only one that works on one project.
-export const argsFor=(tool,args)=>tool.key==='i'?args:[];
+// The Issues console works on one project. The release check offers that one first.
+export const argsFor=(tool,args)=>tool.key==='i'?args:tool.key==='r'?args.slice(0,1):[];
 // The dashboard and the connector open once. A second Issues console asks first, because the
 // one that is open can belong to other work.
 export const usable=(tool,folder,open=[])=>tool.single?!open.includes(tool.key):tool.key!=='i'||Boolean(folder);
@@ -38,7 +39,7 @@ export function menuLines({folder,selected,open=[],width=80,art=''}){
     const row=fitWidth((i===selected?'> ':'  ')+tool.key.toUpperCase()+'  '+tool.name.padEnd(17)+tool.about+(note?' · '+note:''),width);
     lines.push(i===selected?color(row,'30;103'):usable(tool,folder,open)?row:color(row,'90'));
   });
-  lines.push('',...(folder?[]:['For the Issues console: npm start -- <project-folder>','']),fitWidth('↑/↓ move   Enter open   I/D/C open directly   q quit',width));
+  lines.push('',...(folder?[]:['For the Issues console: npm start -- <project-folder>','']),fitWidth('↑/↓ move   Enter open   I/D/C/R open directly   q quit',width));
   return lines;
 }
 

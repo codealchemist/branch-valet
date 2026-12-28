@@ -97,7 +97,14 @@ A release pull request passes only if all of this is true:
 - `CHANGELOG.md` only gains lines, with one new entry above the others. You can edit that entry as you like.
 - The version is higher than before, and the same in both npm files, the changelog and the title of the pull request.
 
-BranchValet checks this before each push. **To check it on GitHub too**, also after someone else pushes to the pull request, install the check once in each project:
+BranchValet checks this before each push. **To check it on GitHub too**, also after someone else pushes to the pull request, install the check once in each project. Preparing releases needs no installation, only this check does.
+
+Run `npm start` and choose **Release check**, or press **r**. It lists the project that you started it with, then the GitHub projects in the folders next to it and next to BranchValet. **Another folder…** takes any path. It then says what it would do, and nothing changes until you choose:
+
+- **Open the pull request**, the usual way.
+- **Write the two files into the folder instead**, for a token without the Workflows permission. If GitHub refuses the pull request for that reason, it offers this again.
+
+The same without the menu:
 
 ```bash
 npm run release -- ../horizon-shelter --install-check
@@ -107,9 +114,9 @@ npm run release -- ../horizon-shelter --install-check
 2. Review and merge it.
 3. Open **Settings → Rules** of the repository and add `Release check` as a required status check for the base branch. GitHub may list it only after it ran once. Without this step, a failed check is shown but does not prevent the merge.
 
-**If your token has no Workflows permission**, which is the [recommended setting](../README.md#agent-configuration), GitHub refuses that push and nothing changes. Add `--here` to write the two files into the project folder instead, on whatever branch is checked out there. Then commit and push them with your own Git sign-in, or add them on the GitHub website. The token needs no new permission, and later releases do not need it either.
+**If your token has no Workflows permission**, which is the [recommended setting](../README.md#agent-configuration), GitHub refuses that push and nothing changes. Choose the second option, or add `--here` to the command, to write the two files into the project folder instead, on whatever branch is checked out there. Then commit and push them with your own Git sign-in, or add them on the GitHub website. The token needs no new permission, and later releases do not need it either.
 
-After an update of BranchValet, the same command brings the two files up to date, or says that they are.
+After an update of BranchValet, the same option or command brings the two files up to date, or says that they are.
 
 **How it works.** It runs for release pull requests, the ones from a `release/v` branch. For others it is skipped, which GitHub counts as passed. It takes the script from the base branch, has read-only permission and no secrets, and does not check out or run anything of the pull request. It runs again after a push or a new title.
 
