@@ -10,12 +10,13 @@ import {homedir,tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual,promisify} from 'node:util';
-import {bareRepository,gitTransport,textPrivacy} from './git-transport.mjs';
+import {bareRepository,ciChanges,ciDiff,gitTransport,textPrivacy} from './git-transport.mjs';
 import {branchIssue} from './issue-prs.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {clean,local,providerName} from './pr-model.mjs';
 import {consult,runTests} from './pr-workers.mjs';
 import {describe} from './privacy.mjs';
+import {checkRelease} from './release-guard.mjs';
 import {locked} from './resource-registry.mjs';
 import {runs} from './open-consoles.mjs';
 import {trusted,untrusted} from './trust.mjs';
@@ -23,6 +24,9 @@ import {CHANGELOG,RELEASE_BRANCH,RELEASE_CONFIG,RELEASE_LEVELS,addEntry,changelo
   parseConfig,parseNotes,parseSummary,plainVersion,releaseBody,renameEntry,signal} from './release-plan.mjs';
 
 const exec=promisify(execFile);
+// The check for GitHub: where a project has it, and the file here that it is a copy of.
+const CHECK_FILES=['release-guard.mjs','release-guard.yml'].map(name=>['.github/workflows/'+name,fileURLToPath(new URL('./'+name,import.meta.url))]);
+const CHECK_BRANCH='branch-valet/release-check';
 const IDENTITY={name:'BranchValet',email:'branch-valet@users.noreply.github.com'};
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
 const problem=message=>Object.assign(Error(message),{expected:true});
@@ -64,7 +68,7 @@ export function releaseGit({repo,run=exec,scan,root,bare=bareRepository,transpor
   async function fetch(base){
     await open();
     await host('fetch','-q','--no-tags','--prune','--no-write-fetch-head',url,'+refs/heads/'+base+':'+space+'heads/base',
-      '+refs/heads/'+RELEASE_BRANCH+'*:'+space+'heads/'+RELEASE_BRANCH+'*','+refs/tags/v*:'+space+'tags/v*');
+      '+refs/heads/'+RELEASE_BRANCH+'*:'+space+'heads/'+RELEASE_BRANCH+'*','+refs/heads/branch-valet/*:'+space+'heads/branch-valet/*','+refs/tags/v*:'+space+'tags/v*');
     return text('rev-parse','--verify',space+'heads/base^{commit}');
   }
   const has=(ancestor,commit)=>host('merge-base','--is-ancestor',ancestor,commit).then(()=>true,()=>false);
@@ -94,22 +98,39 @@ export function releaseGit({repo,run=exec,scan,root,bare=bareRepository,transpor
     const head=names.slice(-3000);
     return head+'\n'+(body.length>limit?body.slice(0,limit)+'\n[cut: '+(body.length-limit)+' more characters]':body);
   }
-  // Writes files at the root of the project on top of a commit, without a checkout.
-  async function commit({onto,files,message,parents}){
-    const entries=(await host('--no-replace-objects','ls-tree','-z',onto)).split('\0').filter(Boolean).map(line=>/^(\d+) (\w+) ([a-f0-9]+)\t([\s\S]*)$/.exec(line).slice(1));
-    for(const [name,content] of Object.entries(files)){
-      const id=(await feed(['hash-object','-w','--stdin'],content)).trim(),old=entries.find(entry=>entry[3]===name);
-      if(old&&!/^100/.test(old[0]))throw problem(name+' is not a normal file in this project.');
+  // A folder with other content in some files: {path: text}. onto may be empty.
+  async function write(onto,files){
+    const entries=onto?(await host('--no-replace-objects','ls-tree','-z',onto)).split('\0').filter(Boolean).map(line=>/^(\d+) (\w+) ([a-f0-9]+)\t([\s\S]*)$/.exec(line).slice(1)):[];
+    const folders=new Map();
+    for(const [path,content] of Object.entries(files)){
+      const [name,...rest]=path.split('/'),old=entries.find(entry=>entry[3]===name);
+      if(old&&!(rest.length?/^040000/:/^100/).test(old[0]))throw problem(name+' is not a normal '+(rest.length?'folder':'file')+' in this project.');
+      if(rest.length){folders.set(name,{...folders.get(name),[rest.join('/')]:content});continue;}
+      const id=(await feed(['hash-object','-w','--stdin'],content)).trim();
       if(old)old[2]=id;else entries.push(['100644','blob',id,name]);
     }
-    const tree=(await feed(['mktree','-z'],entries.map(([mode,type,id,name])=>mode+' '+type+' '+id+'\t'+name+'\0').join(''))).trim();
+    for(const [name,inside] of folders){
+      const old=entries.find(entry=>entry[3]===name),id=await write(old?.[2],inside);
+      if(old)old[2]=id;else entries.push(['040000','tree',id,name]);
+    }
+    return (await feed(['mktree','-z'],entries.map(([mode,type,id,name])=>mode+' '+type+' '+id+'\t'+name+'\0').join(''))).trim();
+  }
+  // Writes files of the project on top of a commit, without a checkout.
+  async function commit({onto,files,message,parents}){
+    const tree=await write(onto,files);
     const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
     for(const who of ['AUTHOR','COMMITTER'])Object.assign(env,{['GIT_'+who+'_NAME']:IDENTITY.name,['GIT_'+who+'_EMAIL']:IDENTITY.email});
     return {tree,sha:(await feed(['commit-tree',tree,...parents.flatMap(parent=>['-p',parent]),'-F','-'],message,{env})).trim()};
   }
   const archive=sha=>['git',['--git-dir='+path,'--no-replace-objects','archive','--format=tar.gz','--prefix=project/',sha]];
-  const changed=async(from,to)=>(await host('--no-replace-objects','diff','--name-only','--no-renames','-z',from,to)).split('\0').filter(Boolean).sort();
-  return {text,fetch,has,file,branch,tag,commits,versionAt,versionStart,patch,commit,archive,changed,privacy:checks.privacy,push:checks.push,
+  // Stops unless a commit changes only the version and the changelog.
+  async function onlyRelease(base,head,title){
+    const problems=await checkRelease({git:host,base,head,title});
+    if(problems.length)throw problem('The release would change more than the version and the changelog, so nothing was pushed: '+problems.join(' '));
+  }
+  // The key of the CI files that a push would change. Whoever pushes them needs it.
+  const ciKey=async(sha,base,expected)=>ciChanges(await host(...ciDiff(base,sha)),expected?await host(...ciDiff(expected,sha)):undefined).key;
+  return {text,fetch,has,file,branch,tag,commits,versionAt,versionStart,patch,commit,archive,onlyRelease,ciKey,privacy:checks.privacy,push:checks.push,
     author:sha=>text('log','-1','--format=%ae',sha),treeOf:sha=>text('rev-parse',sha+'^{tree}')};
 }
 
@@ -374,9 +395,8 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     if(next!==old){
       const files={...await bump({manifest:await git.file(remote,'package.json'),lock:await git.file(remote,'package-lock.json'),version:next}),[CHANGELOG]:changelog};
       ({sha}=await git.commit({onto:remote,files,message:'Release v'+next+'\n',parents:[remote]}));
-      const touched=await git.changed(remote,sha);
-      if(touched.some(file=>!Object.hasOwn(files,file)))throw problem('The release commit changes other files: '+touched.join(', '));
     }
+    await git.onlyRelease(tip,sha,'Release v'+next);
     const said=' Only the version number changed after that.';
     const body=releaseBody({entry:headingOf(changelog,next)+'\n\n'+entry+'\n',previous:version,version:next,level,why:state.why||'what was merged',prs:listedIn(open.body).map(number=>({number})),checks:checks.replace(said,'')+said,chosen});
     // The same base as before, so that the console still sees what was merged since.
@@ -435,9 +455,8 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     const name=branch||RELEASE_BRANCH+next,left=remote||await git.branch(name);
     if(left&&!open&&await git.author(left)!==IDENTITY.email)throw problem('The branch '+name+' already exists with other commits. Delete or rename it first.');
     const made=await git.commit({onto:tip,files,message:'Release v'+next+'\n',parents:left?[left,tip]:[tip]});
-    const touched=await git.changed(tip,made.sha),allowed=Object.keys(files);
-    if(touched.some(file=>!allowed.includes(file)))throw problem('The release commit changes other files: '+touched.join(', '));
     const same=left&&await git.treeOf(left)===made.tree&&await git.has(tip,left),sha=same?left:made.sha,title='Release v'+next;
+    await git.onlyRelease(tip,sha,title);
     at('privacy','the commit');
     const {findings}=await git.privacy({sha,base:tip,expected:left||undefined,texts:[{place:'PR description',scope:'github:pulls',text:entry}]});
     if(findings.length)throw problem('The privacy check found something in the release, so nothing was pushed: '+findings.slice(0,5).map(describe).join('; ')+'. If it is fine, allow it in .branch-valet/privacy.json.');
@@ -464,6 +483,30 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
       step('Another pull request was merged meanwhile · starting again');
     }
   }
+  // Offers the project the check for GitHub, as a pull request. The owner merges it.
+  async function installCheck(){
+    say('Reading GitHub');
+    const {default_branch:base}=await ask('repos/'+repo),tip=await git.fetch(base),files=Object.fromEntries(CHECK_FILES.map(([path,source])=>[path,readFileSync(source,'utf8')]));
+    const has=async commit=>(await Promise.all(Object.entries(files).map(async([path,text])=>await git.file(commit,path)===text))).every(Boolean);
+    if(await has(tip))return {text:'The base branch already has the current release check.'};
+    const left=await git.branch(CHECK_BRANCH),open=(await ask('repos/'+repo+'/pulls?state=open&sort=updated&direction=desc&per_page=100')).find(pull=>!forkOf(pull,repo)&&pull.head.ref===CHECK_BRANCH);
+    if(left&&await git.author(left)!==IDENTITY.email)throw problem('The branch '+CHECK_BRANCH+' has commits that BranchValet did not make. Merge or delete it first.');
+    const title='Check that release pull requests change only the version',body=[
+      'Adds a check for the release pull requests of BranchValet, the ones from a `'+RELEASE_BRANCH+'` branch. It fails if they change anything but the version in `package.json` and `package-lock.json`, and a new entry in `'+CHANGELOG+'`. For other pull requests it is skipped, which counts as passed.',
+      'It runs the script of the base branch, with read-only permission and without secrets. It does not check out or run anything of the pull request.',
+      '**After you merge this**, make it required: in the [rules of the repository](https://github.com/'+repo+'/settings/rules), add the status check `Release check` to the rule of `'+base+'`. It may only be listed after it ran once.'].join('\n\n');
+    if(!left||!await has(left)||!await git.has(tip,left)){
+      const {sha}=await git.commit({onto:tip,files,message:title+'\n',parents:left?[left,tip]:[tip]});
+      say('Pushing the check');
+      // You asked for exactly these CI files, so there is nothing else to confirm.
+      await git.push({sha,branch:CHECK_BRANCH,base:tip,expected:left||undefined,approved:await git.ciKey(sha,tip,left),texts:[{place:'PR description',scope:'github:pulls',text:body}]}).catch(error=>{
+        if(/refus[^]*workflow/i.test(error.stderr||error.message))throw problem('GitHub does not let your token add workflow files, so nothing was pushed. That is the safe setting. Run the same command with --here: it writes the files into the project folder, and you commit and push them yourself.');
+        throw error;
+      });
+    }
+    const pull=open||await ask('repos/'+repo+'/pulls',{method:'POST',body:{title,body,head:CHECK_BRANCH,base}});
+    return {pr:pull.number,url:pull.html_url,text:'The release check is ready to review in PR #'+pull.number+'. After the merge, make "Release check" a required status check.'};
+  }
   // One run at a time for each repository, whoever starts it.
   async function job(work){
     const {job:old}=store.read();
@@ -485,7 +528,16 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
       throw error;
     }
   }
-  return {preview,finish:options=>job(()=>finish(options)),prepare:options=>job(()=>untilCurrent(options))};
+  return {preview,installCheck,finish:options=>job(()=>finish(options)),prepare:options=>job(()=>untilCurrent(options))};
+}
+
+// For a token that may not push workflow files. The owner commits them.
+export function writeCheck(folder){
+  for(const [path,source] of CHECK_FILES){
+    mkdirSync(join(folder,path,'..'),{recursive:true});
+    writeFileSync(join(folder,path),readFileSync(source));
+  }
+  return 'Wrote '+CHECK_FILES.map(([path])=>path).join(' and ')+' in '+folder+'. Commit them in a branch and open a pull request. After the merge, make "Release check" a required status check.';
 }
 
 export function previewText({version,next,level,why,prs,others,unknown,from,tagged}){
@@ -505,16 +557,20 @@ const USAGE=`Usage: npm run release -- <project-folder> [option]
   --replace     with --prepare: also replace commits that others added to it
   --finish      tag and release a merged release pull request
   --anyway      with --finish: also when a merged pull request is not in its changelog
-  --agent NAME  claude (default) or codex`;
+  --agent NAME  claude (default) or codex
+  --install-check  open a pull request with the GitHub check for release pull requests
+  --here        with --install-check: write its files into the project folder instead`;
 async function main(argv){
   const flags=argv.filter(item=>item.startsWith('--')),valued=['--agent','--version'],valueOf=name=>argv.includes(name)?argv[argv.indexOf(name)+1]||'':undefined;
   const agent=valueOf('--agent')??'claude',version=valueOf('--version'),folder=argv.find((item,i)=>!item.startsWith('--')&&!valued.includes(argv[i-1]));
-  if(!folder||!local.includes(agent)||flags.some(flag=>!['--prepare','--replace','--finish','--anyway',...valued].includes(flag))||version!==undefined&&(!version||!flags.includes('--prepare'))){console.error(USAGE);process.exitCode=2;return;}
+  if(!folder||!local.includes(agent)||flags.some(flag=>!['--prepare','--replace','--finish','--anyway','--install-check','--here',...valued].includes(flag))||version!==undefined&&(!version||!flags.includes('--prepare'))||flags.includes('--here')&&!flags.includes('--install-check')||flags.includes('--install-check')&&flags.some(flag=>!['--install-check','--here'].includes(flag))){console.error(USAGE);process.exitCode=2;return;}
   requireMigrated();
   const cwd=resolve(folder.replace(/^~(?=$|\/)/,homedir()));
+  if(flags.includes('--here'))return console.log(writeCheck((await exec('git',['rev-parse','--show-toplevel'],{cwd,timeout:20000})).stdout.trim()));
   const repo=(await exec('gh',['repo','view','--json','nameWithOwner','--jq','.nameWithOwner'],{cwd,timeout:20000})).stdout.trim();
   const work=release({repo,agent,say:text=>console.error(text)});
-  if(flags.includes('--prepare')||flags.includes('--finish')){
+  if(flags.includes('--install-check')){const result=await work.installCheck();console.log(result.text+(result.url?'\n'+result.url:''));}
+  else if(flags.includes('--prepare')||flags.includes('--finish')){
     const result=flags.includes('--prepare')?await work.prepare({replace:flags.includes('--replace'),version}):await work.finish({anyway:flags.includes('--anyway')});
     if(result?.finished)console.log(result.finished.text);
     console.log(result?result.text+(result.url?'\n'+result.url:''):'There is no merged release to tag.');

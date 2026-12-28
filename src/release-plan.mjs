@@ -1,6 +1,7 @@
 // What a release contains: the level of each merged pull request, the next version and
 // the texts. It only works on data. release.mjs reads GitHub and Git, and asks the agent.
 import {clean} from './pr-model.mjs';
+import {compareVersions,heading,plainVersion} from './release-guard.mjs';
 
 export const RELEASE_LEVELS=['major','minor','patch'];
 export const RELEASE_BRANCH='release/v';
@@ -62,11 +63,7 @@ export function commitSignal(message){
 }
 
 const VERSION=/^(\d+)\.(\d+)\.(\d+)$/;
-export const plainVersion=text=>VERSION.test(text||'');
-export function compareVersions(a,b){
-  const [x,y]=[a,b].map(text=>VERSION.exec(text).slice(1).map(Number));
-  return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];
-}
+export {compareVersions,plainVersion};
 export function nextVersion(version,level){
   const [major,minor,patch]=VERSION.exec(version).slice(1).map(Number);
   return level==='major'?major+1+'.0.0':level==='minor'?major+'.'+(minor+1)+'.0':major+'.'+minor+'.'+(patch+1);
@@ -102,7 +99,6 @@ export function changelogEntry({repo,version,date,summary,prs,others=[]}){
   if(others.length)parts.push('### Other commits\n\n'+others.map(item=>'- '+plainText(item.subject,200)+' ('+link('commit/'+item.sha,item.sha.slice(0,7))+')').join('\n'));
   return parts.filter(Boolean).join('\n\n')+'\n';
 }
-const heading=line=>/^## \[?v?(\d+\.\d+\.\d+)\b/.exec(line)?.[1];
 // Puts the entry above the ones of earlier versions.
 export function addEntry(changelog,entry,version){
   if(!changelog?.trim())return '# Changelog\n\nEvery release of this project, the newest first.\n\n'+entry;

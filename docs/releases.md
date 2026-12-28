@@ -43,7 +43,7 @@ The header of all three views has one line for each agent that BranchValet runs 
 
 ## What the pull request changes
 
-Only `package.json`, `package-lock.json` and `CHANGELOG.md`. The changelog gets one entry above the older ones, with:
+Only `package.json`, `package-lock.json` and `CHANGELOG.md`, which is [checked](#only-the-version-and-the-changelog). The changelog gets one entry above the older ones, with:
 
 - A short summary of the whole release, first.
 - Every merged pull request, with its related issues and one sentence on what it changed, under **Breaking changes**, **Features**, **Fixes** or **Maintenance**.
@@ -83,8 +83,39 @@ At the tag of the current version, such as `v1.0.0`. Without that tag, at the co
 Before anything is pushed:
 
 - `npm version` runs in an empty folder with only the two npm files and without their scripts. The release stops if anything but the version changes.
+- The release commit is compared with the base branch, to see that [only the version and the changelog](#only-the-version-and-the-changelog) change. A version change is checked too.
 - The [privacy check](../README.md#privacy-check) reads the texts and the commit. A private value in a text of the agent becomes `[removed]`. Anything else that it finds stops the release. If it is fine, allow it in `.branch-valet/privacy.json`.
 - The project's own `check` or `test` script runs in the isolated container, as for any other work. A failure stops the release. Without such a script or a `package-lock.json`, the pull request says that nothing was run.
+
+### Only the version and the changelog
+
+A release pull request passes only if all of this is true:
+
+- No other file than `CHANGELOG.md`, `package.json` and `package-lock.json` changes, and none of them changes its file mode.
+- `package.json` is the same without its `version`.
+- `package-lock.json` is the same without the version of the project, so a new or updated dependency fails.
+- `CHANGELOG.md` only gains lines, with one new entry above the others. You can edit that entry as you like.
+- The version is higher than before, and the same in both npm files, the changelog and the title of the pull request.
+
+BranchValet checks this before each push. **To check it on GitHub too**, also after someone else pushes to the pull request, install the check once in each project:
+
+```bash
+npm run release -- ../horizon-shelter --install-check
+```
+
+1. It opens a pull request with two files in `.github/workflows`: `release-guard.mjs`, the same script that BranchValet runs, and `release-guard.yml`, which runs it.
+2. Review and merge it.
+3. Open **Settings → Rules** of the repository and add `Release check` as a required status check for the base branch. GitHub may list it only after it ran once. Without this step, a failed check is shown but does not prevent the merge.
+
+**If your token has no Workflows permission**, which is the [recommended setting](../README.md#agent-configuration), GitHub refuses that push and nothing changes. Add `--here` to write the two files into the project folder instead, on whatever branch is checked out there. Then commit and push them with your own Git sign-in, or add them on the GitHub website. The token needs no new permission, and later releases do not need it either.
+
+After an update of BranchValet, the same command brings the two files up to date, or says that they are.
+
+**How it works.** It runs for release pull requests, the ones from a `release/v` branch. For others it is skipped, which GitHub counts as passed. It takes the script from the base branch, has read-only permission and no secrets, and does not check out or run anything of the pull request. It runs again after a push or a new title.
+
+**What it does not cover.** GitHub takes `release-guard.yml` itself from the pull request, so somebody with write access could change that file there to make the check pass. The changed file is visible in the pull request, and an agent's push of it needs [your confirmation](security-architecture.md). The variant of the workflow that always uses the base branch, `pull_request_target`, is [blocked by default in public repositories](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2).
+
+### Agent and data
 
 The agent has no tools and no GitHub access. It gets the pull requests, their issue labels and their changes, cut to a fixed size, as untrusted data. The text of authors [without a role in the repository](security-architecture.md#who-can-take-part) is left out.
 
@@ -95,6 +126,7 @@ The agent has no tools and no GitHub access. It gets the pull requests, their is
 | The release pull request has commits that BranchValet did not make | You or someone else edited it, so it is not updated. Merge it as it is, or replace those commits with `--prepare --replace` |
 | The version was not tagged, because a pull request was merged before it and is not in its changelog | Something was merged between the last update and your merge. Press **R**, then **t**, to tag it and add those pull requests to the notes on GitHub. Duet offers the same as `release-tag`, with a confirmation button |
 | The tag already exists on another commit | A tag is never moved. Find out where it comes from, and delete it yourself if it is wrong |
+| The release would change more than the version and the changelog | The message names the file or value. Nothing was pushed. Fix the base branch if the cause is there, for example a `package-lock.json` that is not valid, and prepare the release again |
 | The checks of the project failed | Fix them on the base branch with a normal pull request, then prepare the release again |
 
 A failed step is not repeated by itself. Press **R** to see why it stopped and try again. The answers of the agent are kept, so a second try does not ask for them again.
@@ -130,7 +162,7 @@ npm run release -- ../horizon-shelter --prepare --version 1.2.0    # Same, with 
 npm run release -- ../horizon-shelter --finish     # Tag and release a merged one
 ```
 
-`--agent codex` uses Codex instead of Claude. `--finish --anyway` tags although pull requests are missing from the changelog.
+`--agent codex` uses Codex instead of Claude. `--install-check` adds the [check for GitHub](#only-the-version-and-the-changelog). `--finish --anyway` tags although pull requests are missing from the changelog.
 
 ## Limits
 
