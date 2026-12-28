@@ -206,7 +206,7 @@ In the Issues console, a push from this view or from the PR list returns the iss
 
 ### Fix an issue in a discussion
 
-**D** on a held issue, or **1** / **2** and then **2** on any issue, starts a discussion in the checkout of the issue. First you choose the mode:
+**D** on a held issue, or **W** and then **2** for Claude or **4** for Codex on any issue, starts a discussion in the checkout of the issue. First you choose the mode:
 
 - **1** **Read-only:** the agent reads the code and answers. It cannot change files, commit or publish.
 - **e** **Edit mode:** the agent can also change files, run checks, merge the base branch to resolve conflicts and commit. It cannot reach GitHub.
@@ -239,7 +239,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
 | **p** / **i** | **p** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
-| **<** / **>** | Go round issues, pull requests and [releases](docs/releases.md#the-release-view) | Same. PR Dispatcher has only its own list |
+| **1** / **2** / **3** | Go to the issues, the pull requests or the [releases](docs/releases.md#the-release-view). Inside an open menu, they choose from that menu | Same. PR Dispatcher has only its own list, where they only choose from a menu |
 | **w** | Start or resume implementation. If the PR of an issue in review has conflicts, same as **x** with the PR's own agent | Start assigned review or test |
 | **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level) | Return to the issues |
 | **d** | Same as **w** | View diff |
@@ -248,7 +248,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **Space** | [Pause](#pause-an-issue-or-pr) the selected issue, or resume it, after **y** | Same, for the PR and its issue. PR Dispatcher has no pause |
 | **A** | Pause all, so that no new work starts, or resume, after **y** | — |
 | **s** | Stop the agent of the issue | — |
-| **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
+| **W** | Agents: **1** work or **2** discussion with Claude, **3** work or **4** discussion with Codex | — |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
 | **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode. **R**: the [releases](docs/releases.md#the-release-view), with the open one first | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |

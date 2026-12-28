@@ -278,10 +278,10 @@ function openReleases(){
  s.review=releaseScreen;draw();
  return releaseScreen.app.refresh();
 }
-// The three views of the console. Each keeps its place while another one is open.
+// The three views of the console, on 1, 2 and 3. Each keeps its place while another one is open.
 const VIEWS=["issues","pulls","releases"];
 function goView(where){
- const now=releasesOpen()?"releases":pullsOpen()?"pulls":"issues",next=VIEWS.includes(where)?where:VIEWS[(VIEWS.indexOf(now)+(where==="<"?VIEWS.length-1:1))%VIEWS.length];
+ const now=releasesOpen()?"releases":pullsOpen()?"pulls":"issues",next=VIEWS[Number(where)-1]||where;
  if(next===now)return;
  if(next==="releases")return openReleases();
  return next==="pulls"?openPulls(now==="releases"):closePulls();
@@ -289,8 +289,8 @@ function goView(where){
 // Above the header, when there is room for one more line.
 function viewTabs(active){
  if((process.stdout.rows||30)<24)return;
- const {version,pr}=s.repo?releases().saved():{},pulls=linkedPrs().loaded()?" "+linkedPrs().details().length:"";
- return {active,items:[["issues","Issues"+(s.issues.length?" "+s.issues.length:"")],["pulls","Pull requests"+pulls],["releases","Releases"+(pr?" · v"+version+" open":"")+(s.repo&&releases().working()?" "+loadingFrame():"")]]};
+ const {version,pr}=s.repo?releases().saved():{},pulls=linkedPrs().loaded()?" · "+linkedPrs().details().length:"";
+ return {active,items:[["issues","Issues"+(s.issues.length?" · "+s.issues.length:"")],["pulls","Pull requests"+pulls],["releases","Releases"+(pr?" · v"+version+" open":"")+(s.repo&&releases().working()?" "+loadingFrame():"")]]};
 }
 function askPauseAll(){
  confirmFirst({label:s.paused?"Resume all":"Pause all",
@@ -708,7 +708,10 @@ function menuRows(){
  ];
  if(s.menuMode==="agent-mode"){
   return [
-   [workButton(s.pendingAgent,"1"),{label:"Discuss",shortcut:"2",action:()=>chooseDiscussion(s.pendingAgent)}],
+   Object.keys(cfg.agentCommands||{}).flatMap((agent,i)=>{
+    const name=providerName(runtimeProvider(agent)),work=workButton(agent,String(2*i+1));
+    return [{...work,label:name+" · "+work.label},{label:name+" · Discuss",shortcut:String(2*i+2),action:()=>chooseDiscussion(agent)}];
+   }),
    [backButton],
    containerItems()
   ];
@@ -732,9 +735,8 @@ function menuRows(){
    containerItems()
   ];
  }
- const agents=Object.keys(cfg.agentCommands||{});
- const keys="1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
- const agentItems=agents.map((agent,i)=>({label:agent.replace(/^agent:/,""),shortcut:keys[i]||"",action:()=>{s.pendingAgent=agent;s.menuMode="agent-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();}}));
+ // Work or a discussion with an agent that you name, whatever the labels say.
+ const agentsItem={label:"Agents",shortcut:"W",action:()=>{s.menuMode="agent-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();}};
  const fixed=[
   {label:draftsLabel(),shortcut:"n",action:openDrafts},
   {label:"Stats",shortcut:"m",action:()=>{s.menuMode="stats";s.menuRow=0;s.menuIndexes=[0,0,0];draw();}},
@@ -750,7 +752,7 @@ function menuRows(){
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...conflictButton(),...pauseButton(),...readReviewButton(),...captureButton(),...reviewButtons(),...chooseButton(),flowButton(),...stepsButton(),...agentItems,...fixed.slice(1,4)],
+  [...haltButtons(),workButton(),...conflictButton(),...pauseButton(),...readReviewButton(),...captureButton(),...reviewButtons(),...chooseButton(),flowButton(),...stepsButton(),agentsItem,...fixed.slice(1,4)],
   [fixed[0],{label:"Pull requests",shortcut:"p",action:openPulls},...fixed.slice(4)],
   containerItems()
  ];
@@ -839,13 +841,11 @@ function haltButtons(){
 }
 function menuPath(){
  const name=agent=>agent.replace(/^agent:/,"").replace(/^./,c=>c.toUpperCase());
- const parent=mode=>mode.menuMode==="auto"?["Turn Auto on"]:mode.menuMode==="confirm"?[mode.confirm.label]:mode.menuMode==="stats"?["Stats"]:mode.menuMode==="agent-mode"?[name(mode.pendingAgent)]:
+ const parent=mode=>mode.menuMode==="auto"?["Turn Auto on"]:mode.menuMode==="confirm"?[mode.confirm.label]:mode.menuMode==="stats"?["Stats"]:mode.menuMode==="agent-mode"?["Agents"]:
   mode.menuMode==="work-agent"?[workButton().label]:mode.menuMode==="labels"?["Labels"]:[];
  if(s.labelPicker)return ["Labels"];
  if(s.menuMode!=="container-mode")return parent(s);
- const trail=parentMenu?parent(parentMenu):[];
- const agent=name(s.pendingAgent);
- return [...trail,trail.at(-1)===agent?"Containers":agent+" containers"];
+ return [...(parentMenu?parent(parentMenu):[]),name(s.pendingAgent)+" containers"];
 }
 function footerLines(width=process.stdout.columns||120){
  const rows=menuRows();
@@ -965,7 +965,7 @@ function draw(){
  }
  a.push(...detailLines.slice(s.detailScroll,s.detailScroll+detailAvailable).map(line=>"  "+line));
  while(a.length<h-bottomLines)a.push("");
- const work=statusFor(selected,s.menuMode==="agent-mode"?s.pendingAgent:undefined);
+ const work=statusFor(selected);
  const focus=menuRows()[s.menuRow]?.[s.menuIndexes[s.menuRow]];
  const hint=s.containerDetails||s.errorLoading||s.errorViewer?"Esc returns to the previous menu.":
   s.labelPicker?"Esc cancels label changes.":
@@ -1778,7 +1778,7 @@ function key(k){
   draw();return;
  }
  if(k==="g")return jumpToWork();
- if((k==="<"||k===">")&&s.menuMode==="main")return goView(k);
+ if(/^[123]$/.test(k)&&s.menuMode==="main")return goView(k);
  // P opened the pull requests before p did.
  const typed=k==="P"&&s.menuMode==="main"?"p":k,shortcut=menuRows().flat().find(item=>item.shortcut===typed);
  if(shortcut)return runMenuItem(shortcut);

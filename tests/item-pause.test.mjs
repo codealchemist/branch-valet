@@ -117,7 +117,7 @@ test('w fixes the conflicts of the PR of an issue in review, after P or h',async
   assert.equal(pullWork.busy.size,0,'nothing starts before P or h');
   key(esc);assert.equal(s.menuMode,'main');
   // Choosing an agent on the issue chooses who fixes them.
-  key('1');key('1');assert.match(s.confirm.title,/^Claude merges main into #36/);
+  key('W');key('1');assert.match(s.confirm.title,/^Claude merges main into #36/);
   key(esc);key(esc);
   pullWork.busy.set('claude',{number:36,issues:[42],role:'fix',started:Date.now()});
   assert.match(work().reason,/being worked on/);pullWork.busy.clear();

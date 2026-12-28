@@ -57,11 +57,11 @@ export function jobLines(jobs,width,{frame='',limit=3}={}){
   return lines;
 }
 
-// The views that < and > go through. tabs: {active, items: [[id, text]]}.
+// The views, each with the number that opens it. tabs: {active, items: [[id, text]]}.
 function tabLine({active,items},width){
-  const plain=items.map(([id,text])=>id===active?'['+text+']':' '+text+' ').join('│'),hint='   < > change view';
+  const cells=items.map(([id,text],i)=>[id===active,(id===active?'‹':' ')+'['+(i+1)+'] '+text+(id===active?'›':' ')]),plain=cells.map(([,text])=>text).join('│');
   if(plain.length>width)return color(cut(plain,width),'36');
-  return items.map(([id,text])=>id===active?color('['+text+']','30;103'):color(' '+text+' ','36')).join(color('│','90'))+((plain+hint).length<=width?color(hint,'90'):'');
+  return cells.map(([on,text])=>color(text,on?'30;103':'36')).join(color('│','90'));
 }
 // The top of the three lists: what is open, what waits for you, how dispatch stands and
 // one line per job. updated is when GitHub was last read, every so many seconds.

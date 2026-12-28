@@ -145,7 +145,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     if(pressed)return press(pressed);
     if(s.menu)return;
     if(k==='v')return say(selected().current?'There is no open release whose version could change.':'v'+selected().version+' is already released. Only the open release can change its version.');
-    if(k==='<'||k==='>')return go(k);
+    if(/^[123]$/.test(k))return go(k);
     if(k==='g')return jump();
     if(k==='z'){s.reading=!s.reading;return paint();}
     const pane=s.reading||s.full,page={'\x1b[5~':-s.page,'\x1b[6~':s.page,...(pane?{' ':s.page,'\x1b[H':-Infinity,'\x1b[F':Infinity}:{})}[k];
@@ -195,7 +195,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     width=Math.max(1,width);
     const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),items=buttons();
     s.column=Math.min(s.column,items.length-1);
-    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':(s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Esc '+(s.full?'show list':'choose release'):'↑↓ release   z read   PgUp/PgDn scroll   < > change view   Esc back')+(s.picker?'':'   ←→ Enter select');
+    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':(s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Esc '+(s.full?'show list':'choose release'):'↑↓ release   z read   PgUp/PgDn scroll   1 2 3 change view   Esc back')+(s.picker?'':'   ←→ Enter select');
     const drawn=wrapButtons(items.map((item,i)=>menuButton({...item,label:item.label+(item.disabled&&!s.menu&&!s.picker?' · not now':'')},i===(s.picker?0:s.column))),width,measure);
     const footer=[menuDivider(width,s.menu?[s.menu.title]:s.picker?['Version of the open release']:[]),...drawn.slice(0,Math.max(1,Math.floor(height/4))),help,s.message||(s.error?'Could not read the releases · '+s.error:(s.picker?s.picker.text()!==row.version&&s.picker.problem():items[s.column].reason)||'')]
       .map((line,i,all)=>footerRow(fitWidth(line,width),width,i===all.length-1));

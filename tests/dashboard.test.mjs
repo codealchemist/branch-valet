@@ -40,12 +40,15 @@ test('Esc backs out of details, container, agent, picker and labels',()=>{
  s.issues=[issue('status:ready')];
  key('w');assert.equal(s.menuMode,'work-agent');key(esc);
  assert.equal(s.menuMode,'main');
- key('1');assert.equal(s.menuMode,'agent-mode');
- assert.match(footerLines()[0],/─ Claude /);
- key('C');assert.match(footerLines()[0],/Claude › Codex containers/);
- key(esc);assert.match(footerLines()[0],/─ Claude /);
+ key('1');assert.equal(s.menuMode,'main','1 is the view of the issues');
+ key('W');assert.equal(s.menuMode,'agent-mode');
+ assert.match(footerLines()[0],/─ Agents /);
+ assert.deepEqual(menuRows()[0].map(item=>item.shortcut+' '+item.label),['1 Claude · Start work','2 Claude · Discuss','3 Codex · Start work','4 Codex · Discuss']);
+ key('4');assert.match(s.confirm.title,/issue #42 with codex/);key(esc);key('W');
+ key('C');assert.match(footerLines()[0],/Agents › Codex containers/);
+ key(esc);assert.match(footerLines()[0],/─ Agents /);
  key('c');assert.equal(s.menuMode,'container-mode');
- assert.match(footerLines()[0],/Claude › Containers/);
+ assert.match(footerLines()[0],/Agents › Claude containers/);
  s.containerDetails={agent:claude,text:'test'};
  key(esc);assert.equal(s.containerDetails,null);assert.equal(s.menuMode,'container-mode');
  key(esc);assert.equal(s.menuMode,'agent-mode');
@@ -260,16 +263,17 @@ test('issues, pull requests and releases are one key apart, and each keeps its p
  s.repo='o/r';s.review=null;s.menuMode='main';s.paused=true;s.issues=[issue('status:ready'),{number:43,labels:[]}];s.sel=1;
  const frame=()=>s.review.app.render(140,40).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
  await key('R');
- assert.match(frame(),/ Issues 2 │ Pull requests[^│]*│\[Releases\]/);
+ assert.match(frame(),/ \[1\] Issues · 2 │ \[2\] Pull requests[^│]*│‹\[3\] Releases›/);
  assert.match(frame(),/\[w\] Prepare release · not now/);
  s.review.app.key('w');assert.match(s.review.app.s.message,/paused/,'nothing starts while paused');assert.equal(s.review.app.s.menu,null);
  s.paused=false;s.review.app.key('w');assert.match(frame(),/Who writes the notes\?/);assert.match(frame(),/\[1\] Claude[^\n]*\[2\] Codex/);
  s.review.app.key(esc);await s.review.app.key(esc);assert.equal(s.review,null,'Esc goes back to where you were');assert.equal(s.sel,1);
- await key('<');assert.match(frame(),/\[Releases\]/);
- await s.review.app.key('<');assert.match(frame(),/\[Pull requests/);
- await s.review.app.key('>');assert.match(frame(),/\[Releases\]/);
- await s.review.app.key(esc);assert.match(frame(),/\[Pull requests/);
- await s.review.app.key('<');assert.equal(s.review,null);assert.equal(s.sel,1);s.sel=0;
+ await key('3');assert.match(frame(),/‹\[3\] Releases/);
+ await s.review.app.key('2');assert.match(frame(),/‹\[2\] Pull requests/);
+ await s.review.app.key('2');assert.match(frame(),/‹\[2\] Pull requests/);
+ await s.review.app.key('3');assert.match(frame(),/‹\[3\] Releases/);
+ await s.review.app.key(esc);assert.match(frame(),/‹\[2\] Pull requests/);
+ await s.review.app.key('1');assert.equal(s.review,null);assert.equal(s.sel,1);s.sel=0;
 });
 
 test('Duet is offered what the menus allow, and a stopped issue its decision',async t=>{

@@ -368,7 +368,7 @@ test('the open release is on top, and only it can change its version',async()=>{
   view.key(UP);
 
   view.key('w');view.key('1');assert.match(view.s.message,/not signed in/);view.key('2');assert.deepEqual(asked.at(-1),{agent:'codex'});
-  view.key('>');view.key('p');view.key(ESC);assert.deepEqual(went,['>','pulls','issues']);
+  view.key('2');view.key('p');view.key(ESC);assert.deepEqual(went,['2','pulls','issues']);
 
   busy=true;state={...state,run:{...state.run,prs:[{number:4},{number:5}],steps:{...state.run.steps,notes:{status:'running',started:1,agent:'codex',detail:'1 of 2 pull requests'}}},notes:{'4@a@b':{line:'A line.',level:'minor'}}};
   assert.match(frame(110,50),/Now +Codex · Write the notes · 1 of 2[^]*Notes written: 1 of 2\n +#4 +minor +A line\./);

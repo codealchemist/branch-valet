@@ -1123,7 +1123,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(s.menus.length)return [s.menus.at(-1).items,[pick('Esc','Back',back)]];
     return [
       pr?prActions(pr):[],
-      [...(embed?.list?[pick('i','Issues',()=>embed.close())]:[]),...(embed?.move?[pick('>','Releases',()=>embed.move('releases'))]:[]),...(pr&&embed?.pause?[pauseButton(pr)]:[]),...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),pick('J','Jobs',()=>{modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
+      [...(embed?.list?[pick('i','Issues',()=>embed.close())]:[]),...(embed?.move?[pick('3','Releases',()=>embed.move('releases'))]:[]),...(pr&&embed?.pause?[pauseButton(pr)]:[]),...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),pick('J','Jobs',()=>{modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
     ].filter(row=>row.length);
   }
   function key(k){
@@ -1165,7 +1165,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         block(pr,'review',assigned[0]||'claude')||'Reviewer unavailable.');
     }
     if(k==='\t'||k==='\x1b[Z'){s.row=(s.row+(k==='\t'?1:rows.length-1))%rows.length;s.column=0;paint();return;}
-    if((k==='<'||k==='>')&&embed?.move&&listed()&&!s.menus.length)return embed.move(k);
+    if(/^[123]$/.test(k)&&embed?.move&&listed()&&!s.menus.length)return embed.move(k);
     if(k==='g'&&!single&&!rows.flat().some(item=>item.key==='g'))return embed?.jump?embed.jump():jump();
     const row=rows[s.row]||rows[0];
     if(k==='\x1b[D'||k==='\x1b[C'){s.column=(s.column+(k==='\x1b[D'?row.length-1:1))%row.length;paint();return;}
