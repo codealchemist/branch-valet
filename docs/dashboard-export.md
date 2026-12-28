@@ -13,7 +13,7 @@ To see the present state in a terminal, use the [terminal dashboard](terminal-da
 ## Update it
 
 - **An open Issues console** updates its own repository: the work every minute, and GitHub every five minutes or after a job ends. Other repositories in the file stay as they are.
-- **`npm run export`** rebuilds every repository that BranchValet knows, without a console. `npm run export -- owner/name` rebuilds only that one, also when it is not known yet.
+- **`branch-valet export`** rebuilds every repository that BranchValet knows, without a console. `branch-valet export owner/name` rebuilds only that one, also when it is not known yet.
 
 The file is replaced in one step, so a reader never sees half of it. `updatedAt` says when GitHub was last read for a project. If an update fails, the console says so once, the file keeps its last content and the work of the agents goes on.
 
@@ -63,6 +63,6 @@ There are no totals: add up the entries. A PR that closes two issues appears in 
 - `runs.jsonl` has one line per finished job, with numbers, dates and fixed words. If it is deleted, only what the other files still have comes back.
 - `github.json` has what GitHub said about issues and PRs, titles included. It can be read again.
 
-The runs come from files that BranchValet saves anyway: job logs, which are kept for 14 days, the saved stages of each issue and PR, and the starts and ends of each issue. A job that ends without an open console is added when one opens or with `npm run export`. After more than 14 days without either, old reviews and discussions can be missing. The start of older work comes from the date of the `status:in-progress` label on GitHub.
+The runs come from files that BranchValet saves anyway: job logs, which are kept for 14 days, the saved stages of each issue and PR, and the starts and ends of each issue. A job that ends without an open console is added when one opens or with `branch-valet export`. After more than 14 days without either, old reviews and discussions can be missing. The start of older work comes from the date of the `status:in-progress` label on GitHub.
 
 Never exported: code, diffs, file and branch names, prompts, output, error messages, findings, comments, people and local paths. A title that looks like a key or private data becomes `null`, with `titleWithheld` set to `true`. That check uses the built-in rules, not the full scan before a push.

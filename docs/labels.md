@@ -24,7 +24,7 @@ Exactly one `agent:` label may be used on a locally dispatched issue. Auto Send 
 
 ### Model levels
 
-Every agent turn names its model and effort, so an update of Claude Code or Codex does not change them. The values are under `models` in the [launcher configuration](../tools/agent-sandbox/dispatcher.config.json):
+Every agent turn names its model and effort, so an update of Claude Code or Codex does not change them. These are the defaults. A repository or your personal settings can [change them](settings.md) under `models`:
 
 | Level | Claude | Codex |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Every agent turn names its model and effort, so an update of Claude Code or Code
 | Standard | Opus 5.6, medium effort | GPT-6.3 Astra, low effort |
 | Deep | Opus 5.6, high effort | GPT-6.3 Astra, high effort |
 
-The level of an issue applies to its implementation, discussions, reviews and send-backs. If an issue has several model labels, the highest one counts. Conflict fixes, edits of a PR in a discussion, drafts, test analysis and second opinions always use the standard level. Your account must offer the models that you set there.
+The level of an issue applies to its implementation, discussions, reviews and send-backs. If an issue has several model labels, the highest one counts. Conflict fixes, edits of a PR in a discussion, drafts, test analysis and second opinions always use the standard level. Your account must offer the models that are set there.
 
 ### Who chooses the agent and the level
 
@@ -50,7 +50,7 @@ Issues are read one at a time, for at most 5 minutes and 0.50 USD of use each, a
 
 **A level that Opus chose goes up by one** when you resume work that failed its checks three times, or when a second review asks for changes. A level that you set never changes.
 
-To see whether the choices are good, run `npm run routing -- <project-folder>`. It lists each issue with its choice, how the work and the reviews ended, and what the analyses used. The records stay on your computer, in `~/.branch-valet/routing`. To turn the analysis off, set `analyzer.enabled` to `false` in the launcher configuration.
+To see whether the choices are good, run `branch-valet routing`. It lists each issue with its choice, how the work and the reviews ended, and what the analyses used. The records stay on your computer, in `~/.branch-valet/routing`. To turn the analysis off, set `analyzer.enabled` to `false` in the [personal settings](settings.md#personal-settings).
 
 ## Workflow labels managed outside the picker
 
@@ -141,8 +141,8 @@ While the label is there, the PR never shows as ready to merge, also after an ap
 Off by default. With them on, BranchValet shows the state of the work as one `valet:` label, so that a change can wake [Claude Duet](duet-connection.md#wake-duet-through-github). The label is on the pull request, or on the issue while there is none.
 
 ```sh
-npm run duet:labels -- on owner/name
-npm run duet:labels -- off owner/name
+branch-valet duet-labels on owner/name
+branch-valet duet-labels off owner/name
 ```
 
 | Label | Meaning |

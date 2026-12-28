@@ -6,21 +6,21 @@ The [BranchValet consoles](../../README.md) share one persistent Claude containe
 
 Install Docker Desktop 4.86.0 or later, or Docker Engine 29.7.0 or later. Earlier versions have [known ways out of a container](https://docs.docker.com/security/security-announcements/) through `docker cp`, so the launcher refuses to start an agent with them, and the Issues console says so when it opens. A newer version is better: update Docker when it offers to.
 
-Authenticate the host with `gh auth login` or provide `GH_TOKEN`/`GITHUB_TOKEN`; the host uses that token for checkout and publication. Use a fine-grained token restricted to the target repository with **Contents: Read and write**, **Issues: Read and write**, and **Pull requests: Read and write**. Contents permission is required to clone and push issue branches; issue permission is required to manage issue state and comments; pull request permission is required to create and update PRs. The GitHub identity must also be allowed to create standard repository labels on first dispatcher startup. Claude Code and Codex both support account sign-in without an API key.
+Authenticate the host with `gh auth login` or provide `GH_TOKEN`/`GITHUB_TOKEN`; the host uses that token for checkout and publication. Use a fine-grained token restricted to the target repository with **Contents: Read and write**, **Issues: Read and write**, and **Pull requests: Read and write**. Contents permission is required to clone and push issue branches; issue permission is required to manage issue state and comments; pull request permission is required to create and update PRs. The GitHub identity must also be allowed to create standard repository labels in the first-time screen. Claude Code and Codex both support account sign-in without an API key.
 
-For the first Claude run, sign in from an interactive terminal using this command.
+`branch-valet setup` builds the images and opens the sign-ins. To do it by hand in a checkout, sign in to Claude from an interactive terminal with this command.
 
     tools/agent-sandbox/bin/setup-claude-auth.sh
 
 This starts the reusable Claude container, runs `claude auth login`, and stores the account credentials in its home volume. When the container changes repository, only the sign-in is copied, to the volume `branch-valet-claude-auth` and from there to the new home volume. The browser sign-in can be completed on the host; if the browser does not return automatically, follow Claude Code's prompt to paste the login code into the terminal.
 
-For the first Codex run, start the headless ChatGPT sign-in from an interactive terminal.
+For Codex, start the headless ChatGPT sign-in from an interactive terminal.
 
     tools/agent-sandbox/bin/setup-codex-auth.sh
 
 The script runs `codex login --device-auth` inside a container. Open the displayed URL, sign in with the same ChatGPT account, and enter the one-time code. Device code sign-in may need to be enabled in your ChatGPT security settings. The credentials stay in Docker's named volume `branch-valet-codex-auth` (or the volume named by `CODEX_AUTH_VOLUME`); they are never mounted from the host filesystem. Keep that volume private. To remove the saved sign-in, remove that volume with `docker volume rm branch-valet-codex-auth` after stopping agent runs.
 
-Press **c** for Claude or **C** for Codex in either console. Sign-in is **6** in the Issues console and **5** in PR Dispatcher. Use **1** to start the agent and proxy. For the PR console you can also run `npm run prs -- ../horizon-shelter login codex` or substitute `claude` from the BranchValet checkout.
+Press **c** for Claude or **C** for Codex in either console. Sign-in is **6** in the Issues console and **5** in PR Dispatcher. Use **1** to start the agent and proxy. [`branch-valet setup`](../../docs/first-run.md) does all of this for you.
 
 The following direct launcher examples use the host's GitHub CLI token. They start real implementation work outside the issue scheduler. Replace the repository and number before use.
 

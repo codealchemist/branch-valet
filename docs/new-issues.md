@@ -82,7 +82,7 @@ A file without bullets goes straight to the agent. **X** takes an idea or a file
 - Drafting has its own limit of **two agents at once**, across both providers. It never waits for issue or PR work, and issue and PR work never waits for it. Reading an imported file and discussing a draft count towards the two.
 - One agent handles a whole file, item by item and in the same session, so it remembers the code it read and its earlier drafts. Two files or ideas can be drafted side by side. Items you add to a file that is being drafted join the same agent. The session is deleted when the file is done.
 - Docker memory is the one thing all agents share. If it runs short, a draft waits and says so.
-- Creating an issue needs Docker and the images from `npm run security:setup`, also when you wrote it yourself, because of the privacy check.
+- Creating an issue needs Docker and the images from `branch-valet security-setup`, also when you wrote it yourself, because of the privacy check.
 - Drafts and decisions are saved in `~/.branch-valet/drafts`, so you can quit and continue later. Changing a bullet's text makes it a new item without a draft.
 - An open issue with exactly the same title is never created twice. The item is held back so you can rename or skip it. The check covers the latest 200 issues.
 - If GitHub fails halfway, created issues are kept and the remaining ones stay accepted. Press **s** to continue.

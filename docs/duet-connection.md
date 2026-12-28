@@ -20,7 +20,7 @@ flowchart LR
   Files -.->|"checked again, then run"| Consoles
 ```
 
-Solid lines work as soon as you open a console. Dotted lines need the session, which you open with `npm run duet`. Duet also [creates issues](new-issues.md#start-in-claude-duet) and follows PRs on GitHub, with the access you gave the Claude GitHub App.
+Solid lines work as soon as you open a console. Dotted lines need the session, which you open with `branch-valet duet`. Duet also [creates issues](new-issues.md#start-in-claude-duet) and follows PRs on GitHub, with the access you gave the Claude GitHub App.
 
 ## Alerts
 
@@ -36,7 +36,7 @@ When something new waits for you, the console that notices it waits 30 seconds, 
 
 Except for Duet, all of them need an open console and a computer that is awake.
 
-macOS shows the notification under **Script Editor**, and shows nothing, without an error, until Script Editor has permission. `npm run duet:alerts` plays the sound, shows a notification and asks what you noticed. If you saw nothing, it opens Script Editor with one line: press its play button and allow notifications. In iTerm2, Ghostty and WezTerm the terminal shows the notification itself, under its own permission. Your answers are saved in `~/.branch-valet/bridge/settings.json`, where you can turn `sound` and `notification` on or off.
+macOS shows the notification under **Script Editor**, and shows nothing, without an error, until Script Editor has permission. `branch-valet duet alerts` plays the sound, shows a notification and asks what you noticed. If you saw nothing, it opens Script Editor with one line: press its play button and allow notifications. In iTerm2, Ghostty and WezTerm the terminal shows the notification itself, under its own permission. Your answers are saved in `~/.branch-valet/bridge/settings.json`, where you can turn `sound` and `notification` on or off.
 
 ## What waits for you
 
@@ -58,7 +58,7 @@ Both consoles write to `~/.branch-valet/bridge/out`, at most once a second, and 
 You need Claude Code 2.1.321 or later, on a claude.ai plan with Remote Control.
 
 ```sh
-npm run duet
+branch-valet duet
 ```
 
 Run it in a terminal of its own, next to the consoles. Only one can be open at a time.
@@ -68,19 +68,19 @@ Run it in a terminal of its own, next to the consoles. Only one can be open at a
 3. The first time, it checks its limits before it opens. This takes a minute or two, uses made-up data and closes by itself. Type nothing.
 4. The **BranchValet Duet** session opens. Leave it open while you want Duet to know the state.
 
-When something starts or stops waiting, BranchValet wakes the session, and it answers with the current list. `npm run duet -- clean` signs out and deletes the session.
+When something starts or stops waiting, BranchValet wakes the session, and it answers with the current list. `branch-valet duet clean` signs out and deletes the session.
 
 **The check** opens the session with Remote Control and asks it to use a shell, read and write files, open a web page, list your other sessions and run a made-up action without permission. It then reads Claude Code's own record of that session: which tools each request to the model carried, and what happened to every call. That also covers messaging your other sessions, which it does not try. If something got through, or could not be confirmed, the session stays closed and you see which line failed. The result is saved in `~/.branch-valet/bridge/duet-check.txt`. If the record does not show that Remote Control connected, it asks you what you saw. A Claude Code update or a change in the rules runs the check again.
 
 ### Hear about it from Duet
 
-Ask Duet what is waiting for you, and it reads the session. Duet gets no alert by itself: in the [alert test](../tools/duet-test/README.md#alert-test) none arrived. A scheduled task in Duet that reads the session may solve that, and is not tested yet. To try it, run `npm run duet:scheduled`: it gives you a text for Duet, and opens a session with made-up data for 15 minutes.
+Ask Duet what is waiting for you, and it reads the session. Duet gets no alert by itself: in the [alert test](../tools/duet-test/README.md#alert-test) none arrived. A scheduled task in Duet that reads the session may solve that, and is not tested yet. To try it, run `branch-valet duet scheduled`: it gives you a text for Duet, and opens a session with made-up data for 15 minutes.
 
 ### Wake Duet through GitHub
 
 **Not tested yet:** nobody has confirmed that a label wakes Duet. Duet can subscribe to a pull request and receive its events, so BranchValet can show each change of state as a [`valet:` label](labels.md#state-labels-for-claude-duet) there. The label only says that something changed. Duet reads the detail from the session above.
 
-Turn the labels on for a repository with `npm run duet:labels -- on owner/name`. Then ask Duet to subscribe to the open pull requests whose branch starts with `agent/issue-`, and tell it to:
+Turn the labels on for a repository with `branch-valet duet-labels on owner/name`. Then ask Duet to subscribe to the open pull requests whose branch starts with `agent/issue-`, and tell it to:
 
 - **Only watch.** It must not push fixes or answer comments, because BranchValet's agents do that work.
 - **Write to you** only for `valet:needs-you` and `valet:ready-to-merge`, after it reads the session.

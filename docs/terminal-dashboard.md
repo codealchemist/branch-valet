@@ -3,10 +3,10 @@
 One read-only screen with what matters now, in every project that BranchValet works on. It keeps itself up to date, so leave it open in a second terminal beside the Issues console.
 
 ```sh
-npm run dashboard
+branch-valet dashboard
 ```
 
-It is also in the menu of `npm start`. Press **q** to close it. Only one can be open at a time. There are no other keys: the dashboard never starts, stops or changes work, and it does not count as an open console.
+It is also in the menu of `branch-valet`. Press **q** to close it. Only one can be open at a time. There are no other keys: the dashboard never starts, stops or changes work, and it does not count as an open console.
 
 ```text
 BranchValet · horizon-shelter   ● Issues console open   ● Auto Send on   GitHub read 18:50              q quit  18:50:53
@@ -54,6 +54,6 @@ The dashboard reads the files in `~/.branch-valet` every second. It never asks G
 - **`GitHub not read since`** means that the console is open but cannot reach GitHub.
 - **Usage says what is left**, and other places can say what is used: `81% left` is the same as `19% used` in the Claude app. The time after `read` is when that figure was read, so it can be a few points behind while an agent, or you, use that account.
 - **`reset at 20:00, not read yet`** means that the window has started again and nothing has read the new figure.
-- Only [failures of the system](system-failures.md) show here. `npm run system` has the details. Nothing pauses the work after one.
+- Only [failures of the system](system-failures.md) show here. `branch-valet system` has the details. Nothing pauses the work after one.
 - PRs that no agent worked on are not counted.
 - A title that looks like private data is [left out](dashboard-export.md#read-it).

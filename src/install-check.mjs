@@ -19,8 +19,9 @@ const home=fileURLToPath(new URL('..',import.meta.url));
 export const expand=text=>resolve(text.trim().replace(/^~(?=$|\/)/,homedir()));
 const short=folder=>folder.startsWith(homedir()+'/')?'~'+folder.slice(homedir().length):folder;
 
-// The projects to offer. Next to an installed BranchValet there are only npm packages: the repository of the current folder, then the folders next to it and next
-// to BranchValet that come from GitHub. Returns [{folder, repo}].
+// The projects to offer: the repository of the current folder, then the folders next to it
+// that come from GitHub. In a checkout also the ones next to BranchValet, because next to an
+// installed copy there are only npm packages. Returns [{folder, repo}].
 export async function findProjects(given,beside=installed()?undefined:home){
   const first=given&&resolve(given),folders=new Set(first?[first]:[]);
   for(const parent of new Set([...(first?[dirname(first)]:[]),...(beside?[dirname(resolve(beside))]:[])])){

@@ -33,7 +33,7 @@ Right after a failure, BranchValet takes all the readings at the same time, for 
 | Docker | It is not running, or does not answer and nothing above explains it |
 | Connection | GitHub or npm cannot be reached |
 
-When there are several, it shows all of them in this order. The limits are first guesses. Change them under `system` in the [settings](../tools/agent-sandbox/dispatcher.config.json), where `"enabled": false` turns everything off.
+When there are several, it shows all of them in this order. The limits are first guesses. Change them under `system` in the [personal settings](settings.md#personal-settings), where `"enabled": false` turns everything off.
 
 BranchValet also takes the readings when a job starts, at most once a minute and without making the job wait. They show what is normal on this Mac. Once an hour they include what a cleanup of Docker could free.
 
@@ -41,7 +41,7 @@ BranchValet also takes the readings when a job starts, at most once a minute and
 
 - The issue and the flow (`f`) start with `System failure` and the cause. For a PR test or review, it is in the PR's log and in the error.
 - Both lists show a red line at the top for an hour after the last system failure.
-- `npm run system` shows the readings now and the last ten failures.
+- `branch-valet system` shows the readings now and the last ten failures.
 
 ## What is kept
 

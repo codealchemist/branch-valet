@@ -1,10 +1,10 @@
 # BranchValet architecture
 
-[BranchValet](README.md) runs two independent Node.js terminal processes against a GitHub repository. `npm start` opens the Issues console. It also contains the PR list of the other one, PR Dispatcher, so it can do all the work alone. PR Dispatcher is going away. Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
+[BranchValet](README.md) runs two independent Node.js terminal processes against a GitHub repository. [`branch-valet`](docs/commands.md) finds the repository of the current folder, reads its [shared settings](docs/settings.md) from GitHub and opens the Issues console. It also contains the PR list of the other one, PR Dispatcher, so it can do all the work alone. PR Dispatcher is going away and only opens from a [checkout](docs/development.md). Each resolves the repository from the target checkout with GitHub CLI. The checkout supplies repository identity. The host fetches and pushes with your token through a [private bare repository](src/git-transport.mjs) and copies commits to and from the agent checkouts in Docker volumes.
 
 ```mermaid
 flowchart TD
-  Issues["Issues console · npm start<br/>issue list and PR list"]
+  Issues["Issues console · branch-valet<br/>issue list and PR list"]
   PRs["PR Dispatcher · npm run prs"]
   GH["GitHub issues, labels, PRs and comments"]
   Local["Shared Claude and Codex containers"]
@@ -43,7 +43,7 @@ The dashed line is built but [off until you check it](docs/duet-connection.md#tu
 
 ## Scheduling and coordination
 
-The [Issues console](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Its [configuration](tools/agent-sandbox/dispatcher.config.json) leaves Auto Send off. The local preference in `.dispatcher-state.json` takes precedence. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work. Each open Issues console [records itself](src/open-consoles.mjs) in `~/.branch-valet/consoles`, and a second one for the same repository asks before it opens. After each poll it also reads the open PRs and links each to the issues it closes or to the issue its `agent/issue-N` branch names. Their [progress](src/issue-prs.mjs) comes from the same saved records and steps as the PR console. A review or test running inside a separate PR Dispatcher shows up once it is recorded or posted.
+The [Issues console](src/dispatcher.mjs) polls up to 100 open issues every 60 seconds by default. Your [personal settings](docs/settings.md#personal-settings) can change that. Auto Send is off until you turn it on, for each repository. Pause prevents new implementation starts and auto scheduling. Use Stop to interrupt running work. Each open Issues console [records itself](src/open-consoles.mjs) in `~/.branch-valet/consoles`, and a second one for the same repository asks before it opens. After each poll it also reads the open PRs and links each to the issues it closes or to the issue its `agent/issue-N` branch names. Their [progress](src/issue-prs.mjs) comes from the same saved records and steps as the PR console. A review or test running inside a separate PR Dispatcher shows up once it is recorded or posted.
 
 [PR Dispatcher](src/pr-dispatcher.mjs) polls up to 100 open PRs and 200 open issues every minute. It refreshes linked issues when a PR is selected. Assigning a PR label alone never starts a job. The [console](src/pr-console.mjs) tracks active tasks, pending Copilot requests, menus and reports in memory. The [GitHub adapter](src/pr-github.mjs) handles reads, label changes, requests and publication.
 
@@ -84,7 +84,9 @@ The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and
 | State | Location and lifetime |
 | --- | --- |
 | Routing, commits, PR comments and decisions | GitHub, shared across consoles |
-| Auto Send preference | `.dispatcher-state.json` in the BranchValet checkout |
+| Shared settings of a repository | `.branch-valet/config.json` on its default branch, with a copy in `~/.branch-valet/repositories` |
+| Personal settings | `~/.branch-valet/config.json` |
+| Auto Send preference | `~/.branch-valet/repositories`, for each repository. It also remembers that you accepted to use BranchValet there |
 | Issue sessions and checkouts | Named Docker volumes, retained across container stops and destroyed when the container [changes repository](docs/container-reset.md) |
 | Provider login | `branch-valet-codex-auth` for Codex. For Claude, its home volume, and a copy in `branch-valet-claude-auth` since the first change of repository |
 | Repository that each agent container works for | `~/.branch-valet/agent-repos` |
@@ -94,7 +96,7 @@ The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and
 | Key for the hashes of accepted private data | `~/.branch-valet/privacy.key`, owner-only. Without it, accepted values ask again |
 | Personal data a project allows | `.branch-valet/privacy.json` in the base branch of the target repository |
 | Running and waiting jobs | `~/.branch-valet/resources`, shared by both consoles |
-| Status, events and requests from Duet | `~/.branch-valet/bridge`, shared by both consoles. It also holds the alert settings, the state labels already sent and the sign-in of the Duet session, which `npm run duet -- clean` deletes |
+| Status, events and requests from Duet | `~/.branch-valet/bridge`, shared by both consoles. It also holds the alert settings, the state labels already sent and the sign-in of the Duet session, which `branch-valet duet clean` deletes |
 | Private copy of the repository for fetches and pushes | `~/.branch-valet/git`. It also keeps unpublished commits, so do not delete it while work is unfinished |
 | Offline advisory database | `~/.branch-valet/osv`, or the folder in `DISPATCH_OSV_DIR` |
 | PR reports | Process memory keyed by PR number, head and base commits |

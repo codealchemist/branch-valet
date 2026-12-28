@@ -20,7 +20,7 @@ They are in `~/Pictures/BranchValet/<owner>/<repository>/PR <number>/`, or in `I
 | tablet | 820 × 1180 | Yes |
 | phone | 844 × 390, in landscape | Yes |
 
-Change them in `captures` in the [launcher configuration](../tools/agent-sandbox/dispatcher.config.json), with names in lowercase letters. The sizes are of the whole screen. In a browser tab, the address bar takes part of the height.
+Change them in `captures` in the [personal settings](settings.md#personal-settings), with names in lowercase letters. The sizes are of the whole screen. In a browser tab, the address bar takes part of the height.
 
 ## When they are deleted
 

@@ -99,7 +99,7 @@ A release pull request passes only if all of this is true:
 
 BranchValet checks this before each push. **To check it on GitHub too**, also after someone else pushes to the pull request, install the check once in each project. Preparing releases needs no installation, only this check does.
 
-Run `npm start` and choose **Release check**, or press **r**. It lists the project that you started it with, then the GitHub projects in the folders next to it and next to BranchValet. **Another folder…** takes any path. It then says what it would do, and nothing changes until you choose:
+Run `branch-valet` and choose **Release check**, or press **r**. It lists the project that you started it with, then the GitHub projects in the folders next to it. **Another folder…** takes any path. It then says what it would do, and nothing changes until you choose:
 
 - **Open the pull request**, the usual way.
 - **Write the two files into the folder instead**, for a token without the Workflows permission. If GitHub refuses the pull request for that reason, it offers this again.
@@ -107,7 +107,7 @@ Run `npm start` and choose **Release check**, or press **r**. It lists the proje
 The same without the menu:
 
 ```bash
-npm run release -- ../horizon-shelter --install-check
+branch-valet release --install-check
 ```
 
 1. It opens a pull request with two files in `.github/workflows`: `release-guard.mjs`, the same script that BranchValet runs, and `release-guard.yml`, which runs it.
@@ -163,10 +163,10 @@ All are optional, in `.branch-valet/release.json` on the base branch:
 ## From the command line
 
 ```bash
-npm run release -- ../horizon-shelter              # Show the next version and why. Writes nothing
-npm run release -- ../horizon-shelter --prepare    # Open or update the release pull request
-npm run release -- ../horizon-shelter --prepare --version 1.2.0    # Same, with this exact version
-npm run release -- ../horizon-shelter --finish     # Tag and release a merged one
+branch-valet release              # Show the next version and why. Writes nothing
+branch-valet release --prepare    # Open or update the release pull request
+branch-valet release --prepare --version 1.2.0    # Same, with this exact version
+branch-valet release --finish     # Tag and release a merged one
 ```
 
 `--agent codex` uses Codex instead of Claude. `--install-check` adds the [check for GitHub](#only-the-version-and-the-changelog). `--finish --anyway` tags although pull requests are missing from the changelog.

@@ -8,10 +8,10 @@ You need this once per computer, and only if you used the project under the old 
 
 1. Finish or stop all agent work and quit both consoles.
 2. Check that Docker is running and has free disk space for a second copy of the volumes.
-3. From the BranchValet checkout, run:
+3. Run:
 
    ```sh
-   npm run migrate
+   branch-valet migrate
    ```
 
 4. Read the list of what will be copied and confirm with **y**.

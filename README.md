@@ -2,11 +2,14 @@
 
 BranchValet coordinates Claude, Codex and GitHub Copilot across GitHub issues and pull requests. Create issues by chatting with Claude in the Claude Duet app or directly on GitHub, then use two terminal consoles to assign work, discuss changes, run tests and review feedback. Once you [turn on its session](#connect-claude-duet), Duet can also read the state of the work and ask the consoles to act. **You decide when to merge.**
 
-| Console | Launch from the BranchValet checkout | Use it for |
+Install it once and run `branch-valet` in any repository. See [quick start](#quick-start).
+
+| Tool | Open it with | Use it for |
 | --- | --- | --- |
-| Issues console | `npm start -- ../horizon-shelter`, then **i** | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **p** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console), with everything PR Dispatcher does. |
-| [PR Dispatcher](docs/pr-dispatcher.md) | `npm run prs -- ../horizon-shelter` | **Going away**, because **p** in the Issues console opens the same list. The PR list on its own. Inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
-| [Dashboard](docs/terminal-dashboard.md) | `npm start`, then **d** | Read-only. Keep in view what waits for you, system failures, running jobs, usage left and PRs, in a second terminal. |
+| Issues console | `branch-valet`, then **i** | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **p** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console): inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. |
+| [Dashboard](docs/terminal-dashboard.md) | `branch-valet`, then **d** | Read-only. Keep in view what waits for you, system failures, running jobs, usage left and PRs, in a second terminal. |
+
+[PR Dispatcher](docs/pr-dispatcher.md), the PR list on its own, is **going away** and only opens from a [checkout](docs/development.md).
 
 The project was called Issue Dispatcher before. If you used it under that name, [migrate your saved data](docs/migration.md) before you start a console.
 
@@ -67,44 +70,61 @@ When you only ask for the status, the session reads it from `out/` and no reques
 
 ## Quick start
 
-Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker (at least Docker Desktop 4.86.0 or Docker Engine 29.7.0) and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
+### Install
 
-Run these commands from the `branch-valet` directory. The examples assume `horizon-shelter` is a sibling directory. Replace `../horizon-shelter` with the path to a Git checkout that `gh repo view` recognizes.
+You need a Mac and [Node.js](https://nodejs.org) 26 or later, which includes npm. BranchValet helps with the rest.
 
 ```sh
-npm ci
-gh auth status
-npm start -- ../horizon-shelter
+npm install -g branch-valet
+cd my-project
+branch-valet
 ```
 
-`npm start` opens a menu with the Issues console, the [dashboard](docs/terminal-dashboard.md), the [Duet connector](#connect-claude-duet) and the [release check](docs/releases.md#only-the-version-and-the-changelog), which it adds to a project on GitHub. Nothing starts until you choose. Press Enter for the Issues console. To skip the menu, use `npm run issues -- ../horizon-shelter`, `npm run dashboard` or `npm run duet`. Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message.
+`my-project` is any folder of a repository that is on GitHub. No path is needed.
 
-All the work happens in the Issues console: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on, agents can start work as soon as the console opens.** `npm run prs` still opens the PR list on its own, but it is going away.
+**The first time in a repository**, a screen lets you choose your agents and shows what is missing: Git, the GitHub CLI, Docker Desktop (4.86.0 or later), Python 3, the Docker images, the sign-ins and the labels on GitHub. It can install the programs with Homebrew or send you to their official pages, and asks before each change. See [the first time](docs/first-run.md).
+
+After that, `branch-valet` opens the start menu, and nothing starts until you choose:
+
+| Key | Opens | Directly |
+| --- | --- | --- |
+| **i** or Enter | The Issues console | `branch-valet issues` |
+| **d** | The [dashboard](docs/terminal-dashboard.md) | `branch-valet dashboard` |
+| **c** | The [Duet connector](#connect-claude-duet) | `branch-valet duet` |
+| **r** | The [release check](docs/releases.md#only-the-version-and-the-changelog), which it adds to a project on GitHub | `branch-valet release-check` |
+
+Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message. See [all commands](docs/commands.md).
+
+To update, run `branch-valet update`, or choose it when the start offers a [new version](docs/updates.md#new-versions-of-branchvalet). To uninstall, see [below](#uninstall). To work on BranchValet itself, use a [checkout](docs/development.md).
+
+### Open the console
+
+All the work happens in the Issues console: **p** opens the PR list and **i** returns to the issues. **If you left Auto Send on in this repository, agents can start work as soon as the console opens.**
 
 If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
-In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Press **r** there to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **5** in the PR list or **6** in the issue list to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
+In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Press **r** there to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **5** in the PR list or **6** in the issue list to sign in. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
 
 > [!WARNING]
 > **Each provider runs in one agent container, for one repository at a time.** When you start a provider from a console of another repository, BranchValet destroys that container and its volumes and starts a clean one, so no checkout, cache or conversation carries over. Only the provider sign-in is kept, in a separate volume that every repository shares. BranchValet asks first only if there is agent work that is not on this computer yet. Inside a container, the issues and PRs of one repository are not isolated from each other. See [changing repositories](docs/container-reset.md).
 
-After starting a provider for the first time, run `npm run security:setup` from this checkout. This pulls the pinned OSV-Scanner and [Gitleaks](#privacy-check) images and prepares the [offline npm database](#offline-dependency-scanning). If you ran it with an earlier version, run it again: without the Gitleaks image nothing is pushed, and no issue or review is posted.
+The first-time screen also downloads the security tools. `branch-valet security-setup` does it again: it pulls the pinned OSV-Scanner and [Gitleaks](#privacy-check) images and prepares the [offline npm database](#offline-dependency-scanning). Without the Gitleaks image nothing is pushed, and no issue or review is posted.
 
 ### Start the issue queue
 
-**The Issues console creates missing standard labels on startup. Auto Send defaults to off** in the [included configuration](tools/agent-sandbox/dispatcher.config.json). Start work with **w**, or press **a**, then **y**, to turn Auto Send on. The console first shows which issues are waiting to start. Eligible work can then start on the next poll. A saved value in `.dispatcher-state.json` overrides the configuration across repositories using this checkout.
+**Auto Send is off in each new repository.** Start work with **w**, or press **a**, then **y**, to turn Auto Send on. The console first shows which issues are waiting to start. Eligible work can then start on the next poll. BranchValet remembers your choice for each repository, on this computer. The console also creates the standard labels that are missing, in the repositories that you accepted.
 
-PR Dispatcher and the Issues console can run in separate terminals. They poll GitHub every minute by default and share provider containers, but each schedules its own jobs. Avoid dispatching the same work from both. Stopping or restarting a provider affects both consoles.
+When [several people](docs/several-people.md) work on a repository, each BranchValet takes the issues that are assigned to its person or to nobody.
 
 ### Connect Claude Duet
 
-This is optional and needs [Claude Code with Remote Control](docs/duet-connection.md#turn-on-the-session). Keep a console open, and run this in another terminal, or choose **Duet connector** in the menu of `npm start`:
+This is optional and needs [Claude Code with Remote Control](docs/duet-connection.md#turn-on-the-session). Keep a console open, and run this in another terminal, or choose **Duet connector** in the menu of `branch-valet`:
 
 ```sh
-npm run duet
+branch-valet duet
 ```
 
-It checks its limits the first time, then opens the **BranchValet Duet** session. While it is open, you can ask Duet what waits for you and [ask it to act](docs/duet-connection.md#act-from-duet), such as resuming an issue. Sensitive actions also need a button that you press. `npm run duet:alerts` tries the sound and the notification, and `npm run duet:labels -- on owner/name` shows the state of the work as [GitHub labels](docs/labels.md#state-labels-for-claude-duet).
+It checks its limits the first time, then opens the **BranchValet Duet** session. While it is open, you can ask Duet what waits for you and [ask it to act](docs/duet-connection.md#act-from-duet), such as resuming an issue. Sensitive actions also need a button that you press. `branch-valet duet alerts` tries the sound and the notification, and `branch-valet duet-labels on owner/name` shows the state of the work as [GitHub labels](docs/labels.md#state-labels-for-claude-duet).
 
 ## Create issues
 
@@ -152,7 +172,7 @@ An idle Mac goes to sleep, also with the screen locked, and then agents stop and
 - **An agent works** on an issue, a PR, a review or a draft, also after you close the console. A discussion does not count, because it waits for you.
 - **Auto Send has work to start** and the console is open. If nothing starts for 30 minutes, for example because an agent needs a sign-in, the Mac can sleep again until the queue changes. Work that waits for a usage limit counts when the limit resets within six hours.
 
-The screen still locks and turns off. **The Mac still sleeps if you close the lid**, choose Sleep or run out of battery, and work goes on when it wakes. On battery this uses more charge. To turn it off, set `keepAwake` to `false` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json) and reopen the console.
+The screen still locks and turns off. **The Mac still sleeps if you close the lid**, choose Sleep or run out of battery, and work goes on when it wakes. On battery this uses more charge. To turn it off, set `keepAwake` to `false` in the [personal settings](docs/settings.md#personal-settings) and reopen the console.
 
 ### Close the console while agents work
 
@@ -278,9 +298,9 @@ In the issue label picker, toggle with **Space** or **Enter**, press **a** to ap
 
 ## Agent configuration
 
-The [launcher configuration](tools/agent-sandbox/dispatcher.config.json) controls issue polling, list size and commands keyed by exact agent labels. Issue tasks use `args`, `discussionArgs` or `reviewArgs`. BranchValet passes arguments directly to the launcher. Supported substitutions depend on the action and include `{tooling}`, `{project}`, `{repo}`, `{issue}`, `{title}`, `{url}`, `{prompt}`, `{model}` (the level) and `{pr}`.
+**Settings.** Nothing needs to be configured. A repository can [share labels, models and limits](docs/settings.md#shared-settings) with everyone who works on it, and your [personal settings](docs/settings.md#personal-settings) change the rest on this computer. `branch-valet setup` changes which agents you use.
 
-**Models.** Every turn runs with a fixed model and effort, in three levels: light, standard and deep. With Auto Send on, Claude Opus reads each new ready issue and chooses its agent and level, unless you set those labels. See [model levels](docs/labels.md#model-levels). `npm run routing -- <project-folder>` shows what it chose and how the work went.
+**Models.** Every turn runs with a fixed model and effort, in three levels: light, standard and deep. With Auto Send on, Claude Opus reads each new ready issue and chooses its agent and level, unless you set those labels. See [model levels](docs/labels.md#model-levels). `branch-valet routing` shows what it chose and how the work went.
 
 **Who can take part.** On a public repository, agents only work on issues, comments, reviews and pull requests by [collaborators](docs/security-architecture.md#who-can-take-part), and on Copilot's reviews.
 
@@ -302,6 +322,10 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 ## Further reading
 
+- [The first time](docs/first-run.md) covers the choice of agents, what is installed and what each step changes.
+- [Commands](docs/commands.md) covers every `branch-valet` command and which repository it uses.
+- [Settings](docs/settings.md) covers what a repository shares and what is only yours.
+- [Several people](docs/several-people.md) covers how a team splits the issues.
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.
 - [Creating issues](docs/new-issues.md) covers Claude Duet, GitHub and drafting from ideas, todo lists and notes in the Issues console.
 - [Connection to Claude Duet](docs/duet-connection.md) covers alerts, the status files, acting from Duet and waking it through GitHub labels.
@@ -316,10 +340,9 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.
 - [Agent sandbox](tools/agent-sandbox/README.md) covers persistent volumes, sign-in, runtime policies and screenshots.
 - [Changing repositories](docs/container-reset.md) covers what happens to an agent container when another repository needs it.
-- [Updates of pinned versions](docs/updates.md) covers the agent tools, the base images and how long a new version waits.
+- [Updates](docs/updates.md) covers new versions of BranchValet, the agent tools, the base images and how long a new version waits.
 - [Security policy](SECURITY.md) covers how to report a vulnerability in private.
-
-Run the local Node test suite from this checkout with `node --test tests/*.test.mjs`.
+- [Working on BranchValet](docs/development.md) covers the checkout, its scripts and the tests.
 
 ## Verification before publication
 
@@ -419,7 +442,7 @@ If GitHub answers a push with an HTTP error, the reason includes the size of the
 
 ## Shared resource scheduler
 
-Press **J** in either dashboard to inspect running jobs, elapsed time, reservations and queue reasons across both tools. Use the wheel, **↑/↓** or **PgUp/PgDn** to scroll and **Esc** to return. Start both consoles with the same OS user, Docker engine and state directory. Restart both consoles after changing [the resource settings](tools/agent-sandbox/dispatcher.config.json).
+Press **J** in either dashboard to inspect running jobs, elapsed time, reservations and queue reasons across both tools. Use the wheel, **↑/↓** or **PgUp/PgDn** to scroll and **Esc** to return. Start both consoles with the same OS user, Docker engine and state directory. Restart both consoles after changing `resources` in the [personal settings](docs/settings.md#personal-settings).
 
 The default admission budget is the smaller of 6144 MiB and Docker's reported RAM minus 1536 MiB. The scheduler counts every running Docker container, including unrelated services. It adds only the outstanding portion of each reservation. For example, a 1024 MiB job already using 700 MiB adds another 324 MiB to the measured baseline. The budget controls new admissions. Actual use can grow beyond estimates after a job starts. Docker's individual limits still apply.
 
@@ -435,7 +458,7 @@ The default admission budget is the smaller of 6144 MiB and Docker's reported RA
 | Blender | 1 | 2304 |
 | OSV database updater | 1 | 800 |
 
-**Reviews and development have separate limits for each agent**, so a review never holds up an issue. An agent can have four turns at once, and both agents eight. Memory is the limit in practice: at 1024 MiB each, the default budget fits five or six turns, and fewer while tests, browsers or other containers run. The rest wait and start by themselves. A Blender render needs 2304 MiB, so with four or more turns running it can wait until one ends. To change the limits, edit `review` and `development` under `agent` in the [resource settings](tools/agent-sandbox/dispatcher.config.json).
+**Reviews and development have separate limits for each agent**, so a review never holds up an issue. An agent can have four turns at once, and both agents eight. Memory is the limit in practice: at 1024 MiB each, the default budget fits five or six turns, and fewer while tests, browsers or other containers run. The rest wait and start by themselves. A Blender render needs 2304 MiB, so with four or more turns running it can wait until one ends. To change the limits, set `review` and `development` in the [shared or personal settings](docs/settings.md).
 
 The consoles apply the same limits before they start anything. There a job counts from its start to its end, including its checks, tests and push. With Auto Send on, each poll fills the free slots of an agent. Agents that work at the same time share one container with 4 CPUs and 6 GiB, and use up their [usage limit](#after-a-usage-limit) sooner.
 
@@ -458,19 +481,19 @@ BranchValet removes the Docker resources it no longer needs. It is plain code th
 
 **What is never removed:** checkouts with work that was not pushed, sign-ins, downloaded dependencies, current images, and anything that BranchValet did not create. It recognizes its temporary resources by a label with its own state folder, and checks that no running task uses them. Resources created before this version have no label, so they stay.
 
-**Old images** are earlier versions of the agent, proxy and test browser images, after a new build left them without a name. For OSV-Scanner and Gitleaks, BranchValet records what `npm run security:setup` downloads, and removes a replaced version after two days. An image that was already there is not recorded, because another project may have downloaded it, and it stays. BranchValet does not build or download the Blender image, so its old versions stay too. Docker itself refuses to remove an image that a container uses.
+**Old images** are earlier versions of the agent, proxy and test browser images, after a new build left them without a name. For OSV-Scanner and Gitleaks, BranchValet records what `branch-valet security-setup` downloads, and removes a replaced version after two days. An image that was already there is not recorded, because another project may have downloaded it, and it stays. BranchValet does not build or download the Blender image, so its old versions stay too. Docker itself refuses to remove an image that a container uses.
 
-**The Docker build cache** is trimmed once a day, and only while no BranchValet job runs. Above 4 GB, it deletes what no build has used for 3 days, oldest first. Docker shares this cache between all your projects and does not say which part is whose, so your other projects can lose old cache too. The only effect is that a later build takes longer and downloads its packages again, which for the agent image can bring newer versions of Claude Code and Codex. Change `buildCache` in the [resource settings](tools/agent-sandbox/dispatcher.config.json) for other values, or set `enabled` to `false`.
+**The Docker build cache** is trimmed once a day, and only while no BranchValet job runs. Above 4 GB, it deletes what no build has used for 3 days, oldest first. Docker shares this cache between all your projects and does not say which part is whose, so your other projects can lose old cache too. The only effect is that a later build takes longer and downloads its packages again, which for the agent image can bring newer versions of Claude Code and Codex. Change `buildCache` in the [personal settings](docs/settings.md#personal-settings) for other values, or set `enabled` to `false`.
 
-Run `npm run cleanup` to clean up at once, or `npm run cleanup -- --list` to see the containers, networks and volumes that it would remove. It also trims the build cache without waiting for the daily turn.
+Run `branch-valet cleanup` to clean up at once, or `branch-valet cleanup --list` to see the containers, networks and volumes that it would remove. It also trims the build cache without waiting for the daily turn.
 
-At most two test browsers run at once, for all agents and consoles. An agent that needs another one waits up to 90 seconds and is then told to try later. Change `browser` in the [resource settings](tools/agent-sandbox/dispatcher.config.json) for another limit.
+At most two test browsers run at once, for all agents and consoles. An agent that needs another one waits up to 90 seconds and is then told to try later. Change `browser` in the [personal settings](docs/settings.md#personal-settings) for another limit.
 
 When Docker is slow to answer the check before a job, BranchValet asks again twice, with more time, for up to 60 seconds in total. Installing dependencies has a limit of 6 minutes.
 
 ## System failures
 
-When a job fails because of Docker, the disk, memory, the processor or the connection, BranchValet looks for the cause and shows it on the issue and at the top of both lists. It only records and shows: nothing is paused, cleaned or stopped. Run `npm run system` to see how the computer is now and the last failures. See [System failures](docs/system-failures.md) for what counts, the limits and what is kept.
+When a job fails because of Docker, the disk, memory, the processor or the connection, BranchValet looks for the cause and shows it on the issue and at the top of both lists. It only records and shows: nothing is paused, cleaned or stopped. Run `branch-valet system` to see how the computer is now and the last failures. See [System failures](docs/system-failures.md) for what counts, the limits and what is kept.
 
 ## How long agents take
 
@@ -491,11 +514,11 @@ The **normal duration** is what 9 of every 10 turns stayed within, among the las
 
 Every 2 minutes BranchValet checks if the agent's session file grew or if its processes used at least 5 seconds of CPU. An agent that repeats the same failing step therefore looks active. The likely cause comes from the last step in the session file. Claude Code and Codex can change the format of that file, and then the cause is unknown.
 
-The last 200 turns of each type of work and agent are in `~/.branch-valet/durations/turns.json`, only on this computer, with their duration, how they ended and their longest time without progress. A turn that you stop is not recorded. The values are under `turns` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json). Restart the consoles after changing them.
+The last 200 turns of each type of work and agent are in `~/.branch-valet/durations/turns.json`, only on this computer, with their duration, how they ended and their longest time without progress. A turn that you stop is not recorded. The values are under `turns` in the [personal settings](docs/settings.md#personal-settings). Restart the consoles after changing them.
 
 ## Usage of the agents
 
-BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. Press **u** in the Issues console to open a live page with charts in the browser. It needs no other terminal, and its server ends when you close the console. Without the console, `npm run usage` prints the last day, or the last seven with `npm run usage -- 7`, and opens the same page until you press **q**. Add `--text` for only the text.
+BranchValet records how much of each account is used and what each run used. It only records: nothing here changes which work starts or which agent does it. Press **u** in the Issues console to open a live page with charts in the browser. It needs no other terminal, and its server ends when you close the console. Without the console, `branch-valet usage` prints the last day, or the last seven with `branch-valet usage 7`, and opens the same page until you press **q**. Add `--text` for only the text.
 
 What is left, the running work and a small ring of what the usage was for stay at the top of the page. Its tabs show a day hour by hour, the runs of that day, the last 30 days, the use by issue or PR, and where the usage went in up to 90 days. It follows the files of BranchValet and never asks GitHub or the accounts. Only this computer can open it. See the [usage page](docs/usage-page.md) for how fresh each part is and how it is built.
 
@@ -513,20 +536,20 @@ The records are in `~/.branch-valet/usage`, readable only by your user. They hol
 
 **Copilot** works on GitHub, so it has no tokens, only the credits of its month, which starts at midnight UTC on the first. The Issues console reads them every hour and around each review, with the sign-in that `gh` already has. No token is saved and no model is called. GitHub has no documented way to read this, so BranchValet asks the same address as Copilot's own tools. If GitHub changes it, the last reading stays with its time. Set `copilotMinutes` to `0` to turn it off. Each review is recorded from its request to its arrival, also when you asked for it on GitHub, and its credits are estimated from the rise around it. Work of the Copilot cloud agent is not recorded, and its credits appear as outside BranchValet.
 
-The time between readings and the weights of the Codex models are under `usage` in the [launcher configuration](tools/agent-sandbox/dispatcher.config.json). Runs are measured by a program in the agent image, so restart both agent containers after an update. Until then runs are recorded without tokens. The formats were checked with Claude Code 2.1.358 and Codex 0.180.0.
+The time between readings and the weights of the Codex models are under `usage` in the [personal settings](docs/settings.md#personal-settings). Runs are measured by a program in the agent image, so restart both agent containers after an update. Until then runs are recorded without tokens. The formats were checked with Claude Code 2.1.358 and Codex 0.180.0.
 
 ## Data for a dashboard
 
-BranchValet keeps a permanent history of the work on each repository and writes it, with the state of issues and PRs, to `~/.branch-valet/export/dashboard.json`. Another project can read that file to show it. The Issues console updates it while it is open, and `npm run export` rebuilds it at any time. It holds issue titles but no code, prompts or output, and stays on this computer. See the [format and its limits](docs/dashboard-export.md).
+BranchValet keeps a permanent history of the work on each repository and writes it, with the state of issues and PRs, to `~/.branch-valet/export/dashboard.json`. Another project can read that file to show it. The Issues console updates it while it is open, and `branch-valet export` rebuilds it at any time. It holds issue titles but no code, prompts or output, and stays on this computer. See the [format and its limits](docs/dashboard-export.md).
 
 ## Offline dependency scanning
 
-Run `npm run security:setup` once after building the provider sandbox image. Both consoles use the same [OSV-Scanner](https://google.github.io/osv-scanner/) v2.8.0 image pinned by digest. Re-run setup after upgrading the scanner. No local scanner binary is needed.
+The [first-time screen](docs/first-run.md) prepares this, or run `branch-valet security-setup`. Both consoles use the same [OSV-Scanner](https://google.github.io/osv-scanner/) v2.8.0 image pinned by digest. Re-run setup after upgrading the scanner. No local scanner binary is needed.
 
 - The updater retrieves the public npm advisory archive with no project mounts. An offline scan of a known vulnerable fixture validates the new snapshot before activation. Keep enough disk space for the download and previous snapshots. The current download is about 215 MiB.
-- Snapshots live in `~/.branch-valet/osv`. Set `DISPATCH_OSV_DIR` to an absolute Docker-accessible directory to override it. Both consoles check for expired snapshots at startup and hourly while running. No background service runs when both are closed. Dependency checks also refresh on demand. Use `npm run security:update` for an immediate refresh.
+- Snapshots live in `~/.branch-valet/osv`. Set `DISPATCH_OSV_DIR` to an absolute Docker-accessible directory to override it. Both consoles check for expired snapshots at startup and hourly while running. No background service runs when both are closed. Dependency checks also refresh on demand. Use `branch-valet security-update` for an immediate refresh.
 - Mandatory OSV scans use a disposable container with networking disabled and two read-only inputs, the lockfile and the npm advisory archive. A missing, stale or incomplete database cannot produce a passing result. A failed refresh retains the previous snapshot for diagnosis.
-- In the [security settings](tools/agent-sandbox/dispatcher.config.json), `databaseRefreshHours` and `cacheHours` default to 24. The separate networked npm audit is enabled and optional. Set `npmAudit.required` to true to stop on an audit outage. Set both audit flags to false to avoid sending package metadata to the npm advisory service. Registry access is still needed to resolve and install packages.
+- In the [personal settings](docs/settings.md#personal-settings), `databaseRefreshHours` and `cacheHours` default to 24. The separate networked npm audit is enabled and optional. Set `npmAudit.required` to true to stop on an audit outage. Set both audit flags to false to avoid sending package metadata to the npm advisory service. Registry access is still needed to resolve and install packages.
 - New or changed high, critical and unscored risks pause implementation for **U** review. Known malicious packages always require a decision, including when present in the base. Low and medium findings appear in the flow view. An optional npm audit outage produces a warning with a five-minute maximum cache lifetime. Standalone PR tests stop on blocking findings in the base lockfile and report them in the test error. They have no approval override.
 
 Changes to either manifest, including transitive versions and integrity values, the active database revision, scanner digest, enabled npm image, rules and policy invalidate cached scans. Risk acceptance is separate from scan reuse. Updating the database without changing the risk for the same lockfile does not repeat an approval prompt.
@@ -545,6 +568,19 @@ Open the flow with **f** in either console to see the security summary. **U** sh
 | Unconfirmed | A registry audit outage prevents confirming removal of an npm finding. |
 
 The dispatcher uses one offline OSV snapshot for the comparison. It scans identical manifests once. The optional npm service is live and has no snapshot guarantee. Unrelated lockfile edits trigger rescanning without revoking accepted decisions for identical risks. A reported fix version is advisory information. Check compatibility and rerun verification after upgrading.
+
+## Uninstall
+
+```sh
+npm uninstall -g branch-valet
+```
+
+This removes the program and keeps your data. **Before you delete the data, publish or discard unfinished work**, because these hold commits that were never pushed:
+
+- `~/.branch-valet`: settings, records, logs and private copies of the repositories.
+- The Docker containers, volumes, images and networks whose names start with `branch-valet`. The volumes also hold the sign-ins.
+
+The labels stay in your repositories on GitHub.
 
 ## License
 

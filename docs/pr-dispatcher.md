@@ -1,6 +1,6 @@
 # BranchValet PR Dispatcher
 
-Open the PR list with **p** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which is in the menu of `npm start`. From the BranchValet checkout, install dependencies once and start the console.
+Open the PR list with **p** in the [Issues console](../README.md), or run it on its own as PR Dispatcher. **PR Dispatcher is going away**, so prefer the Issues console, which is in the menu of `branch-valet`. On its own it only opens from a [checkout](development.md):
 
 ```sh
 npm ci
@@ -119,7 +119,7 @@ Logs are local to this user under `~/.branch-valet/pr-logs`. Each repository and
 To read the logs of a PR that is no longer in the list, such as a merged one, give its number:
 
 ```sh
-npm run logs -- ../horizon-shelter 30
+branch-valet logs 30
 ```
 
 ## Live usage and available actions
@@ -138,12 +138,7 @@ The console compares head and base commits before review or test dispatch and be
 
 ## Local providers
 
-Listing PRs, viewing diffs and requesting Copilot need no local agent login. Press **c** for Claude or **C** for Codex, even with no open PRs. Use **1** to start the agent and proxy, **2** then **y** to stop both, **r** then **y** to restart both, **3** for details, **4** for a shell, **5** for sign-in setup and **6** for running processes. Status refreshes every 15 seconds, or every 10 in the Issues console. Both consoles use the same credentials. If already signed in, skip setup. Alternatively run setup from a terminal.
-
-```sh
-npm run prs -- ../horizon-shelter login claude
-npm run prs -- ../horizon-shelter login codex
-```
+Listing PRs, viewing diffs and requesting Copilot need no local agent login. Press **c** for Claude or **C** for Codex, even with no open PRs. Use **1** to start the agent and proxy, **2** then **y** to stop both, **r** then **y** to restart both, **3** for details, **4** for a shell, **5** for sign-in setup and **6** for running processes. Status refreshes every 15 seconds, or every 10 in the Issues console. Both consoles use the same credentials. If already signed in, skip setup. You can also run [`branch-valet setup`](first-run.md) from a terminal.
 
 Each local review or test analysis starts a fresh ephemeral CLI session in a temporary directory inside the shared provider container. It shares the agent's home, settings, workspace access, resource limits and proxy. No issue conversation is resumed and no GitHub token is passed to the review command. A fresh session does not provide container isolation from issue work. Stop and Restart affect both consoles. The runtime checks for active processes before stopping or replacing an agent. If only leftover processes remain, such as a forgotten shell, the console names them and offers **Force stop** or **Force restart** (**y**). A task of an open console is never stopped this way. Codex's own background service does not count as active. Avoid changing shared containers during work in either console.
 

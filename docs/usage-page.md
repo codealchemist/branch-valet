@@ -2,7 +2,7 @@
 
 Press **u** in the Issues console to open a live page in the browser. It needs no other terminal and is live while that console is open. After that, the page keeps what it shows and says that it is no longer live.
 
-Without the console, `npm run usage` prints the last runs and opens the same page until you press **q**.
+Without the console, `branch-valet usage` prints the last runs and opens the same page until you press **q**.
 
 What is left of each account, the running work and a small ring stay at the top. The ring shows what the usage was for, with its three largest parts. Select it to open **Where it went**. The tabs below fill the rest of the window, and long lists scroll inside their panel.
 

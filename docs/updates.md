@@ -1,4 +1,18 @@
-# Updates of pinned versions
+# Updates
+
+## New versions of BranchValet
+
+An installed BranchValet looks for a new version when it opens, and then every 8 hours while it stays open. It does so in the background, and nothing waits for it. It asks npm for the version and GitHub for its notes, and sends nothing about you or your repositories.
+
+- **While you work**, the header shows **⬆️ update available**. Nothing else changes.
+- **The next time that you run `branch-valet`**, it shows the version with a short summary and a link to the changelog. Choose **Update now** or **Later**. Nothing is installed without your answer.
+- **`branch-valet update`** looks and installs at once.
+
+An update replaces the files of the program. So it first waits until no console, dashboard, connector or agent of this copy runs, and says which one it waits for. It then runs `npm install -g branch-valet@<version>`. If that fails, npm keeps the version that you had. After an update, the agent images can be outdated: restart the containers from the console (**c** or **C**, then **r**).
+
+To look less often or never, change `updates.checkHours` in the [personal settings](settings.md#personal-settings). A [checkout](development.md) is updated with Git and never looks.
+
+## Pinned versions
 
 Everything that ends up around an agent has an exact version, so a build gives the same result until someone changes a file in this repository.
 
@@ -12,7 +26,7 @@ Everything that ends up around an agent has an exact version, so a build gives t
 
 Debian packages inside the images, such as Git and Squid, are not pinned. They come from Debian's signed repository when an image is built.
 
-## Automatic updates
+## Automatic updates of pinned versions
 
 [Dependabot](../.github/dependabot.yml) looks for new versions once a week and opens a pull request for each. A version must be **three days old** first, because most malicious releases are found and withdrawn within that time. Nothing is merged by itself. After you merge one, restart the agent containers (**c** or **C**, then **r**), which rebuilds the images.
 
