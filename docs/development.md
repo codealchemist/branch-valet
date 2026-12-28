@@ -34,6 +34,18 @@ node --test tests/*.test.mjs
 
 The tests read your personal settings unless `DISPATCH_STATE_DIR` is set. Unset `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` first if your shell exports them.
 
+## Try the installed command
+
+```sh
+npm run install:local
+```
+
+This packs the checkout as npm would publish it, installs that package globally in place of any other copy, and says whether it worked. It opens nothing. Then go into any repository and run `branch-valet`. Run the script again after each change. Nothing is published.
+
+It stops if a console or an agent of the installed copy is running.
+
+To go back to the published version, run `npm install -g branch-valet@latest`.
+
 ## The package
 
 `npm pack --dry-run` lists what the npm package contains. The list is `files` in [`package.json`](../package.json), and a test installs the real package and runs it from another repository. The documentation is not in the package: messages link to it on GitHub.

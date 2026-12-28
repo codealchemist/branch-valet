@@ -40,7 +40,8 @@
     "duet:labels": "node src/cli.mjs --dev duet-labels",
     "duet:scheduled": "node src/cli.mjs --dev duet scheduled",
     "dashboard": "node src/cli.mjs --dev dashboard",
-    "start": "node src/cli.mjs --dev"
+    "start": "node src/cli.mjs --dev",
+    "install:local": "node tools/install-local.mjs"
   },
   "engines": {
     "node": ">=26"

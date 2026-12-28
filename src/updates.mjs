@@ -86,10 +86,12 @@ export async function inUse({run=exec,folder=home,own=process.pid}={}){
   return [...found];
 }
 
+// The npm that came with this Node.js.
+export const npmOf=(node=process.execPath)=>{const beside=join(dirname(node),'npm');return existsSync(beside)?beside:'npm';};
 // The npm that installed this copy, so that the update goes to the same place.
 export async function updateCommand(version,{folder=home,run=exec,node=process.execPath}={}){
   if(!PLAIN.test(version))throw Error('This is not a version: '+version);
-  const beside=join(dirname(node),'npm'),npm=existsSync(beside)?beside:'npm',shown='npm install -g '+NAME+'@'+version;
+  const npm=npmOf(node),shown='npm install -g '+NAME+'@'+version;
   const root=await run(npm,['root','-g'],{timeout:20000}).then(({stdout})=>realpathSync(stdout.trim()),()=>'');
   if(root!==dirname(folder))throw Error('This copy was not installed by the npm of this terminal. Update it the way you installed it, for example with: '+shown);
   return {file:npm,args:['install','-g',NAME+'@'+version],shown};
