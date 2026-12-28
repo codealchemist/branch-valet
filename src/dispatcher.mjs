@@ -270,10 +270,12 @@ const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agents
 const releasesOpen=()=>Boolean(releaseScreen&&s.review===releaseScreen);
 // The scheduler's jobs of the running release.
 const releaseWork=()=>{const pid=releases().job()?.pid;return pid?jobsNow().filter(job=>job.pid===pid&&job.kind!=="workspace"&&!job.container.startsWith("dispatch-")):[];};
-function openReleases(){
- releaseScreen||={app:createReleaseView({repo:s.repo,app:releases(),jobs:releaseWork,paint:draw,open:openUrl,go:goView,leave:()=>goView(cameFrom),jump:jumpToWork,quit,
+// Also made by the first poll, because the header counts what it lists.
+const releasesView=()=>releaseScreen||={app:createReleaseView({repo:s.repo,app:releases(),jobs:releaseWork,paint:draw,open:openUrl,go:goView,leave:()=>goView(cameFrom),jump:jumpToWork,quit,
   waiting:()=>waitingLine(bridge?.waiting()||[]),system:()=>systemLine(s.repo),
   header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("releases")})})};
+function openReleases(){
+ releasesView();
  if(!releasesOpen())cameFrom=pullsOpen()?"pulls":"issues";
  s.review=releaseScreen;draw();
  return releaseScreen.app.refresh();
@@ -286,11 +288,12 @@ function goView(where){
  if(next==="releases")return openReleases();
  return next==="pulls"?openPulls(now==="releases"):closePulls();
 }
-// Above the header, when there is room for one more line.
+// Above the header, when there is room for one more line. The counts are the open issues,
+// the open pull requests and all listed releases, each from its first reading on.
 function viewTabs(active){
  if((process.stdout.rows||30)<24)return;
- const {version,pr}=s.repo?releases().saved():{},pulls=linkedPrs().loaded()?" · "+linkedPrs().details().length:"";
- return {active,items:[["issues","Issues"+(s.issues.length?" · "+s.issues.length:"")],["pulls","Pull requests"+pulls],["releases","Releases"+(pr?" · v"+version+" open":"")+(s.repo&&releases().working()?" "+loadingFrame():"")]]};
+ const {version,pr}=s.repo?releases().saved():{},count=n=>n===undefined?"":" ("+n+")";
+ return {active,items:[["issues","Issues"+count(issuesAsked||s.issues.length?s.issues.length:undefined)],["pulls","Pull requests"+count(linkedPrs().loaded()?linkedPrs().details().length:undefined)],["releases","Releases"+count(releaseScreen?.app.count())+(pr?" · v"+version+" open":"")+(s.repo&&releases().working()?" "+loadingFrame():"")]]};
 }
 function askPauseAll(){
  confirmFirst({label:s.paused?"Resume all":"Pause all",
@@ -998,7 +1001,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  }
  const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();if(interactive)void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+ if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 // Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
 function readUsage(){if(interactive)for(const reading of [refresh("claude"),refresh("codex"),refreshCopilot()])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");

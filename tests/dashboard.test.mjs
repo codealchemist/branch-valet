@@ -263,7 +263,7 @@ test('issues, pull requests and releases are one key apart, and each keeps its p
  s.repo='o/r';s.review=null;s.menuMode='main';s.paused=true;s.issues=[issue('status:ready'),{number:43,labels:[]}];s.sel=1;
  const frame=()=>s.review.app.render(140,40).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
  await key('R');
- assert.match(frame(),/ \[1\] Issues · 2 │ \[2\] Pull requests[^│]*│‹\[3\] Releases›/);
+ assert.match(frame(),/ \[1\] Issues \(2\) │ \[2\] Pull requests[^│]*│‹\[3\] Releases \(0\)›/);
  assert.match(frame(),/\[w\] Prepare release · not now/);
  s.review.app.key('w');assert.match(s.review.app.s.message,/paused/,'nothing starts while paused');assert.equal(s.review.app.s.menu,null);
  s.paused=false;s.review.app.key('w');assert.match(frame(),/Who writes the notes\?/);assert.match(frame(),/\[1\] Claude[^\n]*\[2\] Codex/);

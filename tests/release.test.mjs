@@ -364,7 +364,12 @@ test('the open release is on top, and only it can change its version',async()=>{
   const view=createReleaseView({repo:'o/r',app,read:async()=>remote,go:where=>went.push(where)});
   const frame=(width=110,height=36)=>view.render(width,height).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
   assert.match(frame(),/v1\.1\.0[^\n]*\n[^\n]*Reading the earlier releases/,'the open one does not wait for GitHub');
+  assert.equal(view.count(),undefined,'no count before GitHub was read');
   await view.refresh();
+  assert.equal(view.count(),view.rows().length,'the open one counts too');
+  const before=state;state={...state,version:'1.0.0'};assert.equal(view.count(),view.rows().length-1,'just tagged and still open here counts once');
+  state={};const open=remote.open;view.s.remote.open=undefined;assert.equal(view.count(),view.rows().length-1,'a release that is not prepared does not count');
+  state=before;view.s.remote.open=open;
   assert.match(frame(),/> +v1\.1\.0 +Open · waits for your review[^\n]*Codex[^\n]*\n +v1\.0\.0 +✓ Released/);
   assert.match(frame(),/Your review and merge +waits for you · PR #9/);
   view.key('n');assert.match(frame(),/All of it\./);assert.doesNotMatch(frame(),/Top\./);

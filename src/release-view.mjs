@@ -83,6 +83,9 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
   const {saved,reload}=app;
   const current=()=>currentRelease(saved(),s.remote,{working:app.working(),step:app.step(),outdated:app.outdated()});
   const rows=()=>[current(),...(s.remote?.past||[])];
+  // The listed releases: the open one, unless none is prepared, and the earlier ones. A
+  // release that was just tagged can be in both. Nothing until GitHub was read.
+  const count=()=>s.remote?new Set(rows().map(row=>row.version).filter(Boolean)).size:undefined;
   const selected=()=>{const list=rows();return list[s.index=Math.max(0,Math.min(s.index,list.length-1))];};
   const say=text=>{s.message=one(text);paint();};
   const showsNotes=row=>s.notes??!row.current;
@@ -229,5 +232,5 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
   }
   const running=()=>Boolean(app.working()||s.loading||header().jobs.length);
   app.onEnd?.(()=>{reload();void refresh(true);});
-  return {s,key,wheel,render,running,refresh,rows,say};
+  return {s,key,wheel,render,running,refresh,rows,count,say};
 }
