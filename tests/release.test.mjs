@@ -282,13 +282,14 @@ test('a release that would change anything else is not pushed',async t=>{
 });
 
 test('the check for GitHub is offered as a pull request',async t=>{
-  const {make,pulls,show,at,remote,approve,git,commit,deps}=await setup(t);
+  const {make,pulls,show,at,remote,approve,git,commit,deps,writes}=await setup(t);
   await commit({'.github/workflows/ci.yml':'on: push\n'},'CI');await git('push','-q',remote,'main');
   const blocked={...deps.git,push:async()=>{throw Object.assign(Error('x'),{stderr:'! [remote rejected] refusing to allow a Personal Access Token to create or update workflow `.github/workflows/release-guard.yml` without `workflow` scope'});}};
   await assert.rejects(make({git:blocked}).installCheck(),error=>error.workflows&&/does not let your token/.test(error.message));assert.equal(pulls.length,0);
   assert.deepEqual(await make().checkStatus(),{base:'main',installed:false,outdated:false});
   const made=await make().installCheck(),item=pulls[0];
   assert.deepEqual([made.pr,item.head.ref],[item.number,'branch-valet/release-check']);
+  assert.deepEqual(writes.filter(line=>line.endsWith('/labels')),['POST issues/'+item.number+'/labels'],'its author is known, so agents can review it');
   assert.equal(await at(remote,'diff','--name-only','main','branch-valet/release-check'),'.github/workflows/release-guard.mjs\n.github/workflows/release-guard.yml');
   assert.equal(await show('branch-valet/release-check','.github/workflows/release-guard.yml'),readFileSync(new URL('../src/release-guard.yml',import.meta.url),'utf8').trim());
   const head=await at(remote,'rev-parse','branch-valet/release-check');

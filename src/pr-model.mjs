@@ -50,13 +50,19 @@ export function block(pr,role,provider) {
   if (!usesAgent(provider)) return 'You did not choose '+providerName(provider)+'. Add it with branch-valet setup.';
   if (pr.outside) return OUTSIDE_PR;
   if (pr.other) return otherPrText(pr);
-  if (pr.owners.length!==1 || !assignments.agent.includes(pr.owners[0]))
+  // Whoever puts a reviewer label on a PR without a known author chose who reviews it.
+  if (role==='review' && !pr.owners.length && route(pr,'reviewer').join()===provider) {}
+  else if (pr.owners.length!==1 || !assignments.agent.includes(pr.owners[0]))
     return 'Verify authorship. Set one agent label on the PR and resolve any linked issue conflicts.';
   if (pr.owners.includes(provider)) return 'Choose a provider other than the author.';
   if (role==='review' && copilotRequested(pr)) return 'Copilot review is already requested.';
   if (role==='review' && pr.legacyPending) return 'The Issues console already has a pending review.';
   return '';
 }
+
+// Only its missing author keeps an agent from reviewing this PR, so the owner can say who
+// wrote it. PRs without an issue have no author until then.
+export const needsAuthor=pr=>!pr.owners.length&&!route(pr,'reviewer').length&&reviewers.some(provider=>!block({...pr,owners:['human']},'review',provider));
 
 export function ci(pr) {
   const results=(pr.statusCheckRollup || []).map(x=>x.conclusion || x.state || x.status);
@@ -98,6 +104,8 @@ function writer(review) {
     (['copilot','copilot-pull-request-reviewer'].includes(name)?'copilot':
       name&&['APPROVED','CHANGES_REQUESTED'].includes(review.state)?'@'+name:'');
 }
+// Whether this agent already posted its review of the newest version.
+export const reviewedBy=(pr,provider)=>(pr.reviews||[]).some(x=>x.commit?.oid===pr.headRefOid&&!['DISMISSED','PENDING'].includes(x.state)&&writer(x)===provider);
 // Who reviews this PR: the assigned one, or else who wrote the last review. Reviews
 // from the Issues console set no label. Plain comments are not a review.
 export function reviewerOf(pr) {

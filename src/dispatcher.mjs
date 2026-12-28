@@ -40,7 +40,7 @@ import {issueContext} from "./issue-context.mjs";
 import {reasonsGuide,reviewNote} from "./test-guard.mjs";
 import {branchIssue,issuePrs,issuesOf} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
-import {local,needsChanges,providerName,requested,testResult} from "./pr-model.mjs";
+import {block,local,needsChanges,providerName,requested,reviewedBy,route,testResult} from "./pr-model.mjs";
 import {hasReport,hasRequest,settleTests,testRecord} from "./test-labels.mjs";
 import {awaitingUpdate} from "./pr-flow.mjs";
 import {newIssues} from "./new-issues.mjs";
@@ -535,6 +535,20 @@ function testAgent(pr,state){
  const {fix}=testRecord(s.repo,pr.number).read();
  return !fix||fix.state==="failed"&&resumesItself(state,true)?owner:null;
 }
+// The reviewer that a label on the PR asks for, with Auto Send on. It reviews each version
+// once: the label stays, and a review that failed waits for you, except after a usage limit.
+// The reviews of an issue in review have their own way, see reviewerWaiting.
+function labeledReviewer(pr,state){
+ const [provider,...more]=route(pr,"reviewer"),q=ownIssue(pr);
+ if(!provider||more.length||block(pr,"review",provider)||reviewedBy(pr,provider)||needsChanges(pr))return null;
+ if(provider!=="copilot"&&!Object.hasOwn(cfg.agentCommands||{},"agent:"+provider))return null;
+ if(pausedPull(pr)||state.pending||awaitingUpdate(pr,state.proposal))return null;
+ if(q&&find(q,"status:")==="status:in-review"&&reviewerFor(q)&&labels(q).some(name=>Object.hasOwn(cfg.agentCommands||{},name)))return null;
+ // More commits are about to come.
+ if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
+ const {review}=testRecord(s.repo,pr.number).read();
+ return review?.head===pr.headRefOid&&review.provider===provider?null:provider;
+}
 // The agent that reviews an issue for Auto Send, when its PR needs a review now.
 function reviewerWaiting(q){
  if(barred(q)||find(q,"status:")!=="status:in-review"||pausedIssue(q.number)||labels(q).includes("review:complete")||labels(q).includes("review:pending")||issueAgent(q.number)||prWork(q.number)||linkedPrs().unpushed(q.number))return;
@@ -553,7 +567,8 @@ function queuedWork(){
   ...s.issues.filter(q=>waitsForChoice(q)||needsChoice(q)&&!routesOf(q).length).map(q=>item("choose "+q.number,analyst)),
   ...s.issues.flatMap(q=>agents.filter(agent=>limitReady(q,agent,Infinity)||autoReady(q,agent)).map(agent=>item("work "+q.number,agent))),
   ...s.issues.flatMap(q=>{const agent=reviewerWaiting(q);return agent?[item("review "+q.number,agent)]:[];}),
-  ...linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?[item("fix "+pr.number,"agent:"+agent)]:[];})
+  ...linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?[item("fix "+pr.number,"agent:"+agent)]:[];}),
+  ...linkedPrs().details().flatMap(({pr,state})=>{const agent=labeledReviewer(pr,state);return agent?[item("review PR "+pr.number,"agent:"+agent)]:[];})
  ];
 }
 // A discussion waits for you, so it does not keep the computer awake.
@@ -593,13 +608,45 @@ async function sendTestedBack(on){
   msg("PR #"+pr.number+" goes back to "+provider+", because "+(requested(pr)?"a review asks for changes.":"your test found problems."));
  }
 }
+async function reviewLabeledPrs(on){
+ const git=github(s.repo);
+ for(const {pr:listed,state} of linkedPrs().details()){
+  const record=testRecord(s.repo,listed.number);
+  // Taking the label off and putting it back asks again after a review that failed.
+  if(record.read().review&&!route(listed,"reviewer").length)record.save({review:undefined});
+  const provider=labeledReviewer(listed,state),agent="agent:"+provider,here=provider!=="copilot";
+  if(!provider||pullBlocked(listed)||[...pullWork.busy.values()].some(job=>job.number===listed.number))continue;
+  if(here&&(!freeFor(agent,"review")||limitedUntil(agent)||s.containerOps.has(agent)))continue;
+  // The list can be a minute old.
+  let pr;
+  try{pr=await git.view(listed.number);}catch(e){s.error="PR #"+listed.number+": "+clip(e.message,70);continue;}
+  if(labeledReviewer(pr,state)!==provider)continue;
+  if(here&&(!await ensureRuntime(agent)||!await checkAuth(agent)))continue;
+  if(!on())return;
+  // Another console on this computer may have taken it meanwhile.
+  if(here&&!freeFor(agent,"review")||pullBlocked(pr)||labeledReviewer(pr,state)!==provider)continue;
+  record.save({review:{head:pr.headRefOid,provider,at:Date.now()}});
+  // It takes minutes, and other work goes on meanwhile.
+  pullsView().app.reviewLabeled(pr,provider,error=>{
+   // A review of Codex prints its own error as "ERROR: …" at the end, not as an event.
+   const {stdout="",stderr=""}=error.cause||error,last=String(stderr).trim().split("\n").slice(-3).flatMap(line=>/^ERROR: /.test(line)?[JSON.stringify({type:"error",message:line.slice(7)})]:[]);
+   const {limit}=here?agentEnd(provider,[stdout,stderr,...last].join("\n")):{};
+   if(!limit)return;
+   reviewLimits.set(agent,limit);
+   if(resumeAt(limit))record.save({review:undefined});
+  // It only rejects when nothing started.
+  }).catch(e=>{record.save({review:undefined});msg("PR #"+pr.number+": "+e.message);});
+  msg("PR #"+pr.number+" gets a review by "+provider+", because of its label reviewer:"+provider+".");
+ }
+}
 function autoQuestion(){
  const agents=Object.keys(cfg.agentCommands||{}),list=items=>items.slice(0,4).join(", ")+(items.length>4?" and "+(items.length-4)+" more":"");
  const work=s.issues.flatMap(q=>agents.filter(agent=>!limitedUntil(agent)&&(limitReady(q,agent)||autoReady(q,agent))).map(agent=>"#"+q.number+" "+runtimeProvider(agent)));
  const reviews=s.issues.filter(q=>find(q,"status:")==="status:in-review"&&!pausedIssue(q.number)&&!labels(q).includes("review:complete")&&agents.some(agent=>labels(q).includes(agent))).map(q=>"#"+q.number);
  const marked=linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?["PR #"+pr.number+" "+agent]:[];});
+ const asked=linkedPrs().details().flatMap(({pr,state})=>{const agent=labeledReviewer(pr,state);return agent?["PR #"+pr.number+" "+agent]:[];});
  const open=s.issues.filter(waitsForChoice).map(q=>"#"+q.number);
- const now=[...(open.length?["choose an agent for "+list(open)]:[]),...(work.length?["work on "+list(work)]:[]),...(reviews.length?["review "+list(reviews)]:[]),...(marked.length?["fix "+list(marked)]:[])].join(" · ");
+ const now=[...(open.length?["choose an agent for "+list(open)]:[]),...(work.length?["work on "+list(work)]:[]),...(reviews.length||asked.length?["review "+list([...reviews,...asked])]:[]),...(marked.length?["fix "+list(marked)]:[])].join(" · ");
  return "Turn Auto on? Agents start work and reviews without asking. "+(s.paused?"Paused, so nothing starts until you resume. ":"")+(now?"Waiting: "+now:"Nothing is waiting now.");
 }
 function setAutoDispatch(next){
@@ -1446,6 +1493,7 @@ function maybeAutoDispatch(){
    }
   }
   await sendTestedBack(on);if(!on())return;
+  await reviewLabeledPrs(on);if(!on())return;
   const agents=Object.keys(cfg.agentCommands||{});
   for(const q of s.issues){
    const reviewer=reviewerWaiting(q);

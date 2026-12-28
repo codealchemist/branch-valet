@@ -16,7 +16,7 @@ import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
+import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport} from './test-labels.mjs';
 import {diagnostic} from './pr-log.mjs';
@@ -187,7 +187,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     return [...lines,'',...markdown(reviewText(pr),columns)];
   }
   function journeyLines(pr,columns){
-    const state=workflow(repo,pr.number,true).read(),next=nextStep(pr,new Set(prActions(pr).map(item=>item.key)));
+    const state=workflow(repo,pr.number,true).read(),next=nextStep(pr,usable(prActions(pr)));
     const steps=stepsFor(pr,state),lines=['',...flowLines(s.allSteps?steps:compactSteps(steps),{width:columns}),''];
     if(next)lines.push(...literalLines(next,columns).map(line=>color(line,'1;36')),'');
     lines.push(color('History · newest first','1;36'));
@@ -346,7 +346,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const id=revision(pr);
     s.reports.set(id,{...s.reports.get(id),[role]:entry});
   }
-  async function dispatch(pr,role,provider){
+  async function dispatch(pr,role,provider,failed=()=>{}){
     const id=revision(pr),key=roleKey(role);
     const reason=embed?.busy?.(pr)||block(pr,role,provider);
     if(reason)throw Error(reason);
@@ -419,6 +419,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         show('Report ready for #'+pr.number+' · e to inspect');
       }
     }catch(err){
+      failed(err);
       const cause=err.system?.system?systemText(err.system):'';
       record(pr,provider,role,'Failed during '+job.phase+' · '+(cause&&cause+' · ')+err.message);
       keep('Failed during '+job.phase+'\n'+(cause&&cause+'\n')+err.message);exit=exit||1;
@@ -510,10 +511,37 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     }
     return {...pick('v',title,action),disabled:()=>locked(pr,'review'),reason:route(pr,'reviewer').length>1?'Resolve duplicate reviewer labels with Labels first.':reviewBusyMessage};
   }
+  // Why v cannot start a review now, or null. note is the short form for the menu.
+  function reviewBlocked(pr){
+    if(hasJob(pr,'discussion')||hasJob(pr,'fix'))return {note:'busy',reason:'Wait for the work on this PR to end. Press a for activity.'};
+    const assigned=route(pr,'reviewer');
+    if(assigned.length>1)return {note:'two reviewers',reason:'Resolve duplicate reviewer labels with Labels first.'};
+    if(needsAuthor(pr))return null;
+    const reasons=(assigned.length?assigned:assignments.reviewer).map(provider=>block(pr,'review',provider));
+    if(reasons.every(Boolean))return {note:pr.isDraft?'draft':'not possible',reason:assigned.length&&pr.owners.includes(assigned[0])?'The reviewer cannot be the author. Change it with Labels.':reasons[0]};
+    return canStart(pr,'review')?null:{note:'busy',reason:'The agents that can review it are busy.'};
+  }
+  // A reviewer must not be the author, so a PR without a known author asks for it first.
+  function askAuthor(pr){
+    push('Who wrote #'+pr.number+'?',assignments.agent.map((provider,i)=>pick(String(i+1),provider==='human'?'A person, not an agent':providerName(provider),async()=>{
+      closeMenu();
+      const fresh=await git.view(pr.number);
+      if(!sameRevision(pr,fresh))throw Error('Revision changed. Refresh.');
+      if(!fresh.owners.length)await git.assign(fresh,'agent',provider);
+      await refresh();
+      const now=await git.view(pr.number);
+      if(!now.owners.length)throw Error('GitHub does not show the author yet. Refresh, then press v again.');
+      const blocked=reviewBlocked(now);
+      return blocked?show(blocked.reason):choose(now,'review');
+    })));
+    // The line above the menu asks, instead of repeating the name of the button.
+    s.menus.at(-1).parent='Who wrote #'+pr.number+'?';
+  }
   function choose(pr,role){
     const key=roleKey(role),choices=assignments[key];
     if(role==='review'){
       if(locked(pr,'review'))return show(reviewBusyMessage);
+      if(needsAuthor(pr))return askAuthor(pr);
       const assigned=route(pr,key);
       if(assigned.length>1)return show('Resolve duplicate reviewer labels with Labels first.');
       if(assigned.length)return dispatch(pr,role,assigned[0]);
@@ -532,7 +560,8 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         if(!sameRevision(pr,fresh))throw Error('Revision changed. Refresh.');
         if(!['agent','test','review'].includes(key)){
           const reason=block(fresh,key==='reviewer'?'review':'test',provider);
-          if(reason)throw Error(reason);
+          // A PR without a known author can get a reviewer, see block().
+          if(reason&&!(key==='reviewer'&&needsAuthor(fresh)))throw Error(reason);
         }
         if(jobs(pr).length||pending(fresh))throw Error('Assignment is locked during active work.');
         const previous=route(pr,key),current=route(fresh,key);
@@ -1068,11 +1097,12 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(pr.reviews.length)actions.push(pick('V','Read review',()=>showReview(pr)));
     if(single||embed?.reviewRequest(pr)){
       if(embed.reviewRequest(pr))actions.push(reviewButton(pr));
-    }else if(startable.includes('review')||locked(pr,'review')){
+    }else if(pr.state==='OPEN'){
       const [reviewer]=route(pr,'reviewer');
       const again=report?.review||['new commits','reviewed','approved','changes','comment','advisory OK','advisory fixes'].includes(reviewState(pr));
       const title=(again?'Re-review':'Review')+(reviewer?' · '+reviewer:'');
-      actions.push(reviewButton(pr,title,()=>choose(pr,'review')));
+      const button=reviewButton(pr,title,()=>choose(pr,'review')),blocked=!locked(pr,'review')&&reviewBlocked(pr);
+      actions.push(blocked?{...button,...blocked,disabled:()=>true}:button);
     }
     if(talk&&!jobs(pr).length)actions.push(pick('D','Discuss',()=>chooseDiscussion(pr)));
     const shots=capturesOf(repo,{pr:pr.number,head:pr.headRefOid});
@@ -1089,6 +1119,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     }),pick('o','Open GitHub',()=>open(pr)));
     return actions;
   }
+  const usable=items=>new Set(items.filter(item=>!item.disabled?.()).map(item=>item.key));
   // Says where the newest commits are and which keys act on them.
   function nextStep(pr,keys){
     const p=workflow(repo,pr.number,true).read().proposal;
@@ -1295,7 +1326,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       if(elsewhere){out.push(color(shorten('  '+loadingFrame()+' '+elsewhere.text,width),'1;33'));turn('issue',elsewhere.issue);}
       const paused=!elsewhere&&embed?.paused?.(pr);
       if(paused)out.push(color(shorten('  Paused · Space resumes it',width),'1;35'));
-      const next=!paused&&!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,new Set(rows.flat().map(item=>item.key)));
+      const next=!paused&&!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,usable(rows.flat()));
       if(next)out.push(color(shorten('  '+next,width),'1;36'));
     }
     const report=pr&&s.reports.get(revision(pr));
@@ -1444,5 +1475,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   }
   // For Auto Send: your test report or a request goes back, and the screen stays as it is.
   const sendTested=(pr,provider)=>apart(()=>fix(pr,provider,{automatic:true}));
-  return {resume,sendTested,conflictMenu,remote,remoteAll,agents,reveal,s,key,wheel,render,refresh,dispatch,poll,sample,running,progress,about,focus};
+  // For Auto Send: the review that a reviewer label asks for. failed gets why it stopped.
+  const reviewLabeled=(pr,provider,failed)=>apart(()=>dispatch(pr,'review',provider,failed));
+  return {resume,sendTested,reviewLabeled,conflictMenu,remote,remoteAll,agents,reveal,s,key,wheel,render,refresh,dispatch,poll,sample,running,progress,about,focus};
 }

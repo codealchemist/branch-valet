@@ -79,7 +79,7 @@ When you merge a PR, GitHub checks the other open PRs again and has no answer fo
 
 On a Codex PR without a reviewer, press **v**, then **3** to request Copilot. With `reviewer:copilot` already assigned, **v** or Enter on **Review · copilot** sends the request immediately and may consume Copilot allowance. To switch reviewers or resolve duplicate assignments, use **l → Reviewer** before starting the review.
 
-Use **l** to change labels. This starts no work, except that **Test result → changes-needed** sends the PR back when Auto Send is on in the Issues console. Each dispatch records `reviewer:<provider>` or `tester:<provider>` on the PR before requesting the job. A label describes assignment, even if the subsequent request fails. No automatic retries. Check the request status and error before trying again.
+Use **l** to change labels. This starts no work with Auto Send off. With it on in the Issues console, **Reviewer** [starts a review](labels.md#reviews-by-label) and **Test result → changes-needed** sends the PR back. Each dispatch records `reviewer:<provider>` or `tester:<provider>` on the PR before requesting the job. A label describes assignment, even if the subsequent request fails. No automatic retries. Check the request status and error before trying again.
 
 ## Interactive discussion
 
@@ -132,7 +132,7 @@ The first menu row changes with the selected PR. During a review, use **a** for 
 
 ## Independence and evidence
 
-Authorship comes from the PR's `agent:` label, linked issues in the same repository and recognized Copilot bot authors. Unknown or conflicting authorship blocks review and test dispatch. Verify provenance before using **l → Author**. Use `agent:human` only for a human author. Each reviewer and tester must differ from the author. A pending issue review blocks another review. The [shared scheduler](../README.md#shared-resource-scheduler) makes jobs from both consoles wait for a busy provider, but it does not stop both from picking up the same PR. Avoid scheduling the same PR in both.
+Authorship comes from the PR's `agent:` label, linked issues in the same repository and recognized Copilot bot authors. Conflicting authorship blocks review and test dispatch. Unknown authorship blocks tests. For a review, **v** asks who wrote the PR, unless a `reviewer:` label already says who reviews it. **Review** is always in the menu of an open PR. When it cannot start, it is dimmed with a short reason, and **v** says more. Verify provenance before using **l → Author**. Use `agent:human` only for a human author. Each reviewer and tester must differ from the author. A pending issue review blocks another review. The [shared scheduler](../README.md#shared-resource-scheduler) makes jobs from both consoles wait for a busy provider, but it does not stop both from picking up the same PR. Avoid scheduling the same PR in both.
 
 The console compares head and base commits before review or test dispatch and before publishing a report. New revisions need a fresh report. Local reports, also those that wait for a privacy decision, stay in process memory and disappear on exit. Test reports require manual publication. Check them for sensitive content first. The console excludes the raw test log attachment, though an agent can quote it. Copilot uses GitHub's [review request API](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-code-review) and posts its own findings on GitHub. No Copilot coding-agent assignment token is involved.
 

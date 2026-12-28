@@ -311,3 +311,41 @@ test('Auto Send starts the agent for a comment-only review on your own PR',async
   assert.deepEqual([names(),read('pr').headRefOid],[['agent:claude'],B]);
   assert.equal(await round(),0);
 });
+
+// Counts the reviews that Auto Send starts. The agent is a stand-in for docker exec.
+function reviewSetup(t,labels,change={}){
+  const run=setup(t,{labels}),dir=process.env.DISPATCH_STATE_DIR,docker=join(dir,'docker'),log=join(dir,'reviews');
+  run.write('pr',{...run.read('pr'),headRefName:'branch-valet/release-check',...change});fs.writeFileSync(log,'');
+  fs.writeFileSync(join(dir,'answer'),'echo "Something broke" >&2; exit 1');
+  fs.writeFileSync(docker,fs.readFileSync(docker,'utf8').replace('case "$1 $2"',`case "$*" in *pr-session*) cat >/dev/null; echo review >> '${log}'; . '${dir}/answer';; esac\ncase "$1 $2"`),{mode:0o755});
+  const count=()=>fs.readFileSync(log,'utf8').split('\n').filter(Boolean).length;
+  return {...run,answer:text=>fs.writeFileSync(join(dir,'answer'),text),async reviews(){const before=count();await run.round();return count()-before;}};
+}
+
+test('Auto Send reviews each version of a PR with a reviewer label once, also without a known author',async t=>{
+  const {reviews,read,write}=reviewSetup(t,['reviewer:codex']);
+  assert.equal(await reviews(),1);
+  assert.deepEqual([testRecord(repo,64).read().review.provider,read('pr').labels.map(item=>item.name)],['codex',['reviewer:codex']],'the label stays, and nobody is named as author');
+  assert.equal(await reviews(),0,'a failed review waits for you');
+  write('pr',{...read('pr'),headRefOid:B});assert.equal(await reviews(),1,'new commits');
+  const pr=read('pr');write('pr',{...pr,labels:[]});assert.equal(await reviews(),0);
+  write('pr',pr);assert.equal(await reviews(),1,'the label again');
+});
+
+test('a labeled review does not start when it should not',async t=>{
+  const {reviews,read,write}=reviewSetup(t,['reviewer:codex']),pr=read('pr');
+  const done={state:'COMMENTED',body:'**Codex review · APPROVE** · x',authorAssociation:'OWNER',author:{login:'bert'},commit:{oid:A}},label=name=>({name});
+  s.autoDispatch=false;assert.equal(await reviews(),0);s.autoDispatch=true;
+  for(const change of [{reviews:[done]},{isDraft:true},{labels:[]},{labels:['reviewer:codex','agent:codex'].map(label)},{labels:['reviewer:codex','reviewer:claude'].map(label)}]){
+    write('pr',{...pr,...change});assert.equal(await reviews(),0,JSON.stringify(change));
+  }
+  write('pr',{...pr,reviews:[{...done,commit:{oid:B}}]});assert.equal(await reviews(),1,'only an older version was reviewed');
+});
+
+test('a usage limit lets the labeled review start again after the reset',async t=>{
+  const {reviews,answer}=reviewSetup(t,['reviewer:codex']);
+  answer('echo "ERROR: You\'ve hit your usage limit. try again at 3:00 AM." >&2; exit 1');
+  assert.equal(await reviews(),1);
+  assert.equal(testRecord(repo,64).read().review,undefined);
+  assert.equal(await reviews(),0,'not before');
+});

@@ -14,6 +14,7 @@ import {workflow} from './workflow.mjs';
 // new commit or a new label start it again. "lost" means that they still have to go back.
 // upTo is the time of the newest feedback before the work started.
 // passed: {head, at} is the version that test:passed belongs to.
+// review: {head, provider, at} is the last review that Auto Send started for a reviewer label.
 // answered: {upTo, at} is what the last such work solved, and when it ended.
 export function testRecord(repo,number){
   const {dir}=workflow(repo,number,true),file=join(dir,'test.json');

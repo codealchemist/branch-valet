@@ -87,9 +87,18 @@ Resolve multiple `status:` labels before starting work. The picker leaves unrela
 On a pull request, `agent:claude`, `agent:codex`, `agent:copilot` or `agent:human` identifies the author. **Review** uses one of `reviewer:claude`, `reviewer:codex` or `reviewer:copilot`. Test assignments use `tester:claude` or `tester:codex`. `test:` holds the [result of your own test](#test-result-labels) and `review:changes-requested` a [request for changes](#requesting-changes). Each assignment replaces only labels in its own family. PR Dispatcher leaves linked issue workflow labels to the Issues console.
 
 
-The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. An assignment label alone never launches a PR job. The only PR labels that can are `test:changes-needed` and `review:changes-requested`, with Auto Send on.
+The PR console checks linked issues in the same repository and recognized Copilot authors as well as PR labels. Conflicting authorship blocks reviews and tests. A reviewer or tester must differ from the author. The labels that can start a PR job are `reviewer:`, `test:changes-needed` and `review:changes-requested`, only with Auto Send on.
 
 **D** starts a discussion with the assigned local reviewer highlighted when available. **R** defaults to the identified local author for follow-up work. Neither action changes labels. A manual provider override lasts for that run. After an override, verify the next reviewer is independent of the person or agent who made the fixes.
+
+## Reviews by label
+
+**With Auto Send on, a `reviewer:` label starts a review.** Put `reviewer:claude`, `reviewer:codex` or `reviewer:copilot` on any open pull request, also one without an issue. The open Issues console starts it on its next poll, when that agent has a free review slot. With Auto Send off, or with only PR Dispatcher open, press **v**.
+
+- **Each version is reviewed once.** The label stays and shows who reviews. New commits get a new review, a review already posted for the newest commit is not repeated. BranchValet adds this label itself when you start a review with **v**, so later commits on that PR are also reviewed.
+- **A review that fails does not start again by itself.** Press **v**, or take the label off, wait for the next poll and put it back. After a [usage limit](../README.md#after-a-usage-limit) with a known reset time, it starts again.
+- **Without a known author, the label is enough.** Nobody is there to ask, so whoever put the label chose the reviewer. BranchValet cannot check that this agent did not write the PR. Add the author with **l → Author** to be sure. With **v** and no reviewer label, the console asks who wrote it and sets the `agent:` label.
+- **It does not start** on a draft, on a pull request from outside the project, when the reviewer is the known author, with two `reviewer:` labels, while the PR is paused, has requested changes or waits for a decision, or while an agent works on its issue. The PR of an issue in review keeps its [own review](../README.md#from-issue-to-merge) by the other agent.
 
 ## Test result labels
 

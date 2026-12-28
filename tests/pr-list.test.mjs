@@ -174,3 +174,27 @@ test('f opens the flow below the PR list, then over it, then closes it, and Esc 
   app.key('f');assert.equal(app.s.overlay,null);assert.match(app.frame(),/PR details/);
   for(const keys of ['f','fz','ff']){for(const key of keys)app.key(key);app.key('\x1b');assert.deepEqual([app.s.overlay,app.s.reading],[null,false],keys);}
 });
+
+test('Review is always there: without a known author it asks who wrote the PR',async t=>{
+  const pr=make(109,{owners:[]}),{calls,open}=fixture(t,[pr]);
+  const app=open();
+  await app.refresh();
+  assert.match(app.frame(),/\[v\] Review/);
+  app.key('v');assert.match(app.frame(),/Who wrote #109\?[\s\S]*\[1\] Claude[\s\S]*\[4\] A person, not an agent/);
+  app.key('\x1b');assert.deepEqual([calls,pr.labels],[[],[]],'Esc changes nothing');
+  const push=pr.labels.push.bind(pr.labels);pr.labels.push=item=>{if(item.name.startsWith('agent:'))pr.owners=[item.name.slice(6)];return push(item);};
+  app.key('v');await app.key('4');
+  assert.deepEqual(pr.labels.map(item=>item.name),['agent:human']);
+  assert.match(app.frame(),/\[1\] Claude[\s\S]*\[2\] Codex/,'then it goes on to the reviewer');
+  await app.key('2');assert.deepEqual(calls,['analyze','posted']);
+});
+
+test('a reviewer label on a PR without a known author is enough, and a blocked Review says why',async t=>{
+  const prs=[make(1,{owners:[],labels:[{name:'reviewer:codex'}]}),make(2,{owners:['codex'],labels:[{name:'reviewer:codex'}]}),make(3,{isDraft:true}),make(4,{owners:['codex','claude']})];
+  const {calls,open}=fixture(t,prs),app=open();await app.refresh();
+  app.focus(1);await app.key('v');assert.deepEqual(calls,['analyze','posted']);
+  for(const [number,shown,reason] of [[2,/\[v\] Review · codex · not possible/,/cannot be the author/],[3,/\[v\] Review · draft/,/non-draft/],[4,/\[v\] Review · not possible/,/authorship/]]){
+    app.focus(number);assert.match(app.frame(),shown);await app.key('v');assert.match(app.s.message,reason);
+  }
+  assert.equal(calls.length,2);
+});

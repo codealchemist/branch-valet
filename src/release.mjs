@@ -519,6 +519,9 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
       });
     }
     const pull=open||await ask('repos/'+repo+'/pulls',{method:'POST',body:{title,body,head:CHECK_BRANCH,base}});
+    // No agent wrote it. Without an author, agents could not review it. The label is not worth
+    // a failure when the pull request is already there.
+    if(!(pull.labels||[]).some(label=>label.name.startsWith('agent:')))await ask('repos/'+repo+'/issues/'+pull.number+'/labels',{method:'POST',body:{labels:['agent:human']}}).catch(()=>{});
     return {pr:pull.number,url:pull.html_url,text:(open&&current?'PR #'+pull.number+' already has the current release check, so nothing was pushed. Review and merge it. ':'The release check is ready to review in PR #'+pull.number+'. ')+'After the merge, make "Release check" a required status check.'};
   }
   // One run at a time for each repository, whoever starts it.

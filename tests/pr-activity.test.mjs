@@ -76,7 +76,8 @@ test('parallel review and test show both providers and isolated worker usage',as
 test('draft and pending PRs restrict actions. A completed Copilot review allows re-review',async()=>{
   const {pr,app,screen}=await setup();
   pr.isDraft=true;
-  assert.doesNotMatch(screen(),/\[(v|R|t|w|e)\]/);
+  assert.doesNotMatch(screen(),/\[(R|t|w|e)\]/);
+  assert.match(screen(),/\[v\] Review · claude · draft/);
   pr.isDraft=false;pr.legacyPending=true;
   assert.match(screen(),/\[a\] Activity/);
   assert.match(screen(),/\[v\] Review · claude · busy/);

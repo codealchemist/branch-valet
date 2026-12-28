@@ -110,7 +110,7 @@ The same without the menu:
 branch-valet release --install-check
 ```
 
-1. It opens a pull request with two files in `.github/workflows`: `release-guard.mjs`, the same script that BranchValet runs, and `release-guard.yml`, which runs it.
+1. It opens a pull request with two files in `.github/workflows`: `release-guard.mjs`, the same script that BranchValet runs, and `release-guard.yml`, which runs it. It has the label `agent:human`, so that an agent can [review it](labels.md#reviews-by-label).
 2. Review and merge it.
 3. Open **Settings → Rules** of the repository and add `Release check` as a required status check for the base branch. GitHub may list it only after it ran once. Without this step, a failed check is shown but does not prevent the merge.
 
