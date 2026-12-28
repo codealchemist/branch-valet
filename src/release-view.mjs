@@ -1,0 +1,233 @@
+// The releases of a project, over the issue list: the open one first with its steps, then
+// the earlier ones with their notes. It only shows and asks. The work is in release.mjs.
+import {stripVTControlCharacters} from 'node:util';
+import wrapAnsi from 'wrap-ansi';
+import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
+import {duration,flowLines,nowLine} from './flow.mjs';
+import {markdown} from './markdown.mjs';
+import {clean,providerName} from './pr-model.mjs';
+import {RELEASE_STEPS,api} from './release.mjs';
+import {RELEASE_BRANCH,chosenIn,compareVersions,listedIn,plainVersion} from './release-plan.mjs';
+import {headerLines} from './running-work.mjs';
+import {versionPicker} from './version-picker.mjs';
+import {wheelRows} from './wheel.mjs';
+
+const one=text=>clean(text||'').replace(/\s+/g,' ').trim();
+const day=text=>text?new Date(text).toLocaleDateString('en-CA'):'—';
+const versionOf=pull=>/^Release v(\d+\.\d+\.\d+)$/.exec(pull.title)?.[1]||pull.head.ref.slice(RELEASE_BRANCH.length);
+// The notes in the description of a release pull request, without what surrounds them.
+export const notesIn=body=>{const at=String(body||'').search(/^## v?\d/m);return at<0?'':body.slice(at).replace(/<!-- branch-valet-[^>]*-->/g,'').trim();};
+const changesIn=notes=>(String(notes||'').match(/^- /gm)||[]).length;
+
+// The published releases and version tags of GitHub, newest first, and the open pull request.
+export async function readReleases(repo,ask=api){
+  const get=path=>ask('repos/'+repo+'/'+path);
+  const [releases,tags,pulls]=await Promise.all([get('releases?per_page=100'),get('git/matching-refs/tags/v?per_page=100'),get('pulls?state=all&sort=updated&direction=desc&per_page=100')]);
+  const ours=pulls.filter(pull=>pull.head.ref.startsWith(RELEASE_BRANCH)&&pull.head.repo?.full_name?.toLowerCase()===repo.toLowerCase());
+  const open=ours.find(pull=>pull.state==='open'),merged=new Map(ours.filter(pull=>pull.merged_at).map(pull=>[versionOf(pull),pull]));
+  const commits=new Map(tags.map(tag=>[tag.ref.replace('refs/tags/',''),tag.object.type==='commit'?tag.object.sha:'']));
+  const past=releases.filter(item=>!item.draft).map(item=>({tag:item.tag_name,date:item.published_at,notes:item.body||'',url:item.html_url}));
+  for(const tag of commits.keys())if(/^v\d/.test(tag)&&!past.some(item=>item.tag===tag))past.push({tag,notes:'',url:'https://github.com/'+repo+'/tree/'+encodeURIComponent(tag),only:true});
+  for(const item of past){const version=item.tag.replace(/^v/,''),pull=merged.get(version);Object.assign(item,{version,commit:commits.get(item.tag)||'',pr:pull?.number,date:item.date||pull?.merged_at});}
+  past.sort((a,b)=>plainVersion(a.version)&&plainVersion(b.version)?compareVersions(b.version,a.version):plainVersion(b.version)-plainVersion(a.version)||Date.parse(b.date||0)-Date.parse(a.date||0));
+  return {past,open:open&&{number:open.number,version:versionOf(open),url:open.html_url,body:open.body||'',created:open.created_at,count:listedIn(open.body).length}};
+}
+
+// The open release for the list: what it is and who has the next move.
+export function currentRelease(state,remote,{working=false,step='',outdated=false}={}){
+  const {pr,held,run,last,job}=state,open=remote?.open,number=pr||open?.number;
+  const failed=!working&&(job||last&&!last.ok);
+  // An older reading does not know a pull request that was opened since.
+  const gone=Boolean(remote&&pr&&open?.number!==pr&&!(last?.at>remote.at));
+  const running=Object.entries(run?.steps||{}).find(([,item])=>item.status==='running');
+  const [text,tone]=working?[running?(RELEASE_STEPS.find(([id])=>id===running[0])?.[1]||'Tag and GitHub release'):step||'Starting','33']:
+    held?['Tag on hold','35']:gone?['Merged or closed','33']:failed?['Stopped','31']:
+    outdated?['Open · update pending','33']:number?['Open · waits for your review','36']:['Not prepared yet','90'];
+  return {current:true,pr:number,changeable:Boolean(number&&!held&&!gone&&!working),from:state.run?.from||/\*\*(\d+\.\d+\.\d+) → /.exec(open?.body)?.[1],chosen:Boolean(state.chosen||chosenIn(open?.body)),version:held?.version||(pr?state.version:open?.version),url:pr?state.url:open?.url,text,tone,working,failed,
+    date:open?.created,agent:run?.agent||state.agent,count:run?.prs?.length||open?.count,body:open&&(!pr||open.number===pr)?open.body:''};
+}
+// Everything from finding the changes to the deploy.
+export function releaseSteps(state,row){
+  const {run,held}=state,done=row.pr&&!row.working&&!row.failed;
+  const steps=RELEASE_STEPS.map(([id,name])=>{
+    const saved=run?.steps?.[id];
+    if(!saved)return {name,status:done&&!run?'passed':'pending',detail:done&&!run?'done':undefined};
+    // Its process ended without saying so.
+    return {name,...saved,agent:saved.agent&&providerName(saved.agent),...(saved.status==='running'&&!row.working?{status:'failed',ended:saved.started,detail:'interrupted'}:{}),
+      detail:[saved.agent&&saved.status!=='running'?providerName(saved.agent):'',saved.status==='running'&&!row.working?'interrupted':one(saved.detail)].filter(Boolean).join(' · ')||undefined};
+  });
+  const tag=run?.steps?.tag,merged=held||tag;
+  return [...steps,{name:'Your review and merge',status:merged?'passed':row.pr&&!row.working?'held':'pending',detail:merged?'merged':row.pr&&!row.working?'waits for you · PR #'+row.pr:undefined},
+    tag?{name:'Tag and release',...tag,...(tag.status==='running'&&!row.working?{status:'failed',ended:tag.started}:{})}:{name:'Tag and release',status:'pending',detail:'after the merge, by itself'},
+    {name:'Deploy',status:'pending',detail:'by hand'+(run?.deploy?' · '+one(run.deploy):'')}];
+}
+
+// app: see release-console.mjs. header() gives what headerLines() needs. jobs() lists the
+// jobs of the running release in the shared scheduler. go(where) changes the view.
+export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],waiting=()=>'',system=()=>'',paint=()=>{},open=()=>{},go=()=>{},leave=()=>go('issues'),jump=()=>{},quit=()=>{},ask=api,now=Date.now,read=()=>readReleases(repo,ask)}){
+  const s={index:0,scroll:0,full:false,reading:false,notes:null,menu:null,picker:null,column:0,message:'',loading:false,updated:'not read yet',error:'',remote:null,paneTop:0,page:8};
+  let readAt=0;
+  async function refresh(force=false){
+    // Each refresh of the issues calls this. Releases change rarely.
+    if(s.loading||!force&&now()-readAt<600000)return;
+    s.loading=true;readAt=now();paint();
+    const at=now();
+    try{
+      const kept=rows()[s.index]?.version;
+      s.remote={...await read(),at};s.error='';s.updated=new Date().toLocaleTimeString();
+      const again=rows().findIndex(row=>row.version===kept);
+      if(again>=0)s.index=again;
+    }catch(error){s.error=one(error.stderr||error.message).slice(0,200);readAt=0;}
+    finally{s.loading=false;paint();}
+  }
+  const {saved,reload}=app;
+  const current=()=>currentRelease(saved(),s.remote,{working:app.working(),step:app.step(),outdated:app.outdated()});
+  const rows=()=>[current(),...(s.remote?.past||[])];
+  const selected=()=>{const list=rows();return list[s.index=Math.max(0,Math.min(s.index,list.length-1))];};
+  const say=text=>{s.message=one(text);paint();};
+  const showsNotes=row=>s.notes??!row.current;
+  // Only the release that is not merged yet has a version that can still change.
+  function chooseVersion(){
+    const row=selected(),highest=[row.from,...(s.remote?.past||[]).map(item=>item.version)].filter(plainVersion).sort(compareVersions).at(-1);
+    s.full=s.reading=false;s.scroll=0;
+    s.picker=versionPicker({version:row.version,above:highest,taken:(s.remote?.past||[]).map(item=>item.version)});
+  }
+  function applyVersion(version){
+    // It may have been merged while you chose.
+    const row=current();
+    s.picker=null;
+    if(!row.changeable)return say('This release cannot change any more: '+row.text.toLowerCase()+'.');
+    s.notes=null;app.prepare({version});reload();
+  }
+
+  function chooseAgent(){
+    s.column=0;
+    s.menu={title:'Who writes the notes?',items:app.agents().map(({name,reason},i)=>({shortcut:String(i+1),label:providerName(name)+(reason?' · '+reason:name===app.agent()?' · last choice':''),disabled:Boolean(reason),reason,
+      run(){s.menu=null;s.column=0;s.notes=null;app.prepare({agent:name});reload();}}))};
+  }
+  function buttons(){
+    if(s.menu)return [...s.menu.items,{shortcut:'Esc',label:'Back',run(){s.menu=null;s.column=0;}}];
+    if(s.picker)return [{shortcut:'Enter',label:'Use v'+s.picker.text(),disabled:Boolean(s.picker.problem()),reason:s.picker.problem(),run:()=>applyVersion(s.picker.text())},
+      ...(selected().chosen?[{shortcut:'c',label:'Calculated version',run:()=>applyVersion('auto')}]:[]),{shortcut:'Esc',label:'Leave it as it was',run(){s.picker=null;}}];
+    const row=selected(),paused=app.busy(),off=reason=>({disabled:Boolean(reason),reason}),act=(shortcut,label,run,reason='')=>({shortcut,label,run,...off(reason)});
+    const list=[];
+    if(row.current){
+      if(saved().held)list.push(act('t','Tag it anyway',()=>{app.tag();reload();},paused||(row.working?'A release is running.':'')));
+      else if(!row.working)list.push(act('w',row.failed?'Try again':row.pr?'Update':'Prepare release',chooseAgent,paused));
+      if(row.changeable||row.pr&&row.working)list.push(act('v','Change version',chooseVersion,paused||(row.working?'Wait until the release is ready.':'')));
+      if(row.working)list.push(act('s','Stop',()=>Promise.resolve(app.stop()).then(reload),app.canStop()?'':'It is already changing GitHub.'));
+    }
+    if(row.current?row.body:saved().history?.[row.version]?.run)list.push(act('n',showsNotes(row)?'Steps':'Notes',()=>{s.notes=!showsNotes(row);s.scroll=0;}));
+    if(row.url)list.push(act('o',row.current?'Open PR #'+row.pr:'Open on GitHub',()=>open(row.url)));
+    return [...list,act('f',s.full?'Show list':'Full screen',()=>{s.full=!s.full;s.scroll=0;}),act('r','Refresh',()=>void refresh(true)),act('p','Pull requests',()=>go('pulls')),act('i','Issues',()=>go('issues')),act('q','Quit',quit)];
+  }
+  const press=item=>{if(item.disabled)return say(item.reason);s.message='';const result=item.run();paint();return result;};
+  function move(step){s.index=Math.max(0,Math.min(rows().length-1,s.index+step));s.scroll=0;s.notes=null;s.message='';paint();}
+  function key(k){
+    if(/^(?:\x1b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\x1b\[[AB]/g))key(arrow);return;}
+    if(k==='\x03')return quit();
+    const list=buttons();
+    if(s.picker){
+      s.message='';
+      const item={'\r':list[0],'\x1b':list.at(-1)}[k]||list.find(item=>item.shortcut===k);
+      if(item)return press(item);
+      s.picker.key(k);return paint();
+    }
+    if(k==='\x1b'){
+      if(s.menu){s.menu=null;s.column=0;}
+      else if(s.reading)s.reading=false;
+      else if(s.full)s.full=false;
+      else return leave();
+      return paint();
+    }
+    if(k==='\x1b[D'||k==='\x1b[C'){s.column=(Math.min(s.column,list.length-1)+(k==='\x1b[D'?list.length-1:1))%list.length;return paint();}
+    const pressed=k==='\r'?list[Math.min(s.column,list.length-1)]:list.find(item=>item.shortcut===k);
+    if(pressed)return press(pressed);
+    if(s.menu)return;
+    if(k==='v')return say(selected().current?'There is no open release whose version could change.':'v'+selected().version+' is already released. Only the open release can change its version.');
+    if(k==='<'||k==='>')return go(k);
+    if(k==='g')return jump();
+    if(k==='z'){s.reading=!s.reading;return paint();}
+    const pane=s.reading||s.full,page={'\x1b[5~':-s.page,'\x1b[6~':s.page,...(pane?{' ':s.page,'\x1b[H':-Infinity,'\x1b[F':Infinity}:{})}[k];
+    const step={'\x1b[A':-1,k:-1,'\x1b[B':1,j:1}[k];
+    if(page===undefined&&step&&!pane)return move(step);
+    if(page??step){s.scroll=Math.max(0,s.scroll===Infinity?Infinity:s.scroll+(page??step));if(page===-Infinity)s.scroll=0;paint();}
+  }
+  function wheel(lines,row){
+    if(s.picker)return;
+    if(!s.full&&row<=s.paneTop)return move(wheelRows(lines));
+    s.scroll=Math.max(0,s.scroll+lines);paint();
+  }
+
+  const wrap=(text,width)=>wrapAnsi(clean(text),Math.max(8,width),{hard:true}).split('\n');
+  // Containers that work for the running release, and what waits in line.
+  function containers(){
+    const count=new Map();
+    for(const job of jobs()){const text=job.running?job.container:job.container+' · waiting for '+(job.reason||'a free slot');count.set(text,(count.get(text)||0)+1);}
+    return [...count].map(([text,n])=>'container '+text+(n>1?' · '+n+' turns':''));
+  }
+  function stepsPane(steps,row,width){
+    const out=flowLines(steps,{width}),{run,notes={},last,held}=saved();
+    if(held)out.push('',...wrap('v'+held.version+' is merged but not tagged. '+held.prs.map(n=>'PR #'+n).join(', ')+' came in before it and the changelog does not have '+(held.prs.length===1?'it':'them')+'. t tags it and adds '+(held.prs.length===1?'it':'them')+' to the notes on GitHub.',width));
+    if(row.failed&&last&&!last.ok)out.push('',color('Why it stopped','1;31'),...last.text.split('\n').flatMap(line=>wrap(line,width)));
+    else if(row.failed)out.push('',color('It ended without saying why. w tries again.','1;31'));
+    else if(!row.working&&!row.pr&&last)out.push('',...wrap(last.text,width));
+    if(row.working&&run?.steps?.notes){
+      const lines=new Map(Object.entries(notes).map(([id,note])=>[Number(id.split('@')[0]),note])),written=(run.prs||[]).filter(pr=>lines.has(pr.number)).reverse();
+      out.push('',color('Notes written: '+written.length+' of '+(run.prs||[]).length,'1;36'),...written.map(pr=>fitWidth('#'+String(pr.number).padEnd(6)+(pr.level||lines.get(pr.number).level).padEnd(7)+one(lines.get(pr.number).line),width)));
+    }
+    return out;
+  }
+  function pane(row,steps,width){
+    if(row.current){
+      if(showsNotes(row)&&row.body)return markdown(notesIn(row.body),width);
+      if(!row.working&&!row.pr&&!row.failed&&!saved().last)return ['No release is open. w prepares the next one: an agent describes what was merged, and a pull',
+        'request opens with the version and the changelog. Nothing is merged or deployed.'].flatMap(line=>wrap(line,width));
+      return stepsPane(steps,row,width);
+    }
+    const made=saved().history?.[row.version],run=made?.run;
+    if(run&&!showsNotes(row))return flowLines(RELEASE_STEPS.concat([['tag','Tag and release']]).filter(([id])=>run.steps[id]).map(([id,name])=>({name,...run.steps[id],detail:[run.steps[id].agent&&providerName(run.steps[id].agent),one(run.steps[id].detail)].filter(Boolean).join(' · ')||undefined})),{width});
+    return [...wrap([(row.only?'Tagged':'Released')+(row.date?' '+day(row.date):''),row.commit&&'commit '+row.commit.slice(0,7),row.pr&&'PR #'+row.pr].filter(Boolean).join(' · '),width),
+      ...(run?[...wrap('Notes by '+providerName(run.agent)+' · prepared in '+duration((run.steps.pull?.ended||run.ended||run.started)-run.started)+(run.steps.tests?.detail?' · tests: '+one(run.steps.tests.detail):''),width)]:[]),
+      '',...(row.notes?markdown(clean(row.notes),width):[row.only?'This version only has a tag on GitHub, without notes.':'This release has no notes.'])];
+  }
+  function render(width,height){
+    width=Math.max(1,width);
+    const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),items=buttons();
+    s.column=Math.min(s.column,items.length-1);
+    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':(s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Esc '+(s.full?'show list':'choose release'):'↑↓ release   z read   PgUp/PgDn scroll   < > change view   Esc back')+(s.picker?'':'   ←→ Enter select');
+    const drawn=wrapButtons(items.map((item,i)=>menuButton({...item,label:item.label+(item.disabled&&!s.menu&&!s.picker?' · not now':'')},i===(s.picker?0:s.column))),width,measure);
+    const footer=[menuDivider(width,s.menu?[s.menu.title]:s.picker?['Version of the open release']:[]),...drawn.slice(0,Math.max(1,Math.floor(height/4))),help,s.message||(s.error?'Could not read the releases · '+s.error:(s.picker?s.picker.text()!==row.version&&s.picker.problem():items[s.column].reason)||'')]
+      .map((line,i,all)=>footerRow(fitWidth(line,width),width,i===all.length-1));
+    const out=headerLines({...header(),title:'Releases  '+repo,running:running(),wait:waiting(),system:system(),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width);
+    if(!s.full){
+      const room=height-out.length-footer.length,count=Math.max(1,Math.min(list.length,Math.floor(room/3))),from=Math.max(0,Math.min(s.index-Math.floor(count/2),list.length-count));
+      const cells=(version,text,date,agent,changes)=>version.padEnd(13)+text.padEnd(31)+(width>=60?date.padEnd(12):'')+(width>=80?agent.padEnd(9)+changes:'');
+      out.push(color('─'.repeat(width),'90'),color(fitWidth('   '+cells('VERSION','STATE','DATE','AGENT','CHANGES'),width),'1;36'));
+      list.slice(from,from+count).forEach((item,i)=>{
+        const on=from+i===s.index,history=saved().history?.[item.version]?.run,agent=item.current?item.agent:history?.agent;
+        const line=(on?'>':' ')+(item.working?loadingFrame():' ')+' '+cells(item.version?'v'+item.version:'Next',item.current?item.text:item.only?'✓ Tagged':'✓ Released',day(item.date),agent&&(!item.current||item.pr||item.working)?providerName(agent):'—',String((item.current?item.count:changesIn(item.notes))||'—'));
+        out.push(color(fitWidth(line,width).padEnd(width),on?'30;103':item.current?item.tone:'32'));
+      });
+      if(!s.remote)out.push(color(s.error?'   The earlier releases could not be read. r tries again.':'   Reading the earlier releases…','90'));
+      else if(!s.remote.past.length)out.push(color('   There are no earlier releases or version tags on GitHub.','90'));
+    }
+    const steps=row.current?releaseSteps(saved(),row):[],name=row.version?'v'+row.version:'Next release',active=row.working&&nowLine(steps,{frame:loadingFrame()});
+    const captionAt=out.length;out.push('');
+    if(active){
+      out.push(color(fitWidth(active.before+active.phase+active.after,width),'1;33'));
+      for(const line of containers())out.push(color(fitWidth('       '+line,width),'33'));
+      out.push('');
+    }
+    const room=Math.max(1,height-out.length-footer.length),lines=s.picker?s.picker.lines():pane(row,steps,Math.max(8,width-2)),end=Math.max(0,lines.length-room);
+    s.scroll=Math.min(s.scroll,end);s.paneTop=captionAt;s.page=Math.max(1,room-1);
+    const caption=' Release '+name+' · '+(s.picker?'version':showsNotes(row)&&(!row.current||row.body)?'notes':'steps')+(end?' · '+(s.scroll+1)+'–'+Math.min(lines.length,s.scroll+room)+' of '+lines.length:'')+' ',left=Math.max(0,Math.floor((width-caption.length)/2));
+    out[captionAt]=color(fitWidth('─'.repeat(left)+caption+'─'.repeat(Math.max(0,width-left-caption.length)),width),s.reading?'30;103':'90');
+    out.push(...lines.slice(s.scroll,s.scroll+room).map(line=>'  '+line));
+    while(out.length<height-footer.length)out.push('');
+    return [...out.slice(0,height-footer.length),...footer].join('\n');
+  }
+  const running=()=>Boolean(app.working()||s.loading||header().jobs.length);
+  app.onEnd?.(()=>{reload();void refresh(true);});
+  return {s,key,wheel,render,running,refresh,rows,say};
+}

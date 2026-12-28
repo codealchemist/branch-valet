@@ -178,7 +178,7 @@ The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` a
 
 `pause` and `unpause` are **A** in the console and cover all issues. A single issue or PR is paused with **Space** in the console only. For the repository there is no state, as in `Do pause on owner/name.`: `refresh`, `pause`, `unpause`, `auto-on`, `auto-off`, `release`, `release-tag`, `test-button`, `containers-start`, `containers-stop` and `containers-restart`.
 
-`release` prepares the next [release](releases.md): it opens or updates a pull request with the version and the changelog. `release-tag` is only offered when a merged release waits for you because its changelog lacks a pull request, and it needs the button. Neither one merges or deploys.
+`release` prepares the next [release](releases.md): it opens or updates a pull request with the version and the changelog. It uses the agent of the last release, unless you name one, as in `Do release with codex on owner/name.` `release-tag` is only offered when a merged release waits for you because its changelog lacks a pull request, and it needs the button. Neither one merges or deploys.
 
 The tables show what usually fits. The console decides, because a busy agent, a pause or a missing review also counts.
 

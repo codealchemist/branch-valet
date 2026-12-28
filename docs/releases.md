@@ -6,13 +6,40 @@ It works the same in every project with a `package.json` and a version such as `
 
 ## Make a release
 
-1. In the Issues console, press **R** and confirm. You can also ask Claude Duet for `release`, or use the [command](#from-the-command-line).
-2. Claude reads what was merged since the last version, and BranchValet opens the pull request. It goes on if you quit the console.
+1. In the Issues console, press **R** to open the [releases](#the-release-view), then **w**, and choose Claude or Codex. You can also ask Claude Duet for `release`, or use the [command](#from-the-command-line).
+2. The agent reads what was merged since the last version, and BranchValet opens the pull request. You see each step as it happens. It goes on if you quit the console.
 3. Read the pull request on GitHub. Edit the changelog there if you want other words, or [change the version](#change-the-version).
 4. Merge it. An open Issues console tags the merge commit and creates the GitHub release on its next poll. If none is open, that happens when you open one.
 5. Deploy when you decide to.
 
 **If more is merged before you approve**, the console updates the same pull request, five minutes after the last merge. It asks the agent only about what is new. While BranchValet is paused, it waits.
+
+## The release view
+
+**R** in the issue list opens it, and **<** and **>** go round issues, pull requests and releases from any of the three. Each view keeps its place. **Esc** returns to the one you came from.
+
+The first row is the release that is open now, or the next one if none is open. Its state says who has the next move, such as `Open · waits for your review`. The published releases and the version tags of GitHub follow, newest first.
+
+Below the list is the selected release:
+
+- **The open one** shows its steps, from finding the merged changes to your deploy. While it runs, a fixed **Now** line has the agent, the step and the time, with the container under it, and the notes appear as the agent writes them. If it stopped, the reason is there too.
+- **An earlier one** shows its notes, date, commit and pull request. For releases prepared since this view exists, it also has the agent and how each step went, on this computer only.
+
+| Key | What it does |
+| --- | --- |
+| **↑** / **↓** | Choose a release. **z** gives the arrows to the pane below, and **PgUp** / **PgDn** and the wheel scroll it |
+| **w** | Prepare the release, bring the open one up to date or try again. Then **1** for Claude or **2** for Codex. An agent that cannot work now says why |
+| **v** | [Change the version](#change-the-version) of the open release |
+| **s** | Stop. Possible until the pull request is written. Finished notes are kept |
+| **t** | Tag a merged release that [was held](#when-it-stops) |
+| **n** | Switch between steps and notes |
+| **o** | Open the pull request or the release on GitHub |
+| **f** | Full screen |
+| **r** | Read the releases from GitHub again |
+
+Updates that start by themselves use the agent of the last time.
+
+The header of all three views has one line for each agent that BranchValet runs for this repository, with its container: work on issues and pull requests, releases, the choice of an agent and drafts of new issues. **g** goes to it. On a narrow terminal the container is left out first.
 
 ## What the pull request changes
 
@@ -39,9 +66,9 @@ The highest level decides the version. A commit without a pull request or a type
 
 ### Change the version
 
-Put `release:major`, `release:minor` or `release:patch` on the release pull request. An open console updates it after five minutes. To do it at once, press **R**, then **u**. The branch keeps its first name, such as `release/v1.0.1`, but the version, the title and the changelog change.
+Put `release:major`, `release:minor` or `release:patch` on the release pull request. An open console updates it after five minutes. To do it at once, press **R**, then **w**. The branch keeps its first name, such as `release/v1.0.1`, but the version, the title and the changelog change.
 
-**To set an exact version**, for example because you already published `1.2.0` by hand, press **R**, then **v**, type `1.2.0` and press Enter. The version, the title and the changelog of the open pull request change, and the project's checks run again. The agent is not asked again. Later updates keep your version, also with a `release:` label. Type `auto` to go back to the calculated one. The version must be higher than the one in `package.json` on the base branch, and its tag must not exist yet.
+**To set an exact version**, for example because you already published `1.2.0` by hand, press **R**, then **v**. **←** and **→** choose Major, Minor or Patch, **↑** and **↓** raise or lower it, and digits set it. A higher Major or Minor sets the numbers to its right to 0. Nothing changes until **Enter**, and **Esc** leaves it as it was. The version, the title and the changelog of the open pull request change, and the project's checks run again. The agent is not asked again. Later updates keep your version, also with a `release:` label. **c** goes back to the calculated one. The version must be higher than the one in `package.json` on the base branch, and its tag must not exist yet. Only the open release can change. Once it is merged, its version stays.
 
 The release still lists everything merged since the last known version. If you published by hand from an older commit, what was merged after it is listed under your version too.
 

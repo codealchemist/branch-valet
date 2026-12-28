@@ -15,7 +15,7 @@ export function jobTarget(job){
 }
 let saved={jobs:[],at:0};
 // The screen is drawn many times a second. The file changes every 30 seconds.
-function jobsNow(){
+export function jobsNow(){
   if(Math.abs(Date.now()-saved.at)>=1000){let jobs=[];try{({jobs}=registry().read());}catch{}saved={jobs,at:Date.now()};}
   return saved.jobs;
 }

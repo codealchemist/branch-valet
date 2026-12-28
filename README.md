@@ -119,7 +119,7 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
 5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **Y S T P R** steps as PR Dispatcher (Privacy, Security, Tests, Push, Review). The column before it says how the work stands: `✓ PR opened`, `✓ Ready` to merge, `Checking` while GitHub looks for conflicts, `Changes queued` or `! Changes asked` when a review [asks for changes](docs/labels.md#requesting-changes), `! Read comment` for a review without a decision, `! Check PR` when the PR needs you for something else, `Interrupted`, `✗ Failed` or a decision for you. The selected issue shows the whole sentence, such as `✓ PR #61 opened · review next`, with the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
-**To release a version**, press **R** in the issue list. BranchValet opens a pull request with the new version and a changelog of everything merged since the last one. When you merge it, it tags the version and creates the GitHub release. It never deploys. See [releases](docs/releases.md).
+**To release a version**, press **R** in the issue list, then **w**, and choose Claude or Codex. BranchValet opens a pull request with the new version and a changelog of everything merged since the last one. When you merge it, it tags the version and creates the GitHub release. It never deploys. See [releases](docs/releases.md).
 
 ### After a usage limit
 
@@ -239,6 +239,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
 | **p** / **i** | **p** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
+| **<** / **>** | Go round issues, pull requests and [releases](docs/releases.md#the-release-view) | Same. PR Dispatcher has only its own list |
 | **w** | Start or resume implementation. If the PR of an issue in review has conflicts, same as **x** with the PR's own agent | Start assigned review or test |
 | **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level) | Return to the issues |
 | **d** | Same as **w** | View diff |
@@ -249,7 +250,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **s** | Stop the agent of the issue | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
-| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode. **R**: prepare the next [release](docs/releases.md), or see the one that waits | Discuss reviews / send back for fixes |
+| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode. **R**: the [releases](docs/releases.md#the-release-view), with the open one first | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **f** | Flow of the issue. Press **f** once to open it below the list, again to give it the place of the list, and a third time to close it. **Esc** closes it at any point. It shows every step from ready to merge, the next action, the agent's work and its PR. While something runs, a fixed **Now** line above it says which agent works, on which step and for how long, also after you scroll. While requested changes are addressed, the steps before them that passed take one line. **E** shows them all, and hides them again. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR, with the same three steps: completed steps, history and next actions, and the same **E** |
 | **x** | Fix the conflicts of the issue's PR with the base branch and rerun the checks. Choose the agent, then **P** to push the result or **h** to hold it. The view does not change | Same, for the PR |
@@ -268,7 +269,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **g** | Go to the running work: the PR or issue of each job in turn | Same. PR Dispatcher only has PR work |
 | **o** / **q** | Open on GitHub / quit | Open on GitHub / quit |
 
-The header is animated while anything runs. Under it, both lists have a line for each job, with its agent, issue or PR, current step and time. The details of an issue or PR show the same for its own work, on more rows when one is too short. In both lists, the animation at the left of a row marks an issue or PR that something works on here. A `status:in-progress` label alone does not show it. Most work [goes on after you quit](#close-the-console-while-agents-work). A review or test started from the PR list has to finish first: a notice names it, and **g** goes to it.
+The header is animated while anything runs. Under it, the three views have a line for each job, with its agent, issue, PR or release, current step, time and container. The details of an issue or PR show the same for its own work, on more rows when one is too short. In both lists, the animation at the left of a row marks an issue or PR that something works on here. A `status:in-progress` label alone does not show it. Most work [goes on after you quit](#close-the-console-while-agents-work). A review or test started from the PR list has to finish first: a notice names it, and **g** goes to it.
 
 In the issue label picker, toggle with **Space** or **Enter**, press **a** to apply or **Esc** to cancel. Priority labels are informational. See the [label and routing guide](docs/labels.md).
 

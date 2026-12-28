@@ -13,7 +13,7 @@ import {isDeepStrictEqual,promisify} from 'node:util';
 import {bareRepository,gitTransport,textPrivacy} from './git-transport.mjs';
 import {branchIssue} from './issue-prs.mjs';
 import {requireMigrated} from './migrate.mjs';
-import {clean,local} from './pr-model.mjs';
+import {clean,local,providerName} from './pr-model.mjs';
 import {consult,runTests} from './pr-workers.mjs';
 import {describe} from './privacy.mjs';
 import {locked} from './resource-registry.mjs';
@@ -29,7 +29,9 @@ const problem=message=>Object.assign(Error(message),{expected:true});
 
 // What is known about the release of a repository. The console reads it to show how far a
 // running one is, and to follow the pull request.
-// {pr, url, version, level, forced, base, head, notes, summary, held, job: {pid, step, started}, last: {ok, text, at}}
+// {pr, url, version, level, forced, base, head, agent, notes, summary, held,
+//  job: {pid, step, started}, last: {ok, text, at}, history: {version: {pr, run}},
+//  run: {agent, started, ended, pr, version, deploy, prs, steps: {id: {status, detail, agent, started, ended}}}}
 export function releaseStore(repo,root=process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet')){
   const dir=join(root,'releases'),file=join(dir,createHash('sha256').update(repo.toLowerCase()).digest('hex')+'.json');
   const read=()=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {};throw e;}};
@@ -40,6 +42,8 @@ export function releaseStore(repo,root=process.env.DISPATCH_STATE_DIR||join(home
   }
   return {read,save,lock:run=>locked(join(dir,'lock-'+createHash('sha256').update(repo.toLowerCase()).digest('hex').slice(0,16)),run,'The release is busy')};
 }
+// What preparing a release goes through, for the release view.
+export const RELEASE_STEPS=[['find','Find what was merged'],['notes','Write the notes'],['summary','Write the summary'],['version','Raise the version'],['privacy','Privacy check'],['tests','Tests'],['pull','Pull request']];
 export const releaseRunning=async state=>Boolean(state.job?.pid)&&await runs(state.job.pid,/release\.mjs/);
 
 // GitHub over its REST API. Texts go in through a pipe, never as arguments.
@@ -218,6 +222,22 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     today=()=>new Date().toLocaleDateString('en-CA'),links=async since=>new Map((await graph(['pr','list','-R',repo,'--state','merged','--limit','1000',...(since?['--search','merged:>='+since]:[]),'--json','number,closingIssuesReferences']))
       .map(pr=>[pr.number,(pr.closingIssuesReferences||[]).filter(ref=>!ref.url||ref.url.toLowerCase().includes('/'+repo.toLowerCase()+'/')).map(ref=>ref.number)]))}=deps;
   const step=text=>{say(text);const state=store.read();if(state.job)store.save({job:{...state.job,step:text}});};
+  const change=edit=>{const {run}=store.read();if(run){edit(run);store.save({run});}};
+  // The work reaches a step. The one before it is done. who: the agent, if one does it.
+  const at=(id,detail,who)=>{
+    change(run=>{
+      const time=Date.now(),old=run.steps[id];
+      for(const [name,item] of Object.entries(run.steps))if(name!==id&&item.status==='running')Object.assign(item,{status:'passed',ended:time});
+      run.steps[id]={status:'running',started:old?.status==='running'?old.started:time,detail,...(who?{agent:who}:{})};
+    });
+    step((who?providerName(who)+' · ':'')+RELEASE_STEPS.concat([['tag','Tag and GitHub release']]).find(([name])=>name===id)[1]+(detail?' · '+detail:''));
+  };
+  const detail=(id,text)=>change(run=>{if(run.steps[id])run.steps[id].detail=text;});
+  // How the step that was running ended.
+  const settle=(status,text)=>change(run=>{
+    for(const item of Object.values(run.steps))if(item.status==='running')Object.assign(item,{status,ended:Date.now(),...(text?{detail:text}:{})});
+    run.ended=Date.now();
+  });
   const twice=async run=>{try{return await run();}catch(error){step('Asking the agent once more · '+error.message);return run();}};
 
   async function look(){
@@ -234,7 +254,9 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
 
   // Tags a merged release and creates it on GitHub. Runs again without harm.
   async function finish({anyway=false,context}={}){
-    const {base,tip,config}=context||await look(),closed=await releasePulls('closed'),clear=Object.fromEntries(['pr','url','held','forced','head','base','version','level'].map(key=>[key,undefined]));
+    // Inside prepare(), the steps on screen belong to the next release.
+    const mark=text=>context?step(text):at('tag',text);
+    const {base,tip,config}=context||await look(),closed=await releasePulls('closed'),clear=Object.fromEntries(['pr','url','held','forced','head','base','version','chosen','level','run'].map(key=>[key,undefined]));
     // You closed it without merging, so there is no release to follow.
     if(closed.some(pull=>pull.number===store.read().pr&&!pull.merged_at))store.save(clear);
     const pull=closed.filter(pull=>pull.merged_at&&pull.base.ref===base).sort((a,b)=>Date.parse(b.merged_at)-Date.parse(a.merged_at))[0];
@@ -251,7 +273,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     const made=await ask('repos/'+repo+'/releases/tags/v'+version).catch(error=>{if(error.missing)return null;throw error;});
     const open=store.read().pr===pull.number?clear:{};
     if(tagged&&made){if(store.read().pr===pull.number)store.save(clear);return null;}
-    step('Checking what v'+version+' contains');
+    mark('checking what v'+version+' contains');
     const notes=entryOf(await git.file(merge,CHANGELOG),version);
     if(!notes)throw problem(CHANGELOG+' has no entry for '+version+' in the merged pull request #'+pull.number+'. Nothing was tagged.');
     // What was merged after the last update of the release pull request is in the release too.
@@ -260,15 +282,18 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     const late=inside.prs.filter(pr=>!listed.has(pr.number)&&!notes.includes('/pull/'+pr.number+')'));
     if(late.length&&!anyway){
       const held={pr:pull.number,version,prs:late.map(pr=>pr.number)};
+      if(!context)settle('held','on hold · '+late.map(pr=>'PR #'+pr.number).join(', ')+' not in the changelog');
       store.save({...open,held});
       return {held,text:'v'+version+' was not tagged, because '+late.map(pr=>'PR #'+pr.number).join(', ')+(late.length===1?' was':' were')+' merged before it and '+(late.length===1?'is':'are')+' not in its changelog.'};
     }
     const url='https://github.com/'+repo+'/pull/';
     const body=notes+(late.length?'\n\n### Also in this release\n\n'+late.map(pr=>'- ['+'#'+pr.number+']('+url+pr.number+')').join('\n'):'');
-    step('Creating the tag and the release v'+version);
+    mark('creating v'+version);
     const done=await ask('repos/'+repo+'/releases',{method:'POST',body:{tag_name:'v'+version,target_commitish:merge,name:'v'+version,body}});
-    store.save({...open,held:undefined});
-    return {version,url:done.html_url,deploy:config.deploy,text:'v'+version+' is tagged and released on GitHub.'+(config.deploy?' To publish it, run '+config.deploy+' on that tag.':' Deploying it is up to you.')};
+    if(!context)settle('passed','v'+version);
+    const {run,history={}}=store.read();
+    store.save({...open,held:undefined,history:{...history,[version]:{pr:pull.number,...(run?.pr===pull.number?{run:{...run,prs:undefined}}:{})}}});
+    return {pr:pull.number,version,url:done.html_url,deploy:config.deploy,text:'v'+version+' is tagged and released on GitHub.'+(config.deploy?' To publish it, run '+config.deploy+' on that tag.':' Deploying it is up to you.')};
   }
 
   // What the next release would be. Writes nothing on GitHub and asks no agent.
@@ -281,8 +306,8 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     const saved=store.read().notes||{},key=pr=>pr.number+'@'+pr.merge.slice(0,12)+'@'+createHash('sha256').update(config.breaking).digest('hex').slice(0,8),missing=prs.filter(pr=>!saved[key(pr)]);
     const batches=Array.from({length:Math.ceil(missing.length/BATCH)},(_,i)=>missing.slice(i*BATCH,(i+1)*BATCH));
     let done=0;
-    const tell=()=>step('The agent explains the changes · '+done+' of '+missing.length+' pull requests');
-    if(batches.length)tell();
+    const tell=()=>at('notes',done+' of '+missing.length+' pull requests',agent);
+    if(batches.length)tell();else at('notes','all of them were written before');
     // The scheduler decides how many run at the same time.
     const results=await Promise.allSettled(batches.map(async batch=>{
       const items=[];
@@ -305,8 +330,8 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
   }
   async function summaryFor(prs,others){
     const rows=[...prs.map(pr=>pr.kind+': '+pr.line),...others.map(item=>'other: '+clean(item.subject).slice(0,200))],id=createHash('sha256').update(JSON.stringify(rows)).digest('hex'),{summary}=store.read();
-    if(summary?.id===id)return summary.text;
-    step('The agent writes the summary');
+    if(summary?.id===id){at('summary','nothing new to say');return summary.text;}
+    at('summary','',agent);
     const text=await twice(async()=>parseSummary(await consulting(agent,summaryPrompt(repo,rows),repo+' release summary',{kind:'draft'})));
     store.save({summary:{id,text}});
     return text;
@@ -314,9 +339,10 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
   // Runs the project's own checks on the release commit. Returns the line for the PR.
   async function check(sha,files,manifest,label){
     const {scripts={}}=JSON.parse(manifest);
+    at('tests','');
     if(!scripts.check&&!scripts.test)return 'the project has no check or test script, so nothing was run.';
     if(!files['package-lock.json'])return 'the project has no package-lock.json, so its checks were not run.';
-    const result=await tests(repo,{label},text=>step('Checks · '+text),git.archive(sha),[files['package.json'],files['package-lock.json']]);
+    const result=await tests(repo,{label},text=>at('tests',text),git.archive(sha),[files['package.json'],files['package-lock.json']]);
     if(!result.ok)throw problem('The checks of the project failed on the release commit, so nothing was pushed.\n'+result.log.slice(-3000));
     return '`npm run '+(scripts.check?'check':'test')+'` passed in isolation, the privacy check found nothing, and only the version and the changelog change.';
   }
@@ -326,12 +352,19 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
   // changes give. Without it, a version chosen earlier stays.
   async function prepare({replace=false,version:wanted}={}){
     if(wanted&&wanted!=='auto'&&!plainVersion(wanted))throw problem('A version has to be of the form 1.2.3.');
-    const context=await look(),finished=await finish({context});
+    const context=await look(),{pr:followed}=store.read();
+    const finished=await finish({context});
     if(finished?.held)throw problem(finished.text+' Decide on that first.');
     // The new tag is the start of the next release.
     if(finished)context.tip=await git.fetch(context.base);
+    store.save({agent,run:{agent,started:Date.now(),steps:{}}});
+    at('find','reading GitHub');
     const found=await plan(context),{base,tip,config,version,from}=found;
+    change(run=>{run.from=version;run.deploy=config.deploy;run.prs=found.prs.map(pr=>({number:pr.number,title:pr.title,level:pr.signal?.level}));});
+    detail('find',count(found.prs.length,'pull request')+(found.others.length?' and '+count(found.others.length,'commit'):'')+' since v'+version);
     const open=(await releasePulls('open')).find(pull=>pull.base.ref===base);
+    // The version was meant for that pull request, not for the one after it.
+    if(wanted&&!open&&(finished||followed))throw problem('The release pull request #'+(followed||finished.pr)+' is not open any more, so its version cannot change. A new release can be prepared.');
     if(!found.prs.length&&!found.others.length)return {text:'Nothing was merged since v'+version+', so there is nothing to release.',finished};
     const forced=open&&RELEASE_LEVELS.find(level=>open.labels.some(label=>label.name==='release:'+level));
     const chosen=wanted==='auto'?undefined:wanted||chosenIn(open?.body);
@@ -343,34 +376,40 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     const prs=await notesFor(found.prs,config),{level,why}=chooseLevel({version,prs,others:found.others,forced});
     if(!level&&!chosen)return {text:'Nothing merged since v'+version+' changes the version.',finished};
     const next=chosen||nextVersion(version,level),label=repo+' release v'+next;
+    change(run=>{run.level=level;run.prs=prs.map(({number,title,level})=>({number,title,level}));});
+    if(prs.length)detail('notes',count(prs.length,'pull request'));
     const summary=await summaryFor(prs,found.others);
     let entry=changelogEntry({repo,version:next,date:today(),summary,prs,others:found.others});
-    // Values that look private are taken out of the text. The last check below stops
-    // the release if anything is left.
-    step('Privacy check of the text');
-    const checked=await texts({texts:[{place:'Release notes',scope:'github:pulls',text:entry}]});
-    if(checked.items.length)entry=checked.remove(entry,checked.items.map(item=>item.key));
     const manifest=await git.file(tip,'package.json'),lock=await git.file(tip,'package-lock.json');
     if(JSON.parse(manifest).workspaces)throw problem('Projects with several packages (workspaces) are not supported yet.');
-    step('npm version '+(chosen||level)+' · '+version+' → '+next);
-    const files={...await bump({manifest,lock,version:next}),[CHANGELOG]:addEntry(await git.file(tip,CHANGELOG),entry,next)};
+    at('version',version+' → '+next+' · '+(chosen?'your choice':level));
+    const bumped=await bump({manifest,lock,version:next});
+    // Values that look private are taken out of the text. The last check below stops
+    // the release if anything is left.
+    at('privacy','the text');
+    const checked=await texts({texts:[{place:'Release notes',scope:'github:pulls',text:entry}]});
+    if(checked.items.length)entry=checked.remove(entry,checked.items.map(item=>item.key));
+    const files={...bumped,[CHANGELOG]:addEntry(await git.file(tip,CHANGELOG),entry,next)};
     const name=branch||RELEASE_BRANCH+next,left=remote||await git.branch(name);
     if(left&&!open&&await git.author(left)!==IDENTITY.email)throw problem('The branch '+name+' already exists with other commits. Delete or rename it first.');
     const made=await git.commit({onto:tip,files,message:'Release v'+next+'\n',parents:left?[left,tip]:[tip]});
     const touched=await git.changed(tip,made.sha),allowed=Object.keys(files);
     if(touched.some(file=>!allowed.includes(file)))throw problem('The release commit changes other files: '+touched.join(', '));
     const same=left&&await git.treeOf(left)===made.tree&&await git.has(tip,left),sha=same?left:made.sha,title='Release v'+next;
-    step('Privacy check of the commit');
+    at('privacy','the commit');
     const {findings}=await git.privacy({sha,base:tip,expected:left||undefined,texts:[{place:'PR description',scope:'github:pulls',text:entry}]});
     if(findings.length)throw problem('The privacy check found something in the release, so nothing was pushed: '+findings.slice(0,5).map(describe).join('; ')+'. If it is fine, allow it in .branch-valet/privacy.json.');
+    detail('privacy',checked.items.length?count(checked.items.length,'value')+' taken out of the text':'nothing found');
     const checks=same&&open?/^\*\*Checks:\*\* (.*)$/m.exec(open.body||'')?.[1]||await check(sha,files,manifest,label):await check(sha,files,manifest,label);
+    detail('tests',/passed/.test(checks)?'passed in isolation':checks);
     // A merge during the checks makes this version of the release incomplete.
     if(await git.fetch(base)!==tip)return {again:true};
     const body=releaseBody({entry,previous:version,version:next,level,why,prs,checks,chosen:Boolean(chosen)});
-    step(open?'Updating the release pull request':'Opening the release pull request');
+    at('pull',open?'updating PR #'+open.number:'opening it');
     if(!same)await git.push({sha,branch:name,base:tip,expected:left||undefined,texts:[{place:'PR description',scope:'github:pulls',text:body}]});
     const pull=open?await ask('repos/'+repo+'/pulls/'+open.number,{method:'PATCH',body:{title,body}}):await ask('repos/'+repo+'/pulls',{method:'POST',body:{title,body,head:name,base}});
-    store.save({pr:pull.number,url:pull.html_url,version:next,level,forced:forced||null,base:tip,head:sha,held:undefined});
+    store.save({pr:pull.number,url:pull.html_url,version:next,chosen:Boolean(chosen),level,forced:forced||null,base:tip,head:sha,held:undefined});
+    change(run=>{run.pr=pull.number;run.version=next;run.steps.pull.detail='PR #'+pull.number;});
     // Only in the console, and only what would make this a breaking release.
     const breaking=level==='major'||chosen?[]:prs.filter(pr=>pr.doubt==='major');
     return {pr:pull.number,url:pull.html_url,version:next,level,from,finished,text:'Release v'+next+' ('+(chosen?'your choice':level)+') is '+(open?'up to date in':'ready to review in')+' PR #'+pull.number+', with '+count(prs.length,'pull request')+'.'+(breaking.length?' The agent thinks that '+breaking.map(pr=>'PR #'+pr.number).join(', ')+' may be a breaking change.':'')};
@@ -394,10 +433,13 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     });
     try{
       const result=await work();
+      settle('passed');
       store.save({job:undefined,last:{ok:true,at:Date.now(),text:result?.text||'There is no merged release to tag.',url:result?.url}});
       return result;
     }catch(error){
-      store.save({job:undefined,last:{ok:false,at:Date.now(),text:clean(error.stderr||error.message).slice(0,1500)}});
+      const text=clean(error.stderr||error.message).slice(0,4000);
+      settle('failed',text.split('\n')[0]);
+      store.save({job:undefined,last:{ok:false,at:Date.now(),text}});
       throw error;
     }
   }

@@ -1,22 +1,34 @@
-// The Issues console's side of a release: R, what Duet can ask for, and what follows by
+// The Issues console's side of a release: what R and Duet can start, and what follows by
 // itself. The work runs in release.mjs, as its own process that goes on after you quit.
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {api,releaseRunning,releaseStore} from './release.mjs';
-import {RELEASE_LEVELS,plainVersion} from './release-plan.mjs';
+import {RELEASE_LEVELS} from './release-plan.mjs';
+import {local} from './pr-model.mjs';
+import {cancelDrafts} from './resource-scheduler.mjs';
 
 const program=fileURLToPath(new URL('./release.mjs',import.meta.url));
 // Several merges in a row give one update of the pull request.
 const QUIET=5*60000;
+// Nothing on GitHub changes before these steps.
+const STOPPABLE=['find','notes','summary','version','privacy','tests'];
+// The process and what it started, such as docker commands, are one group.
+function kill(pid){try{process.kill(-pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')throw error;process.kill(pid,'SIGTERM');}}
 
+// agents() lists {name, reason}. reason says why the agent cannot work now, or ''.
 // busy() says why no new work starts now, or ''. say shows a message.
-export function releaseConsole({repo,folder,agent='claude',say=()=>{},open=()=>{},busy=()=>'',store=releaseStore(repo),ask=api,running=releaseRunning,now=Date.now,
-  start=args=>spawn(process.execPath,[program,folder,'--agent',agent,...args],{stdio:'ignore',detached:true})}){
-  let child=null,ticking=false,step='',seen=store.read().last?.at,moved=null;
+export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,reason:''})),say=()=>{},busy=()=>'',store=releaseStore(repo),ask=api,running=releaseRunning,now=Date.now,stopAgents=cancelDrafts,end=kill,
+  start=args=>spawn(process.execPath,[program,folder,...args],{stdio:'ignore',detached:true})}){
+  // The screen is drawn several times a second. The file changes less often.
+  let state={},stateAt=0;
+  const saved=()=>{if(Math.abs(Date.now()-stateAt)>400){state=store.read();stateAt=Date.now();}return state;},reload=()=>{stateAt=0;};
+  let child=null,ticking=false,step='',seen=store.read().last?.at,moved=null,ended=()=>{};
   // What was started by itself, so that a failure is not repeated on every refresh.
   const tried=new Set();
   const list=numbers=>numbers.map(number=>'PR #'+number).join(', ');
   const working=()=>Boolean(child||step);
+  // The choice for the last release of this project, then Claude.
+  const agent=()=>{const names=agents().map(item=>item.name),{agent:last}=store.read();return names.includes(last)?last:names[0]||'claude';};
   function run(args){
     if(working())return say('A release is already running'+(step?' · '+step:'')+'.');
     step='Starting';
@@ -26,15 +38,44 @@ export function releaseConsole({repo,folder,agent='claude',say=()=>{},open=()=>{
     child.unref?.();
     say('Release · starting');
   }
+  function prepare({agent:name=agent(),version}={}){
+    const reason=agents().find(item=>item.name===name)?.reason;
+    if(reason)return say('Release · '+reason);
+    return run(['--prepare','--agent',name,...(version?['--version',version]:[])]);
+  }
+  const tag=()=>run(['--finish','--anyway']);
+  const canStop=()=>{const {run:now,job}=saved();return Boolean(working()&&job?.pid&&Object.entries(now?.steps||{}).find(([id,item])=>item.status==='running'&&STOPPABLE.includes(id)));};
+  async function stop(){
+    const {job}=store.read();reload();
+    if(!canStop()||!await running({job}))return say('The release cannot be stopped at this step.');
+    // The agent works in its container, which does not notice that the process ends.
+    await stopAgents(job.pid).catch(()=>{});
+    // It may have moved on meanwhile.
+    reload();
+    if(!canStop())return say('The release cannot be stopped at this step.');
+    end(job.pid);
+    const {run:now}=store.read(),at=Date.now();
+    for(const item of Object.values(now?.steps||{}))if(item.status==='running')Object.assign(item,{status:'failed',detail:'stopped by you',ended:at});
+    store.save({job:undefined,run:now&&{...now,ended:at},last:{ok:false,at,text:'You stopped it. Notes that were written are kept.'}});
+  }
+  // The running release, for the header.
+  function job(){
+    if(!working())return null;
+    const {job:now,run:steps,version,held}=saved(),on=Object.values(steps?.steps||{}).find(item=>item.status==='running');
+    return {on:'release',version:held?.version||version,provider:on?.agent,phase:step.replace(/^(Claude|Codex) · /,''),started:now?.started,pid:now?.pid};
+  }
   // Every two seconds: the step of a running release, and how it ended.
   let last='';
   async function watch(){
-    const {job,last:end}=store.read(),active=Boolean(child)||await running({job});
+    const {job,last:result}=store.read(),active=Boolean(child)||await running({job});
     const text=active?job?.step||'Starting':'';
     if(text&&text!==last)say('Release · '+text);
+    const over=Boolean(last)&&!text;
     last=step=text;
     if(active)return;
-    if(end&&end.at!==seen){seen=end.at;say((end.ok?'Release · ':'✗ The release stopped · ')+end.text.split('\n')[0],30000);}
+    if(result&&result.at!==seen){seen=result.at;say((result.ok?'Release · ':'✗ The release stopped · ')+result.text.split('\n')[0],30000);}
+    else if(over)say('✗ The release ended without saying why. Run npm run release in a terminal to see more.',30000);
+    if(over)ended();
   }
   // After each refresh: tags a merged release, and brings an open one up to date after
   // other merges or another release label.
@@ -53,28 +94,17 @@ export function releaseConsole({repo,folder,agent='claude',say=()=>{},open=()=>{
       const key=tip+' '+wanted;
       if(tip===base&&wanted===(forced||null)){moved=null;return;}
       if(moved?.key!==key)moved={key,at:now()};
-      if(now()-moved.at<QUIET||tried.has(key))return;
-      tried.add(key);run(['--prepare']);
+      // It waits for an agent that is away, and then tries once.
+      if(now()-moved.at<QUIET||tried.has(key)||agents().find(item=>item.name===agent())?.reason)return;
+      tried.add(key);prepare();
     }finally{ticking=false;}
   }
-  // For the console's question: {title, items: [{label, shortcut, run}]}. An item with ask
-  // needs a text first: {text, run(value)}.
-  function question(){
-    const {pr,url,version,held,last}=store.read(),failed=last&&!last.ok?' Last time it stopped: '+last.text.split('\n')[0]:'';
-    if(working())return {title:'A release is running · '+step+'. It goes on after you quit.',items:pr?[{label:'Open PR #'+pr,shortcut:'o',run:()=>open(url)}]:[]};
-    if(held)return {title:'v'+held.version+' is merged but not tagged: '+list(held.prs)+' came in before it and the changelog does not have '+(held.prs.length===1?'it':'them')+'. Tag it anyway and add '+(held.prs.length===1?'it':'them')+' to the notes on GitHub?',
-      items:[{label:'Tag v'+held.version,shortcut:'t',run:()=>run(['--finish','--anyway'])}]};
-    if(pr)return {title:'Release v'+version+' waits for you in PR #'+pr+'. Merging it creates the tag and the GitHub release.'+failed,
-      items:[{label:'Open PR #'+pr,shortcut:'o',run:()=>open(url)},{label:'Change version',shortcut:'v',ask:{text:'Exact version for this release, now '+version+'. auto goes back to the calculated one',
-        run:value=>value==='auto'||plainVersion(value)?run(['--prepare','--version',value]):say('A version has to be of the form 1.2.3.')}},
-        {label:'Update it now',shortcut:'u',run:()=>run(['--prepare'])}]};
-    return {title:'Prepare the next release? '+(agent==='codex'?'Codex':'Claude')+' describes what was merged, and a pull request opens with the version and the changelog. Nothing is merged or deployed.'+failed,
-      items:[{label:'Prepare release',shortcut:'y',run:()=>run(['--prepare'])}]};
-  }
-  // What Duet can ask for.
+  // What Duet can ask for. Without a name, the agent is the one of the last release.
   function offers(){
     const {held}=store.read(),blocked=busy()||(working()?'A release is already running':'');
-    return held?[{action:'release-tag',version:held.version,missing:list(held.prs),blocked,run:()=>run(['--finish','--anyway'])}]:[{action:'release',blocked,run:()=>run(['--prepare'])}];
+    if(held)return [{action:'release-tag',version:held.version,missing:list(held.prs),blocked,run:tag}];
+    const reason=name=>blocked||(agents().find(item=>item.name===name)?.reason||'').replace(/\.$/,'');
+    return [{action:'release',blocked:reason(agent()),run:()=>prepare()},...agents().map(({name})=>({action:'release',agent:name,blocked:reason(name),run:()=>prepare({agent:name})}))];
   }
-  return {watch,tick,question,offers,working};
+  return {watch,tick,offers,working,prepare,tag,stop,canStop,agent,agents,busy,saved,reload,job,step:()=>step,outdated:()=>Boolean(moved),onEnd(run){ended=run;}};
 }

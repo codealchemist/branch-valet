@@ -8,8 +8,10 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {textPrivacy} from '../src/git-transport.mjs';
-import {bumpFiles,previewText,release,releaseGit,releaseStore} from '../src/release.mjs';
+import {RELEASE_STEPS,bumpFiles,previewText,release,releaseGit,releaseStore} from '../src/release.mjs';
 import {releaseConsole} from '../src/release-console.mjs';
+import {createReleaseView,readReleases} from '../src/release-view.mjs';
+import {versionPicker} from '../src/version-picker.mjs';
 import {scanSecrets} from '../src/secret-scanner.mjs';
 
 // Nothing here may touch the state of a real installation.
@@ -192,9 +194,11 @@ test('you can set the exact version of an open release, and updates keep it',asy
   assert.equal(item.title,'Release v1.2.0');
   await make().prepare({version:'auto'});assert.equal(item.title,'Release v2.0.0');
   await make().prepare({version:'1.2.0'});
-  await approve(item);await make().finish();
+  await approve(item);await merge(12);
+  await assert.rejects(make().prepare({version:'1.4.0'}),/#\d+ is not open any more, so its version cannot change/);
+  assert.equal(pulls.filter(pull=>pull.state==='open').length,0);
   assert.deepEqual([releases[0].tag_name,await at(remote,'rev-parse','v1.2.0')],['v1.2.0',item.merge_commit_sha]);
-  await merge(12);await git('push','-q',remote,'main:refs/tags/v1.3.0');
+  await git('push','-q',remote,'main:refs/tags/v1.3.0');
   await assert.rejects(make().prepare({version:'1.3.0'}),/already exists/);
 });
 
@@ -262,26 +266,27 @@ test('projects without tests or a lockfile say so, and other shapes are refused'
 
 test('the console starts a release, follows it, and updates or tags it by itself',async()=>{
   let state={},time=0,tip='b',open=true,labels=[];
+  let reason='';
   const started=[],said=[],children=[];
-  const app=releaseConsole({repo:'o/r',folder:'/p',say:text=>said.push(text),store:{read:()=>state},running:async({job})=>Boolean(job),now:()=>time,
+  const app=releaseConsole({repo:'o/r',folder:'/p',say:text=>said.push(text),agents:()=>[{name:'claude',reason:''},{name:'codex',reason}],store:{read:()=>state},running:async({job})=>Boolean(job),now:()=>time,
     ask:async path=>path.includes('/commits/')?{sha:tip}:{state:open?'open':'closed',base:{ref:'main'},labels:labels.map(name=>({name}))},
     start:args=>{const child=new EventEmitter();started.push(args.join(' '));children.push(child);return child;}});
   const end=async(next)=>{state=next;children.at(-1).emit('exit',0);await app.watch();};
   await app.tick();assert.equal(started.length,0,'without a release nothing starts');
-  assert.match(app.question().title,/Nothing is merged or deployed/);
-  app.question().items[0].run();app.offers()[0].run();
-  assert.deepEqual(started,['--prepare'],'one at a time');
+  assert.deepEqual(app.offers().map(item=>item.agent),[undefined,'claude','codex']);
+  app.prepare({agent:'codex'});app.offers()[0].run();
+  assert.deepEqual(started,['--prepare --agent codex'],'one at a time');
   state={job:{pid:1,step:'npm version minor'}};await app.watch();
   assert.equal(said.at(-1),'Release · npm version minor');assert.match(app.offers()[0].blocked,/already running/);
-  await end({pr:5,url:'u',version:'1.1.0',base:'b',forced:null,last:{ok:true,at:1,text:'Ready in PR #5.'}});
+  await end({pr:5,url:'u',version:'1.1.0',base:'b',agent:'codex',forced:null,last:{ok:true,at:1,text:'Ready in PR #5.'}});
   assert.equal(said.at(-1),'Release · Ready in PR #5.');
-  assert.deepEqual(app.question().items.map(item=>item.shortcut),['o','v','u']);
-  app.question().items[1].ask.run('1.2');assert.match(said.at(-1),/of the form/);assert.equal(started.length,1);
+  reason='Codex is not signed in.';app.prepare();assert.match(said.at(-1),/not signed in/);assert.match(app.offers()[0].blocked,/not signed in$/);assert.equal(started.length,1);
 
   await app.tick();assert.equal(started.length,1);
   tip='c';await app.tick();time+=4*60000;tip='d';await app.tick();time+=4*60000;await app.tick();
   assert.equal(started.length,1,'each merge starts the wait again');
-  time+=60000;await app.tick();assert.equal(started.length,2);
+  time+=60000;await app.tick();assert.equal(started.length,1,'it waits for its agent');
+  reason='';await app.tick();assert.equal(started.length,2);assert.equal(started.at(-1),'--prepare --agent codex','the agent of the last time');
   await end({...state,last:{ok:false,at:2,text:'The checks failed.\nlog'}});
   assert.equal(said.at(-1),'✗ The release stopped · The checks failed.');
   time+=3600000;await app.tick();assert.equal(started.length,2,'a failure is not repeated');
@@ -291,5 +296,85 @@ test('the console starts a release, follows it, and updates or tags it by itself
   await end({...state,held:{version:'2.0.0',prs:[8,9]},last:{ok:true,at:3,text:'held'}});
   await app.tick();assert.equal(started.length,4);
   assert.deepEqual(app.offers().map(item=>[item.action,item.missing]),[['release-tag','PR #8, PR #9']]);
-  app.question().items[0].run();assert.equal(started.at(-1),'--finish --anyway');
+  app.tag();assert.equal(started.at(-1),'--finish --anyway');
+});
+
+test('stopping ends the agent and the process, only before GitHub changes',async()=>{
+  let state={job:{pid:77,step:'x'},run:{steps:{find:{status:'passed'},notes:{status:'running'}}}};
+  const did=[],app=releaseConsole({repo:'o/r',folder:'/p',store:{read:()=>state,save:change=>{state={...state,...change};}},running:async({job})=>Boolean(job),stopAgents:async pid=>{did.push('agents '+pid);},end:pid=>did.push('process '+pid)});
+  await app.watch();app.reload();assert.equal(app.canStop(),true);
+  await app.stop();
+  assert.deepEqual(did,['agents 77','process 77']);
+  assert.deepEqual([state.job,state.run.steps.notes.status,state.last.ok],[undefined,'failed',false]);
+  state={job:{pid:78,step:'x'},run:{steps:{pull:{status:'running'}}}};app.reload();
+  await app.stop();assert.equal(did.length,2);
+});
+
+test('each step of a release is recorded with its agent and how it ended',async t=>{
+  const {merge,make,pulls,store,approve}=await setup(t);
+  await merge(10,{body:'Closes #30'});
+  await assert.rejects(make({tests:async()=>({ok:false,log:'1 failed'})}).prepare());
+  let {run}=store.read();
+  assert.deepEqual(RELEASE_STEPS.map(([id])=>run.steps[id]?.status),['passed','passed','passed','passed','passed','failed',undefined]);
+  await make().prepare();({run}=store.read());
+  assert.ok(RELEASE_STEPS.every(([id])=>run.steps[id].status==='passed'));
+  assert.deepEqual([run.agent,run.steps.notes.agent,run.steps.version.detail,run.steps.pull.detail,run.from],['claude',undefined,'1.0.0 → 1.1.0 · minor','PR #101','1.0.0']);
+  await approve(pulls.find(pull=>pull.state==='open'));await make().finish();
+  const after=store.read();
+  assert.deepEqual([after.pr,after.run,after.history['1.1.0'].pr,after.history['1.1.0'].run.steps.tag.status],[undefined,undefined,101,'passed']);
+});
+
+const LEFT='\x1b[D',RIGHT='\x1b[C',UP='\x1b[A',DOWN='\x1b[B',ESC='\x1b';
+test('the version is set with the arrows or by typing, and has to be a new one',()=>{
+  const pick=(...keys)=>{const app=versionPicker({version:'1.1.3',above:'1.0.4',taken:['1.5.0']});for(const key of keys)app.key(key);return app;};
+  assert.equal(pick(UP).text(),'1.2.0','a higher number starts the ones to its right again');
+  assert.equal(pick(UP,RIGHT,UP).text(),'1.2.1');
+  assert.equal(pick(LEFT,UP).text(),'2.0.0');assert.equal(pick(LEFT,LEFT,DOWN).text(),'1.1.2');
+  assert.equal(pick(RIGHT,'1','2').text(),'1.1.12');assert.equal(pick('1','2','\x7f').text(),'1.1.3');assert.equal(pick('12').text(),'1.12.0');
+  assert.equal(pick(RIGHT,DOWN,DOWN,DOWN,DOWN).text(),'1.1.0');
+  assert.match(pick().problem(),/has now/);assert.match(pick(DOWN).problem(),/higher than v1\.0\.4/);assert.match(pick('5').problem(),/already has a tag/);assert.equal(pick(UP).problem(),'');
+});
+
+test('the releases of GitHub are listed newest first, with tags that have no notes',async()=>{
+  const pull=(number,version,change)=>({number,title:'Release v'+version,state:'closed',body:'',html_url:'u'+number,created_at:'2030-01-01T00:00:00Z',head:{ref:'release/v1.0.1',repo:{full_name:'o/r'}},...change});
+  const found=await readReleases('o/r',async path=>path.includes('/releases?')?[{tag_name:'v1.9.0',published_at:'2030-01-02T00:00:00Z',body:'- a',html_url:'r'},{tag_name:'v3.0.0',draft:true}]:
+    path.includes('matching-refs')?[{ref:'refs/tags/v1.9.0',object:{type:'commit',sha:'abc'}},{ref:'refs/tags/v1.10.0',object:{type:'tag',sha:'x'}},{ref:'refs/tags/vendor',object:{type:'commit',sha:'y'}}]:
+    [pull(9,'2.0.0',{state:'open',body:'<!-- branch-valet-release: 1,2 -->'}),pull(8,'1.9.0',{merged_at:'2030-01-02T00:00:00Z'}),pull(7,'5.0.0',{state:'open',head:{ref:'release/v5.0.0',repo:{full_name:'fork/r'}}})]);
+  assert.deepEqual(found.past.map(item=>[item.version,Boolean(item.only),item.pr]),[['1.10.0',true,undefined],['1.9.0',false,8]]);
+  assert.deepEqual([found.open.number,found.open.version,found.open.count],[9,'2.0.0',2]);
+});
+
+test('the open release is on top, and only it can change its version',async()=>{
+  let state={pr:9,url:'u',version:'1.1.0',agent:'codex',last:{ok:true,at:1,text:'Ready.'},run:{agent:'codex',from:'1.0.0',pr:9,started:1,steps:{find:{status:'passed',started:1,ended:2}}}},busy=false;
+  const asked=[],went=[],app={saved:()=>state,reload(){},busy:()=>'',working:()=>busy,step:()=>'',outdated:()=>false,canStop:()=>true,agent:()=>'codex',agents:()=>[{name:'claude',reason:'Claude is not signed in.'},{name:'codex',reason:''}],prepare:options=>asked.push(options),tag(){},stop(){},job:()=>null};
+  const remote={open:{number:9,version:'1.1.0',url:'u',body:'Top.\n\n## v1.1.0 (2030-01-02)\n\nAll of it.\n',count:2},past:[{tag:'v1.0.0',version:'1.0.0',date:'2029-12-01T00:00:00Z',notes:'First notes.',url:'r',commit:'abcdef0123'}]};
+  const view=createReleaseView({repo:'o/r',app,read:async()=>remote,go:where=>went.push(where)});
+  const frame=(width=110,height=36)=>view.render(width,height).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
+  assert.match(frame(),/v1\.1\.0[^\n]*\n[^\n]*Reading the earlier releases/,'the open one does not wait for GitHub');
+  await view.refresh();
+  assert.match(frame(),/> +v1\.1\.0 +Open · waits for your review[^\n]*Codex[^\n]*\n +v1\.0\.0 +✓ Released/);
+  assert.match(frame(),/Your review and merge +waits for you · PR #9/);
+  view.key('n');assert.match(frame(),/All of it\./);assert.doesNotMatch(frame(),/Top\./);
+
+  view.key('v');assert.match(frame(),/Major +Minor +Patch/);
+  view.key('\r');assert.match(view.s.message,/has now/);assert.equal(asked.length,0,'the same version changes nothing');
+  view.key(UP);assert.match(frame(),/v1\.1\.0 → v1\.2\.0/);view.key(ESC);assert.equal(asked.length,0);
+  view.key('v');view.key(UP);view.key('\r');assert.deepEqual(asked,[{version:'1.2.0'}]);
+  view.key('v');view.key(UP);state={...state,held:{version:'1.1.0',prs:[4]}};view.key('\r');assert.equal(asked.length,1,'it was merged while you chose');
+  assert.doesNotMatch(frame(),/\[v\]/);assert.match(frame(),/\[t\] Tag it anyway/);
+  state={...state,held:undefined};
+  view.key(DOWN);assert.match(frame(),/First notes\./);assert.doesNotMatch(frame(),/\[v\]|\[w\]/);
+  view.key('v');assert.equal(view.s.picker,null);assert.match(view.s.message,/already released/);
+  view.key(UP);
+
+  view.key('w');view.key('1');assert.match(view.s.message,/not signed in/);view.key('2');assert.deepEqual(asked.at(-1),{agent:'codex'});
+  view.key('>');view.key('p');view.key(ESC);assert.deepEqual(went,['>','pulls','issues']);
+
+  busy=true;state={...state,run:{...state.run,prs:[{number:4},{number:5}],steps:{...state.run.steps,notes:{status:'running',started:1,agent:'codex',detail:'1 of 2 pull requests'}}},notes:{'4@a@b':{line:'A line.',level:'minor'}}};
+  assert.match(frame(110,50),/Now +Codex · Write the notes · 1 of 2[^]*Notes written: 1 of 2\n +#4 +minor +A line\./);
+  view.key('v');assert.match(view.s.message,/Wait until/);assert.equal(view.s.picker,null);
+  busy=false;state={...state,last:{ok:false,at:2,text:'The checks failed.\nlog line'}};
+  assert.match(frame(110,50),/Stopped[^]*Why it stopped\n +The checks failed\.\n +log line/);
+  remote.open=undefined;await view.refresh(true);assert.match(frame(),/Merged or closed/);assert.doesNotMatch(frame(),/\[v\]/);
+  for(const [width,height] of [[50,16],[80,24],[160,50]]){const lines=frame(width,height).split('\n');assert.equal(lines.length,height);}
 });

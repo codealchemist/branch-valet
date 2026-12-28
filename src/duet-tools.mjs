@@ -30,7 +30,9 @@ function resolve(status,line,now=Date.now()){
   const {name,agent,on,number,repo,seen}=asked,open=status.consoles.filter(part=>part.repo===repo&&live(part,now));
   if(!open.length)return {why:'No open console works on '+repo+'.'};
   const known=all.filter(item=>item.repo===repo&&item.on===on&&item.number===number),here=known.filter(item=>!item.blocked);
-  const means=item=>item.name===name&&(!agent||item.agent===agent),fits=here.filter(means),held=[...new Set(known.filter(item=>item.blocked&&means(item)).map(item=>item.blocked))].join('. ');
+  const means=item=>item.name===name&&(!agent||item.agent===agent),found=here.filter(means),
+    // An action that needs no agent runs as it is, also when one can be named.
+    fits=agent||!found.some(item=>!item.agent)?found:found.filter(item=>!item.agent),held=[...new Set(known.filter(item=>item.blocked&&means(item)).map(item=>item.blocked))].join('. ');
   // Both consoles can know the same pull request. The one that offers it counts.
   const record=part=>part[on==='pr'?'pullRequests':'issues'].find(item=>item.number===number&&item.state);
   const state=on&&[...open].sort((a,b)=>(b.console===fits[0]?.console)-(a.console===fits[0]?.console)).map(record).find(Boolean)?.state;

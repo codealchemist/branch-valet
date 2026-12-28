@@ -17,7 +17,7 @@ import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
 import {duration} from "./flow.mjs";
 import {itemPause} from "./item-pause.mjs";
-import {headerLines,issueJobs,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,holding,quitNotice,stillRunning} from "./running-work.mjs";
+import {allWork,headerLines,issueJobs,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,holding,quitNotice,stillRunning} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
 import {authorOf,trusted,untrusted} from "./trust.mjs";
 import {capture,commentGuide,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
@@ -28,7 +28,7 @@ import {nextKey,openConsole,openWarning} from "./open-consoles.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
 import {cancelAgent} from "./resource-scheduler.mjs";
 import {busyText,capacity,freeSlots} from "./agent-capacity.mjs";
-import {jobFor,longStatus,turnText} from "./turn-view.mjs";
+import {jobFor,jobsNow,longStatus,turnText} from "./turn-view.mjs";
 import {resourceStats} from "./resource-stats.mjs";
 import {usage,ready,rework,control,status as runtimeStatus} from "./pr-runtime.mjs";
 import {createConsole,consoleWork} from "./pr-console.mjs";
@@ -38,7 +38,7 @@ import {issueContext} from "./issue-context.mjs";
 import {reasonsGuide,reviewNote} from "./test-guard.mjs";
 import {branchIssue,issuePrs,issuesOf} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
-import {local,needsChanges,requested,testResult} from "./pr-model.mjs";
+import {local,needsChanges,providerName,requested,testResult} from "./pr-model.mjs";
 import {hasReport,hasRequest,settleTests,testRecord} from "./test-labels.mjs";
 import {awaitingUpdate} from "./pr-flow.mjs";
 import {newIssues} from "./new-issues.mjs";
@@ -49,6 +49,7 @@ import {consoleJobs} from "./background-work.mjs";
 import {startBridge,waitingLine} from "./bridge.mjs";
 import {startExport} from "./export.mjs";
 import {releaseConsole} from "./release-console.mjs";
+import {createReleaseView} from "./release-view.mjs";
 import {queueHold,stayAwake} from "./stay-awake.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {labelDefinitions} from "./labels.mjs";
@@ -143,7 +144,7 @@ async function inTerminal(run){
 }
 const powerState=agent=>{
  const {agent:main,proxy}=s.containerStates[agent]||{},up=main==="running",proxyUp=proxy==="running",busy=s.containerOps.has(agent);
- return {up,busy,all:up&&proxyUp,unstoppable:busy||(!up&&!proxyUp)||activeRunner(agent)||pullBusy(agent)||draftingWith(agent)};
+ return {up,busy,all:up&&proxyUp,unstoppable:busy||(!up&&!proxyUp)||activeRunner(agent)||pullBusy(agent)||draftingWith(agent)||Boolean(s.repo)&&"agent:"+releases().job()?.provider===agent};
 };
 const loadDrafts=()=>drafts||=newIssues({repo:s.repo,project,paint:draw,inTerminal,created:()=>void poll(),
  announce:text=>msg("New issues · "+text+(/[.!?]$/.test(text)?"":".")+" Press n to open.",15000)});
@@ -158,6 +159,8 @@ function msg(x,ms=6000){
  s.msg=x;s.msgUntil=Date.now()+ms;
  // The PR list covers the message line, and issue work goes on meanwhile.
  if(pullList&&s.review===pullList)pullList.said=pullList.app.s.message="Issues · "+terminalSafe(x).replace(/\s+/g," ");
+ // The release view shows the steps itself.
+ if(releasesOpen()&&!(releases().working()&&x.startsWith("Release · ")))releaseScreen.app.s.message=terminalSafe(x).replace(/\s+/g," ");
  draw();
 }
 // Reviews with private data wait here until you decide on each value.
@@ -257,23 +260,36 @@ function confirmFirst({title,label,run,items}){
  s.confirm={title,label,items:items||[{label,shortcut:"y",action:()=>{mainMenu();return run();}}]};s.menuMode="confirm";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
 }
 // The release of this repository. Made when it is first needed, because the repository is read at startup.
-let releasing;
-const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agent:Object.hasOwn(cfg.agentCommands||{},"agent:claude")?"claude":"codex",say:msg,open:openUrl,busy:()=>s.paused?"BranchValet is paused, so no work starts":""});
-function askRelease(){
- const {title,items}=releases().question();
- confirmFirst({title,label:"Release",items:items.map(item=>({label:item.label,shortcut:item.shortcut,disabled:s.paused&&item.shortcut!=="o",reason:s.paused?"Dispatch paused. Press A to resume.":"",action:()=>item.ask?askText(item.ask):(mainMenu(),item.run())}))});
+let releasing,releaseScreen,cameFrom="issues";
+const releaseAgents=()=>local.filter(name=>Object.hasOwn(cfg.agentCommands||{},"agent:"+name)).map(name=>{
+ const agent="agent:"+name,state=s.containerStates[agent],until=limitedUntil(agent);
+ return {name,reason:state?.agent==="unknown"?"Cannot read Docker state.":state&&state.agent!=="running"?"Start the containers of "+providerName(name)+" first.":s[name+"AuthReady"]===false?providerName(name)+" is not signed in.":until?providerName(name)+" is at its usage limit until "+new Date(until).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+".":""};
+});
+const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agents:releaseAgents,say:msg,busy:()=>s.paused?"BranchValet is paused, so no work starts":""});
+const releasesOpen=()=>Boolean(releaseScreen&&s.review===releaseScreen);
+// The scheduler's jobs of the running release.
+const releaseWork=()=>{const pid=releases().job()?.pid;return pid?jobsNow().filter(job=>job.pid===pid&&job.kind!=="workspace"&&!job.container.startsWith("dispatch-")):[];};
+function openReleases(){
+ releaseScreen||={app:createReleaseView({repo:s.repo,app:releases(),jobs:releaseWork,paint:draw,open:openUrl,go:goView,leave:()=>goView(cameFrom),jump:jumpToWork,quit,
+  waiting:()=>waitingLine(bridge?.waiting()||[]),system:()=>systemLine(s.repo),
+  header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("releases")})})};
+ if(!releasesOpen())cameFrom=pullsOpen()?"pulls":"issues";
+ s.review=releaseScreen;draw();
+ return releaseScreen.app.refresh();
 }
-// A question that is answered with a short text, on the line of the other questions.
-function askText({text,run}){
- let value="";
- const show=()=>{confirmFirst({title:value?text.split(",")[0]+": "+value+"▏ Enter applies it, Esc goes back":text+": ▏",label:"Release",items:[]});s.confirm.type=type;};
- const type=k=>{
-  if(k==="\u001b")return askRelease();
-  if(k==="\r"){if(value){mainMenu();run(value);}return;}
-  value=k==="\x7f"||k==="\b"?value.slice(0,-1):/^[\w.]+$/.test(k)?(value+k).slice(0,20):value;
-  show();
- };
- show();
+// The three views of the console. Each keeps its place while another one is open.
+const VIEWS=["issues","pulls","releases"];
+function goView(where){
+ const now=releasesOpen()?"releases":pullsOpen()?"pulls":"issues",next=VIEWS.includes(where)?where:VIEWS[(VIEWS.indexOf(now)+(where==="<"?VIEWS.length-1:1))%VIEWS.length];
+ if(next===now)return;
+ if(next==="releases")return openReleases();
+ return next==="pulls"?openPulls(now==="releases"):closePulls();
+}
+// Above the header, when there is room for one more line.
+function viewTabs(active){
+ if((process.stdout.rows||30)<24)return;
+ const {version,pr}=s.repo?releases().saved():{},pulls=linkedPrs().loaded()?" "+linkedPrs().details().length:"";
+ return {active,items:[["issues","Issues"+(s.issues.length?" "+s.issues.length:"")],["pulls","Pull requests"+pulls],["releases","Releases"+(pr?" · v"+version+" open":"")+(s.repo&&releases().working()?" "+loadingFrame():"")]]};
 }
 function askPauseAll(){
  confirmFirst({label:s.paused?"Resume all":"Pause all",
@@ -334,8 +350,8 @@ function pullsView(){
   cleanMerged:()=>{s.cleanPrs=true;return cleanPrCheckouts();},
   git:{...git,list:()=>savePrs(git.list())},
   waiting:()=>waitingLine(bridge?.waiting()||[]),
-  embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),close:closePulls,jump:jumpToWork,busy:pullBlocked,paused:pausedPull,returns:pr=>autoOn()&&Boolean(testAgent(pr,workflow(s.repo,pr.number,true).read())),pause:pr=>pauseRequest({pr}),
-   header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error}),
+  embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),close:closePulls,jump:jumpToWork,move:goView,busy:pullBlocked,paused:pausedPull,returns:pr=>autoOn()&&Boolean(testAgent(pr,workflow(s.repo,pr.number,true).read())),pause:pr=>pauseRequest({pr}),
+   header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("pulls")}),
    issueWork,
    decision(pr){
     const number=issuesOf(pr).find(n=>s.issues.some(q=>q.number===n)&&(reviewHeld(n)||(state=>state.pending&&!state.decision)(issueState(n))));
@@ -354,21 +370,23 @@ function pullsView(){
 }
 function closePulls(){s.review=null;s.msgUntil=0;draw();}
 const pullsOpen=()=>Boolean(pullList&&s.review===pullList);
-function openPulls(){
+// keep: stay on the pull request that was selected there.
+function openPulls(keep=false){
  const {app}=pullsView(),pr=openPr();
- if(pr)app.focus(pr.number);
+ if(pr&&keep!==true)app.focus(pr.number);
  s.review=pullList;draw();void app.poll();
  return app.refresh();
 }
 // Everything that runs here. PR work comes first, because it holds up quitting.
 const activeRunners=()=>[...s.runners.values()].filter(r=>ACTIVE.includes(r.status));
-const runningWork=()=>[...pullWorkJobs(pullWork.busy),...issueJobs(activeRunners(),number=>issueState(number).stage)];
+const runningWork=()=>allWork([...pullWorkJobs(pullWork.busy),...issueJobs(activeRunners(),number=>issueState(number).stage)],{repo:s.repo,saved:jobsNow(),release:s.repo?releases().job():null});
 // Goes to the next running job: its PR in the PR list, or its issue.
 function jumpToWork(){
  const jobs=pullWork.leaving&&holding(pullWork.busy).size?pullWorkJobs(holding(pullWork.busy)):runningWork();
- const app=pullsOpen()&&pullList.app,at=app?{on:"pr",number:app.s.prs[app.s.index]?.number}:{on:"issue",number:currentIssue()?.number};
+ const app=pullsOpen()&&pullList.app,at=releasesOpen()?{on:"release"}:app?{on:"pr",number:app.s.prs[app.s.index]?.number}:{on:"issue",number:currentIssue()?.number};
  const job=nextJob(jobs,at);
- if(!job)return msg(jobs.length?"Only containers are changing.":"Nothing is running.");
+ if(!job)return msg(jobs.length?jobs.some(job=>job.on!=="other")?"Only containers are changing.":"What runs now has no issue or pull request to go to.":"Nothing is running.");
+ if(job.on==="release")return openReleases();
  if(job.on==="pr"){
   const opened=pullsOpen()?undefined:openPulls();
   pullList.app.reveal(job.number);return opened;
@@ -723,7 +741,7 @@ function menuRows(){
   {label:"Refresh",shortcut:"r",action:manualPoll},
   {label:"Auto "+(s.autoDispatch?"On 🚀":"Off"),shortcut:"a",active:s.autoDispatch,action:toggleAutoDispatch},
   {label:s.paused?"Resume all":"Pause all",shortcut:"A",active:s.paused,action:askPauseAll},
-  {label:"Release",shortcut:"R",active:releases().working(),action:askRelease},
+  {label:"Releases",shortcut:"R",active:releases().working(),action:openReleases},
   {label:"Stop",shortcut:"s",action:()=>stop()},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
   {label:s.flow&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
@@ -868,12 +886,12 @@ function draw(){
  const running=Boolean(pendingCommands||drafts?.running()||jobs.length||claims.size||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
  const a=[...headerLines({title:"Issues console  "+(s.repo||"loading")+"  |  "+project,running,auto:s.autoDispatch,awake:s.awake,paused:s.paused,wait:waitingLine(bridge?.waiting()||[]),system:systemLine(s.repo),
-  updated:s.last,polling:s.polling,seconds:cfg.pollIntervalSeconds,jobs,error:s.error,frame:loadingFrame(),limit:h<24?1:3},w),
+  updated:s.last,polling:s.polling,seconds:cfg.pollIntervalSeconds,jobs,error:s.error,tabs:viewTabs("issues"),frame:loadingFrame(),limit:h<24?1:3},w),
  color("─".repeat(Math.min(w,160)),"90"),""];
  const footer=footerLines(),bottomLines=footer.length+1;
  const full=flowFull();
  // The full flow also takes the rows of the stats, the list and its heading.
- if(full)a.length-=2;else a.splice(1,0,...stats.lines(h-bottomLines-a.length-4));
+ if(full)a.length-=2;else a.splice(viewTabs("issues")?2:1,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
  const selected=currentIssue(),detailWidth=Math.max(1,w-2);
  const detailLines=s.jobsView?wrapText(stats.queue(),detailWidth):s.flow&&selected&&!flowOver()?flowView(selected,detailWidth):s.containerDetails?[
@@ -1716,7 +1734,6 @@ function key(k){
   try{if(!openHeldReview(currentIssue().number)&&!openIssueApproval(currentIssue().number))msg("No undecided request for issue #"+currentIssue().number+".");}catch(e){msg(e.message);}
   return;
  }
- if(s.menuMode==="confirm"&&s.confirm.type)return s.confirm.type(k);
  // Esc leaves a question before it closes the flow that was open under it.
  if(k==="\u001b"&&s.menuMode==="confirm")return back();
  if(paneKey(k))return;
@@ -1757,6 +1774,7 @@ function key(k){
   draw();return;
  }
  if(k==="g")return jumpToWork();
+ if((k==="<"||k===">")&&s.menuMode==="main")return goView(k);
  // P opened the pull requests before p did.
  const typed=k==="P"&&s.menuMode==="main"?"p":k,shortcut=menuRows().flat().find(item=>item.shortcut===typed);
  if(shortcut)return runMenuItem(shortcut);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {dashboard as s,key,linkedPrs,pullWork,rowStatus} from '../src/dispatcher.mjs';
-import {issueJobs,jobLines,jobState,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from '../src/running-work.mjs';
+import {allWork,headerLines,issueJobs,jobLines,jobState,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from '../src/running-work.mjs';
 import {consoleWork,createConsole} from '../src/pr-console.mjs';
 
 const job=(number,provider='claude',extra={})=>({on:'pr',number,provider,phase:'Isolated tests',started:Date.now()-65000,...extra});
@@ -25,6 +25,23 @@ test('issue agents and PR work are read the same way',()=>{
   const runners=[{issue:7,agent:'agent:codex',kind:'work',status:'running'},{issue:8,agent:'agent:claude',kind:'review',status:'stopping'}];
   assert.deepEqual(issueJobs(runners,()=>'Self-review').map(x=>[x.on,x.number,x.provider,x.phase]),[['issue',7,'codex','Self-review'],['issue',8,'claude','stopping']]);
   assert.deepEqual(pullJobs(new Map([['review-1',{provider:'claude',number:5,role:'review',phase:''}]])).map(x=>[x.provider,x.number,x.phase]),[['claude',5,'review']]);
+});
+
+test('every agent is in the header, with its container',()=>{
+  const uuid='3f2a1b2c-1111-4222-8333-444455556666',base={live:()=>true,repo:'o/r'},entry=(kind,label,container,extra={})=>({kind,label,container,pid:5,running:true,created:Date.now()-1000,...extra});
+  const saved=[entry('agent','o/r PR #61 review','branch-valet-agent-claude'),entry('test','o/r PR #58 tests','pr-tests-'+uuid),entry('draft','o/r choosing an agent for #12','branch-valet-agent-claude'),
+    entry('draft','o/r release notes','branch-valet-agent-codex',{pid:9}),entry('draft','x/y reading notes','branch-valet-agent-codex'),entry('workspace','o/r #7','dispatch-workspace-1')];
+  const all=allWork([job(61),job(58,'codex')],{...base,saved,release:{on:'release',version:'1.2.0',provider:'codex',phase:'Write the notes',pid:9,started:Date.now()}});
+  assert.deepEqual(all.map(item=>[item.on,item.provider,item.container]),[['pr','claude','branch-valet-agent-claude'],['pr','codex','pr-tests-'+uuid],['release','codex','branch-valet-agent-codex'],['other','claude','branch-valet-agent-claude']]);
+  const lines=jobLines(all,140,{limit:9});
+  assert.match(lines[1],/^Codex · PR #58 · Isolated tests · 1:05 · pr-tests-3f2a$/);
+  assert.match(lines[2],/^Codex · Release v1\.2\.0 · Write the notes · \d:\d\d · agent-codex$/);
+  assert.match(lines[3],/^Claude · choosing an agent for #12 · /);
+  assert.doesNotMatch(jobLines(all,60)[0],/agent-claude/,'the container goes first when there is no room');assert.match(jobLines(all,60)[0],/Isolated tests/);
+  assert.equal(allWork([],{...base,saved,live:()=>false}).length,0,'a job whose process ended does not count');
+  assert.match(headerLines({jobs:all},140).join('\n'),/agents 4/);
+  assert.equal(nextJob(all,all[1]).on,'release');assert.equal(nextJob(all,all[2]).number,61,'other work has no row');
+  assert.match(jobLines([{on:'release',phase:'Tests'}],100)[0],/^BranchValet · Release · Tests +\[g\]/,'a step without an agent');
 });
 
 test('the jump key goes round the jobs',()=>{

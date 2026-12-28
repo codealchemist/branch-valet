@@ -249,13 +249,23 @@ test('p lists all PRs over the issues while issue work goes on',async t=>{
  await key('P');assert.ok(s.review,'the earlier key still works');key(esc);assert.equal(s.review,null);
 });
 
-test('R asks before it prepares a release, and starts nothing while paused',()=>{
- s.repo='o/r';s.review=null;s.menuMode='main';s.paused=true;s.issues=[issue('status:ready')];
- assert.ok(menuRows().flat().some(item=>item.label==='Release'&&item.shortcut==='R'));
- key('R');assert.equal(s.menuMode,'confirm');assert.match(s.confirm.title,/^Prepare the next release\?/);
- assert.equal(s.confirm.items[0].disabled,true);
- key(esc);assert.equal(s.menuMode,'main');
- s.paused=false;key('R');assert.equal(s.confirm.items[0].disabled,false);key(esc);
+test('issues, pull requests and releases are one key apart, and each keeps its place',async t=>{
+ const dir=fs.mkdtempSync(join(tmpdir(),'views-')),before=process.env.DISPATCH_STATE_DIR,path=process.env.PATH;process.env.DISPATCH_STATE_DIR=dir;
+ fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\necho "[]"\n',{mode:0o755});fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});process.env.PATH=dir+':'+path;
+ t.after(()=>{process.env.PATH=path;if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;s.review=null;s.paused=false;s.issues=[];fs.rmSync(dir,{recursive:true,force:true});});
+ s.repo='o/r';s.review=null;s.menuMode='main';s.paused=true;s.issues=[issue('status:ready'),{number:43,labels:[]}];s.sel=1;
+ const frame=()=>s.review.app.render(140,40).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
+ await key('R');
+ assert.match(frame(),/ Issues 2 │ Pull requests[^│]*│\[Releases\]/);
+ assert.match(frame(),/\[w\] Prepare release · not now/);
+ s.review.app.key('w');assert.match(s.review.app.s.message,/paused/,'nothing starts while paused');assert.equal(s.review.app.s.menu,null);
+ s.paused=false;s.review.app.key('w');assert.match(frame(),/Who writes the notes\?/);assert.match(frame(),/\[1\] Claude[^\n]*\[2\] Codex/);
+ s.review.app.key(esc);await s.review.app.key(esc);assert.equal(s.review,null,'Esc goes back to where you were');assert.equal(s.sel,1);
+ await key('<');assert.match(frame(),/\[Releases\]/);
+ await s.review.app.key('<');assert.match(frame(),/\[Pull requests/);
+ await s.review.app.key('>');assert.match(frame(),/\[Releases\]/);
+ await s.review.app.key(esc);assert.match(frame(),/\[Pull requests/);
+ await s.review.app.key('<');assert.equal(s.review,null);assert.equal(s.sel,1);s.sel=0;
 });
 
 test('Duet is offered what the menus allow, and a stopped issue its decision',async t=>{
@@ -264,7 +274,7 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  const kinds=()=>duetActions().filter(item=>!item.derived).map(item=>[item.action,item.agent,item.number].filter(Boolean).join(' '));
  s.repo='o/r';s.paused=false;s.autoDispatch=false;s.launching=false;s.runners.clear();s.containerStates={[codex]:{agent:'running',proxy:'running'}};
  s.issues=[issue('status:ready')];
- assert.deepEqual(kinds(),['refresh','pause','auto-on','release','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42','choose-agent 42']);
+ assert.deepEqual(kinds(),['refresh','pause','auto-on','release','release claude','release codex','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42','choose-agent 42']);
  assert.ok(duetActions().find(item=>item.action==='auto-on').button);
  duetActions().find(item=>item.action==='pause').run();assert.equal(s.paused,true);
  assert.ok(kinds().includes('unpause'));
@@ -286,7 +296,7 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  }
  s.issues=[issue(codex,'status:in-progress')];
  s.runners.set(1,{id:'x',issue:42,agent:codex,kind:'work',status:'running'});
- assert.deepEqual(kinds().slice(5),['stop 42'],'no container power while it works');s.runners.clear();
+ assert.deepEqual(kinds().slice(7),['stop 42'],'no container power while it works');s.runners.clear();
  workflow('o/r',42).save({stage:'Security review',held:true,provider:'codex',failures:0,history:[],pending:{kind:'security',id:'p',sha:'a'.repeat(40),items:['CI file a/x b/x']}});
  const [accept,reject]=duetActions().filter(item=>item.number===42&&!item.derived);
  assert.deepEqual([accept.action,accept.button,reject.action,reject.button],['accept',true,'reject',undefined]);
