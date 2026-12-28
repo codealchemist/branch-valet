@@ -81,7 +81,7 @@ else git switch -q --no-track -c "$branch" "refs/remotes/origin/$default"; fi
 const zero=text=>String(text).split('\0');
 const state=()=>process.env.DISPATCH_STATE_DIR||join(homedir(),'.branch-valet');
 // The private bare repository of a GitHub repository.
-function bareRepository({repo,run,root}){
+export function bareRepository({repo,run,root}){
   if(!/^[-\w.]+\/[-\w.]+$/.test(repo))throw Error('Invalid repository.');
   const url='https://github.com/'+repo+'.git',bare=join(root,'git',hash(repo)+'.git');
   const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0'};
@@ -118,14 +118,15 @@ function bareRepository({repo,run,root}){
   }
   // The owner's policy comes from a base branch. A change counts after its merge.
   const policyAt=async base=>parsePolicy(await host('show',base+':'+POLICY).catch(()=>''));
-  return {url,host,open,exists,feed,collaborators,already,policyAt};
+  return {path:bare,url,host,open,exists,feed,collaborators,already,policyAt};
 }
 const BLOB_LIMIT=20<<20;
+// Without a container, the commits are made here in the bare repository: see release.mjs.
 export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
-  if(!/^[-\w.]+$/.test(container)||!/^\/[-\w./]+$/.test(dir))throw Error('Invalid checkout.');
+  if(container!==null&&!/^[-\w.]+$/.test(container)||!/^\/[-\w./]+$/.test(dir))throw Error('Invalid checkout.');
   const {url,host,open,exists,feed,collaborators,already,policyAt}=bareRepository({repo,run,root});
   // Each checkout has its own refs, so parallel tasks never contend for them.
-  const space='refs/dispatch/'+hash(container+dir).slice(0,16)+'/';
+  const space='refs/dispatch/'+hash((container??'')+dir).slice(0,16)+'/';
   const inside=(args,options=[])=>run('docker',['exec',...options,'-e','GIT_CONFIG_COUNT=1','-e','GIT_CONFIG_KEY_0=core.hooksPath','-e','GIT_CONFIG_VALUE_0=/dev/null',
     container,...args],{timeout:180000,maxBuffer:8<<20});
   const peer='ext::docker exec -i -w '+dir+' '+container+' git -c core.hooksPath=/dev/null -c receive.autogc=false -c uploadpack.allowAnySHA1InWant=true ';
@@ -154,6 +155,7 @@ export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
   async function collect(sha){
     if(!SHA.test(sha))throw Error('Invalid commit.');
     await open();
+    if(container===null)return;
     await host('-c','protocol.ext.allow=always','fetch','-q','--no-tags','--no-write-fetch-head',peer+'upload-pack .',sha);
   }
   const changes=async(sha,base,expected)=>ciChanges(await host(...ciDiff(base,sha)),expected?await host(...ciDiff(expected,sha)):undefined);
@@ -241,7 +243,7 @@ export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
     try{await host('push','-q',url,sha+':refs/heads/'+branch);}
     catch(error){throw await refused(error,size);}
   }
-  return {sync,checkout,privacy,push};
+  return {space,sync,checkout,privacy,push};
 }
 
 // Reads what a finding of a paused push is about from the bare repository, which the

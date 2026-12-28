@@ -249,13 +249,22 @@ test('p lists all PRs over the issues while issue work goes on',async t=>{
  await key('P');assert.ok(s.review,'the earlier key still works');key(esc);assert.equal(s.review,null);
 });
 
+test('R asks before it prepares a release, and starts nothing while paused',()=>{
+ s.repo='o/r';s.review=null;s.menuMode='main';s.paused=true;s.issues=[issue('status:ready')];
+ assert.ok(menuRows().flat().some(item=>item.label==='Release'&&item.shortcut==='R'));
+ key('R');assert.equal(s.menuMode,'confirm');assert.match(s.confirm.title,/^Prepare the next release\?/);
+ assert.equal(s.confirm.items[0].disabled,true);
+ key(esc);assert.equal(s.menuMode,'main');
+ s.paused=false;key('R');assert.equal(s.confirm.items[0].disabled,false);key(esc);
+});
+
 test('Duet is offered what the menus allow, and a stopped issue its decision',async t=>{
  const dir=fs.mkdtempSync(join(tmpdir(),'offers-')),before=process.env.DISPATCH_STATE_DIR;process.env.DISPATCH_STATE_DIR=dir;
  t.after(()=>{if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;fs.rmSync(dir,{recursive:true,force:true});s.runners.clear();s.issues=[];s.paused=false;s.containerStates={};});
  const kinds=()=>duetActions().filter(item=>!item.derived).map(item=>[item.action,item.agent,item.number].filter(Boolean).join(' '));
  s.repo='o/r';s.paused=false;s.autoDispatch=false;s.launching=false;s.runners.clear();s.containerStates={[codex]:{agent:'running',proxy:'running'}};
  s.issues=[issue('status:ready')];
- assert.deepEqual(kinds(),['refresh','pause','auto-on','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42','choose-agent 42']);
+ assert.deepEqual(kinds(),['refresh','pause','auto-on','release','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42','choose-agent 42']);
  assert.ok(duetActions().find(item=>item.action==='auto-on').button);
  duetActions().find(item=>item.action==='pause').run();assert.equal(s.paused,true);
  assert.ok(kinds().includes('unpause'));
@@ -277,7 +286,7 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  }
  s.issues=[issue(codex,'status:in-progress')];
  s.runners.set(1,{id:'x',issue:42,agent:codex,kind:'work',status:'running'});
- assert.deepEqual(kinds().slice(4),['stop 42'],'no container power while it works');s.runners.clear();
+ assert.deepEqual(kinds().slice(5),['stop 42'],'no container power while it works');s.runners.clear();
  workflow('o/r',42).save({stage:'Security review',held:true,provider:'codex',failures:0,history:[],pending:{kind:'security',id:'p',sha:'a'.repeat(40),items:['CI file a/x b/x']}});
  const [accept,reject]=duetActions().filter(item=>item.number===42&&!item.derived);
  assert.deepEqual([accept.action,accept.button,reject.action,reject.button],['accept',true,'reject',undefined]);

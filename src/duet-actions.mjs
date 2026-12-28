@@ -23,6 +23,8 @@ const ACTIONS={
   unpause:{say:()=>'Lift the pause, so that work can start again'},
   'auto-off':{say:()=>'Turn Auto Send off'},
   'auto-on':{sensitive:true,say:()=>'Turn Auto Send on, so that agents start work, push it and review it without asking you'},
+  release:{say:({repo})=>'Prepare the next release of '+repo+': raise the version, write the changelog and open or update its pull request. Nothing is merged or deployed'},
+  'release-tag':{sensitive:true,say:item=>'Tag v'+item.version+' of '+item.repo+' and create its GitHub release, with '+item.missing+' added to its notes because the changelog does not have '+(item.missing.includes(',')?'them':'it')},
   'test-button':{sensitive:true,say:()=>'Try the confirmation button. Nothing else happens'},
   'containers-start':{say:({agent})=>'Start the containers of '+providerName(agent)},
   'containers-stop':{say:({agent})=>'Stop the containers of '+providerName(agent)},
@@ -60,7 +62,7 @@ const nameOf=({action,add=[],remove=[],push,role})=>action==='label'?(add.length
 // the last word, because a busy agent or a pause also counts.
 const FINDINGS=['accept','reject'];
 export const FITS={
-  repo:['refresh','pause','unpause','auto-on','auto-off','test-button','containers-start','containers-stop','containers-restart'],
+  repo:['refresh','pause','unpause','auto-on','auto-off','release','release-tag','test-button','containers-start','containers-stop','containers-restart'],
   issue:{new:['add status:ready'],ready:['start','choose-agent','remove status:ready'],failed:['resume'],interrupted:['resume'],'needs-you':['resume'],'in-progress':['resume'],decided:['resume'],'in-review':['review'],
     working:['stop'],reviewing:['stop'],discussing:['stop'],privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],blocked:[],done:[]},
   pr:{open:['review','test','send-back'],draft:['conflicts-push','conflicts-hold'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'review-comment':['send-back','review','test'],'tests-failed':['send-back','review','test'],
@@ -93,7 +95,7 @@ How much runs at the same time:
 - Work can also wait in line by itself after it starts, when Docker has no memory for it yet.
 "capacity" in get_status shows who is busy with what, and what waits in line. Look at it before you ask for several things, and name the agent.
 
-start, resume, send-back, push and conflicts-push push to GitHub if the checks pass. review and post-test-report write on GitHub. Tell the owner that before you send one.
+start, resume, send-back, push, conflicts-push and release push to GitHub if the checks pass. release only opens or updates the pull request of the next version. release-tag is only possible when a merged release waits for the owner. review and post-test-report write on GitHub. Tell the owner that before you send one.
 ${Object.keys(ACTIONS).filter(name=>ACTIONS[name].sensitive).join(', ')} also need a button that the owner presses in the BranchValet Duet session.
 If several findings wait, the answer to accept or reject lists one exact line for each choice.`;
 }

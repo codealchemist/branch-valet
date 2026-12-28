@@ -13,6 +13,8 @@ The [Issues console](../README.md) creates missing standard issue labels at star
 | `model:light` | Small or mechanical work. | Agents use the lighter model. See [model levels](#model-levels). |
 | `model:standard` | Normal work. | Agents use their usual model. The same as no model label once work starts. |
 | `model:deep` | Hard or risky work. | Agents use their strongest settings. |
+| `release:major`, `release:minor`, `release:patch` | How much the next version goes up because of this change. | Decides before any other sign. On a release pull request, it sets the version. See [releases](releases.md#how-the-version-is-chosen). |
+| `release:none` | The change does not count for the version. | It is still listed in the changelog. |
 | `priority:critical` | Highest priority. | Metadata only; the dispatcher does not sort by priority. |
 | `priority:high` | Higher than normal priority. | Metadata only; the dispatcher does not sort by priority. |
 | `priority:medium` | Normal priority. | Metadata only; the dispatcher does not sort by priority. |

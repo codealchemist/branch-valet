@@ -48,6 +48,7 @@ import {adoptJobs,otherJobs,startJob} from "./background.mjs";
 import {consoleJobs} from "./background-work.mjs";
 import {startBridge,waitingLine} from "./bridge.mjs";
 import {startExport} from "./export.mjs";
+import {releaseConsole} from "./release-console.mjs";
 import {queueHold,stayAwake} from "./stay-awake.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {labelDefinitions} from "./labels.mjs";
@@ -254,6 +255,13 @@ function pauseRequest({q,pr}){
 // Asks with y in the menu of the issue list.
 function confirmFirst({title,label,run,items}){
  s.confirm={title,label,items:items||[{label,shortcut:"y",action:()=>{mainMenu();return run();}}]};s.menuMode="confirm";s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();
+}
+// The release of this repository. Made when it is first needed, because the repository is read at startup.
+let releasing;
+const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agent:Object.hasOwn(cfg.agentCommands||{},"agent:claude")?"claude":"codex",say:msg,open:openUrl,busy:()=>s.paused?"BranchValet is paused, so no work starts":""});
+function askRelease(){
+ const {title,items}=releases().question();
+ confirmFirst({title,label:"Release",items:items.map(item=>({label:item.label,shortcut:item.shortcut,disabled:s.paused&&item.shortcut!=="o",reason:s.paused?"Dispatch paused. Press A to resume.":"",action:()=>{mainMenu();item.run();}}))});
 }
 function askPauseAll(){
  confirmFirst({label:s.paused?"Resume all":"Pause all",
@@ -703,6 +711,7 @@ function menuRows(){
   {label:"Refresh",shortcut:"r",action:manualPoll},
   {label:"Auto "+(s.autoDispatch?"On 🚀":"Off"),shortcut:"a",active:s.autoDispatch,action:toggleAutoDispatch},
   {label:s.paused?"Resume all":"Pause all",shortcut:"A",active:s.paused,action:askPauseAll},
+  {label:"Release",shortcut:"R",active:releases().working(),action:askRelease},
   {label:"Stop",shortcut:"s",action:()=>stop()},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
   {label:s.flow&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
@@ -957,7 +966,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  }
  const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+ if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();if(interactive)void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 // Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
 function readUsage(){if(interactive)for(const reading of [refresh("claude"),refresh("codex"),refreshCopilot()])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
@@ -1798,6 +1807,7 @@ function duetActions(){
  list.push(give({action:"refresh",run:async()=>{await refreshContainerStatuses();await poll();msg("Refreshed.");}}),
   s.paused?give({action:"unpause",run:()=>after(()=>{s.paused=false;msg("Dispatch resumed.");})}):give({action:"pause",run:()=>{s.paused=true;msg("Dispatch paused.");}}),
   s.autoDispatch?give({action:"auto-off",run:()=>setAutoDispatch(false)}):give({action:"auto-on",details:masked(autoQuestion()),run:()=>setAutoDispatch(true)}),
+  ...releases().offers().map(give),
   give({action:"test-button",run:()=>msg("The confirmation button works.")}));
  for(const agent of Object.keys(cfg.agentCommands||{})){
   const {up,all,unstoppable}=powerState(agent);
@@ -1851,6 +1861,8 @@ s.cleanPrs=true;await adoptWork();draw();pt=setInterval(poll,cfg.pollIntervalSec
 refreshContainerStatuses().then(loadRuntimeSessions).then(()=>{cleanMergedSessions();maybeAutoDispatch();}).catch(e=>{s.error=clip(e.message,90);draw();});
 bridge=startBridge({logs:jobSummaries({repo:s.repo}),read:progress,actions:duetActions,changed:draw,say:msg});
 startExport({repo:s.repo,say:msg});
+const watchRelease=()=>releases().watch().catch(()=>{});
+void watchRelease();setInterval(watchRelease,2000);
 poll();sample();
 keepAwake();setInterval(keepAwake,5000);
 scheduleUpdates(msg);

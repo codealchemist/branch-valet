@@ -119,6 +119,8 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 4. Add instructions on GitHub with **o**. Use **R** in the PR list to send a reviewed PR back for fixes. Check the new commits and press **v** for another review.
 5. Follow the PR from its issue: the **PR** column in the Issues console shows the PR number and, on terminals at least 100 columns wide, the same **Y S T P R** steps as PR Dispatcher (Privacy, Security, Tests, Push, Review). The column before it says how the work stands: `✓ PR opened`, `✓ Ready` to merge, `Checking` while GitHub looks for conflicts, `Changes queued` or `! Changes asked` when a review [asks for changes](docs/labels.md#requesting-changes), `! Read comment` for a review without a decision, `! Check PR` when the PR needs you for something else, `Interrupted`, `✗ Failed` or a decision for you. The selected issue shows the whole sentence, such as `✓ PR #61 opened · review next`, with the next step, and **f** opens the full flow and history, including progress on review feedback. Check the findings, CI and GitHub requirements. Merge on GitHub when satisfied. BranchValet never merges PRs. After the merge, the Issues console marks the closed issue `status:done`, and the agents' checkouts of that PR are removed unless they hold work that was never pushed.
 
+**To release a version**, press **R** in the issue list. BranchValet opens a pull request with the new version and a changelog of everything merged since the last one. When you merge it, it tags the version and creates the GitHub release. It never deploys. See [releases](docs/releases.md).
+
 ### After a usage limit
 
 When the Claude or Codex account reaches its limit, the work is kept and the issue shows **Usage limit** with the reset time. What happens next depends on Auto Send:
@@ -247,7 +249,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **s** | Stop the agent of the issue | — |
 | **1** / **2** | Open Claude / Codex actions, then **1** for work or **2** for discussion | Choose Claude / Codex in a provider picker |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
-| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode | Discuss reviews / send back for fixes |
+| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode. **R**: prepare the next [release](docs/releases.md), or see the one that waits | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **f** | Flow of the issue. Press **f** once to open it below the list, again to give it the place of the list, and a third time to close it. **Esc** closes it at any point. It shows every step from ready to merge, the next action, the agent's work and its PR. While something runs, a fixed **Now** line above it says which agent works, on which step and for how long, also after you scroll. While requested changes are addressed, the steps before them that passed take one line. **E** shows them all, and hides them again. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR, with the same three steps: completed steps, history and next actions, and the same **E** |
 | **x** | Fix the conflicts of the issue's PR with the base branch and rerun the checks. Choose the agent, then **P** to push the result or **h** to hold it. The view does not change | Same, for the PR |
@@ -301,6 +303,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Connection to Claude Duet](docs/duet-connection.md) covers alerts, the status files, acting from Duet and waking it through GitHub labels.
 - [Dashboard export](docs/dashboard-export.md) covers the JSON file with the issues, PRs and runs of each repository.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
+- [Releases](docs/releases.md) covers how the version is chosen, the changelog, the tag and the settings of each project.
 - [Test guard](docs/test-guard.md) covers how BranchValet notices deleted, skipped or loosened tests, and what an agent has to explain.
 - [Screenshots and documentation images](docs/documentation-images.md) covers why agents publish no screenshots and how other images are kept small.
 - [Local captures](docs/local-captures.md) covers the folder with screenshots of each change, their screen sizes and when they are deleted.

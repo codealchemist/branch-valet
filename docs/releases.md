@@ -1,0 +1,105 @@
+# Releases
+
+BranchValet prepares a release as a pull request with the new version and the changelog. You approve it by merging. After the merge, it tags the version and creates the GitHub release. **It never merges and never deploys.** Deploying to production stays a step that you do by hand.
+
+It works the same in every project with a `package.json` and a version such as `1.4.0`.
+
+## Make a release
+
+1. In the Issues console, press **R** and confirm. You can also ask Claude Duet for `release`, or use the [command](#from-the-command-line).
+2. Claude reads what was merged since the last version, and BranchValet opens the pull request. It goes on if you quit the console.
+3. Read the pull request on GitHub. Edit the changelog there if you want other words, or [change the version](#change-the-version).
+4. Merge it. An open Issues console tags the merge commit and creates the GitHub release on its next poll. If none is open, that happens when you open one.
+5. Deploy when you decide to.
+
+**If more is merged before you approve**, the console updates the same pull request, five minutes after the last merge. It asks the agent only about what is new. While BranchValet is paused, it waits.
+
+## What the pull request changes
+
+Only `package.json`, `package-lock.json` and `CHANGELOG.md`. The changelog gets one entry above the older ones, with:
+
+- A short summary of the whole release, first.
+- Every merged pull request, with its related issues and one sentence on what it changed, under **Breaking changes**, **Features**, **Fixes** or **Maintenance**.
+- The commits that reached the base branch without a pull request, under **Other commits**.
+
+The list and its links come from Git and GitHub. The agent only writes the summary and the sentences.
+
+## How the version is chosen
+
+Each pull request gets a level. The first of these that says something decides:
+
+1. A label `release:major`, `release:minor`, `release:patch` or `release:none`, on the pull request or on its issue. `release:none` lists it without counting it.
+2. A commit type such as `feat:` or `fix:` in its title, or in all its commits. `feat!:` or `BREAKING CHANGE:` is major, also in only one commit.
+3. The labels of its issues: `enhancement` is minor. `bug`, `cleanup` and `documentation` are patch.
+4. If nothing says it, the agent proposes a level, and the pull request marks it as the agent's choice.
+
+The highest level decides the version. A commit without a pull request or a type counts as patch. Before `1.0.0`, a breaking change raises the minor number.
+
+**The agent never overrules a label or a commit type.** If it thinks that one is wrong, for example a breaking change with the label `enhancement`, the pull request says so at the top and you decide.
+
+### Change the version
+
+Put `release:major`, `release:minor` or `release:patch` on the release pull request. An open console updates it after five minutes. To do it at once, press **R**, then **u**. The branch keeps its first name, such as `release/v1.0.1`, but the version, the title and the changelog change.
+
+### Where a release starts
+
+At the tag of the current version, such as `v1.0.0`. Without that tag, at the commit that set the version in `package.json`. The first release of a project therefore needs no setup.
+
+## Checks
+
+Before anything is pushed:
+
+- `npm version` runs in an empty folder with only the two npm files and without their scripts. The release stops if anything but the version changes.
+- The [privacy check](../README.md#privacy-check) reads the texts and the commit. A private value in a text of the agent becomes `[removed]`. Anything else that it finds stops the release. If it is fine, allow it in `.branch-valet/privacy.json`.
+- The project's own `check` or `test` script runs in the isolated container, as for any other work. A failure stops the release. Without such a script or a `package-lock.json`, the pull request says that nothing was run.
+
+The agent has no tools and no GitHub access. It gets the pull requests, their issue labels and their changes, cut to a fixed size, as untrusted data. The text of authors [without a role in the repository](security-architecture.md#who-can-take-part) is left out.
+
+## When it stops
+
+| Message | What to do |
+| --- | --- |
+| The release pull request has commits that BranchValet did not make | You or someone else edited it, so it is not updated. Merge it as it is, or replace those commits with `--prepare --replace` |
+| The version was not tagged, because a pull request was merged before it and is not in its changelog | Something was merged between the last update and your merge. Press **R**, then **t**, to tag it and add those pull requests to the notes on GitHub. Duet offers the same as `release-tag`, with a confirmation button |
+| The tag already exists on another commit | A tag is never moved. Find out where it comes from, and delete it yourself if it is wrong |
+| The checks of the project failed | Fix them on the base branch with a normal pull request, then prepare the release again |
+
+A failed step is not repeated by itself. Press **R** to see why it stopped and try again. The answers of the agent are kept, so a second try does not ask for them again.
+
+If you close the release pull request without merging it, BranchValet forgets it. The next one takes the version that fits by then.
+
+## Settings of a project
+
+All are optional, in `.branch-valet/release.json` on the base branch:
+
+```json
+{
+  "labels": {"balance": "minor"},
+  "breaking": "a saved game of an earlier version no longer loads",
+  "deploy": "npm run deploy",
+  "start": "3a7ee4d"
+}
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `labels` | Levels for more labels of issues and pull requests, or other levels for the usual ones |
+| `breaking` | What a breaking change is in this project, in one line for the agent. Without it: an incompatible change for the people who use it |
+| `deploy` | The command that BranchValet reminds you of after the tag. It never runs it |
+| `start` | The commit where the first release starts, if there is no tag and the version was set too early or too late |
+
+## From the command line
+
+```bash
+npm run release -- ../horizon-shelter              # Show the next version and why. Writes nothing
+npm run release -- ../horizon-shelter --prepare    # Open or update the release pull request
+npm run release -- ../horizon-shelter --finish     # Tag and release a merged one
+```
+
+`--agent codex` uses Codex instead of Claude. `--finish --anyway` tags although pull requests are missing from the changelog.
+
+## Limits
+
+- Projects with several packages (npm workspaces) and versions such as `1.0.0-beta.1` are not supported yet.
+- If merging to the base branch already publishes your site, for example through an automatic deploy at your host, merging the release pull request does that too. BranchValet cannot see it. Check it in the settings of your host.
+- Repositories without a rule for tags let anyone with write access move them. A GitHub ruleset for `v*` prevents that.
