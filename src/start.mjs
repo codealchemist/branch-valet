@@ -18,12 +18,12 @@ export const systemProblem=(platform=process.platform)=>platform==='darwin'?'':'
 export function launch(script,args,env={}){
   const child=spawn(process.execPath,[fileURLToPath(new URL(script,import.meta.url)),...args],{stdio:'inherit',env:{...process.env,...env}});
   // Ctrl+C reaches the tool by itself, and it decides what to do with it.
-  process.on('SIGINT',()=>{});
-  for(const signal of ['SIGTERM','SIGHUP'])process.on(signal,()=>child.kill(signal));
+  const handlers={SIGINT(){},SIGTERM:()=>child.kill('SIGTERM'),SIGHUP:()=>child.kill('SIGHUP')};
+  for(const [signal,handler] of Object.entries(handlers))process.on(signal,handler);
   return new Promise((resolve,reject)=>{
     child.on('error',reject);
     child.on('exit',(code,signal)=>resolve(signal?1:code??1));
-  });
+  }).finally(()=>{for(const [signal,handler] of Object.entries(handlers))process.off(signal,handler);});
 }
 
 // The repository of a folder: {root, repo, base, permission}, or with problem {kind, text}.
@@ -80,6 +80,9 @@ async function open(asked,argv){
     if(command.project===true&&project.problem){console.error(project.problem.text);process.exitCode=1;return;}
     process.exitCode=await launch(command.script,[...(project.root?[project.root]:[]),...asked.args],await environment(project));return;
   }
-  const tool=await chooseTool(project);
-  if(tool)process.exitCode=await launch(tool.script,tool.project&&project.root?[project.root]:[],await environment(project));
+  // A tool with back returns here. The others close to the shell.
+  for(let tool;tool=await chooseTool(project,tool);){
+    process.exitCode=await launch(tool.script,tool.project&&project.root?[project.root]:[],{...await environment(project),...(tool.back?{BRANCH_VALET_MENU:'1'}:{})});
+    if(!tool.back||process.exitCode)return;
+  }
 }

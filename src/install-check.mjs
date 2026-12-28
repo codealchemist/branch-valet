@@ -15,7 +15,8 @@ import {release,repositoryOf,rootOf,writeCheck} from './release.mjs';
 const exec=promisify(execFile);
 // inspect() only reads: {folder, repo, branch, base, installed, outdated, pr, url}.
 // install(target, say) opens the pull request. write(target) writes into the folder.
-export function createInstaller({inspect,install,write,paint=()=>{},quit=()=>{}}){
+// menu says that leaving goes back to the start menu. quit(true) leaves BranchValet at once.
+export function createInstaller({inspect,install,write,menu=false,paint=()=>{},quit=()=>{}}){
   const s={stage:'reading',option:0,target:null,text:'',error:false,url:'',step:'Reading the project and GitHub',offerFiles:false};
   const go=(stage,change={})=>{Object.assign(s,{stage,option:0,text:'',error:false,url:'',step:'',offerFiles:false},change);paint();};
   const reason=error=>clean(error.stderr||error.message).trim()||'It failed without a reason.';
@@ -31,13 +32,13 @@ export function createInstaller({inspect,install,write,paint=()=>{},quit=()=>{}}
     catch(error){go('done',{error:true,text:reason(error),offerFiles:Boolean(error.workflows)});}
   }
   const files=()=>({label:'Write the two files into '+short(s.target.folder)+' instead',run:()=>run(write,'Writing the files')});
-  const close={label:'Quit',run:quit};
+  const close={label:menu?'Back to the menu':'Quit',run:()=>quit()};
   function options(){
     if(s.stage==='plan')return s.target.installed?[close]:[{label:s.target.pr?'Bring pull request #'+s.target.pr+' up to date':'Open the pull request',run:()=>run(install,'Reading GitHub')},files(),close];
     return s.stage==='done'?[...(s.offerFiles?[files()]:[]),...(s.error?[{label:'Try again',run:read}]:[]),close]:[];
   }
   function key(k){
-    if(k==='\x03')return quit();
+    if(k==='\x03')return quit(true);
     if(working())return;
     if(k==='q'||k==='\x1b')return quit();
     const list=options(),step={'\x1b[A':-1,k:-1,'\x1b[B':1,j:1}[k];
@@ -57,7 +58,7 @@ export function createInstaller({inspect,install,write,paint=()=>{},quit=()=>{}}
         ...wrap('Writing the files instead changes only your folder, on '+(branch?'the branch '+branch:'the commit that is checked out')+'. You commit and push them. Use it if your GitHub token has no Workflows permission.'));
     }else out.push(...wrap((s.error?'✗ ':'✓ ')+s.text).map(line=>color(line,s.error?'31':'32')),...(s.url?['',s.url]:[]),
       ...(s.offerFiles?['',...wrap('The files can go into your folder instead, on '+(s.target.branch?'the branch '+s.target.branch:'the commit that is checked out')+'. The token needs no new permission.')]:[]));
-    return [...out,'',...options().map((item,i)=>row(item.label,i===s.option)),'',fitWidth('↑/↓ move   Enter choose   q quit',width)];
+    return [...out,'',...options().map((item,i)=>row(item.label,i===s.option)),'',fitWidth('↑/↓ move   Enter choose   '+(menu?'Esc back to the menu':'q quit'),width)];
   }
   return {key,lines,read};
 }
@@ -69,8 +70,8 @@ async function main(){
   const work=target=>release({repo:target.repo,say:text=>target.say?.(text)});
   let app;
   const draw=()=>{if(app)stdout.write('\x1b[2J\x1b[H'+app.lines(stdout.columns||80).join('\n'));};
-  function quit(){stdin.setRawMode(false);stdout.write('\x1b[2J\x1b[H');process.exit(0);}
-  app=createInstaller({paint:draw,quit,
+  function quit(now){stdin.setRawMode(false);stdout.write('\x1b[2J\x1b[H');process.exit(now?130:0);}
+  app=createInstaller({menu:process.env.BRANCH_VALET_MENU==='1',paint:draw,quit,
     async inspect(){
       const root=await rootOf(folder).catch(()=>{throw Error(short(folder)+' is not a folder of a Git project.');}),repo=await repositoryOf(root);
       const branch=(await exec('git',['branch','--show-current'],{cwd:root,timeout:20000})).stdout.trim();

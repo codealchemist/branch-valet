@@ -93,7 +93,7 @@ After that, `branch-valet` opens the start menu, and nothing starts until you ch
 | **c** | The [Duet connector](#connect-claude-duet) | `branch-valet duet` |
 | **r** | The [release check](docs/releases.md#only-the-version-and-the-changelog), which it adds to this project on GitHub | `branch-valet release-check` |
 
-Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message. See [all commands](docs/commands.md).
+Each one uses its own terminal, and closing it returns to the shell. Only the release check goes back to the menu. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message. See [all commands](docs/commands.md).
 
 To update, run `branch-valet update`, or choose it when the start offers a [new version](docs/updates.md#new-versions-of-branchvalet). To uninstall, see [below](#uninstall). To work on BranchValet itself, use a [checkout](docs/development.md).
 

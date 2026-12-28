@@ -23,7 +23,7 @@ export const TOOLS=[
   {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs',single:'duet',more:'duet-connection.md',detail:[
     'Opens a Claude Code session on this computer that Claude Duet can talk to. In Duet you can then ask what waits for you, or ask for an action such as resuming an issue.',
     'It is optional and needs Claude Code with Remote Control. Keep it open together with an Issues console. Sensitive actions also need a button that you press.']},
-  {key:'r',name:'Release check',about:'add it to this project',script:'install-check.mjs',project:true,more:'releases.md#only-the-version-and-the-changelog',detail:[
+  {key:'r',name:'Release check',about:'add it to this project',script:'install-check.mjs',project:true,back:true,more:'releases.md#only-the-version-and-the-changelog',detail:[
     'Adds a check on GitHub that protects the releases of this project. It fails when a release pull request changes anything besides the version and the changelog, such as code or a dependency.',
     'BranchValet already checks this before it pushes a release. The check on GitHub also covers what somebody pushes later. You add it once.',
     'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and make the check required in the rules of the repository. To prepare a release, open the Issues console and press 3.']}
@@ -68,10 +68,10 @@ async function openNow(folder){
   return TOOLS.filter((_,i)=>found[i]).map(tool=>tool.key);
 }
 
-// Resolves to the chosen tool, or to nothing after q.
-export function chooseTool({root,repo='',problem}){
+// Resolves to the chosen tool, or to nothing after q. last is the tool that was open before.
+export function chooseTool({root,repo='',problem},last){
   const {stdin,stdout}=process;
-  let selected=repo?0:1,open=[],done=false,timer;
+  let selected=last?TOOLS.indexOf(last):repo?0:1,open=[],done=false,timer;
   const clear=()=>stdout.write('\x1b[2J\x1b[H');
   function draw(){
     if(done)return;
