@@ -210,7 +210,7 @@ test('the status file gets the state of this console, and nothing while it loads
  s.autoDispatch=false;
 });
 
-test('p lists all PRs over the issues while issue work goes on',async t=>{
+test('2 lists all PRs over the issues while issue work goes on',async t=>{
  const dir=fs.mkdtempSync(join(tmpdir(),'pull-list-')),log=join(dir,'log'),path=process.env.PATH,state=process.env.DISPATCH_STATE_DIR;
  const pr=(number,headRefName,extra={})=>({number,title:'PR '+number,url:'u'+number,state:'OPEN',isDraft:false,isCrossRepository:false,headRefName,headRefOid:'head'+number,
   baseRefOid:'base',baseRefName:'main',author:{login:'x'},labels:[{name:codex}],closingIssuesReferences:[],mergeable:'MERGEABLE',changedFiles:1,additions:1,deletions:0,reviews:[],reviewRequests:[],statusCheckRollup:[],files:[],...extra});
@@ -225,7 +225,7 @@ test('p lists all PRs over the issues while issue work goes on',async t=>{
  s.repo='o/r';s.menuMode='main';s.menuRow=0;s.menuIndexes=[0,0,0];s.sel=0;s.paused=s.launching=s.flow=false;s.issues=[{...issue(codex,'status:in-review'),title:'T',url:'u'}];
  linkedPrs().set([prs[1]]);
  const plain=text=>text.replace(/\x1b\[[0-9;]*m/g,''),app=()=>s.review.app,frame=()=>plain(app().render(150,40));
- await key('p');
+ await key('2');
  assert.match(frame(),/Pull requests {2}o\/r {2}\| {2}2 open\n[\s\S]*Poll .*auto OFF .*dispatch enabled .*agents 0[\s\S]*37[\s\S]*PR 37[\s\S]*> +36[\s\S]*PR 36/,'starts on the PR of the selected issue');
  assert.match(frame(),/\[v\] Review /);
  key('v');assert.match(frame(),/\[1\] Claude[\s\S]*\[3\] Copilot/,'the review of the issue, or Copilot');key(esc);
@@ -241,15 +241,16 @@ test('p lists all PRs over the issues while issue work goes on',async t=>{
  // The other way round: work on the PR keeps its issue from starting.
  pullWork.busy.set('claude',{number:36,issues:[42],role:'fix',started:Date.now()});
  s.issues[0].labels=[codex,'status:ready'];
- assert.match(statusFor(s.issues[0]).reason,/p shows it/);
+ assert.match(statusFor(s.issues[0]).reason,/2 shows it/);
  assert.deepEqual(progress().pulls.map(item=>[item.pr.number,item.issue,Boolean(item.running)]),[[37,undefined,false],[36,42,true]],'the status file has PRs without an issue too');
  s.menuMode='container-mode';s.pendingAgent=claude;s.containerStates={[claude]:{agent:'running',proxy:'running'}};
  assert.equal(menuRows()[0].find(item=>item.label==='Stop containers').disabled,true);
  s.menuMode='main';pullWork.busy.clear();
 
- key('i');assert.equal(s.review,null);
+ key('1');assert.equal(s.review,null);
  assert.equal(linkedPrs().of(42)[0].number,36);
- await key('P');assert.ok(s.review,'the earlier key still works');key(esc);assert.equal(s.review,null);
+ for(const k of ['p','P','R'])await key(k);
+ assert.equal(s.review,null,'only the numbers of the first line change the view');
 });
 
 test('u opens the usage page from the issues',()=>{
@@ -262,7 +263,7 @@ test('issues, pull requests and releases are one key apart, and each keeps its p
  t.after(()=>{process.env.PATH=path;if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;s.review=null;s.paused=false;s.issues=[];fs.rmSync(dir,{recursive:true,force:true});});
  s.repo='o/r';s.review=null;s.menuMode='main';s.paused=true;s.issues=[issue('status:ready'),{number:43,labels:[]}];s.sel=1;
  const frame=()=>s.review.app.render(140,40).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
- await key('R');
+ await key('3');
  assert.match(frame(),/ \[1\] Issues \(2\) │ \[2\] Pull requests[^│]*│‹\[3\] Releases \(0\)›/);
  assert.match(frame(),/\[w\] Prepare release · not now/);
  s.review.app.key('w');assert.match(s.review.app.s.message,/paused/,'nothing starts while paused');assert.equal(s.review.app.s.menu,null);
@@ -274,6 +275,39 @@ test('issues, pull requests and releases are one key apart, and each keeps its p
  await s.review.app.key('3');assert.match(frame(),/‹\[3\] Releases/);
  await s.review.app.key(esc);assert.match(frame(),/‹\[2\] Pull requests/);
  await s.review.app.key('1');assert.equal(s.review,null);assert.equal(s.sel,1);s.sel=0;
+});
+
+test('the menus of the three views follow the same rules',async t=>{
+ const dir=fs.mkdtempSync(join(tmpdir(),'menus-')),before=process.env.DISPATCH_STATE_DIR,path=process.env.PATH;process.env.DISPATCH_STATE_DIR=dir;
+ const pr={number:36,title:'PR 36',state:'OPEN',isDraft:false,headRefName:'agent/issue-42',headRefOid:'a'.repeat(40),baseRefName:'main',updatedAt:'2026-01-01T00:00:00Z',url:'u',mergeable:'MERGEABLE',labels:[],reviews:[],reviewRequests:[],baseRefOid:'base',changedFiles:1,additions:1,deletions:0,files:[],statusCheckRollup:[],closingIssuesReferences:[],isCrossRepository:false,author:{login:'o'}};
+ fs.writeFileSync(join(dir,'list.json'),JSON.stringify([pr]));fs.writeFileSync(join(dir,'pr.json'),JSON.stringify(pr));
+ fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\ncase "$1 $2" in "pr list") cat "'+dir+'/list.json";; "pr view") cat "'+dir+'/pr.json";; *) echo "[]";; esac\n',{mode:0o755});fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});process.env.PATH=dir+':'+path;
+ t.after(()=>{process.env.PATH=path;if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;s.review=null;s.issues=[];fs.rmSync(dir,{recursive:true,force:true});});
+ s.repo='o/r';s.review=null;s.menuMode='main';s.menuRow=0;s.menuIndexes=[0,0,0];s.flow=s.paused=false;s.sel=0;s.issues=[{...issue(codex,'status:in-review'),title:'T',url:'u'}];
+ const plain=text=>text.replace(/\x1b\[[0-9;]*[A-Za-z]/g,''),menus={issues:plain(footerLines(400).join('\n'))},headers={};
+ // The menu is under the last rule.
+ for(const [view,k] of [['pulls','2'],['releases','3']]){
+  await (s.review?s.review.app:{key}).key(k);
+  const lines=plain(s.review.app.render(400,40)).split('\n'),first=lines.findLastIndex(line=>line.startsWith('─'));
+  menus[view]=lines.slice(first).join('\n');headers[view]=lines[0];
+ }
+ const help={},items=Object.fromEntries(Object.entries(menus).map(([view,text])=>{
+  help[view]=text.split('\n').find(line=>line.startsWith('↑↓ ')).trimEnd();
+  return [view,[...text.matchAll(/\[(Space|Esc|.)\] (.+?)(?= {2}|$)/gm)].map(([,k,label])=>({k,label}))];
+ }));
+ for(const header of Object.values(headers))assert.match(header,/\[1\] Issues.*\[2\] Pull requests.*\[3\] Releases/);
+ for(const [view,list] of Object.entries(items)){
+  assert.deepEqual(list.filter(({k,label})=>/^[123]$/.test(k)||/^(Issues|Pull requests|Releases)$/.test(label)),[],view+' repeats a view of the first line');
+  assert.equal(new Set(list.map(({k})=>k)).size,list.length,view+' uses a key twice');
+ }
+ // The same action has one key and one name, and comes in the same order.
+ const shared=['o Open on GitHub','m Stats','r Refresh','q Quit'];
+ for(const view of ['issues','pulls'])assert.deepEqual(items[view].map(({k,label})=>k+' '+label).filter(text=>shared.includes(text)),shared,view);
+ assert.deepEqual(items.releases.map(({k,label})=>k+' '+label).slice(-2),shared.slice(-2));
+ const order=view=>items[view].map(({k})=>k).filter(k=>['v','Space','l','f','o','m','r','q'].includes(k));
+ assert.deepEqual(order('pulls'),order('issues'));
+ const keys=Object.values(help).map(line=>line.replace(/^↑↓ \S+/,''));
+ assert.equal(new Set(keys).size,1);assert.match(keys[0],/1 2 3 views$/);
 });
 
 test('Duet is offered what the menus allow, and a stopped issue its decision',async t=>{

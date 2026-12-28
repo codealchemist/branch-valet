@@ -28,7 +28,7 @@ const button=label=>menuRows().flat().find(item=>item.label===label);
 
 test('Space pauses the selected issue after y, and nothing starts on it until it resumes',t=>{
   setup(t,[issue(42,codex,'status:ready'),issue(43,codex,'status:ready')]);
-  assert.match(plain(footerLines(300).join('\n')),/\[Space\] Pause .*\n.*\[p\] Pull requests .*\[A\] Pause all/);
+  assert.match(plain(footerLines(300).join('\n')),/\[Space\] Pause .*\n.*\[A\] Pause all/);
   key(' ');assert.equal(s.menuMode,'confirm');assert.match(s.confirm.title,/^Pause issue #42\? Nothing starts/);
   key(esc);assert.equal(itemPause('o/r',42).read(),null,'Esc changes nothing');
   key(' ');key('y');
@@ -72,7 +72,7 @@ test('A pauses everything, also after y',t=>{
 
 test('Space in the PR list pauses the PR with its issue, or a PR on its own',async t=>{
   setup(t,[issue(42,codex,'status:in-review')],[pr(37,'someone/idea'),pr(36,'agent/issue-42')]);
-  await key('p');
+  await key('2');
   const {app}=s.review,frame=()=>plain(app.render(150,40));
   assert.match(frame(),/\[Space\] Pause/);
   await key(' ');assert.match(frame(),/Pause issue #42 and PR #36\?/);assert.equal(itemPause('o/r',42).read(),null);
@@ -83,13 +83,13 @@ test('Space in the PR list pauses the PR with its issue, or a PR on its own',asy
   app.focus(37);await key(' ');await key('y');
   assert.ok(itemPause('o/r',37,true).read());assert.equal(itemPause('o/r',42).read(),null);
   assert.match(frame(),/37 .* paused +PR 37/);
-  key('i');assert.equal(s.review,null);
+  key('1');assert.equal(s.review,null);
   assert.deepEqual(progress().issues.map(item=>item.paused),[false]);
 });
 
 test('the PR list has the header of the issues and makes room for the conflicts',async t=>{
   setup(t,[issue(42,codex,'status:in-progress'),issue(7,codex,'status:in-progress')],[pr(36,'agent/issue-42')]);
-  await key('p');
+  await key('2');
   s.runners.set(1,{issue:7,agent:codex,kind:'work',status:'running',started:Date.now()});
   pullWork.busy.set('claude',{number:36,issues:[42],role:'pipeline',step:'sync',phase:'Merge base branch · claude is resolving '+'src/world/shelter.ts, '.repeat(9),started:Date.now()});
   const frame=plain(s.review.app.render(110,40)),lines=frame.split('\n');
@@ -136,7 +136,7 @@ test('x on an issue asks which agent fixes the conflicts, as in the PR list',asy
   assert.deepEqual([s.review,s.flow],[null,true],'the view stays');
   key(esc);assert.deepEqual([s.menuMode,s.flow],['main',true],'also when you leave the question');s.flow=false;
   // The same questions in the PR list.
-  await key('p');const frame=()=>plain(s.review.app.render(150,40));
+  await key('2');const frame=()=>plain(s.review.app.render(150,40));
   key('x');assert.match(frame(),/\[2\] Codex · author.*\[1\] Claude/);
   key('1');assert.match(frame(),/Claude merges main into #36/);assert.equal(pullWork.busy.size,0);
   key(esc);key(esc);

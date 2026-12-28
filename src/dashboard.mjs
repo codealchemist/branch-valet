@@ -82,6 +82,17 @@ export function fitWidth(line,width,marker="…"){
  return clipped+marker;
 }
 
+// Every action when the terminal is tall enough, else one scrolling row for each group.
+// groups: {buttons, index}, where index is the button that has to stay in view.
+export function actionLines(groups,width,height,measure){
+  const wrapped=groups.flatMap(({buttons})=>wrapButtons(buttons,width,measure));
+  return wrapped.length<=Math.max(groups.length,Math.floor(height/4))?wrapped:groups.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
+}
+
+// The keys under the menu of a list, the same in the three views. The first line of the
+// screen has the numbers of the views, so the menus never repeat them as buttons.
+export const listHelp=(item,{views=true,submenu=false}={})=>'↑↓ '+item+'   Tab rows   ←→ move   Enter select   '+(submenu?'':'z read   ')+'PgUp/PgDn scroll'+(views&&!submenu?'   1 2 3 views':'')+(submenu?'   Esc back':'');
+
 // Restore the footer palette after each individually styled button.
 export function footerRow(line,width,bottom=false){
  if(!useColor)return line;

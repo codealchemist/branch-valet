@@ -16,7 +16,7 @@ It works the same in every project with a `package.json` and a version such as `
 
 ## The release view
 
-**3** opens it from the issues and the pull requests, and so does **R** from the issues. **1** goes to the issues and **2** to the pull requests. The numbers are on the first line of the three views, on terminals with at least 24 rows. Next to each name is a count, such as `[1] Issues (12)`: the open issues, the open pull requests, and all releases of the list, the open one included. The releases are read when the console starts, every ten minutes and after a release run. Inside an open menu or the version selector, a number belongs to that menu. Each view keeps its place. **Esc** returns to the one you came from.
+**3** opens it from the issues and the pull requests. **1** goes to the issues and **2** to the pull requests. The numbers are on the first line of the three views, and the menus at the bottom do not repeat them. Next to each name is a count, such as `[1] Issues (12)`: the open issues, the open pull requests, and all releases of the list, the open one included. The releases are read when the console starts, every ten minutes and after a release run. Inside an open menu or the version selector, a number belongs to that menu. Each view keeps its place. **Esc** returns to the one you came from.
 
 The first row is the release that is open now, or the next one if none is open. Its state says who has the next move, such as `Open · waits for your review`. The published releases and the version tags of GitHub follow, newest first.
 

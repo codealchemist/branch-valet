@@ -261,10 +261,9 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 
 | Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
-| **p** / **i** | **p** opens the PR list, on the PR of the selected issue | **i** or **Esc** returns to the issues. PR Dispatcher has no issue list |
-| **1** / **2** / **3** | Go to the issues, the pull requests or the [releases](docs/releases.md#the-release-view). Inside an open menu, they choose from that menu | Same. PR Dispatcher has only its own list, where they only choose from a menu |
+| **1** / **2** / **3** | Go to the issues, the pull requests or the [releases](docs/releases.md#the-release-view), always from the first line of the screen. From the issues, **2** opens the PR of the selected issue. Inside an open menu, they choose from that menu | Same. PR Dispatcher has only its own list, where they only choose from a menu |
 | **w** | Start or resume implementation. If the PR of an issue in review has conflicts, same as **x** with the PR's own agent | Start assigned review or test |
-| **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level) | Return to the issues |
+| **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level) | — |
 | **d** | Same as **w** | View diff |
 | **r** | Refresh from GitHub | Refresh from GitHub |
 | **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
@@ -273,7 +272,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **s** | Stop the agent of the issue | — |
 | **W** | Agents: **1** work or **2** discussion with Claude, **3** work or **4** discussion with Codex | — |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
-| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode. **R**: the [releases](docs/releases.md#the-release-view), with the open one first | Discuss reviews / send back for fixes |
+| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **f** | Flow of the issue. Press **f** once to open it below the list, again to give it the place of the list, and a third time to close it. **Esc** closes it at any point. It shows every step from ready to merge, the next action, the agent's work and its PR. While something runs, a fixed **Now** line above it says which agent works, on which step and for how long, also after you scroll. While requested changes are addressed, the steps before them that passed take one line. **E** shows them all, and hides them again. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR, with the same three steps: completed steps, history and next actions, and the same **E** |
 | **x** | Fix the conflicts of the issue's PR with the base branch and rerun the checks. Choose the agent, then **P** to push the result or **h** to hold it. The view does not change | Same, for the PR |

@@ -15,7 +15,7 @@ import {stripVTControlCharacters} from 'node:util';
 import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
-import {loadingFrame,containerLabel,color,fitButtons,fitWidth,wrapButtons,menuButton,menuDivider,footerRow} from './dashboard.mjs';
+import {loadingFrame,containerLabel,color,fitWidth,actionLines,listHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
 import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport} from './test-labels.mjs';
@@ -176,7 +176,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const pr=s.prs.find(item=>item.number===overlay.review.number)||overlay.review;
     return [...flowActions(overlay,single?'UuDxvdL':'UuDRxvdL'),
       pick('o','Sublime',async()=>show(await openText('pr-'+pr.number+'-review',reviewText(pr),'.md'))),
-      pick('g','Open GitHub',()=>open(pr))];
+      pick('g','Open on GitHub',()=>open(pr))];
   }
   function reviewLines(pr,columns){
     const lines=['',flowSummary(stepsFor(pr),{frame:'▶'})];
@@ -860,7 +860,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   const conflicted=pr=>pr.mergeable==='CONFLICTING';
   // Why the conflicts cannot be fixed now, or nothing.
   function conflictBlock(pr,state){
-    if(jobs(pr).length)return 'PR #'+pr.number+' is being worked on. p shows it.';
+    if(jobs(pr).length)return 'PR #'+pr.number+' is being worked on. 2 shows it.';
     if(state.pending)return 'PR #'+pr.number+' waits for your decision · p, then U';
     if(awaitingUpdate(pr,state.proposal)&&state.proposal.onto)return 'The conflicts of #'+pr.number+' are fixed in a local update · p, then u to check and push it';
     return pr.other?editBlock(pr).reason:editable(pr)?'':'PR #'+pr.number+' cannot be edited here. Check that it is open, not a draft and from this repository.';
@@ -1111,12 +1111,13 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       pick('d','Delete',()=>push('Delete the '+shots.text+'?',[pick('y','Delete',()=>{closeMenu();removeCaptures(shots.dir);s.message='Captures deleted.';paint();})]))
     ])));
     if(startable.includes('test'))actions.push(pick('t',report?.test?'Retest':'Test',()=>choose(pr,'test')));
+    if(embed?.pause)actions.push(pauseButton(pr));
     if(!running&&pr.state==='OPEN')actions.push(pick('l','Labels',()=>labels(pr)));
     if(log)actions.push(pick('L','Logs',()=>logs(pr)));
     if(pr.state==='OPEN'&&!pr.isCrossRepository)actions.push(pick('b','Live test',()=>startLive(pr,{kind:'pr',repo,sha:pr.headRefOid,base:pr.baseRefOid})));
     actions.push(pick('f','Flow',()=>showFlow(pr)),pick('d','Diff',async()=>{
       modal('Diff #'+pr.number,await checkedDiff(pr,diffText));s.overlay.diff=true;paint();
-    }),pick('o','Open GitHub',()=>open(pr)));
+    }),pick('o','Open on GitHub',()=>open(pr)));
     return actions;
   }
   const usable=items=>new Set(items.filter(item=>!item.disabled?.()).map(item=>item.key));
@@ -1128,7 +1129,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(requested(pr))return (keys.has('R')?'R Send back · ':'')+'a review asks for changes'+(keys.has('V')?' · V reads it':'');
     if(needsChanges(pr))return (keys.has('R')?'R Send back · ':'')+'your test found problems, and its comments say what to fix';
     if(conflicted(pr))return (keys.has('x')?'x Fix conflicts · ':'')+'conflicts with '+clean(pr.baseRefName||'the base branch')+(reviewState(pr)==='new commits'?' · re-review after they are fixed':'');
-    if(pr.mergeable==='UNKNOWN'&&reviewState(pr)!=='new commits')return pr.mergeCheck==='late'?'o Open GitHub · GitHub has not said whether it has conflicts':'GitHub is checking for conflicts';
+    if(pr.mergeable==='UNKNOWN'&&reviewState(pr)!=='new commits')return pr.mergeCheck==='late'?'o Open on GitHub · GitHub has not said whether it has conflicts':'GitHub is checking for conflicts';
     if(reviewState(pr)==='comment')return 'V Read the review comment, then merge or send it back';
     if(reviewState(pr)!=='new commits')return testResult(pr)==='passed'?'Your test of this version passed':'';
     const reviewed=pr.reviews.findLast(x=>x.commit?.oid)?.commit.oid.slice(0,8);
@@ -1140,6 +1141,8 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const {label,title,reason,run}=embed.pause(pr);
     return {...pick(' ',label,()=>push(title,[pick('y',label,()=>{closeMenu();return run();})])),disabled:()=>Boolean(reason),reason};
   }
+  // The header of the Issues console already says that J shows them.
+  function showJobs(){modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}
   const refreshButton=()=>pick('r','Refresh',()=>Promise.all([refresh(),status&&poll()]));
   function menu(){
     home();
@@ -1158,7 +1161,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(s.menus.length)return [s.menus.at(-1).items,[pick('Esc','Back',back)]];
     return [
       pr?prActions(pr):[],
-      [...(embed?.list?[pick('i','Issues',()=>embed.close())]:[]),...(embed?.move?[pick('3','Releases',()=>embed.move('releases'))]:[]),...(pr&&embed?.pause?[pauseButton(pr)]:[]),...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),pick('J','Jobs',()=>{modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
+      [...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),...(embed?.header?[]:[pick('J','Jobs',showJobs)]),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
     ].filter(row=>row.length);
   }
   function key(k){
@@ -1201,6 +1204,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     }
     if(k==='\t'||k==='\x1b[Z'){s.row=(s.row+(k==='\t'?1:rows.length-1))%rows.length;s.column=0;paint();return;}
     if(/^[123]$/.test(k)&&embed?.move&&listed()&&!s.menus.length)return embed.move(k);
+    if(k==='J'&&embed?.header&&!s.overlay&&!s.menus.length&&!fileView())return showJobs();
     if(k==='g'&&!single&&!rows.flat().some(item=>item.key==='g'))return embed?.jump?embed.jump():jump();
     const row=rows[s.row]||rows[0];
     if(k==='\x1b[D'||k==='\x1b[C'){s.column=(s.column+(k==='\x1b[D'?row.length-1:1))%row.length;paint();return;}
@@ -1240,12 +1244,9 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       },i===s.row&&j===index));
       return {buttons,index};
     });
-    // Show every action when the terminal is tall enough, else one scrolling row each.
-    const wrapped=buttonRows.flatMap(({buttons})=>wrapButtons(buttons,width,measure));
-    const actions=wrapped.length<=Math.max(rows.length,Math.floor(height/4))?wrapped:
-      buttonRows.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
+    const actions=actionLines(buttonRows,width,height,measure);
     const files=fileView();
-    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):!listed()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay.flow?'f/Esc close flow':'Esc back'):reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):s.overlay?'↑↓ PR   ←→ move   Enter select   z read   Space/PgDn PgUp page   f full screen   Esc close flow':'↑↓ PR   Tab/Shift+Tab rows   ←→ move   Enter select   Esc back   z read   PgUp/PgDn details',width),
+    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):!listed()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay.flow?'f/Esc close flow':'Esc back'):reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):s.overlay?'↑↓ PR   ←→ move   Enter select   z read   Space/PgDn PgUp page   f full screen   Esc close flow':listHelp('PR',{views:Boolean(embed?.move),submenu:Boolean(s.menus.length)}),width),
       ...(work.leaving?[shorten(quitNotice(pullJobs(holding(s.busy)),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
       field(s.message||(embed?'':notice),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;

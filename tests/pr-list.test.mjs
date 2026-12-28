@@ -38,12 +38,13 @@ test('the list shows every open PR with the actions of PR Dispatcher and returns
   const app=open({header:()=>({auto:true,paused:false,seconds:60,jobs:[],error:''})});
   app.focus(32);await app.refresh();
   assert.match(app.frame(),/Pull requests {2}org\/project {2}\| {2}2 open\nPoll .* \/ 60s .*AUTO ON .*dispatch enabled .*agents 0[\s\S]*PR 31[\s\S]*> +32[\s\S]*PR 32/,'no review opens by itself');
-  assert.match(app.frame(),/\[v\] Review[\s\S]*\[D\] Discuss[\s\S]*\[t\] Test[\s\S]*\[b\] Live test[\s\S]*\[i\] Issues/);
+  assert.match(app.frame(),/\[v\] Review[\s\S]*\[D\] Discuss[\s\S]*\[t\] Test[\s\S]*\[b\] Live test[\s\S]*\[q\] Quit/);assert.doesNotMatch(app.frame(),/\[[iJ]\]/,'the first lines of the screen have the views and the jobs');
+  app.key('J');assert.match(app.frame(),/Shared jobs/);app.key('\x1b');
   await app.key('d');app.key('\x1b');assert.deepEqual(calls,[],'Esc closes what is open first');
   app.key('\x1b');app.key('i');app.key('q');
-  assert.deepEqual(calls,['close','close','quit']);
+  assert.deepEqual(calls,['close','quit'],'i does not leave');
   app.key('v');await app.key('1');
-  assert.deepEqual(calls.slice(3),['analyze','posted'],'a PR without an issue is reviewed here');
+  assert.deepEqual(calls.slice(2),['analyze','posted'],'a PR without an issue is reviewed here');
 });
 
 test('the review of an issue in review stays with the Issues console',async t=>{

@@ -368,7 +368,7 @@ test('commits pushed after the last review explain the next step and show every 
   const frame=text(app.render(100,40));
   assert.match(frame,/needs re-review/);
   assert.match(frame,/v Re-review · b Live test · head proposal is on GitHub, nothing to push · last reviewed 0ldrevie/);
-  for(const label of ['[u] Review update','[v] Re-review','[b] Live test','[o] Open GitHub'])assert.ok(frame.includes(label),label);
+  for(const label of ['[u] Review update','[v] Re-review','[b] Live test','[o] Open on GitHub'])assert.ok(frame.includes(label),label);
   assert.equal(frame.split('\n').length,40);
   await app.key('u');
   const update=text(app.render(100,40));
@@ -466,7 +466,7 @@ test('the flow view fixes conflicts, reruns the checks and pushes the merged com
   await app.key('f');
   let frame=text(app.render(120,40));
   assert.match(frame,/✗\s+Merge\s+Conflicts with master · x Fix conflicts/);
-  for(const label of ['[x] Fix conflicts','[v] Re-review','[b] Live test','[o] Open GitHub'])assert.ok(frame.includes(label),label);
+  for(const label of ['[x] Fix conflicts','[v] Re-review','[b] Live test','[o] Open on GitHub'])assert.ok(frame.includes(label),label);
   await app.key('x');
   assert.match(text(app.render(120,40)),/\[1\] Claude · author/);
   await app.key('1');

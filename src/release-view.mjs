@@ -2,7 +2,7 @@
 // the earlier ones with their notes. It only shows and asks. The work is in release.mjs.
 import {stripVTControlCharacters} from 'node:util';
 import wrapAnsi from 'wrap-ansi';
-import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
+import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,actionLines,listHelp} from './dashboard.mjs';
 import {duration,flowLines,nowLine} from './flow.mjs';
 import {markdown} from './markdown.mjs';
 import {clean,providerName} from './pr-model.mjs';
@@ -109,10 +109,12 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     s.menu={title:'Who writes the notes?',items:app.agents().map(({name,reason},i)=>({shortcut:String(i+1),label:providerName(name)+(reason?' · '+reason:name===app.agent()?' · last choice':''),disabled:Boolean(reason),reason,
       run(){s.menu=null;s.column=0;s.notes=null;app.prepare({agent:name});reload();}}))};
   }
-  function buttons(){
-    if(s.menu)return [...s.menu.items,{shortcut:'Esc',label:'Back',run(){s.menu=null;s.column=0;}}];
-    if(s.picker)return [{shortcut:'Enter',label:'Use v'+s.picker.text(),disabled:Boolean(s.picker.problem()),reason:s.picker.problem(),run:()=>applyVersion(s.picker.text())},
-      ...(selected().chosen?[{shortcut:'c',label:'Calculated version',run:()=>applyVersion('auto')}]:[]),{shortcut:'Esc',label:'Leave it as it was',run(){s.picker=null;}}];
+  // Like the other views: first what acts on the selected release, then the rest. The views
+  // are only on the first line of the screen.
+  function groups(){
+    if(s.menu)return [[...s.menu.items,{shortcut:'Esc',label:'Back',run(){s.menu=null;s.column=0;}}]];
+    if(s.picker)return [[{shortcut:'Enter',label:'Use v'+s.picker.text(),disabled:Boolean(s.picker.problem()),reason:s.picker.problem(),run:()=>applyVersion(s.picker.text())},
+      ...(selected().chosen?[{shortcut:'c',label:'Calculated version',run:()=>applyVersion('auto')}]:[]),{shortcut:'Esc',label:'Leave it as it was',run(){s.picker=null;}}]];
     const row=selected(),paused=app.busy(),off=reason=>({disabled:Boolean(reason),reason}),act=(shortcut,label,run,reason='')=>({shortcut,label,run,...off(reason)});
     const list=[];
     if(row.current){
@@ -122,9 +124,10 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       if(row.working)list.push(act('s','Stop',()=>Promise.resolve(app.stop()).then(reload),app.canStop()?'':'It is already changing GitHub.'));
     }
     if(row.current?row.body:saved().history?.[row.version]?.run)list.push(act('n',showsNotes(row)?'Steps':'Notes',()=>{s.notes=!showsNotes(row);s.scroll=0;}));
-    if(row.url)list.push(act('o',row.current?'Open PR #'+row.pr:'Open on GitHub',()=>open(row.url)));
-    return [...list,act('f',s.full?'Show list':'Full screen',()=>{s.full=!s.full;s.scroll=0;}),act('r','Refresh',()=>void refresh(true)),act('p','Pull requests',()=>go('pulls')),act('i','Issues',()=>go('issues')),act('q','Quit',quit)];
+    const link=row.url?[act('o',row.current?'Open PR #'+row.pr:'Open on GitHub',()=>open(row.url))]:[];
+    return [[...list,act('f',s.full?'Show list':'Full screen',()=>{s.full=!s.full;s.scroll=0;}),...link],[act('r','Refresh',()=>void refresh(true)),act('q','Quit',quit)]];
   }
+  const buttons=()=>groups().flat();
   const press=item=>{if(item.disabled)return say(item.reason);s.message='';const result=item.run();paint();return result;};
   function move(step){s.index=Math.max(0,Math.min(rows().length-1,s.index+step));s.scroll=0;s.notes=null;s.message='';paint();}
   function key(k){
@@ -145,6 +148,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       return paint();
     }
     if(k==='\x1b[D'||k==='\x1b[C'){s.column=(Math.min(s.column,list.length-1)+(k==='\x1b[D'?list.length-1:1))%list.length;return paint();}
+    if((k==='\t'||k==='\x1b[Z')&&!s.menu){const first=groups()[0].length;s.column=s.column<first?first:0;return paint();}
     const pressed=k==='\r'?list[Math.min(s.column,list.length-1)]:list.find(item=>item.shortcut===k);
     if(pressed)return press(pressed);
     if(s.menu)return;
@@ -197,11 +201,15 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
   }
   function render(width,height){
     width=Math.max(1,width);
-    const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),items=buttons();
+    const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),parts=groups(),items=parts.flat();
     s.column=Math.min(s.column,items.length-1);
-    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':(s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Esc '+(s.full?'show list':'choose release'):'↑↓ release   z read   PgUp/PgDn scroll   1 2 3 change view   Esc back')+(s.picker?'':'   ←→ Enter select');
-    const drawn=wrapButtons(items.map((item,i)=>menuButton({...item,label:item.label+(item.disabled&&!s.menu&&!s.picker?' · not now':'')},i===(s.picker?0:s.column))),width,measure);
-    const footer=[menuDivider(width,s.menu?[s.menu.title]:s.picker?['Version of the open release']:[]),...drawn.slice(0,Math.max(1,Math.floor(height/4))),help,s.message||(s.error?'Could not read the releases · '+s.error:(s.picker?s.picker.text()!==row.version&&s.picker.problem():items[s.column].reason)||'')]
+    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.full?'f/Esc show list':'z/Esc choose release'):listHelp('release',{submenu:Boolean(s.menu)});
+    let before=0;
+    const drawn=actionLines(parts.map(part=>{
+      const at=(s.picker?0:s.column)-before;before+=part.length;
+      return {index:part[at]?at:0,buttons:part.map((item,i)=>menuButton({...item,label:item.label+(item.disabled&&!s.menu&&!s.picker?' · not now':'')},i===at))};
+    }),width,height,measure);
+    const footer=[menuDivider(width,s.menu?[s.menu.title]:s.picker?['Version of the open release']:[]),...drawn,help,s.message||(s.error?'Could not read the releases · '+s.error:(s.picker?s.picker.text()!==row.version&&s.picker.problem():items[s.column].reason)||'')]
       .map((line,i,all)=>footerRow(fitWidth(line,width),width,i===all.length-1));
     const out=headerLines({update:updateNotice(),...header(),title:'Releases  '+repo,running:running(),wait:waiting(),system:system(),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width);
     if(!s.full){
@@ -233,5 +241,5 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
   }
   const running=()=>Boolean(app.working()||s.loading||header().jobs.length);
   app.onEnd?.(()=>{reload();void refresh(true);});
-  return {s,key,wheel,render,running,refresh,rows,count,say};
+  return {s,key,wheel,render,running,refresh,rows,count,say,buttons};
 }

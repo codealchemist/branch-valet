@@ -60,6 +60,8 @@ export function jobLines(jobs,width,{frame='',limit=3}={}){
 
 // The views, each with the number that opens it. tabs: {active, items: [[id, text]]}.
 function tabLine({active,items},width){
+  // The menus do not repeat the views, so a narrow terminal loses the counts first.
+  if(items.reduce((sum,[,text])=>sum+text.length+7,-1)>width)items=items.map(([id,text])=>[id,text.replace(/ [(·⠁-⣿].*/,'')]);
   const cells=items.map(([id,text],i)=>[id===active,(id===active?'‹':' ')+'['+(i+1)+'] '+text+(id===active?'›':' ')]),plain=cells.map(([,text])=>text).join('│');
   if(plain.length>width)return color(cut(plain,width),'36');
   return cells.map(([on,text])=>color(text,on?'30;103':'36')).join(color('│','90'));
@@ -71,13 +73,14 @@ function titleLine(title,update,width,tone){
 }
 // The top of the three lists: what is open, what waits for you, how dispatch stands and
 // one line per job. updated is when GitHub was last read, every so many seconds.
-// update is the notice of a new version, at the right end of the title.
-export function headerLines({update='',title,running,auto,paused,awake,wait,system,updated,polling,seconds,jobs,error,frame,limit,tabs},width){
+// update is the notice of a new version, at the right end of the title. keys: whether U and
+// J work in this view.
+export function headerLines({update='',title,running,auto,paused,awake,wait,system,updated,polling,seconds,jobs,error,frame,limit,tabs,keys=true},width){
   return [...(tabs?[tabLine(tabs,width)]:[]),titleLine((running?frame+' ':'')+title,update,width,auto?'97;105':'1;36'),
     ...(wait?[color(cut(wait,width),'1;93')]:[]),
     ...(system?[color(cut(system,width),'1;31')]:[]),
     'Poll '+updated+(polling?' (running)':'')+' / '+seconds+'s  |  '+(auto?color(' 🚀 AUTO ON ','97;105'):' auto OFF ')+'  |  dispatch '+(paused?'PAUSED':'enabled')+(awake?'  |  awake':'')+
-      '  |  U approvals · J jobs  |  agents '+jobs.filter(job=>job.number||job.agent).length+(error?'  |  '+cut(oneLine(error),50):''),
+      (keys?'  |  U approvals · J jobs':'')+'  |  agents '+jobs.filter(job=>job.number||job.agent).length+(error?'  |  '+cut(oneLine(error),50):''),
     ...jobLines(jobs,width,{frame,limit}).map(line=>color(line,'1;33'))];
 }
 

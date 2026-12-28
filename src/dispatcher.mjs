@@ -22,7 +22,7 @@ import {markdown} from "./markdown.mjs";
 import {authorOf,trusted,untrusted} from "./trust.mjs";
 import {capture,commentGuide,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
-import {loadingAnimation, loadingFrame, containerLabel, workState, fitButtons, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
+import {loadingAnimation, loadingFrame, containerLabel, workState, actionLines, listHelp, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
 import {withWheel,wheelRows} from "./wheel.mjs";
 import {nextKey,openConsole,openWarning} from "./open-consoles.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
@@ -189,13 +189,13 @@ function openIssueApproval(number){
  s.approval.over=()=>{const now=store.read();return now.pending?.id!==state.pending.id||Boolean(now.decision);};
  draw();return true;
 }
-// Pull requests open over the issue list: all of them with p, or the review of an
+// Pull requests open over the issue list: all of them with 2, or the review of an
 // issue's PR with V. Both are the PR console. They share their work, so neither
 // starts what the other one runs, and issue agents and PR work keep off each other.
 const ACTIVE=["running","stopping","discussing","reviewing"],reviews=new Map();
 const pullWork=consoleWork();
 let pullList=null,pullPosts=null;
-const prWork=number=>[...pullWork.busy.values()].some(job=>job.issues?.includes(number))?"Its pull request is being worked on. p shows it.":"";
+const prWork=number=>[...pullWork.busy.values()].some(job=>job.issues?.includes(number))?"Its pull request is being worked on. 2 shows it.":"";
 const pullBusy=agent=>agentJobs(agent).some(job=>job.on==="pr");
 // All work of an agent in this console. It has separate slots for reviews and for
 // development, and issues and pull requests share them.
@@ -279,7 +279,7 @@ const releaseWork=()=>{const pid=releases().job()?.pid;return pid?jobsNow().filt
 // Also made by the first poll, because the header counts what it lists.
 const releasesView=()=>releaseScreen||={app:createReleaseView({repo:s.repo,app:releases(),jobs:releaseWork,paint:draw,open:openUrl,go:goView,leave:()=>goView(cameFrom),jump:jumpToWork,quit,
   waiting:()=>waitingLine(bridge?.waiting()||[]),system:()=>systemLine(s.repo),
-  header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("releases")})})};
+  header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("releases"),keys:false})})};
 function openReleases(){
  releasesView();
  if(!releasesOpen())cameFrom=pullsOpen()?"pulls":"issues";
@@ -294,10 +294,9 @@ function goView(where){
  if(next==="releases")return openReleases();
  return next==="pulls"?openPulls(now==="releases"):closePulls();
 }
-// Above the header, when there is room for one more line. The counts are the open issues,
+// Above the header, the only place that shows the views. The counts are the open issues,
 // the open pull requests and all listed releases, each from its first reading on.
 function viewTabs(active){
- if((process.stdout.rows||30)<24)return;
  const {version,pr}=s.repo?releases().saved():{},count=n=>n===undefined?"":" ("+n+")";
  return {active,items:[["issues","Issues"+count(issuesAsked||s.issues.length?s.issues.length:undefined)],["pulls","Pull requests"+count(linkedPrs().loaded()?linkedPrs().details().length:undefined)],["releases","Releases"+count(releaseScreen?.app.count())+(pr?" · v"+version+" open":"")+(s.repo&&releases().working()?" "+loadingFrame():"")]]};
 }
@@ -806,25 +805,29 @@ function menuRows(){
    containerItems()
   ];
  }
- // Work or a discussion with an agent that you name, whatever the labels say.
- const agentsItem={label:"Agents",shortcut:"W",action:()=>{s.menuMode="agent-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();}};
- const fixed=[
-  {label:draftsLabel(),shortcut:"n",action:openDrafts},
-  {label:"Stats",shortcut:"m",action:()=>{s.menuMode="stats";s.menuRow=0;s.menuIndexes=[0,0,0];draw();}},
+ // Like the other views: first what acts on the selected item, then the rest, with Stats,
+ // Refresh and Quit at the end. The views are only on the first line of the screen.
+ const item=[
+  // Work or a discussion with an agent that you name, whatever the labels say.
+  {label:"Agents",shortcut:"W",action:()=>{s.menuMode="agent-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();}},
+  {label:"Stop",shortcut:"s",action:()=>stop()},
   {label:"Labels",shortcut:"l",action:openLabels},
-  {label:"Refresh",shortcut:"r",action:manualPoll},
+  {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
+  flowButton(),...stepsButton(),
+  {label:s.flow&&openPr()?"Open PR #"+openPr().number:"Open on GitHub",shortcut:"o",action:openIssue}
+ ];
+ const general=[
+  {label:draftsLabel(),shortcut:"n",action:openDrafts},
   {label:"Auto "+(s.autoDispatch?"On 🚀":"Off"),shortcut:"a",active:s.autoDispatch,action:toggleAutoDispatch},
   {label:s.paused?"Resume all":"Pause all",shortcut:"A",active:s.paused,action:askPauseAll},
-  {label:"Releases",shortcut:"R",active:releases().working(),action:openReleases},
-  {label:"Stop",shortcut:"s",action:()=>stop()},
   {label:"Usage",shortcut:"u",active:usageOpen(),action:showUsage},
-  {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
-  {label:s.flow&&openPr()?"Open PR #"+openPr().number:"Open",shortcut:"o",action:openIssue},
+  {label:"Stats",shortcut:"m",action:()=>{s.menuMode="stats";s.menuRow=0;s.menuIndexes=[0,0,0];draw();}},
+  {label:"Refresh",shortcut:"r",action:manualPoll},
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...conflictButton(),...pauseButton(),...readReviewButton(),...captureButton(),...reviewButtons(),...chooseButton(),flowButton(),...stepsButton(),agentsItem,...fixed.slice(1,4)],
-  [fixed[0],{label:"Pull requests",shortcut:"p",action:openPulls},...fixed.slice(4)],
+  [...haltButtons(),workButton(),...conflictButton(),...readReviewButton(),...reviewButtons(),...captureButton(),...pauseButton(),...chooseButton(),...item],
+  general,
   containerItems()
  ];
 }
@@ -888,7 +891,7 @@ async function reviewIssue(q,agent){
  try{
   s.error="";
   const pr=await findOpenPullRequest(q.number);
-  if(!pr)return msg(s.error||"No open pull request on agent/issue-"+q.number+". p lists the PRs from other branches.");
+  if(!pr)return msg(s.error||"No open pull request on agent/issue-"+q.number+". 2 lists the PRs from other branches.");
   if(!await launchReview(agent,q.number,pr)&&Date.now()>=s.msgUntil)msg("The review did not start. Check that "+agent+" is running and signed in.");
  }finally{s.launching=false;draw();}
 }
@@ -931,16 +934,19 @@ function footerLines(width=process.stdout.columns||120){
  };
  const divider=menuDivider(width,menuPath());
  if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · ↑↓ PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":""),...statusLines(statuses)];
- return [divider,...rows.flatMap((items,row)=>{
+ const measure=line=>terminalSafe(line).length,groups=[];
+ const lines=rows.flatMap((items,row)=>{
   const active=s.labelPicker?(s.labelPicker.focus==="actions"&&row===0):row===s.menuRow,index=s.menuIndexes[row]||0;
   const buttons=items.map((item,i)=>menuButton(item,i===index&&active,row===2));
   if(row===2&&s.labelPicker)return statusLines(statuses);
   if(row===2)buttons.push(color("Blender · "+blenderStatus(),"97;45"));
-  const measure=line=>terminalSafe(line).length;
   if(row===2&&measure(buttons.join(" "))>width)
    return statusLines(buttons.map(x=>terminalSafe(x).trim().replaceAll(" · ", " ")));
-  return fitButtons(buttons,index,width,measure);
- })].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):flowFull()||s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · "+(flowFull()?"f/Esc close flow":s.flow?"z choose issue · Esc close flow":"z/Esc choose issue"):"↑↓ "+(s.jobsView?"scroll":"issue")+" · Tab/Shift+Tab rows · ←/→ move · Enter select · Esc back · "+(s.jobsView?"":"z read · ")+"PgUp/PgDn details"]);
+  if(row===2)return [buttons.join(" ")];
+  if(buttons.length)groups.push({buttons,index});
+  return [];
+ });
+ return [divider,...actionLines(groups,width,process.stdout.rows||30,measure),...lines].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):flowFull()||s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · "+(flowFull()?"f/Esc close flow":s.flow?"z choose issue · Esc close flow":"z/Esc choose issue"):s.jobsView?"↑↓ scroll · Tab rows · ←/→ move · Enter select · Esc back · PgUp/PgDn page":listHelp("issue",{submenu:s.menuMode!=="main"})]);
 }
 const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
@@ -964,7 +970,7 @@ function draw(){
  const footer=footerLines(),bottomLines=footer.length+1;
  const full=flowFull();
  // The full flow also takes the rows of the stats, the list and its heading.
- if(full)a.length-=2;else a.splice(viewTabs("issues")?2:1,0,...stats.lines(h-bottomLines-a.length-4));
+ if(full)a.length-=2;else a.splice(2,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
  const selected=currentIssue(),detailWidth=Math.max(1,w-2);
  const detailLines=s.jobsView?wrapText(stats.queue(),detailWidth):s.flow&&selected&&!flowOver()?flowView(selected,detailWidth):s.containerDetails?[
@@ -1198,7 +1204,7 @@ function latestRunnerForAgent(agent){return [...s.runners.values()].filter(r=>r.
 async function setContainerPower(agent,action){
  if(s.containerOps.has(agent))return;
  if(action!=="start"&&[...s.runners.values()].some(r=>r.agent===agent&&["running","stopping","discussing","reviewing"].includes(r.status)))return msg("Stop the active agent task first.");
- if(action!=="start"&&pullBusy(agent))return msg("Wait for the pull request work of "+agent+" to finish. p shows it.");
+ if(action!=="start"&&pullBusy(agent))return msg("Wait for the pull request work of "+agent+" to finish. 2 shows it.");
  if(action!=="start"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting or analyzing issues.");
  if(action!=="stop"&&action!=="force-stop"){
   s.resetHeld.delete(agent);
@@ -1882,8 +1888,7 @@ function key(k){
  }
  if(k==="g")return jumpToWork();
  if(/^[123]$/.test(k)&&s.menuMode==="main")return goView(k);
- // P opened the pull requests before p did.
- const typed=k==="P"&&s.menuMode==="main"?"p":k,shortcut=menuRows().flat().find(item=>item.shortcut===typed);
+ const shortcut=menuRows().flat().find(item=>item.shortcut===k);
  if(shortcut)return runMenuItem(shortcut);
  if(k==="q"){quit();return;}
  if(k==="\u001b[D"){menuMove(-1);return;}if(k==="\u001b[C"){menuMove(1);return;}
