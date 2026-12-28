@@ -84,14 +84,14 @@ branch-valet
 
 **The first time in a repository**, a screen lets you choose your agents and shows what is missing: Git, the GitHub CLI, Docker Desktop (4.86.0 or later), Python 3, the Docker images, the sign-ins and the labels on GitHub. It can install the programs with Homebrew or send you to their official pages, and asks before each change. See [the first time](docs/first-run.md).
 
-After that, `branch-valet` opens the start menu, and nothing starts until you choose:
+After that, `branch-valet` opens the start menu, and nothing starts until you choose. It describes the selected option as you move:
 
 | Key | Opens | Directly |
 | --- | --- | --- |
 | **i** or Enter | The Issues console | `branch-valet issues` |
 | **d** | The [dashboard](docs/terminal-dashboard.md) | `branch-valet dashboard` |
 | **c** | The [Duet connector](#connect-claude-duet) | `branch-valet duet` |
-| **r** | The [release check](docs/releases.md#only-the-version-and-the-changelog), which it adds to a project on GitHub | `branch-valet release-check` |
+| **r** | The [release check](docs/releases.md#only-the-version-and-the-changelog), which it adds to this project on GitHub | `branch-valet release-check` |
 
 Each one uses its own terminal, and closing it returns to the shell. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message. See [all commands](docs/commands.md).
 

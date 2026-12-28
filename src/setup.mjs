@@ -10,13 +10,14 @@ import {fileURLToPath} from 'node:url';
 import wrapAnsi from 'wrap-ansi';
 import {banner} from './banner.mjs';
 import {color,fitWidth,loadingFrame} from './dashboard.mjs';
+import {docsLink,moreLine,openLink} from './docs-link.mjs';
 import {applyLabels} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {readRepository,updateRepository} from './repositories.mjs';
 import {readShared} from './shared-settings.mjs';
 import {AGENTS,personal,saveAgents,stateRoot} from './settings.mjs';
 import {short} from './project.mjs';
-import {DOCS,PROGRAMS,checks,completePath,runtime,savedSignIn,signIn,stepsFor,which} from './setup-checks.mjs';
+import {PROGRAMS,checks,completePath,runtime,savedSignIn,signIn,stepsFor,which} from './setup-checks.mjs';
 
 const exec=promisify(execFile);
 const ABOUT={claude:'works on issues and reviews, in Docker',codex:'works on issues and reviews, in Docker',copilot:'reviews pull requests on GitHub, with your plan'};
@@ -192,6 +193,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
     if(k==='l'&&s.output&&['running','step'].includes(s.stage)){s.back=s.stage;s.stage='output';return paint();}
     if(s.stage==='running'){if(k==='x')s.job?.cancel();return;}
     if(k==='q')return end(null);
+    if(k==='m')return deps.open(docsLink('first-run.md'));
     if(s.stage==='agents')return agentKey(k);
     if(s.stage==='checking')return;
     if(k==='\x1b')return s.stage==='step'?go('overview'):end(null);
@@ -222,16 +224,16 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
       out.push('  Which agents do you want to use?','');
       AGENTS.forEach((name,i)=>out.push(pick('['+(s.marks.has(name)?'x':' ')+'] '+providerName(name).padEnd(9)+ABOUT[name],i===s.at)));
       out.push('',...wrap(consequence(AGENTS.filter(name=>s.marks.has(name)))),...wrap(s.scope?'Only for '+s.scope+'.':repo?'For all your repositories. r changes it only for '+repo+'.':''),...(s.error?wrap(s.error).map(line=>color(line,'31')):[]),'',
-        fitWidth('↑/↓ move   Space mark   Enter continue   q quit',width));
+        fitWidth('↑/↓ move   Space mark   Enter continue   q quit   m more',width));
       return [...banner(width,height-out.length),...out];
     }
-    const about=[...wrap((s.stage==='done'?'Everything that you chose is ready.':'Continuing helps to install what is missing, builds the Docker images where the agents work, opens their sign-ins'+(repo?' and creates the missing labels in '+repo:'')+'. It asks before each install. No agent starts working on issues.')),fitWidth('  What each step does: '+DOCS,width),''];
+    const about=[...wrap((s.stage==='done'?'Everything that you chose is ready.':'Continuing helps to install what is missing, builds the Docker images where the agents work, opens their sign-ins'+(repo?' and creates the missing labels in '+repo:'')+'. It asks before each install. No agent starts working on issues.')),'  '+moreLine('first-run.md',width-3),''];
     const table=rows(width),tail=[];
     if(s.stage==='step'){
       const {command,text,options:list}=choices();
       tail.push('',...(s.error?wrap(s.error).map(line=>color(line,'31')):[]),...(s.error?outputLines(s.output).slice(-4).map(line=>fitWidth('  │ '+line,width)):[]),...(command?[fitWidth('  '+command,width)]:[]),...wrap(text),'',...list.map((item,i)=>pick('  '+item.label,i===s.option)));
     }else if(['overview','done'].includes(s.stage))tail.push('',...(s.project.problem?[...wrap(s.project.problem.text),'']:[]),...options().map((item,i)=>pick('  '+item.label,i===s.option)));
-    const hint=s.stage==='running'?(s.output?'l full output   ':'')+(s.job?'x cancel':''):s.stage==='checking'?'Checking. Nothing changes':'↑/↓ move   Enter choose   a change agents   '+(s.output?'l output   ':'')+'q quit';
+    const hint=s.stage==='running'?(s.output?'l full output   ':'')+(s.job?'x cancel':''):s.stage==='checking'?'Checking. Nothing changes':'↑/↓ move   Enter choose   a change agents   '+(s.output?'l output   ':'')+'q quit   m more';
     tail.push('',fitWidth('  '+hint,width));
     // A low window keeps the steps and the question. The drawing goes first, then the text.
     const room=height-out.length-table.length-tail.length,text=about.length<=room?about:[];
@@ -304,7 +306,7 @@ export async function setup(project,{read,always=false}){
       for(let i=0;i<200&&!stopped();i++){if(!(await check('docker')).stopped)return true;await wait(3000);}
       return false;
     },
-    open:url=>{spawn('open',[url],{stdio:'ignore',detached:true}).on('error',()=>{}).unref();},
+    open:openLink,
     labels:current=>labelsOf(current).then(list=>applyLabels(current.repo,gh,list)),
     accept:repo=>updateRepository(repo,{accepted:readRepository(repo).accepted||Date.now()}),
     save:saveAgents,read

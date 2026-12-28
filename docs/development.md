@@ -48,4 +48,4 @@ To go back to the published version, run `npm install -g branch-valet@latest`.
 
 ## The package
 
-`npm pack --dry-run` lists what the npm package contains. The list is `files` in [`package.json`](../package.json), and a test installs the real package and runs it from another repository. The documentation is not in the package: messages link to it on GitHub.
+`npm pack --dry-run` lists what the npm package contains. The list is `files` in [`package.json`](../package.json), and a test installs the real package and runs it from another repository. The documentation is not in the package: messages link to it on GitHub. An installed copy links to the pages of its own version, at the tag `v<version>`, which the [release](releases.md) creates. A version that is published by hand needs that tag too.

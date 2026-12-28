@@ -99,7 +99,7 @@ A release pull request passes only if all of this is true:
 
 BranchValet checks this before each push. **To check it on GitHub too**, also after someone else pushes to the pull request, install the check once in each project. Preparing releases needs no installation, only this check does.
 
-Run `branch-valet` and choose **Release check**, or press **r**. It lists the project that you started it with, then the GitHub projects in the folders next to it. **Another folder…** takes any path. It then says what it would do, and nothing changes until you choose:
+Run `branch-valet` and choose **Release check**, or press **r**. It works on the project of the current folder. For another project, open `branch-valet` there. It says what it would do, and nothing changes until you choose:
 
 - **Open the pull request**, the usual way.
 - **Write the two files into the folder instead**, for a token without the Workflows permission. If GitHub refuses the pull request for that reason, it offers this again.

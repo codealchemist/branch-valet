@@ -4,6 +4,7 @@ import {existsSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import stringWidth from 'string-width';
 import {fileURLToPath} from 'node:url';
 import {TOOLS,menuLines,press,usable} from '../src/menu.mjs';
 import {openFor} from '../src/open-consoles.mjs';
@@ -20,11 +21,23 @@ test('the menu starts on the Issues console, and only Enter or a letter opens',(
   assert.equal(press('q',1).quit,true);assert.equal(press('\x03',1).quit,true);
 });
 
-test('without a repository, only the Issues console is unavailable',()=>{
+test('without a repository, what works on one is unavailable',()=>{
   assert.equal(press('i',1,undefined).open,false);assert.equal(press('\r',0,undefined).open,false);assert.equal(press('d',0,undefined).open,true);
-  assert.deepEqual(TOOLS.map(tool=>usable(tool)),[false,true,true,true]);
+  assert.deepEqual(TOOLS.map(tool=>usable(tool)),[false,true,true,false]);
   assert.match(menuLines({selected:1,problem:'~/x is not inside a Git repository.'}).join('\n'),/Issues console .* · needs a GitHub repository[\s\S]*~\/x is not inside a Git repository/);
   assert.deepEqual(TOOLS.map(tool=>Boolean(tool.project)),[true,false,false,true]);
+});
+
+test('the detail follows the selection, and gives way in a small terminal',()=>{
+  const show=(selected,width,height)=>menuLines({repo:'o/game',selected,width,height}),text=(...args)=>show(...args).join('\n').replace(/\n *│ /g,' ');
+  assert.match(text(3,100,30),/add it to this project[^]*protects the releases of this project[^]*pull request with two files/);
+  assert.doesNotMatch(text(1,100,30),/protects the releases/);assert.match(text(1,100,30),/waits for you, the running jobs/);
+  assert.match(text(3,80,18),/protects the releases/);assert.doesNotMatch(text(3,80,14),/two files/);
+  for(const width of [40,60,80,120])for(let height=8;height<40;height++){
+    const sizes=TOOLS.map((_,i)=>show(i,width,height).length);
+    assert.ok(sizes[0]<=height,width+'x'+height+': '+sizes[0]);assert.equal(new Set(sizes).size,1,'nothing moves');
+    for(const line of show(3,width,height))assert.ok(stringWidth(line)<=width,line);
+  }
 });
 
 test('it says what is already open',async t=>{

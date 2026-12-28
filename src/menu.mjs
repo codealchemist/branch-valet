@@ -3,39 +3,62 @@
 import wrapAnsi from 'wrap-ansi';
 import {banner} from './banner.mjs';
 import {color,fitWidth} from './dashboard.mjs';
+import {docsLink,moreLine,openLink} from './docs-link.mjs';
 import {openFor} from './open-consoles.mjs';
 import {isOpen} from './open-tools.mjs';
 import {VERSION} from './updates.mjs';
 
+// detail says what the selected tool does and what it is for. Its first paragraph has to be
+// enough by itself, because a low terminal shows only that one. more is the page of docs/
+// that explains the rest, only for a tool that needs it.
 export const TOOLS=[
-  {key:'i',name:'Issues console',about:'plan, assign, review and push',script:'dispatcher.mjs',project:true},
-  {key:'d',name:'Dashboard',about:'what is happening now, read-only',script:'live-dashboard.mjs',single:'dashboard'},
-  {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs',single:'duet'},
-  {key:'r',name:'Release check',about:'add it to a project on GitHub',script:'install-check.mjs',project:true}
+  {key:'i',name:'Issues console',about:'plan, assign, review and push',script:'dispatcher.mjs',project:true,detail:[
+    'Shows the open issues of this repository and the agents that work on them. Here you hand issues to Claude or Codex, follow their work, answer what waits for you and push what passed the checks.',
+    'Inside, p opens the pull requests and R prepares a release. Agents start by themselves only if you left Auto Send on in this repository.']},
+  {key:'d',name:'Dashboard',about:'what is happening now, read-only',script:'live-dashboard.mjs',single:'dashboard',detail:[
+    'Shows in one place what waits for you, the running jobs, the usage that is left, the state of this computer and the pull requests, for all your repositories.',
+    'It only reads, so it can stay open in a second terminal while you work in the Issues console.']},
+  {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs',single:'duet',more:'duet-connection.md',detail:[
+    'Opens a Claude Code session on this computer that Claude Duet can talk to. In Duet you can then ask what waits for you, or ask for an action such as resuming an issue.',
+    'It is optional and needs Claude Code with Remote Control. Keep it open together with an Issues console. Sensitive actions also need a button that you press.']},
+  {key:'r',name:'Release check',about:'add it to this project',script:'install-check.mjs',project:true,more:'releases.md#only-the-version-and-the-changelog',detail:[
+    'Adds a check on GitHub that protects the releases of this project. It fails when a release pull request changes anything besides the version and the changelog, such as code or a dependency.',
+    'BranchValet already checks this before it pushes a release. The check on GitHub also covers what somebody pushes later. You add it once.',
+    'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and make the check required in the rules of the repository. To prepare a release, press R in the Issues console.']}
 ];
 // The dashboard and the connector open once. A second Issues console asks first, because the
 // one that is open can belong to other work.
 // repo is the GitHub repository of the current folder, or '' without one.
-export const usable=(tool,repo,open=[])=>tool.single?!open.includes(tool.key):tool.key!=='i'||Boolean(repo);
+export const usable=(tool,repo,open=[])=>tool.single?!open.includes(tool.key):Boolean(repo);
 
 // Returns the new selection, and open or quit when the key asks for that.
 export function press(key,selected,repo,open=[]){
   if(['q','\x03'].includes(key))return {selected,quit:true};
   if(['\x1b[A','k'].includes(key))return {selected:(selected+TOOLS.length-1)%TOOLS.length};
   if(['\x1b[B','j'].includes(key))return {selected:(selected+1)%TOOLS.length};
+  if(key.toLowerCase()==='m')return {selected,more:TOOLS[selected].more};
   const direct=TOOLS.findIndex(tool=>tool.key===key.toLowerCase()),at=direct<0?selected:direct;
   return {selected:at,open:(direct>=0||['\r','\n','\x1b[C'].includes(key))&&usable(TOOLS[at],repo,open)};
 }
 
-export function menuLines({repo='',problem='',selected,open=[],width=80,room=0}){
-  const lines=[...banner(width,room),'BranchValet'+(repo?' · '+repo:''),''];
+export function menuLines({repo='',problem='',selected,open=[],width=80,height=24}){
+  const lines=[fitWidth('BranchValet'+(repo?' · '+repo:''),width),''];
   TOOLS.forEach((tool,i)=>{
     const note=open.includes(tool.key)?'already open':!usable(tool,repo)?'needs a GitHub repository':'';
     const row=fitWidth((i===selected?'> ':'  ')+tool.key.toUpperCase()+'  '+tool.name.padEnd(17)+tool.about+(note?' · '+note:''),width);
     lines.push(i===selected?color(row,'30;103'):usable(tool,repo,open)?row:color(row,'90'));
   });
-  lines.push('',...(problem?[...wrapAnsi(problem,Math.max(20,width-1),{hard:true}).split('\n'),'']:[]),fitWidth('↑/↓ move   Enter open   I/D/C/R open directly   q quit',width));
-  return lines;
+  lines.push('',...(problem?[...wrapAnsi(problem,Math.max(20,width-1),{hard:true}).split('\n'),'']:[]),fitWidth('↑/↓ move   Enter open   I/D/C/R open directly   q quit'+(TOOLS[selected].more?'   m more':''),width));
+  // The space of the longest detail, so that nothing moves with the selection. A terminal
+  // without room for all of it gets the first paragraph, or none.
+  const wide=Math.min(92,Math.max(20,width-6)),detail=(tool,parts)=>[...tool.detail.slice(0,parts).flatMap(text=>wrapAnsi(text,wide,{hard:true}).split('\n')),
+    ...(tool.more&&parts>1?[moreLine(tool.more,width-5)]:[])];
+  const longest=parts=>Math.max(...TOOLS.map(tool=>detail(tool,parts).length)),parts=[3,1].find(parts=>lines.length+longest(parts)<height);
+  if(parts){
+    const text=detail(TOOLS[selected],parts).map(line=>'  '+color('│','36')+' '+line);
+    lines.splice(3+TOOLS.length,0,...text,...Array(longest(parts)-text.length).fill(''),'');
+  }
+  return [...banner(width,height-lines.length),...lines];
 }
 
 async function openNow(folder){
@@ -51,7 +74,7 @@ export function chooseTool({root,repo='',problem}){
   function draw(){
     if(done)return;
     const width=stdout.columns||80;
-    clear();stdout.write(menuLines({repo,problem:problem?.text,selected,open,width,room:(stdout.rows||24)-12}).join('\n'));
+    stdout.write('\x1b[H'+menuLines({repo,problem:problem?.text,selected,open,width,height:stdout.rows||24}).map(line=>'\x1b[K'+line).join('\n')+'\x1b[J');
   }
   return new Promise(resolve=>{
     function leave(tool){done=true;clearTimeout(timer);stdin.off('data',onKey);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();clear();resolve(tool);}
@@ -61,6 +84,7 @@ export function chooseTool({root,repo='',problem}){
         const next=press(key,selected,repo,open);
         selected=next.selected;
         if(next.quit)return leave();
+        if(next.more)openLink(docsLink(next.more));
         if(next.open)return leave(TOOLS[selected]);
       }
       draw();
@@ -73,7 +97,7 @@ export function chooseTool({root,repo='',problem}){
       timer=setTimeout(look,2000);
     }
     stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',onKey);stdout.on('resize',draw);
-    draw();void look();
+    clear();draw();void look();
   });
 }
 

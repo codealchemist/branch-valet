@@ -16,7 +16,6 @@ const exec=promisify(execFile);
 const quiet=async(file,args,timeout=15000)=>(await exec(file,args,{timeout,maxBuffer:16<<20})).stdout.trim();
 export const runtime=fileURLToPath(new URL('../tools/agent-sandbox/bin/agent-runtime.sh',import.meta.url));
 export const signIn=agent=>fileURLToPath(new URL('../tools/agent-sandbox/bin/setup-'+agent+'-auth.sh',import.meta.url));
-export const DOCS='https://github.com/codealchemist/branch-valet/blob/main/docs/first-run.md';
 
 // brew: what Homebrew installs. page: the official instructions to do it by hand.
 export const PROGRAMS={
