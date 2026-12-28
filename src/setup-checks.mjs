@@ -8,9 +8,11 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {MINIMUM,versionProblem} from './docker-version.mjs';
 import {labelPlan} from './labels.mjs';
+import {askShell,notFound} from './new-terminal.mjs';
 import {canWrite} from './project.mjs';
 import {gitWarning} from './push-size.mjs';
 import {toolImages} from './tool-images.mjs';
+import {NAME,installed} from './updates.mjs';
 
 const exec=promisify(execFile);
 const quiet=async(file,args,timeout=15000)=>(await exec(file,args,{timeout,maxBuffer:16<<20})).stdout.trim();
@@ -51,13 +53,17 @@ async function present(program,{run,find,platform}){
 const ok=detail=>({state:'ok',detail}),missing=(detail,more)=>({state:'missing',detail,...more});
 const firstLine=error=>String(error.stderr||error.message).trim().split('\n').at(-1).slice(0,200);
 // Checks one step. again has the results so far, because agents need Docker first.
-export function checks({project={},agents=[],run=quiet,find=which,platform=process.platform,exists=existsSync,database=async()=>(await import('./security.mjs')).advisories.current(),shared=async()=>[]}={}){
+export function checks({project={},agents=[],run=quiet,find=which,platform=process.platform,exists=existsSync,database=async()=>(await import('./security.mjs')).advisories.current(),shared=async()=>[],command=process.argv[1],terminal=async()=>installed()?askShell(NAME):null}={}){
   const tools={run,find,platform},exist=(...args)=>run('docker',args).then(()=>true,error=>{
     if(/no such/i.test(String(error.stderr||error.message)))return false;
     throw error;
   });
   const all={
-    node:async()=>ok(process.versions.node),
+    // An installed copy also has to be there in the next terminal.
+    async node(){
+      const missing=notFound(NAME,command,await terminal());
+      return missing?{state:'warning',detail:process.versions.node+' · '+missing.short}:ok(process.versions.node);
+    },
     async git(){
       if(!await present('git',tools))return missing('not installed');
       const version=(await run('git',['--version'])).replace(/^git version /,''),warning=await gitWarning(async(file,args)=>({stdout:await run(file,args)}),platform);

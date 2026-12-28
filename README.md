@@ -80,7 +80,7 @@ cd my-project
 branch-valet
 ```
 
-`my-project` is any folder of a repository that is on GitHub. No path is needed.
+`my-project` is any folder of a repository that is on GitHub. No path is needed. If you use nvm, run `nvm alias default 26` first, so that [new terminals find the command](docs/first-run.md#if-something-fails).
 
 **The first time in a repository**, a screen lets you choose your agents and shows what is missing: Git, the GitHub CLI, Docker Desktop (4.86.0 or later), Python 3, the Docker images, the sign-ins and the labels on GitHub. It can install the programs with Homebrew or send you to their official pages, and asks before each change. See [the first time](docs/first-run.md).
 

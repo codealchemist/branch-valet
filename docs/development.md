@@ -40,7 +40,7 @@ The tests read your personal settings unless `DISPATCH_STATE_DIR` is set. Unset 
 npm run install:local
 ```
 
-This packs the checkout as npm would publish it, installs that package globally in place of any other copy, and says whether it worked. It opens nothing. Then go into any repository and run `branch-valet`. Run the script again after each change. Nothing is published.
+This packs the checkout as npm would publish it, installs that package globally in place of any other copy, and says whether it worked and whether a new terminal finds the command. It opens nothing. Then go into any repository and run `branch-valet`. Run the script again after each change. Nothing is published.
 
 It stops if a console or an agent of the installed copy is running.
 

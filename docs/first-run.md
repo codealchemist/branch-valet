@@ -25,7 +25,7 @@ You do not need Claude Code or Codex on your computer: both come inside the Dock
 
 | Step | What is checked | What it can do for you |
 | --- | --- | --- |
-| Node.js | Version 26 or later | Nothing. Install it from [nodejs.org](https://nodejs.org) before BranchValet |
+| Node.js | Version 26 or later, and whether a new terminal finds `branch-valet` | Nothing. Install it from [nodejs.org](https://nodejs.org) before BranchValet |
 | Git | Installed, and new enough for [large pushes](../README.md#push-size) | Install it |
 | GitHub CLI | Installed, recent and signed in | Install or update it, and open `gh auth login` |
 | Docker Desktop | Installed, running, version 4.86.0 or later | Install or update it, and open the app |
@@ -58,6 +58,7 @@ The start menu opens. **No agent starts by itself: [Auto Send](../README.md#star
 
 ## If something fails
 
+- **A new terminal answers `command not found: branch-valet`.** With a version manager such as nvm, a global package belongs to the Node.js version that installed it, and the new terminal opened another one. Run `nvm alias default 26` once and open a new terminal, or `nvm use 26` in each terminal. If a project has an `.nvmrc` with another version and your shell follows it, run `nvm use 26` there before `branch-valet`. Without nvm, add the `bin` folder inside the answer of `npm prefix -g` to your `PATH`.
 - **The screen says that a program is missing, but you just installed it.** Open a new terminal, so that it reads the new `PATH`, and run `branch-valet` again.
 - **Docker Desktop does not answer.** Open it and check whether it waits for you to accept its terms or to finish an update.
 - **The labels cannot be created.** Your GitHub account needs write access to the repository, and a fine-grained token needs **Issues → Read and write**.

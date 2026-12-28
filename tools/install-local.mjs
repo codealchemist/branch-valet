@@ -7,8 +7,8 @@ import {mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {askShell,notFound} from '../src/new-terminal.mjs';
 import {short} from '../src/project.mjs';
-import {which} from '../src/setup-checks.mjs';
 import {NAME,home,inUse,npmOf} from '../src/updates.mjs';
 
 const exec=promisify(execFile),npm=npmOf();
@@ -33,10 +33,9 @@ async function main(){
     console.log('3/3 Checking the command');
     const answer=(await exec(command,['--version'],{cwd:temp})).stdout.trim();
     if(answer!==version||JSON.parse(readFileSync(join(target,'package.json'),'utf8')).version!==version)throw Error('The installed command answers '+(answer||'nothing')+' in place of '+version+'.');
-    console.log('\n✓ BranchValet '+version+' is installed.');
+    const shell=await askShell(NAME),missing=notFound(NAME,command,shell);
+    if(missing)console.log('\n! BranchValet '+version+' is installed, but not ready to use.\n'+missing.problem+'\n'+missing.fix);
+    else console.log('\n✓ BranchValet '+version+' is installed.'+(shell?' A new terminal finds it.':' Your shell did not say whether a new terminal finds it.')+'\nTo try it, go into a repository and run: '+NAME);
   }finally{rmSync(temp,{recursive:true,force:true});}
-  const first=which(NAME);
-  if(first!==command)console.log(first?'Your terminal runs another copy first: '+short(first):'Add '+short(join(prefix,'bin'))+' to your PATH to run it by its name.');
-  console.log('To try it, go into a repository and run: '+NAME);
 }
 main().catch(error=>{console.error('\n✗ It was not installed. '+(error.stderr||error.message).trim());process.exitCode=1;});
