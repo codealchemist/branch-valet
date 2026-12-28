@@ -30,7 +30,8 @@ import {cancelAgent} from "./resource-scheduler.mjs";
 import {busyText,capacity,freeSlots} from "./agent-capacity.mjs";
 import {jobFor,jobsNow,longStatus,turnText} from "./turn-view.mjs";
 import {resourceStats} from "./resource-stats.mjs";
-import {usage,ready,rework,control,status as runtimeStatus} from "./pr-runtime.mjs";
+import {usage,ready,rework,control,status as runtimeStatus,withoutStages} from "./pr-runtime.mjs";
+import {createInterface} from "node:readline";
 import {createConsole,consoleWork} from "./pr-console.mjs";
 import {analyze,runTests,discuss as discussPr} from "./pr-workers.mjs";
 import {diagnostic,prLog} from "./pr-log.mjs";
@@ -61,6 +62,7 @@ import fs from "node:fs";
 import {spawn,execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {gitWarning} from "./push-size.mjs";
+import {dockerProblem} from "./docker-version.mjs";
 import {openUsage,usageOpen} from "./usage-server.mjs";
 import {refresh} from "./usage.mjs";
 import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
@@ -75,7 +77,7 @@ let cfg={pollIntervalSeconds:60,maxIssues:100,agentCommands:{}};
 try { if (fs.existsSync(cfgPath)) cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgPath, "utf8")) }; } catch (e) { console.error(e.message); process.exit(2); }if(!Number.isFinite(cfg.pollIntervalSeconds)||cfg.pollIntervalSeconds<15){console.error("Poll interval minimum is 15 seconds.");process.exit(2);}
 const localStatePath=path.join(dispatcherRoot,".dispatcher-state.json");
 try{const saved=JSON.parse(fs.readFileSync(localStatePath,"utf8"));if(typeof saved.autoDispatch==="boolean")cfg.autoDispatch=saved.autoDispatch;}catch(e){if(e.code!=="ENOENT"){console.error("Could not read dispatcher state: "+e.message);process.exit(2);}}
-const s={repo:"",issues:[],sel:0,paused:false,autoDispatch:cfg.autoDispatch===true,launching:false,autoScheduling:false,recovered:false,polling:false,last:"starting",error:"",runners:new Map(),sessionIssues:new Set(),recoveryIssues:new Set(),containerStates:{},containerOps:new Set(),containerTasks:new Map(),containerDetails:null,msg:"",msgUntil:0,menuIndexes:[0,0,0],menuRow:0,menuMode:"main",pendingAgent:"",labelPicker:null,errorViewer:null,errorLoading:false,issueDetails:null,detailsFor:null,detailsVersion:null,detailsLoading:false,detailScroll:0,detailRequest:0,detailCache:new Map(),discussion:false,codexAuthReady:null,codexSetupRunning:false,claudeAuthReady:null,claudeSetupRunning:false};
+const s={repo:"",issues:[],sel:0,paused:false,autoDispatch:cfg.autoDispatch===true,launching:false,autoScheduling:false,recovered:false,polling:false,last:"starting",error:"",runners:new Map(),sessionIssues:new Set(),recoveryIssues:new Set(),containerStates:{},resetHeld:new Map(),containerOps:new Set(),containerTasks:new Map(),containerDetails:null,msg:"",msgUntil:0,menuIndexes:[0,0,0],menuRow:0,menuMode:"main",pendingAgent:"",labelPicker:null,errorViewer:null,errorLoading:false,issueDetails:null,detailsFor:null,detailsVersion:null,detailsLoading:false,detailScroll:0,detailRequest:0,detailCache:new Map(),discussion:false,codexAuthReady:null,codexSetupRunning:false,claudeAuthReady:null,claudeSetupRunning:false};
 const stats=resourceStats(["Machine"],interactive?usage:null,draw);
 const sample=()=>stats.sample();
 // Open PRs linked to the listed issues. Read after each poll, without delaying it.
@@ -319,8 +321,14 @@ function prConsole(view,prefix,options){
   if(text&&text!==view.said&&s.review!==view&&!s.discussion){view.said=text;return msg(prefix+text);}
   view.said=text;draw();
  };
- return view.app=createConsole({repo:s.repo,background:consoleJobs(s.repo),work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),saveOutput:saveLog,paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready,
+ return view.app=createConsole({repo:s.repo,background:consoleJobs(s.repo),work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),saveOutput:saveLog,paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready:readyHere,
   open:item=>openUrl(item.url),talk:(...args)=>inTerminal(()=>discussPr(...args)),inTerminal,...options});
+}
+// A pull request can also be the first to need the container after another repository.
+async function readyHere(provider){
+ const agent="agent:"+provider;
+ if((await refreshContainerStatus(agent)).other&&!await ensureRuntime(agent))throw Error(s.resetHeld.has(agent)?"The "+provider+" container has unsaved work of another repository. Open its Containers menu and press 1 to decide.":s.msg);
+ return ready(provider);
 }
 function reviewView(issue,pr){
  if(reviews.has(pr.number))return reviews.get(pr.number);
@@ -407,13 +415,18 @@ async function managePr(provider,action){
  if(action==="shell")return inTerminal(()=>control(provider,action));
  if(s.containerOps.has(agent))throw Error(agent+" is "+(s.containerStates[agent]?.operation||"busy")+".");
  if(["stop","force-stop","restart","force-restart"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
+ const signedIn=async()=>{await (provider==="claude"?checkClaudeAuth():checkCodexAuth());await loadRuntimeSessions();maybeAutoDispatch();};
+ // Replacing the container of another repository takes long, so it shows its steps.
+ if(["start","force-start"].includes(action)&&s.containerStates[agent]?.other){
+  s.resetHeld.delete(agent);
+  if(!await startRuntimeContainer(agent,action))throw s.startError||Error("The "+provider+" container is busy.");
+  return signedIn();
+ }
  s.containerOps.add(agent);
  try{return await (action==="setup"?inTerminal(()=>control(provider,action)):control(provider,action));}
  finally{
   s.containerOps.delete(agent);await refreshContainerStatus(agent);
-  if(["start","setup","restart","force-restart"].includes(action)&&s.containerStates[agent]?.agent==="running"){
-   await (provider==="claude"?checkClaudeAuth():checkCodexAuth());await loadRuntimeSessions();maybeAutoDispatch();
-  }
+  if(["start","force-start","setup","restart","force-restart"].includes(action)&&s.containerStates[agent]?.agent==="running")await signedIn();
  }
 }
 // Fixes pushed from the review go back to review instead of to the agent.
@@ -603,7 +616,8 @@ function statusFor(q, requested) {
  else if(s.launching)work.reason="Preparing another launch.";
  else if(agent&&agentFull(agent,"development"))work.reason=agentFull(agent,"development");
  else if(state?.operation)work.reason=agent+" is "+state.operation+".";
- else if(state?.outdated&&state.agent==="running")work.reason="Outdated image. Restart "+agent+" from Containers.";
+ else if(state?.other&&s.resetHeld.has(agent))work.reason="The "+runtimeProvider(agent)+" container has unsaved work of "+state.other+". Open its Containers menu and press 1 to decide.";
+ else if(state?.outdated&&state.agent==="running"&&!state.other)work.reason="Outdated image. Restart "+agent+" from Containers.";
  else if(state?.agent==="unknown")work.reason="Cannot read Docker state.";
  return work;
 }
@@ -731,7 +745,7 @@ function menuRows(){
   const agent=s.pendingAgent,{up,busy,all,unstoppable}=powerState(agent);
   const activity=latestRunnerForAgent(agent);
   const power=s.forcePower||"stop";
-  if(s.forceStop)return [[backButton,{label:"Force "+power,shortcut:"y",disabled:busy,action:()=>{s.forceStop=null;s.menuIndexes=[0,0,0];setContainerPower(agent,"force-"+power);}}]];
+  if(s.forceStop)return [[backButton,{label:power==="start"?"Destroy it and start clean":"Force "+power,shortcut:"y",disabled:busy,action:()=>{s.forceStop=null;s.menuIndexes=[0,0,0];setContainerPower(agent,"force-"+power);}}]];
   return [
    [{label:"Start containers",shortcut:"1",disabled:busy||all,action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:unstoppable,action:()=>setContainerPower(agent,"stop")},{label:"Restart containers",shortcut:"r",disabled:unstoppable,action:()=>setContainerPower(agent,"restart")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
    [{label:"Open shell",shortcut:"4",disabled:!up,action:()=>openContainerShell(agent)},{label:"Agent activity",shortcut:"5",disabled:!activity?.logfile,action:()=>viewAgentActivity(agent)},loginButton(agent),backButton],
@@ -974,7 +988,7 @@ function draw(){
   s.labelPicker?"Esc cancels label changes.":
   s.menuMode==="auto"?autoQuestion():
   s.menuMode==="confirm"?s.confirm.title:
-  s.forceStop?s.forceStop+(s.forcePower==="restart"?". Restart anyway?":". Stop anyway?"):
+  s.forceStop?s.forceStop+({restart:". Restart anyway?",start:". Destroy it anyway?"}[s.forcePower]||". Stop anyway?"):
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
   focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":"Press w to choose a local agent.");
  a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:pullWork.leaving?quitNotice(pullWorkJobs(holding(pullWork.busy)),w):hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
@@ -1089,7 +1103,8 @@ async function refreshContainerStatus(agent){
  try{
   const out=(await exec(runtimeCommand(agent),["status",runtimeProvider(agent)],{cwd:project,timeout:10000})).stdout.trim().split("|");
   if(s.containerStates[agent]!==previous&&operation!==s.containerStates[agent]?.operation)return s.containerStates[agent];
-  s.containerStates[agent]={agent:out[0]||"missing",proxy:out[1]||"missing",outdated:out[2]==="true"};
+  s.containerStates[agent]={agent:out[0]||"missing",proxy:out[1]||"missing",outdated:out[2]==="true",other:out[3]||""};
+  if(!out[3])s.resetHeld.delete(agent);
   if(out[0]==="running")connectBlender(runtimeProvider(agent));
  }catch(e){if(s.containerStates[agent]!==previous&&operation!==s.containerStates[agent]?.operation)return s.containerStates[agent];s.containerStates[agent]={agent:"unknown",proxy:"unknown",error:clip(e.stderr||e.message,80)};}
  if(s.containerStates[agent].agent!=="running")s[runtimeProvider(agent)+"AuthReady"]=null;
@@ -1107,7 +1122,8 @@ async function setContainerPower(agent,action){
  if(action!=="start"&&pullBusy(agent))return msg("Wait for the pull request work of "+agent+" to finish. p shows it.");
  if(action!=="start"&&draftingWith(agent))return msg("Wait until "+agent+" has finished drafting or analyzing issues.");
  if(action!=="stop"&&action!=="force-stop"){
-  const ok=await startRuntimeContainer(agent,action);if(ok){msg(agent+" containers "+(action==="start"?"started.":"restarted."));if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
+  s.resetHeld.delete(agent);
+  const ok=await startRuntimeContainer(agent,action);if(ok){if(!s.wasReset)msg(agent+" containers "+(action.endsWith("restart")?"restarted.":"started."));if(agent==="agent:claude")await checkClaudeAuth();if(agent==="agent:codex")await checkCodexAuth();maybeAutoDispatch();}return;
  }
  s.containerOps.add(agent);s.containerStates[agent]={...(s.containerStates[agent]||{}),operation:"stopping"};draw();
  try{await exec(runtimeCommand(agent),[action,runtimeProvider(agent)],{cwd:project,timeout:300000});msg(agent+" containers stopped.");}
@@ -1118,16 +1134,30 @@ async function setContainerPower(agent,action){
 }
 // Only leftover processes are in the way, not a task.
 function offerForce(agent,action,e){
- if(e.code!==3||!["stop","restart"].includes(action)||s.menuMode!=="container-mode"||s.pendingAgent!==agent)return false;
- s.forceStop=clip(e.stderr.trim(),140);s.forcePower=action;s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;return true;
+ // The container of another repository has work that is nowhere else.
+ const lost=e.code===4;
+ if(lost)s.resetHeld.set(agent,withoutStages(e.stderr));
+ if(!lost&&(e.code!==3||!["stop","restart"].includes(action))||s.menuMode!=="container-mode"||s.pendingAgent!==agent)return false;
+ s.forceStop=clip(withoutStages(e.stderr),lost?400:140);s.forcePower=lost?"start":action;s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;return true;
 }
 async function startRuntimeContainer(agent,action="start"){
  const active=s.containerTasks.get(agent);if(active)return active;
+ s.startError=null;
  if(s.containerOps.has(agent))return false;
  const task=(async()=>{
-  s.containerOps.add(agent);s.containerStates[agent]={...(s.containerStates[agent]||{}),operation:action==="start"?"starting":"restarting"};draw();
-  try{await exec(runtimeCommand(agent),[action,runtimeProvider(agent)],{cwd:project,timeout:300000});const state=await refreshContainerStatus(agent);if(state.agent!=="running"||state.proxy!=="running")throw new Error("agent or proxy did not reach running state");await loadRuntimeSessions();await cleanMergedSessions();return true;}
-  catch(e){if(!offerForce(agent,action,e))msg("Could not "+(action==="start"?"start":"restart")+" reusable "+agent+" container: "+clip(e.stderr||e.message,90));return false;}
+  s.containerOps.add(agent);s.containerStates[agent]={...(s.containerStates[agent]||{}),operation:action.endsWith("restart")?"restarting":"starting"};draw();
+  try{
+   // The first build of the images takes minutes, so each step shows with its time.
+   const old=s.containerStates[agent].other,started=Date.now(),left=[];let step="";
+   const show=()=>{if(step)msg(step+" · "+Math.round((Date.now()-started)/1000)+" s",30000);};
+   const task=exec(runtimeCommand(agent),[action,runtimeProvider(agent)],{cwd:project,timeout:1200000,maxBuffer:64<<20});
+   createInterface({input:task.child.stderr}).on("line",line=>{if(line.startsWith("::stage ")){step=line.slice(8);if(old)s.containerStates[agent]={...s.containerStates[agent],operation:"creating"};show();}else if(line.startsWith("Not restored"))left.push(line);});
+   const timer=setInterval(show,5000);
+   try{await task;}finally{clearInterval(timer);}
+   s.wasReset=Boolean(old);
+   if(old)msg("The "+runtimeProvider(agent)+" container of "+old+" was destroyed. A clean one runs for "+s.repo+"."+(left.length?" "+left.join(". "):""),left.length?60000:15000);
+   const state=await refreshContainerStatus(agent);if(state.agent!=="running"||state.proxy!=="running")throw new Error("agent or proxy did not reach running state");await loadRuntimeSessions();await cleanMergedSessions();return true;}
+  catch(e){s.startError=e;if(!offerForce(agent,action,e))msg(e.code===4?withoutStages(e.stderr)+". Open its Containers menu and press 1 to decide.":"Could not "+(action.endsWith("restart")?"restart":"start")+" reusable "+agent+" container: "+clip(withoutStages(e.stderr)||e.message,e.code===1?200:90),e.code===4?30000:undefined);return false;}
   finally{s.containerOps.delete(agent);await refreshContainerStatus(agent);}
  })();s.containerTasks.set(agent,task);
  try{return await task;}finally{s.containerTasks.delete(agent);}
@@ -1200,6 +1230,8 @@ async function ensureRuntime(agent){
  const pending=s.containerTasks.get(agent);if(pending)return pending;
  if(s.containerOps.has(agent))return false;
  const status=await refreshContainerStatus(agent);
+ // The clean container for another repository also gets the current image.
+ if(status.other)return !s.resetHeld.has(agent)&&startRuntimeContainer(agent);
  if(status.outdated&&status.agent==="running"){msg("Restart the outdated "+agent+" container from Containers.");return false;}
  if(status.agent==="running"&&status.proxy==="running")return true;
  return startRuntimeContainer(agent);
@@ -1282,13 +1314,15 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
  if(agentFull(agent,"development"))return msg(agentFull(agent,"development"));
  const work=workState(labels(q),Object.keys(cfg.agentCommands),agent);
  if(work.reason||work.resume!==resume)return msg(work.reason||"Issue status changed. Refresh first.");
- if(s.containerStates[agent]?.outdated&&s.containerStates[agent].agent==="running")return msg("Restart the outdated "+agent+" container before launching.");
+ if(s.containerStates[agent]?.outdated&&s.containerStates[agent].agent==="running"&&!s.containerStates[agent].other)return msg("Restart the outdated "+agent+" container before launching.");
  const spec=cfg.agentCommands&&cfg.agentCommands[agent];
  if(!spec||typeof spec.command!=="string"||!Array.isArray(spec.args))return msg("No work command configured for "+agent+".");
  if(!await ensureRuntime(agent))return;
  if(agent==="agent:claude"&&!await checkClaudeAuth())return msg("Complete Claude sign-in from the container menu first.");
  if(agent==="agent:codex"&&!await checkCodexAuth())return msg("Complete Codex sign-in from the container menu first.");
- if(resume&&!workflow(s.repo,q.number).read().held){
+ // Work of this computer can go on without its session: a clean container has none.
+ const known=resume&&workflow(s.repo,q.number).read();
+ if(resume&&!known.held&&!known.events?.length){
   try{await exec(runtimeCommand(agent),["has-work",runtimeProvider(agent),s.repo,String(q.number)],{cwd:project,timeout:10000});}
   catch{return msg("Cannot verify a saved work session for "+agent+" #"+q.number+". Check the workspace before requeueing.");}
  }
@@ -1881,7 +1915,7 @@ export const useReviewPosts=posts=>{heldReviews=posts;};
 export {queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
-try{s.repo=await repo();}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
+try{s.repo=await repo();process.env.BRANCH_VALET_REPO=s.repo;}catch(e){console.error("Could not find GitHub repository. Authenticate gh and set origin in "+project+".\n"+(e.stderr||e.message));process.exit(1);}
 if(!process.stdin.isTTY||!process.stdout.isTTY){console.error("Interactive TTY required.");process.exit(2);}
 try{
  const {others,close}=await openConsole({repo:s.repo,folder:project});
@@ -1889,6 +1923,7 @@ try{
  if(others.length){process.stdout.write(openWarning(others));if(await nextKey()!=="y")process.exit(0);}
 }catch(e){msg("Could not check for other open consoles: "+e.message,15000);}
 gitWarning().then(text=>text&&msg(text,30000));
+dockerProblem().then(text=>text&&msg(text,30000));
 try{await ensureStandardLabels();}catch(e){console.error("Could not create or list standard issue labels. Ensure the GitHub credentials can write repository labels.\n"+(e.stderr||e.message));process.exit(1);}
 const handleShutdown=()=>{if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)return;cleanup();process.exit(0);};
 process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);

@@ -11,9 +11,9 @@ BranchValet host (Issues console and PR Dispatcher)
   ├─ Git transport ── fetches and pushes; copies commits to and from the agents
   ├─ PR test pipeline ── networked dependency installer ── offline test worker
   │
-  ├─ Claude agent ── Claude internal network ── Claude proxy ── Claude egress network ── GitHub + Anthropic
+  ├─ Claude agent ── Claude internal network ── Claude proxy ── Claude egress network ── Anthropic
   │
-  ├─ Codex agent ─── Codex internal network ─── Codex proxy ─── Codex egress network ─── GitHub + OpenAI
+  ├─ Codex agent ─── Codex internal network ─── Codex proxy ─── Codex egress network ─── OpenAI
   │
   └─ Shared Blender queue ── temporary headless worker (no external network)
 ```
@@ -27,7 +27,7 @@ The [runtime launcher](../tools/agent-sandbox/bin/agent-runtime.sh) sets proxy e
 | Operation | Credentials and data |
 | --- | --- |
 | Host console | Uses your GitHub CLI token for every GitHub read and write, never passing it to a container. The host also controls Docker. |
-| Git transport | Fetches and pushes run on the host in a private bare repository under `~/.branch-valet/git` ([`git-transport.mjs`](../src/git-transport.mjs)), with the token supplied by `gh auth git-credential`. Commits are copied to and from the container through `docker exec`. The bare repository has no checkout and ignores hooks and global Git configuration, so nothing an agent writes runs on the host. Pushes never force, and send exactly the commit ID that passed the checks. |
+| Git transport | Fetches and pushes run on the host in a private bare repository under `~/.branch-valet/git` ([`git-transport.mjs`](../src/git-transport.mjs)), with the token supplied by `gh auth git-credential`. Commits are copied to and from the container through `docker exec`. The bare repository has no checkout and ignores hooks and global Git configuration, so nothing an agent writes runs on the host. The diff that the Security step reads and the package that the tests run come from it too, not from the agent's checkout, where Git settings could hide a change. The package is written file by file from the commit, without `git archive`, which obeys attributes in the repository. Pushes never force, and send exactly the commit ID that passed the checks. |
 | Private data | Every unpushed commit and the PR summary are scanned on the host before the security review and again right before the push. The Privacy step asks about personal data, and the Security step about keys and credentials before anything else. See [privacy check](#privacy-check). |
 | Decisions after a merge | An accepted finding belongs to one commit and one base. When the base branch moves before the push, the runner merges it, forgets every accepted finding of that work, and runs the privacy, security and test steps again on the result. |
 | CI files | Changes to `.github/workflows` or `.github/actions` need their own confirmation after the security review. The host compares them again right before the push and refuses content you did not accept. Files already on the PR or merged from the base branch are not asked about again. |
@@ -45,7 +45,7 @@ The [runtime launcher](../tools/agent-sandbox/bin/agent-runtime.sh) sets proxy e
 | PR **D** discussion | The host copies review context and the diff to a temporary directory. Claude gets Read or Codex runs read-only. The CLI gets no GitHub token. The snapshot is removed on exit. Provider history can persist. |
 | PR **R** follow-up | The dispatcher provides a separate persistent checkout and handles publication after verification. With Auto Send on, the label `test:changes-needed` or `review:changes-requested` starts it without a key. GitHub decides [who can set those labels](labels.md#test-result-labels). Only comments and reviews by [people with a role in the repository](#who-can-take-part), and by Copilot, reach the agent, as untrusted data. |
 | PR **D → e** edit discussion | Uses the persistent PR checkout. The CLI gets no GitHub token; the review context includes linked issues. Its commits go through the Review update pipeline: privacy and security checks, isolated tests, then the host pushes and comments. |
-| Live test (**b**) | The app runs from the checked commit in a container with the sandbox limits (read-only root, no capabilities, 1 GB memory) on an internal network with no internet access. A host relay on `127.0.0.1` forwards one random port through `docker exec`; Docker publishes no port. The app's pages run in a throwaway Chromium-family profile, isolated from your normal browser session. A PR head only gets its base dependencies, installed without lifecycle scripts. |
+| Live test (**b**) | The app runs from the checked commit in a container with the sandbox limits (read-only root, no capabilities, 1 GB memory) on an internal network with no internet access. A host relay on `127.0.0.1` forwards one random port through `docker exec`; Docker publishes no port. The app's pages run in a throwaway Chromium-family profile, isolated from your normal browser session. A [proxy on the host](../src/live-proxy.mjs) lets that browser reach only the address of the test: no internet, no other service on this computer or your network. Do not type personal data or browse elsewhere in that window. A PR head only gets its base dependencies, installed without lifecycle scripts. |
 | Review publication | The host posts reviews as comments with your token. It never submits an approval or change request. The owner approves and merges. |
 
 The host token is the only GitHub credential. Everything the consoles publish appears under your account. Reviews publish model-generated text automatically. Inspect sensitive changes before starting a review.
@@ -54,19 +54,18 @@ The [test pipeline](../src/pr-workers.mjs) downloads manifests from the selected
 
 ## Who controls the policy?
 
-The [proxy image](../tools/agent-sandbox/proxy.Dockerfile) contains the [Squid rules](../tools/agent-sandbox/proxy/squid.conf). The agent has no mount of the proxy configuration and no Docker daemon socket. Under this configuration, a process in the agent cannot edit the proxy's rules, restart the proxy, or attach itself to an internet-enabled network through Docker. The host dispatcher retains Docker control. Treat its source, Docker daemon and images as trusted infrastructure.
+The [proxy image](../tools/agent-sandbox/proxy.Dockerfile) contains the [Squid rules](../tools/agent-sandbox/proxy/squid.conf). The agent has no mount of the proxy configuration and no Docker daemon socket. Under this configuration, a process in the agent cannot edit the proxy's rules, restart the proxy, or attach itself to an internet-enabled network through Docker. The host dispatcher retains Docker control. Treat its source, Docker daemon and images as trusted infrastructure. The launcher refuses a Docker version with [known ways out of a container](../tools/agent-sandbox/README.md#build-and-launch), and base images and agent tools have [exact versions](updates.md).
 
-Both containers run as unprivileged users with read-only root filesystems, all Linux capabilities dropped and privilege escalation disabled. The agent has writable workspace, home and exchange volumes, plus temporary storage. Stopping a container preserves its volumes. Issue and PR tasks for one provider share that environment. Separate directories and conversations do not isolate processes running as the same user. Treat the entire provider container as one trust boundary.
+Both containers run as unprivileged users with read-only root filesystems, all Linux capabilities dropped and privilege escalation disabled. The agent has writable workspace, home and exchange volumes, plus temporary storage. Stopping a container preserves its volumes. A container works for one repository at a time. For another one, it is destroyed with its volumes, and only the sign-in is kept. See [changing repositories](container-reset.md). Issue and PR tasks of that repository share the environment. Separate directories and conversations do not isolate processes running as the same user. Treat the entire provider container as one trust boundary.
 
 Squid allows HTTPS CONNECT tunnels on port 443 to these destinations and denies other requests by default.
 
 | Scope | Allowed destinations |
 | --- | --- |
-| Both providers | `github.com`, `api.github.com`, `uploads.github.com`, `codeload.github.com`, `.githubusercontent.com` |
 | Claude only | `api.anthropic.com`, `claude.ai`, `platform.claude.com` |
 | Codex only | `api.openai.com`, `auth.openai.com`, `chatgpt.com` |
 
-The npm registry is outside this runtime allowlist. Image builds and temporary npm installers use separate network access. To change policy, review the launcher and Squid rules together, then rebuild and restart the affected provider through the dispatcher. Avoid granting the agent Docker access to fix a connection problem.
+GitHub and the npm registry are outside this runtime allowlist. Image builds and temporary npm installers use separate network access. To change policy, review the launcher and Squid rules together, then rebuild and restart the affected provider through the dispatcher. Avoid granting the agent Docker access to fix a connection problem.
 
 ## Who can take part
 
@@ -87,7 +86,7 @@ The author is checked again right before an agent starts. If GitHub does not say
 
 ## Prompt injection and remaining risks
 
-Treat issue bodies, comments, pull requests, dependencies and repository scripts as untrusted. For example, if a malicious build script tries to upload files to an unrelated website, the proxy denies that destination. The same script could still read files available to the agent or send data to a permitted service. Squid sees the requested hostname and port. It cannot inspect the encrypted GitHub repository path. Agents hold no GitHub token, so through GitHub they can only read public data.
+Treat issue bodies, comments, pull requests, dependencies and repository scripts as untrusted. For example, if a malicious build script tries to upload files to an unrelated website, the proxy denies that destination. The same script could still read files available to the agent or send data to a permitted service. Squid sees the requested hostname and port. It cannot see what is sent to a permitted one, so data can still reach the model provider. Agents hold no GitHub token and cannot reach GitHub.
 
 - Use a fine-grained token limited to the target repositories, with Contents, Issues and Pull requests write and no Workflows permission. A classic token works too, but it reaches every repository you can access. See [agent configuration](../README.md#agent-configuration).
 - Protect the default branch with a ruleset that requires a reviewed PR and allows no bypass, so no token can change it directly.
@@ -105,7 +104,7 @@ The provider row combines the agent and proxy states. Authentication is checked 
 | Agent | Proxy | Display and effect |
 | --- | --- | --- |
 | Running | Running | RUNNING. The provider has its expected network path. |
-| Running | Stopped or missing | PARTIAL. Local processes may continue, but model and GitHub requests through the proxy fail. |
+| Running | Stopped or missing | PARTIAL. Local processes may continue, but model requests through the proxy fail. |
 | Stopped or missing | Running | PARTIAL. The proxy cannot perform issue work on its own. |
 | Neither running | Neither running | STOPPED, or MISSING if both containers are absent. |
 

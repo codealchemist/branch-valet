@@ -121,7 +121,7 @@ test('a release is one pull request with the version and the changelog, tagged a
   assert.match(await show('release/v1.1.0','CHANGELOG.md'),/## v1\.1\.0 \(2030-01-02\)\n\nAbout this release\.\n\n### Features\n\n- \*\*Change 10\*\* \(PR .*, issue .*\): Text of 10\.\n\n### Fixes/);
   assert.doesNotMatch(item.body,/agent says|Because/);assert.doesNotMatch(made.text,/breaking/);
   assert.equal(JSON.parse(checked[0].manifests[0]).version,'1.1.0');
-  assert.equal(checked[0].archive[0],'git');
+  assert.match(checked[0].archive[1][0],/commit-archive\.mjs$/);
   assert.equal(await make().finish(),null,'an open pull request is not tagged');
   assert.equal(releases.length,0);
 

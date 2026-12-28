@@ -31,7 +31,7 @@ import {teeOutput} from './job-logs.mjs';
 import {commentGuide,finalMessage,readable,withoutOldOutput} from './task-output.mjs';
 import {REASONS,explained,guardLog,guardRequest,guardSummary,inspectTests,readReasons,reasonsGuide,unexplained} from './test-guard.mjs';
 import {documentImages,heavyImages,imageList,imageRequest,pathList,screenshotRequest} from './doc-images.mjs';
-import {gitTransport,ciDiff,ciChanges} from './git-transport.mjs';
+import {gitTransport,ciDiff,ciChanges,securityDiff} from './git-transport.mjs';
 
 const exec=promisify(execFile);
 const [container,image,key,action,provider,repo,n,prompt,head,initialHead]=process.argv.slice(2);
@@ -54,9 +54,12 @@ const captures=captureRun(repo,pr?{pr:n}:{issue:n});
 const transport=gitTransport({repo,container,dir});
 const checkout=()=>transport.checkout({kind:action,number:n,branch,expected,edit:Boolean(edit)});
 const run=async (file,args)=>(await exec(file,args,{timeout:220000,maxBuffer:8<<20})).stdout.trim();
-// The agent can leave Git replacements in its checkout, which show another commit than
-// the one that is pushed. No check may follow them.
+// Runs in the agent's checkout, which the agent controls. Good for its state and for
+// merges, never for a check: those use trusted().
 const git=(...args)=>run('docker',[...docker,'git','--no-replace-objects','-c','core.hooksPath=/dev/null',...args]);
+// Every check of a commit reads it on this computer, from the repository that pushes it.
+// In the checkout, Git settings, attributes or replacements could hide part of a change.
+const trusted=transport.read;
 const view=async()=>JSON.parse(await gh(['pr','view',n,'-R',repo,'--json','state,headRefName,headRefOid,baseRefOid,baseRefName,isCrossRepository,isDraft,closingIssuesReferences']));
 // A fork can have a branch with the same name, and its pull request is not ours.
 const pullNumber=async()=>pr?n:JSON.parse(await gh(['pr','list','-R',repo,'--head',branch,'--json','number,isCrossRepository'])).find(item=>!item.isCrossRepository)?.number;
@@ -87,7 +90,7 @@ async function guard(){
   return JSON.parse(await api('commits/'+encodeURIComponent(baseName))).sha;
 }
 let manifests,instructions='';
-const readPair=sha=>Promise.all(['package.json','package-lock.json'].map(name=>git('show',sha+':'+name)));
+const readPair=sha=>Promise.all(['package.json','package-lock.json'].map(name=>trusted('cat-file','blob',sha+':'+name)));
 async function provision(pair,write,worker){
   const builder=fileURLToPath(new URL('../tools/agent-sandbox/bin/prepare-codex-npm.mjs',import.meta.url));
   const task=exec(process.execPath,[builder,repo,container,'-',image,worker],{timeout:(INSTALL_SECONDS+40)*1000,maxBuffer:8<<20});
@@ -150,7 +153,7 @@ async function checkChange(sha,state,stage,submission){
 async function checkTests(sha,state,onto=base){
   const history=state.history||[],last=history.findLastIndex(item=>item.result==='Passed');
   const attempts=proposalStep||edit?[]:history.slice(last+1).filter(item=>item.result==='Failed').slice(-2).map(item=>item.sha);
-  const found=await inspectTests({git,sha,sides:[onto,await remoteHead()],attempts});
+  const found=await inspectTests({git:trusted,sha,sides:[onto,await remoteHead()],attempts});
   const raw=await run('docker',[...docker,'sh','-c','if test -f .git/'+REASONS+'; then head -c 200000 .git/'+REASONS+'; fi']);
   state.testChanges=explained(sha,found,readReasons(raw),state.testChanges);
   return {ok:!unexplained(state.testChanges).length,log:guardLog(state.testChanges),repair:guardRequest(sha,state.testChanges)};
@@ -193,7 +196,7 @@ async function checkSecrets(sha,state,stage,submission){
   stage('Security scan · looking for keys and credentials in every unpublished commit');
   await decideFindings('secrets','Keys and credentials',(await scanPublished(sha,state,submission)).filter(isSecret),sha,state,submission);
 }
-const ciFiles=async sha=>ciChanges(await git(...ciDiff(base,sha)),pr?await git(...ciDiff(expected,sha)):undefined);
+const ciFiles=async sha=>ciChanges(await trusted(...ciDiff(base,sha)),pr?await trusted(...ciDiff(expected,sha)):undefined);
 // Records what an accepted security review allows.
 function accept(state,pending,allowed=pending.items){
   if(oneByOne(pending.kind)){
@@ -215,7 +218,7 @@ async function removalInstructions(kind,items,message){
 // Script, hook and dependency findings for the commits between from and to.
 async function scanRange(from,to,before,after,accepted){
   const [diff,hooks]=await Promise.all([
-    git('diff','--no-ext-diff','--no-textconv','--no-renames','--unified=0',from,to,'--'),
+    trusted(...securityDiff(from,to)),
     run('docker',[...docker,'sh','-ec',String.raw`
     git config --get-all core.hooksPath || test "$?" = 1
     if [ -d .git/hooks ]; then
@@ -261,7 +264,7 @@ async function restoreTests(sha,state,onto,step){
   await checkTests(fixed,state,onto);
   return {sha:fixed,note};
 }
-const remoteHead=()=>pr?expected:git('rev-parse','-q','--verify','refs/remotes/origin/'+branch).catch(()=>'');
+const remoteHead=()=>pr?expected:transport.remote(branch);
 let versionNote='';
 // Prepares the checkout. If it and GitHub both have new commits, applies your
 // choice or pauses for one before any agent work starts.
@@ -439,9 +442,9 @@ async function prepare(state,stage){
 async function findImages(sha){
   let added=[];
   try{
-    const found=await documentImages({git,sha,published:[base,await remoteHead()]});
+    const found=await documentImages({git:trusted,sha,published:[base,await remoteHead()]});
     added=found.added;
-    return {added,heavy:await heavyImages({git,sha,images:found.images,measure:blobs=>run('docker',[...docker,'image-optimize','--check',...blobs])})};
+    return {added,heavy:await heavyImages({git:trusted,sha,images:found.images,measure:blobs=>run('docker',[...docker,'image-optimize','--check',...blobs])})};
   }catch(error){
     const old=[126,127].includes(error.code);
     console.error('Documentation images were not checked: '+(old?'restart the agent containers to get image-optimize.':redact(String(error.stderr||error.message)).trim().slice(-300)));
@@ -580,7 +583,7 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   if(existing)for(const name of [TEST.passed,...answered])await takeLabel(gh,repo,existing,name).catch(()=>{});
   await publishPr(gh,{repo,existing,issue,title,branch,base:baseName,body});
   // They only help you look at the PR, so a problem with them never stops the work.
-  try{publishCaptures(repo,{issue:pr?undefined:n,pr:existing||await pullNumber(),sha,tree:await git('rev-parse',sha+'^{tree}')});}
+  try{publishCaptures(repo,{issue:pr?undefined:n,pr:existing||await pullNumber(),sha,tree:await trusted('rev-parse',sha+'^{tree}')});}
   catch(error){console.error('The local captures were not updated: '+error.message);}
   if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
 }
@@ -674,7 +677,7 @@ async function runProposal(action){
   try{await proposalAction(action);store.passed();}
   catch(error){store.failed(error);throw error;}
 }
-const verify=(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,['docker',[...docker,'git','--no-replace-objects','archive','--format=tar.gz','--prefix=project/',sha]],pair,toLog);
+const verify=async(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,await transport.archive(sha),pair,toLog);
 resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>proposalStep?runProposal(proposalStep):verifyLoop(store,{provider,resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
     try{return await implement(...args);}catch(error){if(edit&&error.pending)error.pending.origin='edit';throw error;}
   },publish,

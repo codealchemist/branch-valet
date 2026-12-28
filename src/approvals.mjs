@@ -36,6 +36,10 @@ export function validateChange(before,after){
   if(!same(lock,newLock))throw Error('Lockfile metadata changed.');
 }
 
+const COMMAND=/child_process|\b(?:exec(?:File)?|spawn|fork)(?:Sync)?\s*\(|\b(?:eval|Function)\s*\(|shell\s*:\s*true|os\.(system|popen)|subprocess\.|Deno\.Command|Bun\.\$|\b(?:curl|wget|powershell|bash|sh)\s+|core\.hooksPath|\b(?:preinstall|postinstall)\b/i;
+// The diff has every file as text, also images and models, where random bytes can look
+// like a short command. In such a line only a longer run of text counts.
+const readableParts=line=>/[\0\ufffd]/.test(line)?line.match(/[^\x00-\x08\x0e-\x1f\x7f\ufffd]{8,}/g)||[]:[line];
 export function alerts(diff,before,after){
   const found=new Set();
   const scripts=pair=>JSON.parse(pair[0]).scripts||{};
@@ -50,8 +54,8 @@ export function alerts(diff,before,after){
       sensitive=/(?:\/)(?:\.git\/hooks|\.githooks|\.husky|\.github\/workflows|\.github\/actions|scripts|hooks)\/|(?:\/)(?:Dockerfile|Makefile|\.npmrc|\.gitmodules|\.gitattributes|\.gitconfig|\.envrc|\.yarnrc|binding\.gyp|(?:vite|webpack|rollup|eslint|jest|vitest)\.config\.)|\.(?:sh|bash|ps1|cmd|bat|zsh)\b/i.test(path);
       if(sensitive)found.add('Execution-sensitive file  '+path);
     }else if(/^(?:new file mode|new mode) (100755|120000)/.test(line))found.add('Executable or symlink  '+path);
-    else if(sensitive&&/^[+-]/.test(line)&&!/^([+]{3}|---) /.test(line))found.add(path+'  '+line);
-    else if(line.startsWith('+')&&/child_process|\b(?:exec(?:File)?|spawn|fork)(?:Sync)?\s*\(|\b(?:eval|Function)\s*\(|shell\s*:\s*true|os\.(system|popen)|subprocess\.|Deno\.Command|Bun\.\$|\b(?:curl|wget|powershell|bash|sh)\s+|core\.hooksPath|\b(?:preinstall|postinstall)\b/i.test(line))
+    else if(sensitive&&/^[+-]/.test(line)&&!/^([+]{3}|---) /.test(line)&&readableParts(line).length)found.add(path+'  '+line);
+    else if(line.startsWith('+')&&readableParts(line).some(part=>COMMAND.test(part)))
       found.add(path+'  '+line.slice(1).trim());
   }
   const lines=[...found].map(x=>clean(x).replace(/\s+/g,' '));

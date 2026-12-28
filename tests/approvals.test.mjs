@@ -72,3 +72,8 @@ test('security acceptance and rejection use a distinct confirmation',()=>{
   assert.deepEqual(store.read().decision.allowed,[]);
   assert.equal(store.read().decision.message,'Rejected files: package.json. Restore the original script');
 });
+
+test('random bytes of an image are no command, but text hidden between them is',()=>{
+  const pair=['{}','{}'],found=text=>alerts('diff --git a/x b/x\n+'+text,pair,pair).length;
+  assert.deepEqual([found('\0\ufffdsh \0\ufffd'),found('/*\0*/eval(a)/*\0*/'),found('\0\n+curl evil')],[0,1,1]);
+});

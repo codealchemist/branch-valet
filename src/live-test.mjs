@@ -5,8 +5,11 @@
 // access. A relay on 127.0.0.1 forwards one random local port to the dev server,
 // one `docker exec` stream per connection, so nothing is published by Docker
 // and the network stays internal. Only the web page reaches the local browser,
-// in a fresh profile without cookies, extensions or sign-ins.
+// in a fresh profile without cookies, extensions or sign-ins. That browser has a proxy
+// that only lets it reach this address, so the page cannot call out through it.
 import {finish,hold} from './docker-cleanup.mjs';
+import {onlyProxy,proxyArgs} from './live-proxy.mjs';
+import {gitTransport} from './git-transport.mjs';
 import {INSTALL_SECONDS} from '../tools/agent-sandbox/bin/npm-install.mjs';
 import {execFile,fork,spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -34,8 +37,8 @@ async function pipe(from,to){
 
 // Chromium-family browsers accept a separate profile folder. Returns a
 // description of what was opened, or null when no supported browser exists.
-export async function openIsolated(url,profile,{platform=process.platform,run=exec,env=process.env}={}){
-  const args=['--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--new-window',url];
+export async function openIsolated(url,profile,proxy,{platform=process.platform,run=exec,env=process.env}={}){
+  const args=['--user-data-dir='+profile,'--no-first-run','--no-default-browser-check',...proxyArgs(proxy),'--new-window',url];
   if(env.DISPATCH_LIVE_BROWSER){
     spawn(env.DISPATCH_LIVE_BROWSER,args,{detached:true,stdio:'ignore'}).unref();
     return env.DISPATCH_LIVE_BROWSER;
@@ -51,18 +54,19 @@ export async function openIsolated(url,profile,{platform=process.platform,run=ex
   return null;
 }
 
-// source: {kind:'checkout', container, dir, sha} copies that commit and the
+// source: {kind:'checkout', repo, container, dir, sha} copies that commit and the
 // installed dependencies from the provider checkout. {kind:'pr', repo, sha,
 // base} downloads the PR head and installs the base dependencies, so it refuses
 // heads that change package manifests.
-export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,docker=args=>exec('docker',args,{timeout:180000,maxBuffer:8<<20}).then(r=>r.stdout)}={}){
+export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,commit=({repo,container,dir,sha})=>gitTransport({repo,container,dir}).archive(sha),docker=args=>exec('docker',args,{timeout:180000,maxBuffer:8<<20}).then(r=>r.stdout)}={}){
   const id=randomUUID(),prefix='live-'+id,app=prefix+'-app';
   const watchdog=fork(fileURLToPath(new URL('./browser-cleanup.mjs',import.meta.url)),[id],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
-  let server,profile,stopped=false;
+  let server,proxy,profile,stopped=false;
   const sockets=new Set();
   async function stop(){
     if(stopped)return;stopped=true;
     for(const socket of sockets)socket.destroy();
+    await proxy?.close();
     await new Promise(resolve=>server?server.close(()=>resolve()):resolve());
     await finish(prefix,{containers:[app],networks:[prefix]},{run:docker});
     watchdog.disconnect();
@@ -77,8 +81,9 @@ export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,doc
     const into=['docker','exec','-i','-w','/tmp/app',app];
     if(source.kind==='checkout'){
       if(!/^[0-9a-f]{40}$/.test(source.sha))throw Error('Invalid commit');
-      onStage('Copying '+source.sha.slice(0,8)+' from the checked checkout');
-      await pipe(['docker','exec','-w',source.dir,source.container,'git','--no-replace-objects','-c','core.hooksPath=/dev/null','archive','--format=tar',source.sha],[...into,'tar','-xf','-']);
+      onStage('Copying '+source.sha.slice(0,8)+' from the private repository');
+      const [command,args]=await commit(source);
+      await pipe([command,...args],[...into,'tar','--strip-components=1','-xzf','-']);
       const deps=(await docker(['exec','-w',source.dir,source.container,'sh','-c','test ! -d node_modules || echo yes'])).trim();
       if(deps){onStage('Copying the approved dependencies');await pipe(['docker','exec','-w',source.dir,source.container,'tar','-cf','-','node_modules'],[...into,'tar','-xf','-']);}
     }else{
@@ -110,10 +115,11 @@ export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,doc
     });
     await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
     const url='http://127.0.0.1:'+server.address().port+'/';
+    proxy=await onlyProxy(url);
     profile=await mkdtemp(join(tmpdir(),'branch-valet-live-'));
-    const browser=await open(url,profile).catch(()=>null);
+    const browser=await open(url,profile,proxy.url).catch(()=>null);
     return {url,browser,
-      reopen:()=>open(url,profile).catch(()=>null),
+      reopen:()=>open(url,profile,proxy.url).catch(()=>null),
       log:()=>docker(['exec',app,'tail','-c','6000','/tmp/server.log']).catch(error=>'Log unavailable · '+error.message),
       stop};
   }catch(error){await stop();throw error;}

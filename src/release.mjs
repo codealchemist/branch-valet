@@ -10,6 +10,7 @@ import {homedir,tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual,promisify} from 'node:util';
+import {archiveCommand} from './commit-archive.mjs';
 import {bareRepository,ciChanges,ciDiff,gitTransport,textPrivacy} from './git-transport.mjs';
 import {branchIssue} from './issue-prs.mjs';
 import {requireMigrated} from './migrate.mjs';
@@ -122,7 +123,7 @@ export function releaseGit({repo,run=exec,scan,root,bare=bareRepository,transpor
     for(const who of ['AUTHOR','COMMITTER'])Object.assign(env,{['GIT_'+who+'_NAME']:IDENTITY.name,['GIT_'+who+'_EMAIL']:IDENTITY.email});
     return {tree,sha:(await feed(['commit-tree',tree,...parents.flatMap(parent=>['-p',parent]),'-F','-'],message,{env})).trim()};
   }
-  const archive=sha=>['git',['--git-dir='+path,'--no-replace-objects','archive','--format=tar.gz','--prefix=project/',sha]];
+  const archive=sha=>archiveCommand(path,sha);
   // Stops unless a commit changes only the version and the changelog.
   async function onlyRelease(base,head,title){
     const problems=await checkRelease({git:host,base,head,title});

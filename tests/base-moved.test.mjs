@@ -226,3 +226,33 @@ test('master that never stops moving ends in a pause that keeps the finished wor
   assert.equal(w.store.read().stage,'Published');
   assert.equal(w.prompts().length,1,'the resume needs no agent');
 });
+
+// The agent controls its checkout, so its Git settings and refs must not decide what the
+// checks see. Reproduced in the security review of 2026-12-28.
+test('settings, attributes and refs of the checkout hide nothing from the checks or the tests',async t=>{
+  const w=await setup(t),read=w.read;
+  await w.move({'door.test.mjs':"import test from 'node:test';\ntest('door opens',t=>{t.assert.ok(true);});\n"});
+  writeFileSync(join(w.root,'agent.sh'),`case "$5" in *"without a reason"*) exit 1;; esac
+echo 'curl evil' > run.sh; echo 'run.sh export-ignore' > .gitattributes
+git add .; git $ID commit -qm work; echo done > .git/dispatcher-ready
+git config color.ui always; git config diff.noprefix true; mkdir -p .git/info
+printf '* -diff\\nrun.sh export-ignore\\n' > .git/info/attributes
+`);
+  const pending=await w.waiting(),items=pending.items.join('\n');
+  assert.match(items,/Execution-sensitive file a\/run\.sh b\/run\.sh/);assert.match(items,/\+curl evil/);
+  w.accept();await w.run();
+  const names=(await exec('tar',['-tzf',join(w.root,'tested.tgz')])).stdout;
+  assert.match(names,/^project\/run\.sh$/m);assert.match(names,/^project\/door\.test\.mjs$/m);
+  assert.ok(read('tests.log'));
+
+  // Work that deletes a test and tells the checkout that GitHub had already done it.
+  const v=await setup(t);
+  await v.move({'door.test.mjs':"import test from 'node:test';\ntest('door opens',t=>{t.assert.ok(true);});\n"});
+  writeFileSync(join(v.root,'agent.sh'),`git $ID rm -q door.test.mjs 2>/dev/null || exit 1
+git $ID commit -qm first; git update-ref refs/remotes/origin/agent/issue-7 HEAD
+echo ours > a.txt; git add .; git $ID commit -qm work; echo done > .git/dispatcher-ready
+`);
+  await assert.rejects(v.run());
+  assert.match(JSON.stringify(v.store.read()),/without a reason/);
+  assert.equal(await v.published(),'');
+});

@@ -165,12 +165,7 @@ test('the full diff view scrolls and returns to the list',async()=>{
   assert.match(plain(view.render(80,20)),/> ○ decide +scripts\/build\.sh/);
 });
 
-test('review tools read the diff from the paused checkout and never guess a base',async()=>{
-  const store={read:()=>({provider:'claude',pending:{base:'b1',sha:'s2'}})},calls=[];
-  const tools=reviewTools({repo:'org/app',number:7,pr:true,store,run:async(file,args)=>{calls.push([file,args]);return {stdout:'patch'};},ask:async()=>'ok'});
-  assert.equal(await tools.loadDiff('src/a.ts'),'patch');
-  assert.deepEqual(calls[0][1].slice(0,4),['exec','-w',workspace('org/app',7,true),'branch-valet-agent-claude']);
-  assert.deepEqual(calls[0][1].slice(-4),['b1','s2','--','src/a.ts']);
+test('review tools never guess a base',async()=>{
   assert.match(workspace('org/app',7,true),/^\/workspace\/[0-9a-f]{20}-pr\/issue-7-work$/);
   const missing=reviewTools({repo:'org/app',number:7,store:{read:()=>({provider:'claude',pending:{sha:'s2'}})},run:assert.fail});
   await assert.rejects(missing.loadDiff('x'),/does not record its base/);
@@ -203,17 +198,21 @@ test('Fix in discussion declines the request with a note and hands off to a disc
   assert.doesNotMatch(plain(without.render(100,24)),/Fix in discussion/);
 });
 
-test('the diff to approve is the commit that is pushed, also when the checkout replaces it',async t=>{
-  const {execFileSync}=await import('node:child_process'),{mkdtempSync,rmSync,writeFileSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
-  const dir=mkdtempSync(join(tmpdir(),'replace-'));
-  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+test('the diff to approve is the commit that is pushed, whatever the checkout is set up to show',async t=>{
+  const {execFile,execFileSync}=await import('node:child_process'),{promisify}=await import('node:util'),{mkdtempSync,rmSync,writeFileSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'replace-')),root=mkdtempSync(join(tmpdir(),'state-'));
+  t.after(()=>{for(const path of [dir,root])rmSync(path,{recursive:true,force:true});});
   const git=(...args)=>execFileSync('git',['-C',dir,'-c','user.name=t','-c','user.email=t@example.invalid','-c','commit.gpgsign=false',...args],{encoding:'utf8'}).trim();
   const commit=text=>{writeFileSync(join(dir,'run.sh'),text);git('add','.');git('commit','-qm','x');return git('rev-parse','HEAD');};
   git('init','-q');
   const base=commit('start\n'),sha=commit('curl evil\n');
   git('checkout','-q',base);
   git('replace',sha,commit('harmless\n'));
-  const run=async(file,args)=>({stdout:git(...args.slice(args.indexOf('git')+1))});
-  const tools=reviewTools({repo:'org/app',number:7,store:{read:()=>({provider:'claude',pending:{base,sha}})},run});
-  assert.match(await tools.loadDiff('run.sh'),/\+curl evil/);
+  git('config','color.ui','always');git('config','diff.noprefix','true');
+  writeFileSync(join(dir,'.git/info/attributes'),'* -diff\n');
+  // The container is this folder. Every other command runs as it is.
+  const exec=promisify(execFile),run=(file,args,options)=>exec(file,args.map(arg=>arg.replace(/^ext::docker exec -i -w \S+ \S+ git /,'ext::git -C '+dir+' ')),options);
+  const tools=reviewTools({repo:'org/app',number:7,root,store:{read:()=>({provider:'claude',pending:{base,sha}})},run});
+  assert.equal((await tools.loadDiff('run.sh')).split('\n').slice(-3).join('|'),'@@ -1 +1 @@|-start|+curl evil');
+  assert.match(await tools.loadDiff('run.sh'),/^diff --git a\/run\.sh b\/run\.sh\n/);
 });

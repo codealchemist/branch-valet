@@ -1,0 +1,9 @@
+{
+  "name": "branch-valet-agent-clis",
+  "private": true,
+  "description": "The agent CLIs of the sandbox image, with exact versions.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.358",
+    "@openai/codex": "0.180.0"
+  }
+}

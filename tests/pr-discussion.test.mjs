@@ -352,7 +352,7 @@ test('live test serves the checked commit and Esc stops it',async t=>{
   assert.match(frame,/throwaway Chromium profile/);
   assert.match(frame,/VITE ready/);
   assert.match(frame,/Stop and push/);
-  assert.deepEqual(events[0],['start',{kind:'checkout',container:'branch-valet-agent-codex',dir:'/workspace/x',sha:'proposal1'}]);
+  assert.deepEqual(events[0],['start',{kind:'checkout',repo:events[0][1].repo,container:'branch-valet-agent-codex',dir:'/workspace/x',sha:'proposal1'}]);
   await app.key('\x1b');
   for(let i=0;i<20&&events.length<2;i++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.deepEqual(events[1],['stop']);

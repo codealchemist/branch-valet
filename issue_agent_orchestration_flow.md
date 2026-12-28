@@ -85,7 +85,9 @@ The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and
 | --- | --- |
 | Routing, commits, PR comments and decisions | GitHub, shared across consoles |
 | Auto Send preference | `.dispatcher-state.json` in the BranchValet checkout |
-| Provider login and issue sessions | Named Docker volumes, retained across container stops |
+| Issue sessions and checkouts | Named Docker volumes, retained across container stops and destroyed when the container [changes repository](docs/container-reset.md) |
+| Provider login | `branch-valet-codex-auth` for Codex. For Claude, its home volume, and a copy in `branch-valet-claude-auth` since the first change of repository |
+| Repository that each agent container works for | `~/.branch-valet/agent-repos` |
 | PR follow-up work | Separate repository key ending in `-pr`, keyed by PR number and provider. Removed after the PR is merged or closed, unless it holds unpublished work. |
 | Issue drafts and decisions | `~/.branch-valet/drafts` |
 | Work, approval and verification records, discussion notes | `~/.branch-valet/verification`, separate for issues and PRs |
@@ -93,7 +95,7 @@ The [PR model](src/pr-model.mjs) combines author labels, linked issue routes and
 | Personal data a project allows | `.branch-valet/privacy.json` in the base branch of the target repository |
 | Running and waiting jobs | `~/.branch-valet/resources`, shared by both consoles |
 | Status, events and requests from Duet | `~/.branch-valet/bridge`, shared by both consoles. It also holds the alert settings, the state labels already sent and the sign-in of the Duet session, which `npm run duet -- clean` deletes |
-| Private copy of the repository for fetches and pushes | `~/.branch-valet/git`. Rebuilt when needed |
+| Private copy of the repository for fetches and pushes | `~/.branch-valet/git`. It also keeps unpublished commits, so do not delete it while work is unfinished |
 | Offline advisory database | `~/.branch-valet/osv`, or the folder in `DISPATCH_OSV_DIR` |
 | PR reports | Process memory keyed by PR number, head and base commits |
 | PR events | `~/.branch-valet/pr-logs/<repository-hash>/<PR>.json`, latest 100 events |

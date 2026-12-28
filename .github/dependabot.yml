@@ -1,0 +1,21 @@
+# New versions wait three days before Dependabot proposes them, so that a bad release can
+# be found and withdrawn first. The wait does not apply to security updates. Urgent fixes
+# go in by hand. See docs/updates.md.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /
+      - /tools/agent-sandbox
+      - /tools/agent-sandbox/clis
+      - /tools/agent-sandbox/browser
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+  - package-ecosystem: docker
+    directory: /tools/agent-sandbox
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3

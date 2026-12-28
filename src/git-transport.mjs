@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {archiveCommand} from './commit-archive.mjs';
 import {POLICY,acceptedHashes,describe,inspectFiles,isSecret,maskDiff,parsePolicy,readText,valueHash} from './privacy.mjs';
 import {checkSize,measure,refused} from './push-size.mjs';
 
@@ -16,6 +17,9 @@ const hash=text=>createHash('sha256').update(text).digest('hex');
 const SHA=/^[a-f0-9]{40}$/;
 // Files that run in CI with repository access.
 export const ciPaths=['.github/workflows','.github/actions'];
+// The change that the Security step reads. --text, because Git leaves out a file that it
+// takes for binary, and a .gitattributes file can say that of any file.
+export const securityDiff=(from,to)=>['diff','--no-color','--text','--no-ext-diff','--no-textconv','--no-renames','--src-prefix=a/','--dst-prefix=b/','--unified=0',from,to,'--'];
 export const ciDiff=(from,to)=>['diff','--raw','--no-abbrev','--no-renames','--no-ext-diff','-z',from,to,'--',...ciPaths];
 
 // The CI files a push would introduce: those that differ from the base branch
@@ -86,7 +90,7 @@ export function bareRepository({repo,run,root}){
   const url='https://github.com/'+repo+'.git',bare=join(root,'git',hash(repo)+'.git');
   const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0'};
   const host=async(...args)=>(await run('git',['--git-dir='+bare,'-c','core.hooksPath=/dev/null',
-    '-c','credential.helper=','-c','credential.helper=!gh auth git-credential',...args],{timeout:300000,maxBuffer:32<<20,env})).stdout;
+    '-c','credential.helper=','-c','credential.helper=!gh auth git-credential',...args],{timeout:300000,maxBuffer:256<<20,env})).stdout;
   const open=()=>run('git',['init','-q','--bare',bare],{timeout:30000,env});
   const exists=id=>host('cat-file','-e',id+'^{commit}').then(()=>true,()=>false);
   // Runs a Git command that reads its input from a pipe, so that private values
@@ -124,7 +128,7 @@ const BLOB_LIMIT=20<<20;
 // Without a container, the commits are made here in the bare repository: see release.mjs.
 export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
   if(container!==null&&!/^[-\w.]+$/.test(container)||!/^\/[-\w./]+$/.test(dir))throw Error('Invalid checkout.');
-  const {url,host,open,exists,feed,collaborators,already,policyAt}=bareRepository({repo,run,root});
+  const {path,url,host,open,exists,feed,collaborators,already,policyAt}=bareRepository({repo,run,root});
   // Each checkout has its own refs, so parallel tasks never contend for them.
   const space='refs/dispatch/'+hash((container??'')+dir).slice(0,16)+'/';
   const inside=(args,options=[])=>run('docker',['exec',...options,'-e','GIT_CONFIG_COUNT=1','-e','GIT_CONFIG_KEY_0=core.hooksPath','-e','GIT_CONFIG_VALUE_0=/dev/null',
@@ -150,6 +154,13 @@ export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
     const [,ours,theirs]=/^DIVERGED ([a-f0-9]{40}) ([a-f0-9]{40})$/m.exec(stdout)||[];
     return ours?{diverged:{ours,theirs}}:{};
   }
+  // Puts a branch that only this computer has back into a new checkout.
+  async function restore(ref,branch){
+    await sync();
+    await host('check-ref-format','--branch',branch);
+    await host('-c','protocol.ext.allow=always','push','-q',peer+'receive-pack .',ref+':refs/heads/'+branch);
+    await inside(['git','switch','-q',branch],['-w',dir]);
+  }
   // Copies one commit out of the checkout. Its ID identifies its content, so
   // this is exactly the commit that passed the checks.
   async function collect(sha){
@@ -158,6 +169,19 @@ export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
     if(container===null)return;
     await host('-c','protocol.ext.allow=always','fetch','-q','--no-tags','--no-write-fetch-head',peer+'upload-pack .',sha);
   }
+  // Runs a Git command here, never in the checkout, where the agent can change the
+  // configuration and the attributes that decide what Git shows. Every commit that args
+  // name is copied first. Its ID identifies its content, so the checkout can only
+  // refuse it. GitHub is asked for one that the checkout does not have.
+  async function read(...args){
+    for(const id of new Set(args.flatMap(arg=>/^\^?([a-f0-9]{40})(?![a-f0-9])/.exec(arg)?.[1]||[])))
+      if(!await exists(id))await collect(id).catch(error=>host('fetch','-q','--no-tags','--no-write-fetch-head',url,id).catch(()=>{throw error;}));
+    return (await host('--no-replace-objects',...args)).trim();
+  }
+  // What GitHub had on a branch when this checkout was last synchronized, or ''.
+  const remote=branch=>host('rev-parse','-q','--verify',space+'heads/'+branch).then(out=>out.trim(),()=>'');
+  // The command that writes the files of a commit for a test container.
+  async function archive(sha){await collect(sha);return archiveCommand(path,sha);}
   const changes=async(sha,base,expected)=>ciChanges(await host(...ciDiff(base,sha)),expected?await host(...ciDiff(expected,sha)):undefined);
   // Reads file versions by ID. A version over the limit comes back as null.
   async function blobs(ids){
@@ -243,7 +267,7 @@ export function gitTransport({repo,container,dir,run=exec,scan,root=state()}){
     try{await host('push','-q',url,sha+':refs/heads/'+branch);}
     catch(error){throw await refused(error,size);}
   }
-  return {space,sync,checkout,privacy,push};
+  return {space,sync,checkout,restore,read,remote,archive,privacy,push};
 }
 
 // Reads what a finding of a paused push is about from the bare repository, which the

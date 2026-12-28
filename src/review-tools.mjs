@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {consult} from './pr-workers.mjs';
 import {container as providerContainer} from './pr-runtime.mjs';
-import {findingReader} from './git-transport.mjs';
+import {findingReader,gitTransport} from './git-transport.mjs';
 import {imageSource} from './clean-image.mjs';
 import {viewImages} from './image-viewer.mjs';
 import {acceptedHashes,redact} from './privacy.mjs';
@@ -25,7 +25,7 @@ export async function openInSublime(name,text,type='.diff'){
 }
 
 // inTerminal(run) hands the terminal over while run() draws on it.
-export function reviewTools({repo,number,pr=false,store,paint,inTerminal,run=exec,ask=consult,findings=findingReader({repo})}){
+export function reviewTools({repo,number,pr=false,store,paint,inTerminal,run=exec,ask=consult,findings=findingReader({repo}),root}){
   const {pending,provider}=store.read(),target=(pr?'PR #':'Issue #')+number;
   const container=providerContainer(provider),dir=workspace(repo,number,pr);
   return {
@@ -35,10 +35,12 @@ export function reviewTools({repo,number,pr=false,store,paint,inTerminal,run=exe
     git:async(...args)=>(await run('docker',['exec','-w',dir,container,'git','--no-replace-objects','-c','core.hooksPath=/dev/null',...args],{maxBuffer:32<<20,timeout:30000})).stdout,
     async loadDiff(path){
       if(!pending?.base||!pending?.sha)throw Error('The paused request does not record its base commit.');
-      const {stdout}=await run('docker',['exec','-w',dir,container,'git','--no-replace-objects','-c','core.hooksPath=/dev/null','--literal-pathspecs',
-        'diff','--no-ext-diff','--no-textconv',pending.base,pending.sha,'--',path],{maxBuffer:32<<20,timeout:30000});
+      // Read on this computer, like the Security step, so that the checkout cannot change
+      // what you approve.
+      const text=await gitTransport({repo,container,dir,run,...(root?{root}:{})}).read('--literal-pathspecs',
+        'diff','--no-color','--text','--no-ext-diff','--no-textconv',pending.base,pending.sha,'--',path);
       // Shown on screen and sent to the reviewing agent.
-      return redact(stdout,acceptedHashes(store.read()));
+      return redact(text,acceptedHashes(store.read()));
     },
     // The diff of the commit that has a privacy finding, masked. See findingReader.
     loadFinding:(item,options)=>findings.diff(item,store.read(),options),

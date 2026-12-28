@@ -3,7 +3,7 @@ set -eu
 
 tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 image=${AGENT_SANDBOX_IMAGE:-branch-valet-agent-sandbox:local}
-action=${1:?Usage: agent-runtime.sh status|start|stop|force-stop|restart|force-restart|work|pr-work|discuss|review|cleanup|list AGENT ...}
+action=${1:?Usage: agent-runtime.sh status|start|force-start|stop|force-stop|restart|force-restart|work|pr-work|discuss|review|cleanup|list AGENT ...}
 agent=${2:?Agent must be claude or codex}
 case "$agent" in claude|codex) ;; *) echo "Agent must be claude or codex" >&2; exit 2 ;; esac
 
@@ -26,7 +26,7 @@ else
 fi
 
 build_images() {
-  agent_fingerprint=$(source_fingerprint "$tool_dir/Dockerfile" "$tool_dir/container" "$tool_dir/agents")
+  agent_fingerprint=$(source_fingerprint "$tool_dir/Dockerfile" "$tool_dir/clis" "$tool_dir/container" "$tool_dir/agents")
   agent_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$image" 2>/dev/null || true)
   if [ "$agent_fingerprint" != "$agent_image_fingerprint" ]; then
     docker build --label "io.branch-valet.agent-source=$agent_fingerprint" --tag "$image" --file "$tool_dir/Dockerfile" "$tool_dir"
@@ -42,6 +42,12 @@ build_images() {
 }
 
 container_was_running=false
+# The container works for one repository at a time. The consoles name theirs here.
+repository=${BRANCH_VALET_REPO:-}
+confirmed=
+if [ "$action" = force-start ]; then action=start; confirmed=confirmed; fi
+case "$action" in work|pr-work|discuss|review) repository=${3:-} ;; esac
+container_repo() { node "$tool_dir/../../src/container-repo.mjs" "$@"; }
 
 ensure_networks() {
   docker network inspect "$internal_network" >/dev/null 2>&1 || docker network create --internal "$internal_network" >/dev/null
@@ -72,6 +78,8 @@ require_migrated() {
 
 ensure_instance() {
   require_migrated
+  # An old Docker has known ways out of a container.
+  node "$tool_dir/../../src/docker-version.mjs"
   if [ "$(docker container inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)" = running ]; then container_was_running=true; fi
   auth_mount=
   auth_volume=
@@ -84,9 +92,20 @@ ensure_instance() {
     fi
   fi
   if [ "$action" = start ] || ! docker image inspect "$image" >/dev/null 2>&1 || ! docker image inspect "$proxy_image" >/dev/null 2>&1; then build_images; fi
+  if [ -n "$repository" ]; then
+    if [ "$action" = start ]; then
+      container_repo prepare "$agent" "$repository" "$image" $confirmed >/dev/null
+    else
+      other=$(container_repo other "$agent" "$repository")
+      if [ -n "$other" ]; then echo "The $agent container belongs to $other. Start it from Containers to get a clean one." >&2; exit 1; fi
+    fi
+  fi
   ensure_networks
   docker volume create "$workspace_volume" >/dev/null
-  docker volume create "$home_volume" >/dev/null
+  if ! docker volume inspect "$home_volume" >/dev/null 2>&1; then
+    docker volume create "$home_volume" >/dev/null
+    if [ -n "$repository" ]; then container_repo sign-in "$agent" "$repository" "$image"; fi
+  fi
   if ! docker volume inspect "$exchange_volume" >/dev/null 2>&1; then
     docker volume create "$exchange_volume" >/dev/null
     docker run --rm --user 0 --entrypoint sh --mount "type=volume,source=$exchange_volume,target=/exchange" "$image" -c 'chown 10001:10001 /exchange'
@@ -139,10 +158,12 @@ if [ "$action" = status ]; then
   if [ -n "$actual" ]; then
     expected=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
     built=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$actual" 2>/dev/null || true)
-    source=$(source_fingerprint "$tool_dir/Dockerfile" "$tool_dir/container" "$tool_dir/agents")
+    source=$(source_fingerprint "$tool_dir/Dockerfile" "$tool_dir/clis" "$tool_dir/container" "$tool_dir/agents")
     if [ "$actual" != "$expected" ] || [ "$built" != "$source" ]; then outdated=true; fi
   fi
-  printf '%s|%s|%s\n' "$(state_or_missing "$container")" "$(state_or_missing "$proxy")" "$outdated"
+  other=
+  if [ -n "$repository" ]; then other=$(container_repo other "$agent" "$repository" 2>/dev/null || true); fi
+  printf '%s|%s|%s|%s\n' "$(state_or_missing "$container")" "$(state_or_missing "$proxy")" "$outdated" "$other"
   exit 0
 fi
 if [ "$action" = has-work ]; then
@@ -180,6 +201,7 @@ if [ "$action" = start ]; then
     docker exec --env AGENT_NAME="$agent" --env REPO_URL=https://github.com/dispatcher/runtime.git \
       "$container" /usr/local/bin/agent-entrypoint recover dispatcher 0 >/dev/null 2>&1 || true
   fi
+  if [ -n "$repository" ]; then container_repo restore "$agent" "$repository"; fi
   echo "Started reusable $agent agent container $container."; exit 0
 fi
 if [ "$action" = stop ] || [ "$action" = force-stop ]; then

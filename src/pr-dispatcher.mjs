@@ -37,6 +37,7 @@ async function main(){
   process.chdir(realpathSync(resolve(folder)));
   const repo=(await gh(['repo','view','--json','nameWithOwner','--jq','.nameWithOwner'])).trim();
   if(!/^[\w.-]+\/[\w.-]+$/.test(repo))throw Error('Expected a GitHub owner/repository.');
+  process.env.BRANCH_VALET_REPO=repo;
   const log=prLog(repo);
   if(command==='logs'){
     console.log(clean(log.read(Number(provider)).join('\n\n')||'No recorded events for this PR.'));

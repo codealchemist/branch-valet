@@ -23,7 +23,7 @@ import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
 import {issueOf} from './bridge-state.mjs';
 import {issuesOf} from './issue-prs.mjs';
-import {container,proposalAction} from './pr-runtime.mjs';
+import {container,proposalAction,withoutStages} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {bucketOf,busyText,freeSlots} from './agent-capacity.mjs';
 import {CHECKS,STEPS,SYNC,runSteps} from './push-pipeline.mjs';
@@ -264,6 +264,8 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       show(provider+' · '+action+' finished');
     }catch(error){
       // Only leftover processes are in the way, not a task.
+      // Or the container of another repository has work that is nowhere else.
+      if(error.code===4)return push(clean(withoutStages(error.stderr))+'. Destroy it anyway?',[pick('y','Destroy it and start clean',()=>{back();return operate(provider,'force-start');})]);
       if(!['stop','restart'].includes(action)||error.code!==3)throw error;
       push(clean(error.stderr).trim()+'. '+providerName(action)+' anyway?',[pick('y','Force '+action,()=>{back();return operate(provider,'force-'+action);})]);
     }finally{
@@ -1020,7 +1022,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const items=[pick('d','Diff',()=>act('diff')),pick('o','Sublime',()=>act('sublime')),pick('f','Files',()=>act('files'))];
     if(flow)items.push(pick('p','Pipeline',()=>showPipeline(flow)));
     // A pushed update stays testable here while it is still the PR head.
-    if(!p.pushed||pr.headRefOid===p.sha)items.push(pick('b','Live test',()=>startLive(pr,{kind:'checkout',container:container(p.provider),dir:p.dir,sha:p.sha},p)));
+    if(!p.pushed||pr.headRefOid===p.sha)items.push(pick('b','Live test',()=>startLive(pr,{kind:'checkout',repo,container:container(p.provider),dir:p.dir,sha:p.sha},p)));
     if(pr.headRefOid===p.sha||p.pushed)items.push(newReview(pr));
     else items.push(pick('y','Privacy'+(privacyPassed(p)?' ✓':''),()=>act('privacy')),pick('s','Security'+(p.security?' ✓':''),()=>act('security')),pick('t','Tests'+(p.tests?' ✓':''),()=>act('tests')),
       pick('P','Run checks and push',()=>act('all')));

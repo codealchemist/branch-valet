@@ -1,9 +1,15 @@
-FROM node:26-bookworm-slim
+# Dependabot updates the digest and clis/package.json. See docs/updates.md.
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 ARG DEBIAN_FRONTEND=noninteractive
+# The versions come from this image only, never from an update inside a container.
+ENV DISABLE_AUTOUPDATER=1
+COPY clis/package.json clis/package-lock.json /opt/agent-clis/
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates curl gh procps python3 python3-pil \
-    && npm install --global @anthropic-ai/claude-code @openai/codex \
+    && npm ci --prefix /opt/agent-clis --no-audit --no-fund \
+    && ln -s /opt/agent-clis/node_modules/.bin/claude /opt/agent-clis/node_modules/.bin/codex /usr/local/bin/ \
+    && chmod -R a+rX /opt/agent-clis \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

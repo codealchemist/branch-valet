@@ -15,11 +15,11 @@ export function container(provider){
 }
 async function runtime(action,provider){
   container(provider);
-  return (await exec(script('agent-runtime'),[action,provider],{timeout:action==='status'?15000:300000})).stdout.trim();
+  return (await exec(script('agent-runtime'),[action,provider],{timeout:action==='status'?15000:1200000,maxBuffer:64<<20})).stdout.trim();
 }
 export async function status(provider){
-  const [agent,proxy,old]= (await runtime('status',provider)).split('|');
-  const state={agent,proxy,outdated:old==='true'};
+  const [agent,proxy,old,other='']= (await runtime('status',provider)).split('|');
+  const state={agent,proxy,outdated:old==='true',other};
   if(agent==='running'){
     connectBlender(provider);
     const args=provider==='claude'?['claude','auth','status']:['codex','login','status'];
@@ -34,6 +34,7 @@ export async function ready(provider){
   const state=await status(provider);
   const key=provider==='claude'?'c':'C';
   if(state.agent!=='running'||state.proxy!=='running')throw Error('Press '+key+' then 1 to start '+provider+' and its proxy.');
+  if(state.other)throw Error('The '+provider+' container belongs to '+state.other+'. Press '+key+' then 1 to start a clean one.');
   if(state.outdated)throw Error('Restart the outdated '+provider+' container first.');
   if(!state.auth)throw Error('Press '+key+' then 5 to set up '+provider+' sign-in.');
 }
@@ -67,7 +68,7 @@ export async function control(provider,action){
     }
     return rows.join('\n\n');
   }
-  if(!['start','stop','force-stop','restart','force-restart'].includes(action))throw Error('Unknown action');
+  if(!['start','force-start','stop','force-stop','restart','force-restart'].includes(action))throw Error('Unknown action');
   await runtime(action,provider);
 }
 
@@ -131,7 +132,7 @@ export async function rework(provider,pr,options){
   });
 }
 
-const withoutStages=text=>String(text||'').split('\n').filter(line=>!line.startsWith('::stage ')).join('\n').trim();
+export const withoutStages=text=>String(text||'').split('\n').filter(line=>!line.startsWith('::stage ')).join('\n').trim();
 export async function proposalAction(pr,p,action,file,onStage,run=exec){
   const name=container(p.provider);
   if(['files','diff','sublime','image'].includes(action)){

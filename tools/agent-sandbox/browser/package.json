@@ -1,0 +1,8 @@
+{
+  "name": "branch-valet-agent-browser",
+  "private": true,
+  "description": "The browser driver of the live test image, with an exact version.",
+  "dependencies": {
+    "playwright-core": "1.57.0"
+  }
+}

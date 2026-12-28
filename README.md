@@ -67,7 +67,7 @@ When you only ask for the status, the session reads it from `out/` and no reques
 
 ## Quick start
 
-Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
+Use macOS or Linux, Node.js 26+ (`nvm use` reads `.nvmrc`), npm, Git, an interactive terminal and GitHub CLI authenticated for the target repository. Local Claude and Codex tasks require Docker (at least Docker Desktop 4.86.0 or Docker Engine 29.7.0) and provider sign-in. You can browse PRs and request Copilot reviews without a local model login.
 
 Run these commands from the `branch-valet` directory. The examples assume `horizon-shelter` is a sibling directory. Replace `../horizon-shelter` with the path to a Git checkout that `gh repo view` recognizes.
 
@@ -84,6 +84,9 @@ All the work happens in the Issues console: **p** opens the PR list and **i** re
 If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
 In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Press **r** there to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **5** in the PR list or **6** in the issue list to sign in. The consoles share the login and containers. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
+
+> [!WARNING]
+> **Each provider runs in one agent container, for one repository at a time.** When you start a provider from a console of another repository, BranchValet destroys that container and its volumes and starts a clean one, so no checkout, cache or conversation carries over. Only the provider sign-in is kept, in a separate volume that every repository shares. BranchValet asks first only if there is agent work that is not on this computer yet. Inside a container, the issues and PRs of one repository are not isolated from each other. See [changing repositories](docs/container-reset.md).
 
 After starting a provider for the first time, run `npm run security:setup` from this checkout. This pulls the pinned OSV-Scanner and [Gitleaks](#privacy-check) images and prepares the [offline npm database](#offline-dependency-scanning). If you ran it with an earlier version, run it again: without the Gitleaks image nothing is pushed, and no issue or review is posted.
 
@@ -312,6 +315,9 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Headless Blender](docs/blender.md) covers the optional offline queue hosted by the Issues console.
 - [Migration from Issue Dispatcher](docs/migration.md) covers keeping sign-ins, sessions and local records after the rename.
 - [Agent sandbox](tools/agent-sandbox/README.md) covers persistent volumes, sign-in, runtime policies and screenshots.
+- [Changing repositories](docs/container-reset.md) covers what happens to an agent container when another repository needs it.
+- [Updates of pinned versions](docs/updates.md) covers the agent tools, the base images and how long a new version waits.
+- [Security policy](SECURITY.md) covers how to report a vulnerability in private.
 
 Run the local Node test suite from this checkout with `node --test tests/*.test.mjs`.
 
@@ -539,3 +545,7 @@ Open the flow with **f** in either console to see the security summary. **U** sh
 | Unconfirmed | A registry audit outage prevents confirming removal of an npm finding. |
 
 The dispatcher uses one offline OSV snapshot for the comparison. It scans identical manifests once. The optional npm service is live and has no snapshot guarantee. Unrelated lockfile edits trigger rescanning without revoking accepted decisions for identical risks. A reported fix version is advisory information. Check compatibility and rerun verification after upgrading.
+
+## License
+
+BranchValet is available under the [MIT license](LICENSE). The seccomp profile of the test browser comes from Playwright, under the Apache License 2.0. See [third-party notices](THIRD_PARTY_NOTICES.md).
