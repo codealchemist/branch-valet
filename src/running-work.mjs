@@ -2,6 +2,7 @@
 // the console cannot quit yet.
 import {duration} from './flow.mjs';
 import {clean,providerName} from './pr-model.mjs';
+import stringWidth from 'string-width';
 import {color} from './dashboard.mjs';
 import {jobTarget} from './turn-view.mjs';
 import {alive} from './resource-registry.mjs';
@@ -63,10 +64,16 @@ function tabLine({active,items},width){
   if(plain.length>width)return color(cut(plain,width),'36');
   return cells.map(([on,text])=>color(text,on?'30;103':'36')).join(color('│','90'));
 }
+function titleLine(title,update,width,tone){
+  const room=width-stringWidth(update)-3;
+  if(!update||room<20)return color(cut(title,width),tone);
+  return color(cut(title,room),tone)+' '.repeat(width-1-Math.min(room,cut(title,room).length)-stringWidth(update))+color(update,'1;93');
+}
 // The top of the three lists: what is open, what waits for you, how dispatch stands and
 // one line per job. updated is when GitHub was last read, every so many seconds.
-export function headerLines({title,running,auto,paused,awake,wait,system,updated,polling,seconds,jobs,error,frame,limit,tabs},width){
-  return [...(tabs?[tabLine(tabs,width)]:[]),color(cut((running?frame+' ':'')+title,width),auto?'97;105':'1;36'),
+// update is the notice of a new version, at the right end of the title.
+export function headerLines({update='',title,running,auto,paused,awake,wait,system,updated,polling,seconds,jobs,error,frame,limit,tabs},width){
+  return [...(tabs?[tabLine(tabs,width)]:[]),titleLine((running?frame+' ':'')+title,update,width,auto?'97;105':'1;36'),
     ...(wait?[color(cut(wait,width),'1;93')]:[]),
     ...(system?[color(cut(system,width),'1;31')]:[]),
     'Poll '+updated+(polling?' (running)':'')+' / '+seconds+'s  |  '+(auto?color(' 🚀 AUTO ON ','97;105'):' auto OFF ')+'  |  dispatch '+(paused?'PAUSED':'enabled')+(awake?'  |  awake':'')+

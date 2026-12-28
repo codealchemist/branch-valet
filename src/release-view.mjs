@@ -8,6 +8,7 @@ import {markdown} from './markdown.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {RELEASE_STEPS,api} from './release.mjs';
 import {RELEASE_BRANCH,chosenIn,compareVersions,listedIn,plainVersion} from './release-plan.mjs';
+import {updateNotice} from './updates.mjs';
 import {headerLines} from './running-work.mjs';
 import {versionPicker} from './version-picker.mjs';
 import {wheelRows} from './wheel.mjs';
@@ -202,7 +203,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     const drawn=wrapButtons(items.map((item,i)=>menuButton({...item,label:item.label+(item.disabled&&!s.menu&&!s.picker?' · not now':'')},i===(s.picker?0:s.column))),width,measure);
     const footer=[menuDivider(width,s.menu?[s.menu.title]:s.picker?['Version of the open release']:[]),...drawn.slice(0,Math.max(1,Math.floor(height/4))),help,s.message||(s.error?'Could not read the releases · '+s.error:(s.picker?s.picker.text()!==row.version&&s.picker.problem():items[s.column].reason)||'')]
       .map((line,i,all)=>footerRow(fitWidth(line,width),width,i===all.length-1));
-    const out=headerLines({...header(),title:'Releases  '+repo,running:running(),wait:waiting(),system:system(),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width);
+    const out=headerLines({update:updateNotice(),...header(),title:'Releases  '+repo,running:running(),wait:waiting(),system:system(),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width);
     if(!s.full){
       const room=height-out.length-footer.length,count=Math.max(1,Math.min(list.length,Math.floor(room/3))),from=Math.max(0,Math.min(s.index-Math.floor(count/2),list.length-count));
       const cells=(version,text,date,agent,changes)=>version.padEnd(13)+text.padEnd(31)+(width>=60?date.padEnd(12):'')+(width>=80?agent.padEnd(9)+changes:'');

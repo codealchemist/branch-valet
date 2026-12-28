@@ -17,7 +17,8 @@ export const COMMANDS=[
   {name:'cleanup',project:false,script:'docker-cleanup.mjs',usage:'cleanup [--list]',about:'Remove Docker leftovers of BranchValet'},
   {name:'security-setup',project:false,script:'update-osv.mjs',first:['--setup'],about:'Download the security tools and their database'},
   {name:'security-update',project:false,script:'update-osv.mjs',about:'Download the newest security database'},
-  {name:'migrate',project:false,script:'migrate.mjs',about:'Copy the data of Issue Dispatcher, the old name'}
+  {name:'migrate',project:false,script:'migrate.mjs',about:'Copy the data of Issue Dispatcher, the old name'},
+  {name:'update',project:false,about:'Install the newest version of BranchValet'}
 ];
 
 // Reads what was typed: {command, folder, args} or {help}, {version}, {error}.

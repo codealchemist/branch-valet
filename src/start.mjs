@@ -2,17 +2,16 @@
 // the menu or one tool. The menu and the tools never look for the repository again in
 // another way, so all of them work on the same one.
 import {spawn} from 'node:child_process';
-import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {COMMANDS,helpText,parse} from './commands.mjs';
-import {chooseTool} from './menu.mjs';
+import {chooseTool,offerUpdate} from './menu.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {identify,locate,short} from './project.mjs';
 import {readShared} from './shared-settings.mjs';
 import {requireSettings} from './settings.mjs';
 import {needsSetup,setup} from './setup.mjs';
+import {VERSION,newer,update,updateNow,watchUpdates} from './updates.mjs';
 
-export const VERSION=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
 export const systemProblem=(platform=process.platform)=>platform==='darwin'?'':'BranchValet only supports macOS for now. Here some parts can fail.';
 
 // Runs a tool in this terminal and ends with its result.
@@ -48,11 +47,26 @@ export async function start(argv){
   if(asked.version)return console.log(VERSION);
   if(asked.error){console.error(asked.error+' See: branch-valet --help');process.exitCode=2;return;}
   requireSettings();
+  const stop=asked.command==='update'?()=>{}:watchUpdates();
+  try{await open(asked,argv);}finally{stop();}
+}
+async function open(asked,argv){
   const command=COMMANDS.find(item=>item.name===asked.command),system=systemProblem();
   if(system)console.error(system);
   if(command?.name!=='migrate')requireMigrated();
+  if(command?.name==='update'){if(!await updateNow())process.exitCode=1;return;}
   if(command&&!command.project){process.exitCode=await launch(command.script,[...(command.first||[]),...asked.args]);return;}
   if(!command&&(!process.stdin.isTTY||!process.stdout.isTTY)){console.error('Interactive terminal required.');process.exitCode=2;return;}
+  const found=!command&&newer();
+  if(found){
+    const answer=await offerUpdate(found);
+    if(answer==='quit')return;
+    if(answer==='update'){
+      if(!await update(found.version)){process.exitCode=1;return;}
+      // The files are the ones of the new version now, so it starts from the beginning.
+      process.exitCode=await launch('cli.mjs',argv);return;
+    }
+  }
   // In a checkout without a folder, the current one is BranchValet itself.
   let project=asked.dev&&asked.folder===undefined?{root:'',folder:process.cwd(),problem:{kind:'folder',text:'Name the folder of a repository: npm start -- <project-folder>'}}:await readProject(asked.folder);
   // The first time in a repository, or with something missing that every tool needs.

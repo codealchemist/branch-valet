@@ -1,12 +1,27 @@
 {
   "name": "branch-valet",
   "version": "0.1.0",
-  "private": true,
+  "description": "Runs coding agents on your GitHub issues in Docker, reviews their work and asks you before anything is pushed.",
   "license": "MIT",
+  "homepage": "https://github.com/codealchemist/branch-valet#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codealchemist/branch-valet.git"
+  },
+  "bugs": "https://github.com/codealchemist/branch-valet/issues",
   "type": "module",
   "bin": {
     "branch-valet": "src/cli.mjs"
   },
+  "files": [
+    "src/",
+    "web/",
+    "assets/",
+    "tools/agent-sandbox/",
+    "!tools/agent-sandbox/tests/",
+    "LICENSES/",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "scripts": {
     "security:setup": "node src/cli.mjs --dev security-setup",
     "security:update": "node src/cli.mjs --dev security-update",

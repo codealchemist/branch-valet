@@ -5,6 +5,7 @@ import wrapAnsi from 'wrap-ansi';
 import {color,fitWidth} from './dashboard.mjs';
 import {openFor} from './open-consoles.mjs';
 import {isOpen} from './open-tools.mjs';
+import {VERSION} from './updates.mjs';
 
 export const TOOLS=[
   {key:'i',name:'Issues console',about:'plan, assign, review and push',script:'dispatcher.mjs',project:true},
@@ -74,5 +75,30 @@ export function chooseTool({root,repo='',problem}){
     }
     stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',onKey);stdout.on('resize',draw);
     draw();void look();
+  });
+}
+
+// A new version, before the menu. Resolves to update, later or quit.
+export function updateLines({version,summary,url,current},selected,width=80){
+  const row=(text,on)=>on?color(fitWidth('> '+text,width),'30;103'):fitWidth('  '+text,width);
+  return ['BranchValet','',fitWidth('  New version available: '+version+' (you have '+current+')',width),...(summary?wrapAnsi(summary,Math.max(20,width-3)).split('\n').map(line=>'  '+line):[]),fitWidth('  Changelog: '+url,width),'',
+    row('Update now',selected===0),row('Later',selected===1),'',fitWidth('↑/↓ move   Enter choose   q quit',width)];
+}
+export function offerUpdate(found){
+  const {stdin,stdout}=process;let selected=0;
+  const draw=()=>stdout.write('\x1b[2J\x1b[H'+updateLines({...found,current:VERSION},selected,stdout.columns||80).join('\n'));
+  return new Promise(resolve=>{
+    const leave=answer=>{stdin.off('data',onKey);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();stdout.write('\x1b[2J\x1b[H');resolve(answer);};
+    function onKey(text){
+      for(const key of text.match(/\x1b\[[A-Z]|./gs)||[]){
+        if(['q','\x03'].includes(key))return leave('quit');
+        if(key==='\x1b')return leave('later');
+        if(['\x1b[A','\x1b[B','j','k'].includes(key))selected=1-selected;
+        else if(['\r','\n'].includes(key))return leave(selected?'later':'update');
+      }
+      draw();
+    }
+    stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',onKey);stdout.on('resize',draw);
+    draw();
   });
 }

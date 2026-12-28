@@ -11,6 +11,7 @@ import wrapAnsi from 'wrap-ansi';
 import {color,fitWidth} from './dashboard.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {clean} from './pr-model.mjs';
+import {installed} from './updates.mjs';
 import {release,repositoryOf,rootOf,writeCheck} from './release.mjs';
 
 const exec=promisify(execFile);
@@ -18,11 +19,11 @@ const home=fileURLToPath(new URL('..',import.meta.url));
 export const expand=text=>resolve(text.trim().replace(/^~(?=$|\/)/,homedir()));
 const short=folder=>folder.startsWith(homedir()+'/')?'~'+folder.slice(homedir().length):folder;
 
-// The projects to offer: the repository of the current folder, then the folders next to it and next
+// The projects to offer. Next to an installed BranchValet there are only npm packages: the repository of the current folder, then the folders next to it and next
 // to BranchValet that come from GitHub. Returns [{folder, repo}].
-export async function findProjects(given,beside=home){
+export async function findProjects(given,beside=installed()?undefined:home){
   const first=given&&resolve(given),folders=new Set(first?[first]:[]);
-  for(const parent of new Set([...(first?[dirname(first)]:[]),dirname(resolve(beside))])){
+  for(const parent of new Set([...(first?[dirname(first)]:[]),...(beside?[dirname(resolve(beside))]:[])])){
     let names=[];
     try{names=readdirSync(parent,{withFileTypes:true}).filter(item=>item.isDirectory()).map(item=>item.name).sort();}catch{}
     for(const name of names)folders.add(join(parent,name));

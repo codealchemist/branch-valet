@@ -67,6 +67,7 @@ import {openUsage,usageOpen} from "./usage-server.mjs";
 import {refresh} from "./usage.mjs";
 import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
 import {fileURLToPath} from "node:url";
+import {updateNotice} from "./updates.mjs";
 import {claim,mine,otherOwner,people,readPeople} from "./owners.mjs";
 import {requireSettings,settings,sharedProblems,usesAgent} from "./settings.mjs";
 import {readRepository,updateRepository} from "./repositories.mjs";
@@ -909,7 +910,7 @@ function draw(){
  const jobs=runningWork();
  const running=Boolean(pendingCommands||drafts?.running()||jobs.length||claims.size||s.launching||s.containerOps.size||s.polling||s.errorLoading||s.detailsLoading);
  animate(running);
- const a=[...headerLines({title:"Issues console  "+(s.repo||"loading")+"  |  "+project,running,auto:s.autoDispatch,awake:s.awake,paused:s.paused,wait:waitingLine(bridge?.waiting()||[]),system:systemLine(s.repo),
+ const a=[...headerLines({update:updateNotice(),title:"Issues console  "+(s.repo||"loading")+"  |  "+project,running,auto:s.autoDispatch,awake:s.awake,paused:s.paused,wait:waitingLine(bridge?.waiting()||[]),system:systemLine(s.repo),
   updated:s.last,polling:s.polling,seconds:cfg.pollIntervalSeconds,jobs,error:s.error,tabs:viewTabs("issues"),frame:loadingFrame(),limit:h<24?1:3},w),
  color("─".repeat(Math.min(w,160)),"90"),""];
  const footer=footerLines(),bottomLines=footer.length+1;

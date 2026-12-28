@@ -28,6 +28,7 @@ import {decisions,offer} from './duet-actions.mjs';
 import {bucketOf,busyText,freeSlots} from './agent-capacity.mjs';
 import {CHECKS,STEPS,SYNC,runSteps} from './push-pipeline.mjs';
 import {jobFor,longStatus,turnText} from './turn-view.mjs';
+import {updateNotice} from './updates.mjs';
 import {headerLines,holding,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stateLines} from './running-work.mjs';
 import {wheelRows} from './wheel.mjs';
 import {systemLine,systemText} from './system-failure.mjs';
@@ -1219,7 +1220,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const compact=width<85;
     const top=embed?.header?.(),name=(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open';
     // The Issues console shows the same header over both lists.
-    const out=top?headerLines({...top,title:name,running:running(),wait:waiting(),system:systemLine(repo),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width):
+    const out=top?headerLines({update:updateNotice(),...top,title:name,running:running(),wait:waiting(),system:systemLine(repo),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width):
       [color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:name)+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
     const line=!top&&waiting();
     if(line)out.push(color(shorten(line,width),'1;93'));

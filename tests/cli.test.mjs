@@ -8,7 +8,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {COMMANDS,helpText,parse} from '../src/commands.mjs';
 import {githubProblem,locate} from '../src/project.mjs';
-import {VERSION,readProject} from '../src/start.mjs';
+import {readProject} from '../src/start.mjs';
+import {VERSION} from '../src/updates.mjs';
 
 const cli=fileURLToPath(new URL('../src/cli.mjs',import.meta.url));
 function setup(t,gh){
