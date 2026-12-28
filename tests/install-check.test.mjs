@@ -17,7 +17,7 @@ test('it says what it will do, and only then opens the pull request',async()=>{
   const {did,app,press,text}=setup();
   await app.read();assert.deepEqual(did,['read'],'opening it only reads');
   assert.match(text(),/o\/game · \/x\/game[^]*not in main yet[^]*pushes the branch branch-valet\/release-check[^]*> Create the pull request/);
-  await press(ENTER);assert.deepEqual(did,['read','install']);assert.match(text(),/✓ Ready in PR #5\.[^]*pull\/5[^]*> Open the pull request on GitHub/);
+  await press(ENTER);assert.deepEqual(did,['read','install']);assert.match(text(),/✓ Ready in PR #5\.[^]*pull\/5[^]*> View the pull request on GitHub/);
   await press(ENTER);assert.equal(did.at(-1),'open https://github.com/o/game/pull/5');assert.match(text(),/Opened in the browser/);
 });
 
@@ -36,12 +36,12 @@ test('an installed check offers no change, and an open pull request is named',as
 
 test('an open pull request is shown, and only an old one can be brought up to date',async()=>{
   const url='https://github.com/o/game/pull/9',current=setup({target:{pr:9,url,same:true,behind:false}});await current.app.read();
-  assert.match(current.text(),/#9 is already open[^]*nothing to\s+update[^]*pull\/9[^]*> Open the pull request on GitHub/);
+  assert.match(current.text(),/#9 is already open[^]*nothing to\s+update[^]*pull\/9[^]*> View the pull request on GitHub/);
   assert.doesNotMatch(current.text(),/up to date|Write the two/);
-  await current.press(ENTER);assert.deepEqual(current.did,['read','open '+url]);assert.match(current.text(),/Opened in the browser[^]*> Open the pull request on GitHub/,'it stays on the screen');
+  await current.press(ENTER);assert.deepEqual(current.did,['read','open '+url]);assert.match(current.text(),/Opened in the browser[^]*> View the pull request on GitHub/,'it stays on the screen');
   const behind=setup({target:{pr:9,url,same:true,behind:true}});await behind.app.read();assert.match(behind.text(),/main moved on since[^]*Bring pull request #9 up to date/);
   const old=setup({target:{pr:9,url,same:false,behind:false,outdated:true}});await old.app.read();
-  assert.match(old.text(),/#9 is already open, but it has an older version[^]*> Open the pull request on GitHub/);
+  assert.match(old.text(),/#9 is already open, but it has an older version[^]*> View the pull request on GitHub/);
   await old.press('j',ENTER);assert.deepEqual(old.did,['read','install']);
 });
 

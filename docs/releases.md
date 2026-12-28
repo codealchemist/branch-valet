@@ -101,7 +101,7 @@ BranchValet checks this before each push. **To check it on GitHub too**, also af
 
 Run `branch-valet` and choose **Release check**, or press **r**. It works on the project of the current folder. For another project, open `branch-valet` there. It says what it would do, and nothing changes until you choose:
 
-- **Create the pull request**, the usual way. If one is open already, it says so and shows its link instead. **Open the pull request on GitHub** opens it in the browser. Bringing it up to date is only offered if it has an older version of the check, or the base branch moved on since.
+- **Create the pull request**, the usual way. If one is open already, it says so and shows its link instead. **View the pull request on GitHub** opens it in the browser. Bringing it up to date is only offered if it has an older version of the check, or the base branch moved on since.
 - **Write the two files into the folder instead**, for a token without the Workflows permission. If GitHub refuses the pull request for that reason, it offers this again.
 
 The same without the menu:

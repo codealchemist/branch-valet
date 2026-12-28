@@ -35,7 +35,7 @@ export function createInstaller({inspect,install,write,open=()=>{},menu=false,pa
     catch(error){go('done',{error:true,text:reason(error),offerFiles:Boolean(error.workflows)});}
   }
   const files=()=>({label:'Write the two files into '+short(s.target.folder)+' instead',run:()=>run(write,'Writing the files')});
-  const see=url=>({label:'Open the pull request on GitHub',run(){open(url);s.opened=true;paint();}});
+  const see=url=>({label:'View the pull request on GitHub',run(){open(url);s.opened=true;paint();}});
   const close={label:menu?'Back to the menu':'Quit',run:()=>quit()};
   function options(){
     if(s.stage==='plan'){
