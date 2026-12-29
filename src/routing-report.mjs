@@ -15,7 +15,7 @@ export function report(records){
     return ['#'+number,record.agent?providerName(record.agent)+' '+(record.raised?.[0]?.from||record.level):'not analyzed',
       start?providerName(start.agent)+' '+start.level+(mine?' (changed by you)':record.raised?.length?' (raised)':''):'not started',
       times(record.ends,item=>item.result==='published')+' published, '+times(record.ends,item=>item.result==='failed')+' failed',
-      times(record.reviews,item=>item.changes)+' of '+(record.reviews||[]).length+' reviews asked for changes',record.reason||''];
+      times(record.reviews,item=>item.changes)+' of '+(record.reviews||[]).length+' reviews asked for changes',record.reason||(start?.why?'Not analyzed: '+start.why:'')];
   });
   if(!rows.length)return 'No issue was analyzed or started yet.';
   const table=[['ISSUE','CHOSEN','LAST START','RUNS','REVIEWS','REASON'],...rows],width=table[0].map((_,i)=>Math.max(...table.map(row=>row[i].length)));

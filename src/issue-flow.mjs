@@ -23,8 +23,9 @@ export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss
   if(hasPr&&!has('ready')&&!has('in-progress'))return (prNext||'').replace('f, then o','o');
   if(work.reason)return work.reason;
   if(work.resume)return 'Resume the work · w';
-  if(auto&&choice==='next')return 'Opus chooses its agent and model level first, or start it now · w';
+  if(auto&&choice==='next')return 'Auto Send runs Agent Routing first and then starts the work. To start it before others · w';
   if(auto&&work.agent)return 'Auto starts it on the next poll, or start it now · w';
+  if(choice==='first')return 'Start '+(work.agent?name(work.agent):'the work')+' · w. Agent Routing runs first. To only choose · i';
   return (state.stage?'Send it back to its agent':work.agent?'Start '+name(work.agent):'Choose an agent and start')+' · w'+(choice?', or let Opus choose · i':'');
 }
 
@@ -41,7 +42,7 @@ export function issueNow({state,agent,since,changes,number},options){
 }
 
 export function issueFlowLines(input,columns){
-  const {number,title,labels,work,state,running,prs,prsLoaded,prLines,status,chosen,since,reviewing,changes,allSteps}=input,hasPr=prs.length>0;
+  const {number,title,labels,work,state,running,prs,prsLoaded,prLines,status,routing,since,reviewing,changes,allSteps}=input,hasPr=prs.length>0;
   const next=nextStep({...input,hasPr}),started=Boolean(state.stage),agents=labels.filter(x=>x.startsWith('agent:'));
   // since is when the agent process started. Until it records a stage, the saved
   // ones are from an earlier run.
@@ -51,10 +52,13 @@ export function issueFlowLines(input,columns){
   // While its pull request gets requested changes, the first version is history.
   // The steps of a new run for them are below the pull request.
   const first=canCollapse({state,changes,number})&&!allSteps&&!starting;
+  // Agent Routing comes before the agent, so a ready issue waits for it.
+  const routed=!routing||started||inWork||!['pending','running'].includes(routing.status);
   const steps=[
+    ...(routing?[routing]:[]),
     ...(first?[{name:'First version',status:'passed',detail:'Published · E shows its steps'}]:[
-    {name:'Ready',status:blocked?'failed':ready||started?'passed':'pending',
-      detail:blocked?(agents.length>1?'more than one agent assigned':work.reason):!ready&&!started?'not marked ready yet':agents.length?name(agents[0]):'no agent chosen yet'},
+    {name:'Ready',status:blocked?'failed':ready&&routed||started?'passed':'pending',
+      detail:blocked?(agents.length>1?'more than one agent assigned':work.reason):!ready&&!started?'not marked ready yet':!routed?'marked ready, starts after Agent Routing':agents.length?name(agents[0]):'no agent chosen yet'},
     ...(starting?WORK.map((step,i)=>i?{name:step,status:'pending'}:{name:step,status:'running',detail:'Starting the agent',started:since}):
       started?workflowSteps(state,{live:Boolean(running)&&!reviewing}):WORK.map(step=>inWork?{name:step,status:'skipped',detail:'no record on this computer'}:{name:step,status:'pending'}))]),
     hasPr?{name:'Pull request',status:'passed',detail:prs.map(pr=>'#'+pr.number).join(', ')+' open'}:
@@ -67,7 +71,6 @@ export function issueFlowLines(input,columns){
   const pull=hasPr?['',...prLines]:[];
   return [heading(('#'+number+' · '+title).slice(0,columns)),
     ...(running?[color(running,'1;33')]:status?.text?textLines(status.text,columns).map(line=>color(line,status.tone)):[]),
-    ...(chosen?textLines(chosen,columns).map(line=>color(line,'90')):[]),
     ...(next?textLines('Next: '+next,columns).map(line=>heading(line)):[]),'',
     ...flowLines(steps,{width:columns,frame:'▶'}),
     // Whatever needs attention comes first.

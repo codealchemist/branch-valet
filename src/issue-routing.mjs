@@ -6,7 +6,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {agentEnd} from './agent-end.mjs';
-import {LEVELS,analyzer,levelsOf,modelArgs} from './agent-models.mjs';
+import {LEVELS,analyzer,highestLevel,levelsOf,modelArgs,turnName} from './agent-models.mjs';
 import {gitTransport} from './git-transport.mjs';
 import {clean,chosen as local,providerName} from './pr-model.mjs';
 import {container} from './pr-runtime.mjs';
@@ -115,7 +115,36 @@ export function raisedLevel({record,labels,state,resume}){
   return resume?(state.held&&state.failures>=3?next:undefined):state.stage==='Published'&&state.rework===1?next:undefined;
 }
 
-// {number: {agent, level, reason, why, files, dependsOn, at, cost, starts, ends, reviews, raised}}
+// The first step of an issue's flow: who works on it, with which model, and why.
+// choosing is set while the analysis waits for its turn. It has next when its turn comes
+// and since once Opus reads.
+// failed and waits say why there is no choice yet, off why there will be none.
+export function routingStep({labels,record,ran,ready,choosing,failed,waits,off}){
+  const step=(status,detail,...notes)=>({name:'Agent Routing',status,detail,notes:notes.filter(Boolean)});
+  const routes=labels.filter(name=>name.startsWith('agent:')).map(name=>name.slice(6)),[agent]=routes,level=highestLevel(labels);
+  if(choosing)return choosing.since?{...step('running','Opus reads the issue to choose'),started:choosing.since}:step('pending',choosing.next?'starts now':'waits while Opus reads another issue');
+  if(routes.length>1)return step('pending','needs one agent label');
+  if(agent&&!local.includes(agent))return step('skipped',providerName(agent)+' works outside BranchValet');
+  if(record?.agent&&record.agent===agent&&record.level===level){
+    const [first]=record.raised||[],yours=record.yours||[];
+    return step('passed',turnName(agent,level),
+      (yours.length?'You chose the '+yours[0]+', Opus the '+(yours[0]==='agent'?'level':'agent')+'. ':'Chosen by Opus. ')+[record.reason,record.why].filter(Boolean).join(' · '),
+      first&&'Opus chose '+first.from+'. It went up to '+level+' after problems with the work.');
+  }
+  if(agent&&level)return step('passed',turnName(agent,level),'Your labels say both, so there was nothing to choose.');
+  if(ran){
+    const start=record?.starts?.findLast(item=>!item.resume);
+    return step('skipped',agent?turnName(agent,level):'no agent label','No choice by Opus. '+(start?.why||'The reason was not saved.')+(agent&&!level?' Work without a level runs as standard.':''));
+  }
+  const without=agent?' Without it, the work runs as '+turnName(agent,level)+'.':'';
+  if(off)return step('skipped',agent?turnName(agent,level):'you choose the agent',off);
+  if(!ready)return step('pending','runs once the issue is ready');
+  if(failed)return step('failed','no choice',failed+(without||' Choose its agent with w or l.'));
+  if(waits)return step('pending',/Claude/.test(waits)?'waits for Claude':'tries again soon',waits+without);
+  return step('pending','runs before the work starts');
+}
+
+// {number: {agent, level, reason, why, yours, files, dependsOn, at, cost, starts, ends, reviews, raised}}
 export function routingRecords(repo,root=stateRoot()){
   const dir=join(root,'routing'),file=join(dir,createHash('sha256').update(repo).digest('hex')+'.json');
   const read=()=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {};throw e;}};

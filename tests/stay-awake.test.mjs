@@ -72,7 +72,7 @@ test('the queue is what Auto Send would start, and discussions do not count as w
   pullWork.busy.set('codex',{number:7,role:'discussion'});assert.equal(agentsWorking(),false);
   s.runners.set('b',{id:'b',issue:46,agent:'agent:codex',kind:'work',status:'running'});assert.equal(agentsWorking(),true);
   s.runners.clear();pullWork.busy.set('claude',{number:8,role:'review'});assert.equal(agentsWorking(),true);
-  pullWork.busy.clear();choosing.add(48);assert.equal(agentsWorking(),true,'Opus reads an issue');choosing.clear();
+  pullWork.busy.clear();choosing.set(48,{});assert.equal(agentsWorking(),true,'Opus reads an issue');choosing.clear();
 });
 
 test('the header says it',()=>{

@@ -36,7 +36,7 @@ The level of an issue applies to its implementation, discussions, reviews and se
 
 ### Who chooses the agent and the level
 
-With Auto Send on, a ready issue that lacks an agent label or a model label is first read by Claude Opus. It can only read: the issue and a copy of the default branch. It answers with an agent, a level and one sentence of why. Your own labels always stay, and it only fills in what is missing. To skip it, set both labels.
+**Agent Routing runs before any new work**, whether Auto Send, **w** or Claude Duet starts it. A ready issue that lacks an agent label or a model label is first read by Claude Opus. It can only read: the issue and a copy of the default branch. It answers with an agent, a level and one sentence of why. Your own labels always stay, and it only fills in what is missing. To skip it, set both labels.
 
 The console then decides the rest without a model, in this order:
 
@@ -44,9 +44,17 @@ The console then decides the rest without a model, in this order:
 2. If the agent has reached its usage limit, the other one takes the issue.
 3. If both agents fit, the one with more free development slots takes it, then the one with fewer waiting issues.
 
-The choice becomes labels. The details and the flow of the issue show the reason. With Auto Send off, press **i** on a ready issue. **w** starts an issue at once, without an analysis.
+The choice becomes labels. **Agent Routing** is the first step of the issue's flow (**f**). It says when Opus reads the issue, and then who works on it: agent, level, model and effort, with the reason below. If there was no analysis, it says why and what runs instead.
 
-Issues are read one at a time, for at most 5 minutes and 0.50 USD of use each, at API prices. If that fails twice, or Claude has reached its usage limit, an issue with an agent label starts at the standard level. One without an agent label waits: for you after two failures, or for the limit to reset.
+**When you start the work yourself**, it begins as soon as Opus has chosen. An agent that you pick stays, and Opus only chooses the level: press **W** to pick one, or set its label. To only choose, without starting, press **i**. Work that ran before, or that comes back with requested changes, keeps its agent and level, and so does work that you resume.
+
+Issues are read one at a time, for at most 5 minutes and 0.50 USD of use each, at API prices. Without an answer:
+
+| What happened | Auto Send | **w** or Claude Duet |
+| --- | --- | --- |
+| The analysis failed | Tries once more. Then an issue with an agent label starts at the standard level, and one without waits for you | Starts at the standard level, or asks you for the agent if there is none |
+| Claude reached its usage limit | An issue with an agent label starts at the standard level, and one without waits for the reset | Same as above |
+| The Claude container is stopped or outdated, or Claude is not signed in | Waits and tries again with each poll, because that says nothing about the issue. Set both labels to go on without Claude | Same as above |
 
 **A level that Opus chose goes up by one** when you resume work that failed its checks three times, or when a second review asks for changes. A level that you set never changes.
 
@@ -70,7 +78,7 @@ The dispatcher uses these status labels for display. If a local process cannot b
 
 [New issues](new-issues.md) from Claude Duet or GitHub follow the same rules. Give them their labels when you create them, or press **l** in the Issues console afterwards.
 
-Auto Send requires readiness and exactly one configured local route for new implementation work. It also handles independent reviews and can recover saved in-progress sessions. Manual **w** lets you choose a provider for an unassigned ready issue.
+Auto Send requires readiness and exactly one configured local route for new implementation work. It also handles independent reviews and can recover saved in-progress sessions. Manual **w** runs Agent Routing first on such an issue, and asks you for a provider if it gives no choice.
 
 | Labels | Result |
 | --- | --- |

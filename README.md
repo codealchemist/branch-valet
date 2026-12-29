@@ -262,8 +262,8 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | Key | Issue list | PR list and PR Dispatcher |
 | --- | --- | --- |
 | **1** / **2** / **3** | Go to the issues, the pull requests or the [releases](docs/releases.md#the-release-view), always from the first line of the screen. From the issues, **2** opens the PR of the selected issue. Inside an open menu, they choose from that menu | Same. PR Dispatcher has only its own list, where they only choose from a menu |
-| **w** | Start or resume implementation. If the PR of an issue in review has conflicts, same as **x** with the PR's own agent | Start assigned review or test |
-| **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level) | — |
+| **w** | Start or resume implementation. New work gets its agent and level [from Opus first](docs/labels.md#who-chooses-the-agent-and-the-level). If the PR of an issue in review has conflicts, same as **x** with the PR's own agent | Start assigned review or test |
+| **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level), without starting the work | — |
 | **d** | Same as **w** | View diff |
 | **r** | Refresh from GitHub | Refresh from GitHub |
 | **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
@@ -299,7 +299,7 @@ In the issue label picker, toggle with **Space** or **Enter**, press **a** to ap
 
 **Settings.** Nothing needs to be configured. A repository can [share labels, models and limits](docs/settings.md#shared-settings) with everyone who works on it, and your [personal settings](docs/settings.md#personal-settings) change the rest on this computer. `branch-valet setup` changes which agents you use.
 
-**Models.** Every turn runs with a fixed model and effort, in three levels: light, standard and deep. With Auto Send on, Claude Opus reads each new ready issue and chooses its agent and level, unless you set those labels. See [model levels](docs/labels.md#model-levels). `branch-valet routing` shows what it chose and how the work went.
+**Models.** Every turn runs with a fixed model and effort, in three levels: light, standard and deep. Before new work starts, Claude Opus reads the issue and chooses its agent and level, unless you set those labels. This is **Agent Routing**, the first step of the flow (**f**), which shows the agent, level, model and effort. See [model levels](docs/labels.md#model-levels). `branch-valet routing` shows what it chose and how the work went.
 
 **Who can take part.** On a public repository, agents only work on issues, comments, reviews and pull requests by [collaborators](docs/security-architecture.md#who-can-take-part), and on Copilot's reviews.
 

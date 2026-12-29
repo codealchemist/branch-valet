@@ -4,16 +4,18 @@ import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {stripVTControlCharacters} from 'node:util';
 import {spawnSync} from 'node:child_process';
 import {setTimeout as wait} from 'node:timers/promises';
 import {highestLevel,modelConfig,turnModel,withModel} from '../src/agent-models.mjs';
-import {analysisArgs,analyzeIssue,dependencies,parseChoice,raisedLevel,readAnswer,routingPrompt,routingRecords,settle} from '../src/issue-routing.mjs';
-import {nextStep} from '../src/issue-flow.mjs';
+import {analysisArgs,analyzeIssue,dependencies,parseChoice,raisedLevel,readAnswer,routingPrompt,routingRecords,routingStep,settle} from '../src/issue-routing.mjs';
+import {issueFlowLines,nextStep} from '../src/issue-flow.mjs';
+import {flowLines} from '../src/flow.mjs';
 import {report} from '../src/routing-report.mjs';
 import {providerArgs} from '../src/pr-workers.mjs';
 import {github} from '../src/pr-github.mjs';
 import {turnWatch} from '../src/turn-watch.mjs';
-import {choiceLine,choosing,dashboard as s,duetActions,key,linkedPrs,menuRows,poll,rowStatus,statusFor,useAnalysis} from '../src/dispatcher.mjs';
+import {chooseAgent,choiceLine,choosing,dashboard as s,duetActions,key,linkedPrs,menuRows,poll,rowStatus,statusFor,useAnalysis} from '../src/dispatcher.mjs';
 
 const claude='agent:claude',codex='agent:codex',ready='status:ready';
 const config=JSON.parse(fs.readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8'));
@@ -151,9 +153,35 @@ test('the report compares the choice with how the work went',t=>{
 
 test('the flow says what comes first',()=>{
   const next=change=>nextStep({labels:[ready,codex],work:{agent:codex},state:{},auto:true,hasPr:false,...change});
-  assert.match(next({choice:'next'}),/^Opus chooses its agent/);assert.equal(next({choice:'now'}),'');assert.match(next({}),/^Auto starts it/);
+  assert.match(next({choice:'next'}),/^Auto Send runs Agent Routing first/);assert.equal(next({choice:'now'}),'');assert.match(next({}),/^Auto starts it/);
   assert.match(next({auto:false,labels:[ready],work:{},choice:'possible'}),/· w, or let Opus choose · i$/);
+  assert.match(next({auto:false,choice:'first'}),/^Start Codex · w\. Agent Routing runs first/);assert.match(next({auto:false,labels:[ready],work:{},choice:'first'}),/^Start the work · w/);
 });
+
+test('the first step of the flow says who works, with which model, and why',()=>{
+  const step=change=>routingStep({labels:[ready,codex],ready:true,...change}),flow=change=>flowLines([step(change),{name:'Ready',status:'pending'}],{width:80,styled:false,frame:'▶'}).join('\n');
+  const labels=[ready,codex,'model:light'],record={agent:'codex',level:'light',reason:'A one-line fix.',why:'',yours:[]};
+  assert.match(flow({}),/^ ○  Agent Routing +runs before the work starts/);
+  assert.match(flow({ready:false}),/runs once the issue is ready/);
+  assert.match(flow({choosing:{}}),/^ ○ .*another issue/);assert.match(flow({choosing:{since:Date.now()}}),/^ ▶  Agent Routing +running · Opus reads the issue to choose · 0:0/);
+  assert.match(flow({labels,record}),/^ ✓  Agent Routing +Codex · light · GPT-6\.2 Sol · medium effort\n │ +Chosen by Opus\. A one-line fix\./);
+  assert.match(flow({labels,record:{...record,yours:['agent']}}),/You chose the agent, Opus the level\. A one-line fix/);
+  assert.match(flow({labels:[ready,claude,'model:deep']}),/^ ✓ .*Claude · deep · Opus 5\.6 · high effort\n.*Your labels say both/);
+  assert.match(flow({labels:[...labels.slice(0,2),'model:standard'],record}),/Your labels say both/,'a label that you changed');
+  assert.match(flow({labels:[codex,'model:standard'],ran:true,record:{...record,level:'standard',raised:[{from:'light',to:'standard'}]}}),/Opus chose light\. It went up to standard/);
+  assert.match(flow({ran:true}),/^ – .*Codex · standard · GPT-6\.3 Astra · low effort\n.*No choice by Opus\. The reason was not saved/);
+  assert.match(flow({ran:true,record:{starts:[{why:'Claude was not signed in.'},{resume:true}]}}),/No choice by Opus\. Claude was not signed in\./);
+  assert.match(flow({failed:'The analysis failed: no answer'}),/^ ✗ .*\n.*no answer Without it|^ ✗[\s\S]*Codex · standard/);
+  assert.match(flow({labels:[ready],failed:'No answer.'}),/Choose its agent with w or l/);
+  assert.match(flow({waits:'The Claude container was outdated.'}),/^ ○ .*waits for Claude\n.*outdated/);
+  assert.match(flow({off:'It is off.'}),/^ – .*Codex · standard[\s\S]*It is off/);
+  assert.match(flow({labels:[ready,codex,claude]}),/needs one agent label/);assert.match(flow({labels:[ready,'agent:copilot']}),/works outside/);
+  assert.ok(flow({labels,record:{...record,reason:'word '.repeat(40)}}).split('\n').every(line=>line.length<=80));
+  const input={number:7,title:'T',labels:[ready,codex],work:{agent:codex},state:{},prs:[],prsLoaded:true,choice:'next',auto:true};
+  assert.match(plain(issueFlowLines({...input,routing:step({})},80)),/○ +Agent Routing[\s\S]*○ +Ready +marked ready, starts after Agent Routing/);
+  assert.match(plain(issueFlowLines({...input,labels,routing:step({labels,record})},80)),/✓ +Agent Routing[\s\S]*✓ +Ready +Codex/);
+});
+const plain=lines=>lines.map(line=>stripVTControlCharacters(line)).join('\n');
 
 // The real console with stand-ins for GitHub, Docker and the analysis.
 function setup(t,issues,analysis){
@@ -242,8 +270,68 @@ test('a change during the analysis wins, and with Auto Send off it runs only on 
   const button=menuRows().flat().find(item=>item.shortcut==='i');assert.equal(button.label,'Let Opus choose');
   const done=button.action();
   for(let i=0;i<200&&!release;i++)await wait(25);
-  assert.equal(rowStatus(s.issues[0],{}).short,'Choosing');
+  assert.equal(rowStatus(s.issues[0],{}).short,'Routing');
   const file=join(run.dir,'issue-7'),issue=JSON.parse(fs.readFileSync(file,'utf8'));fs.writeFileSync(file,JSON.stringify({...issue,labels:[]}));
   release();await done;
   assert.deepEqual(run.labels(7),[]);assert.match(s.msg,/changed during the analysis/);assert.deepEqual(run.records(),{});
+});
+
+const press=async(run,number)=>{s.sel=s.issues.findIndex(q=>q.number===number);await key('w');await run.quiet();};
+const levels=run=>run.started().map(line=>line.split(' ').at(-1));
+
+test('work that you start by hand is analyzed first too, and your labels win',async t=>{
+  const asked=[],run=setup(t,[[7,ready],[8,ready,claude],[9,ready,claude,'model:deep']],async(repo,{number})=>{asked.push(number);return found;});
+  s.autoDispatch=false;await run.round();assert.deepEqual(asked,[]);
+  await press(run,8);
+  assert.deepEqual(asked,[8]);assert.deepEqual(levels(run),['light']);assert.ok(run.labels(8).includes(claude));
+  assert.deepEqual(s.issues.find(q=>q.number===8).labels.filter(name=>name===claude),[claude],'the list has each label once');
+  const [start]=run.records()[8].starts;assert.deepEqual([start.manual,start.why],[true,undefined]);assert.deepEqual(run.records()[8].yours,['agent']);
+  await press(run,7);
+  assert.deepEqual(asked,[8,7]);assert.deepEqual(levels(run),['light','light']);assert.ok(run.labels(7).includes(claude)&&run.labels(7).includes('status:in-progress'),'like #8, which changes the same files');
+  await press(run,9);
+  assert.deepEqual(asked,[8,7],'nothing to choose');assert.deepEqual(levels(run),['light','light','deep']);
+});
+
+test('an agent that you pick for an issue stays, and Opus only chooses the level',async t=>{
+  const run=setup(t,[[7,ready]],async()=>found);
+  s.autoDispatch=false;await run.round();s.sel=0;
+  const start=duetActions().find(item=>item.name==='start'&&item.number===7&&item.agent==='claude');
+  assert.match(start.line,/reads it first/);await start.run();await run.quiet();
+  assert.ok(run.labels(7).includes(claude));assert.deepEqual(levels(run),['light']);
+});
+
+test('a manual start never waits for an analysis that fails',async t=>{
+  let asked=0;
+  const run=setup(t,[[7,ready,codex],[8,ready]],async()=>{asked++;throw Error('no answer');});
+  s.autoDispatch=false;await run.round();
+  await press(run,7);
+  assert.equal(asked,1);assert.deepEqual(levels(run),['standard']);assert.match(run.records()[7].starts[0].why,/^The analysis failed: no answer/);
+  await press(run,8);
+  assert.equal(asked,2);assert.equal(run.started().length,1);assert.equal(s.menuMode,'work-agent','without an agent it asks you');
+  menuRows()[0].find(item=>item.label==='codex').action();await run.quiet();
+  assert.equal(asked,2);assert.equal(run.started().length,2);assert.match(run.records()[8].starts[0].why,/no answer/);
+});
+
+test('a start by hand while Opus is at its limit goes on, and one during an analysis waits for it',async t=>{
+  let release,limit=true;
+  const run=setup(t,[[7,ready,codex],[8,ready,codex]],async()=>{if(limit)throw Object.assign(Error('limit'),{limit:{provider:'claude',resetsAt:Date.now()-600000}});await new Promise(resolve=>{release=resolve;});return found;});
+  s.autoDispatch=false;await run.round();
+  await press(run,7);assert.deepEqual(levels(run),['standard']);assert.match(run.records()[7].starts[0].why,/usage limit/);
+  limit=false;s.sel=1;const chosen=chooseAgent(s.issues[1]);
+  for(let i=0;i<200&&!release;i++)await wait(25);
+  await key('w');await key('w');assert.match(s.msg,/starts after it/);assert.equal(run.started().length,1);
+  release();await chosen;await run.quiet();
+  assert.deepEqual(levels(run),['standard','light']);
+});
+
+test('an outdated container of Claude is not an attempt: Auto Send waits, and w goes on',async t=>{
+  let asked=0;
+  const run=setup(t,[[7,ready,codex]],async()=>{asked++;return found;}),docker=join(run.dir,'docker'),good=fs.readFileSync(docker,'utf8');
+  // The running container of Claude has an older image than the current one.
+  fs.writeFileSync(docker,good.replace('#!/bin/sh\n','#!/bin/sh\ncase "$*" in "container inspect"*Image*claude*) echo older; exit;; esac\n'),{mode:0o755});
+  await run.round();await run.round();await run.round();
+  assert.equal(s.containerStates[claude].outdated,true);
+  assert.equal(asked,0);assert.equal(run.started().length,0,'it waits instead of starting without the analysis');
+  await press(run,7);
+  assert.equal(asked,0);assert.deepEqual(levels(run),['standard']);assert.match(run.records()[7].starts[0].why,/container was outdated/);
 });

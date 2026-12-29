@@ -25,6 +25,17 @@ export function turnModel(provider,level){
   if(!LEVELS.includes(level))level='standard';
   return {level,...models[level][provider]};
 }
+// claude-opus-5-6 is Opus 5.6 and gpt-6.3-astra is GPT-6.3 Astra. Others stay as they are.
+export function modelName(model){
+  const [,family,major,minor]=/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?$/.exec(model)||[],[,version,kind]=/^gpt-([\d.]+)(?:-([a-z]+))?$/.exec(model)||[];
+  const word=text=>text?text[0].toUpperCase()+text.slice(1):'';
+  return family?word(family)+' '+major+(minor?'.'+minor:''):version?['GPT-'+version,word(kind)].filter(Boolean).join(' '):model;
+}
+// Who works and how, in one line.
+export function turnName(provider,level){
+  const turn=turnModel(provider,level);
+  return [provider.replace(/^./,c=>c.toUpperCase()),turn.level,modelName(turn.model),turn.effort+' effort'].join(' · ');
+}
 export const modelArgs=(provider,{model,effort})=>provider==='claude'?['--model',model,'--effort',effort]:['-c','model="'+model+'"','-c','model_reasoning_effort="'+effort+'"'];
 // Both tools take these options right after their name.
 export const withModel=([tool,...args],provider,level)=>[tool,...modelArgs(provider,turnModel(provider,level)),...args];

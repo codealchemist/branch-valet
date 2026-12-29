@@ -39,7 +39,7 @@ test('assigned ready and interrupted actions, external and review states',()=>{
 
 test('Esc backs out of details, container, agent, picker and labels',()=>{
  s.issues=[issue('status:ready')];
- key('w');assert.equal(s.menuMode,'work-agent');key(esc);
+ s.menuMode='work-agent';key(esc);
  assert.equal(s.menuMode,'main');
  key('1');assert.equal(s.menuMode,'main','1 is the view of the issues');
  key('W');assert.equal(s.menuMode,'agent-mode');

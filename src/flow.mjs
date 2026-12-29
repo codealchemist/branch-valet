@@ -1,5 +1,6 @@
 // Step-by-step flow diagrams shared by the push pipeline and workflow views.
 import {color,loadingFrame} from './dashboard.mjs';
+import {textLines} from './markdown.mjs';
 import {lastStep} from './issue-status.mjs';
 
 const ICONS={passed:'✓',failed:'✗',held:'!',pending:'○',skipped:'–'};
@@ -16,7 +17,8 @@ export function duration(ms){
 }
 
 // steps: [{name, status, detail, started, ended}] where status is pending,
-// running, passed, failed, held or skipped. children are shown below their step.
+// running, passed, failed, held or skipped. children are shown below their step, and
+// notes, which take as many lines as they need, below both.
 export function flowLines(steps,{width=80,now=Date.now(),styled=true,frame=loadingFrame()}={}){
   const paint=(text,tone)=>styled?color(text,tone):text;
   const nameWidth=Math.min(24,Math.max(...steps.flatMap(step=>[step.name.length,...(step.children||[]).map(child=>child.name.length+2)]),4)+2);
@@ -33,6 +35,7 @@ export function flowLines(steps,{width=80,now=Date.now(),styled=true,frame=loadi
     const last=i===steps.length-1,tone=step.status==='passed'?TONES.passed:TONES.pending;
     lines.push(' '+describe(step));
     step.children?.forEach((child,n)=>lines.push(paint((last?'  ':' │')+'  '+(n<step.children.length-1?'├':'└')+' ',tone)+describe(child,true)));
+    for(const note of step.notes||[])for(const line of textLines(note,width-7))lines.push(paint(last?'  ':' │',tone)+'    '+paint(line,TONES.pending));
     if(!last)lines.push(paint(' │',tone));
   });
   return lines;

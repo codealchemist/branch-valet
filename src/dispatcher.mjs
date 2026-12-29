@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {canCollapse,issueFlowLines,issueNow} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
-import {agentEnd,resumeAt,resumesItself} from './agent-end.mjs';
+import {agentEnd,resetText,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
 import {systemLine} from './system-failure.mjs';
 import {requireMigrated} from "./migrate.mjs";
@@ -15,7 +15,7 @@ import {describe} from "./privacy.mjs";
 import {decisionView} from "./divergence-view.mjs";
 import {reviewTools} from "./review-tools.mjs";
 import {workflow} from "./workflow.mjs";
-import {duration} from "./flow.mjs";
+import {duration,nowLine} from "./flow.mjs";
 import {itemPause} from "./item-pause.mjs";
 import {allWork,headerLines,issueJobs,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,holding,quitNotice,stillRunning} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
@@ -56,7 +56,7 @@ import {queueHold,stayAwake} from "./stay-awake.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mjs";
 import {analyzer,highestLevel,levelEnv,levelsOf} from "./agent-models.mjs";
-import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,settle} from "./issue-routing.mjs";
+import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,routingStep,settle} from "./issue-routing.mjs";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -127,7 +127,8 @@ const labels=q=>(q.labels||[]).map(x=>typeof x==="string"?x:x.name);
 const relabeled=new Map();
 function setLabels(q,names){
  const listed=s.issues.find(x=>x.number===q.number);
- q.labels=names;if(listed)listed.labels=names;
+ // Twice the same agent would read as two agents.
+ names=[...new Set(names)];q.labels=names;if(listed)listed.labels=names;
  relabeled.set(q.number,{at:Date.now(),names});
 }
 const manualLabels=new Set(repositoryLabels(cfg.labels).filter(x=>x.manual).map(x=>x.name));
@@ -461,9 +462,14 @@ function limitReady(q,agent,now=Date.now()){
  return !barred(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&resumesItself(state,true)&&resumeAt(state.limit)<=now&&"agent:"+state.provider===agent&&routes.length===1&&routes[0]===agent&&find(q,"status:")==="status:in-progress"&&!prWork(q.number)&&!linkedPrs().unpushed(q.number);
 }
 // The analysis that chooses who takes a ready issue, see issue-routing.mjs. choosing has
-// the issues that are analyzed now, tried how often it failed for a version of an issue.
+// the issues that it reads or that wait for their turn, tried how often it failed for a
+// version of an issue, and missed why. starting has the work that you started by hand and
+// that waits for the choice, with the agent that you picked.
 let analysis=analyzeIssue;
-const analyst="agent:"+ANALYZER,choosing=new Set(),tried=new Map();
+const analyst="agent:"+ANALYZER,choosing=new Map(),tried=new Map(),missed=new Map(),starting=new Map();
+// A container or a sign-in that is not ready says nothing about the issue, so it is no
+// attempt. The next poll tries again.
+let analystOut=null,lastChoice=Promise.resolve();
 const records=()=>routingRecords(s.repo);
 const triedKey=q=>q.number+" "+q.updatedAt;
 const routesOf=q=>labels(q).filter(x=>x.startsWith("agent:"));
@@ -479,41 +485,106 @@ function choiceBlocked(q){
  if(pausedIssue(q.number))return PAUSED;
  return issueAgent(q.number)?"It has an active agent.":prWork(q.number);
 }
-// Auto Send analyzes new work before it starts. Work that has run keeps its agent.
-const needsChoice=q=>!choiceBlocked(q)&&!workflow(s.repo,q.number).read().stage&&!linkedPrs().unpushed(q.number)&&(tried.get(triedKey(q))||0)<2;
+// New work is analyzed before it starts. Work that has run keeps its agent.
+const newWork=q=>!choiceBlocked(q)&&!workflow(s.repo,q.number).read().stage&&!linkedPrs().unpushed(q.number);
+const triesOf=q=>tried.get(triedKey(q))||0;
+const needsChoice=q=>newWork(q)&&triesOf(q)<2;
 const waitsForChoice=q=>choosing.has(q.number)||needsChoice(q)&&!limitedUntil(analyst);
-async function chooseAgent(q){
+// The same when you start it. One failure is enough here, so that you never wait long.
+const choosesFirst=q=>choosing.has(q.number)||newWork(q)&&!triesOf(q)&&!limitedUntil(analyst);
+// Why new work starts without a choice.
+function noChoice(q){
+ if(levelsOf(labels(q)).length)return undefined;
+ if(!analyzer.enabled||!Object.hasOwn(cfg.agentCommands||{},analyst))return choiceBlocked(q);
+ if(workflow(s.repo,q.number).read().stage)return "The issue had run before, so it kept how it ran.";
+ return missed.get(q.number)||(limitedUntil(analyst)?LIMITED:undefined);
+}
+const LIMITED="Claude had reached its usage limit.";
+async function analystProblem(){
+ const ready=await ensureRuntime(analyst),state=s.containerStates[analyst];
+ if(!ready)return state?.outdated&&state.agent==="running"?"The Claude container was outdated. Restart it from Containers.":"The Claude container was not running.";
+ return await checkAuth(analyst)?"":s.claudeAuthReady===null?noAnswer("Claude"):"Claude was not signed in.";
+}
+// One at a time, so that each choice knows the ones before it. The read-only copy of the
+// code is shared too.
+function chooseAgent(q){
  const number=q.number,blocked=choiceBlocked(q);if(blocked)return msg("Issue #"+number+": "+blocked);
- choosing.add(number);msg("Opus reads issue #"+number+" to choose its agent and model level.");
- const key=triedKey(q);
+ const turn={};choosing.set(number,turn);draw();
+ const run=lastChoice.then(()=>readAndChoose(q,turn)).then(go=>{
+  choosing.delete(number);draw();
+  if(!starting.has(number))return;
+  const picked=starting.get(number);starting.delete(number);
+  if(go)void startChosen(number,picked).catch(e=>msg("Issue #"+number+": "+clip(e.stderr||e.message,160)));
+ });
+ lastChoice=run.catch(()=>{});
+ return run;
+}
+// Returns whether work that waits for the choice can start now, also without one.
+async function readAndChoose(q,turn){
+ const number=q.number,key=triedKey(q);
+ let asked=false;turn.next=true;
  try{
-  if(!await ensureRuntime(analyst)||!await checkAuth(analyst))throw Error(s.claudeAuthReady===null&&s.containerStates[analyst]?.agent==="running"?noAnswer("Claude"):"Claude is not running or not signed in.");
-  const d=await readIssue(q);if(!d)throw Error("Could not read the issue.");
-  if(barred(q))return msg(barred(q));
-  if(!await claimIssue(q))return;
+  const problem=await analystProblem();
+  if(problem)throw Error(problem);
+  const d=await readIssue(q);if(!d)throw Error("The issue could not be read.");
+  if(barred(q))return void msg(barred(q));
+  if(!await claimIssue(q)){if(!q.other)analystOut={at:Date.now(),why:"The owner of the issue could not be read."};return;}
+  analystOut=null;asked=true;turn.since=Date.now();
+  msg("Agent Routing: Opus reads issue #"+number+" to choose its agent and model level."+(starting.has(number)?" The work starts after it.":""));
   const found=await analysis(s.repo,{number,title:d.title,body:d.body});
   // You may have changed the issue meanwhile.
   const now=s.issues.find(x=>x.number===number),fresh=now&&await readIssue(now);
-  if(!fresh||fresh.state!=="OPEN"||find(fresh,"status:")!=="status:ready"||issueAgent(number)||pausedIssue(number)||routesOf(fresh).length>1)return msg("Issue #"+number+" changed during the analysis. Nothing was set.");
+  if(!fresh||fresh.state!=="OPEN"||find(fresh,"status:")!=="status:ready"||issueAgent(number)||pausedIssue(number)||routesOf(fresh).length>1)return void msg("Issue #"+number+" changed during the analysis. Nothing was set.");
+  // The agent that you picked for this start counts like its label.
+  const own=[...labels(fresh),...(!routesOf(fresh).length&&starting.get(number)?[starting.get(number)]:[])];
   const others=s.issues.filter(x=>x.number!==number),of=agent=>others.filter(x=>labels(x).includes("agent:"+agent)&&["status:ready","status:in-progress"].includes(find(x,"status:"))).length;
-  const choice=settle({number,labels:labels(fresh),body:fresh.body,found,others:others.map(x=>({number:x.number,agent:runtimeProvider(routesOf(x)[0]||"")})),records:records().read(),
+  const choice=settle({number,labels:own,body:fresh.body,found,others:others.map(x=>({number:x.number,agent:runtimeProvider(routesOf(x)[0]||"")})),records:records().read(),
    free:agent=>freeFor("agent:"+agent,"development"),waiting:of,limited:agent=>Boolean(limitedUntil("agent:"+agent))});
   const add=["agent:"+choice.agent,"model:"+choice.level].filter(name=>!labels(fresh).includes(name));
   if(add.length)await exec("gh",["issue","edit",String(number),"--repo",s.repo,"--add-label",add.join(",")],{cwd:project,timeout:20000});
-  records().update(number,()=>({...choice,reason:found.reason,files:found.files,dependsOn:dependencies(fresh.body),cost:found.cost,at:Date.now(),raised:[]}));
+  records().update(number,()=>({...choice,yours:[...(own.some(x=>x.startsWith("agent:"))?["agent"]:[]),...(levelsOf(own).length?["level"]:[])],reason:found.reason,files:found.files,dependsOn:dependencies(fresh.body),cost:found.cost,at:Date.now(),raised:[]}));choices=null;missed.delete(number);
   // A poll that ran meanwhile can have replaced the list.
   const shown=s.issues.find(x=>x.number===number);
   if(shown){shown.labels=[...labels(shown).filter(x=>!add.includes(x)),...add];syncIssueDetails(shown);}
   msg("Issue #"+number+": "+choiceText({...choice,reason:found.reason}),15000);
+  return true;
  }catch(e){
+  const why=clip(terminalSafe(e.stderr||e.message).replace(/\s+/g," ").trim(),160),known=!asked&&analystOut?.why===why;
+  missed.set(number,e.limit?LIMITED:asked?"The analysis failed: "+why.replace(/[^.!?…]$/,"$&."):why);
   if(e.limit)reviewLimits.set(analyst,e.limit);
-  else tried.set(key,(tried.get(key)||0)+1);
-  msg("Issue #"+number+" was not analyzed: "+clip(e.stderr||e.message,160)+(routesOf(q).length?" It can start at the standard level.":" Choose its agent with w or l."),15000);
- }finally{choosing.delete(number);draw();}
+  else if(asked)tried.set(key,(tried.get(key)||0)+1);
+  if(!asked)analystOut={at:Date.now(),why};
+  // Auto Send tries again with each poll, and says the same problem once.
+  if(!known||starting.has(number))msg("Issue #"+number+" was not analyzed: "+why+(starting.has(number)?"":!asked&&autoOn()?" It waits until Claude is ready. w starts it now.":routesOf(q).length?" It can start at the standard level.":" Choose its agent with w or l."),15000);
+  return true;
+ }
 }
-// One at a time, so that each choice knows the ones before it.
+// Work that you start by hand while its agent or level is open.
+function chooseAndStart(q,agent){
+ const again=choosing.has(q.number);
+ starting.set(q.number,agent);
+ if(again)return msg("Issue #"+q.number+": Agent Routing is choosing. The work starts after it.");
+ msg("Issue #"+q.number+": Agent Routing runs first. The work starts after it.");
+ void chooseAgent(q);
+}
+// Without a choice it starts with your agent, as standard. Without an agent it asks you.
+async function startChosen(number,picked){
+ const find=()=>s.issues.find(x=>x.number===number),taken=()=>issueAgent(number)||claims.has(number);
+ if(!find()||taken())return;
+ if(!routesOf(find()).length&&!picked){
+  if(currentIssue()?.number===number&&s.menuMode==="main"&&!s.review&&!s.approval&&!s.labelPicker)pickAgent(missed.get(number));
+  else msg("Issue #"+number+" was not started. "+(missed.get(number)||"")+" Choose its agent with w or l.",15000);
+  return;
+ }
+ // Auto Send may be starting something else.
+ for(let i=0;s.launching&&i<480;i++)await new Promise(done=>setTimeout(done,250));
+ const q=find();if(!q||taken())return;
+ const agent=routesOf(q)[0]||picked,{reason,resume}=statusFor(q,agent);
+ if(reason||resume)return msg("Issue #"+number+" was not started. "+(reason||"Its status changed."),15000);
+ return launchNow(agent,number,false);
+}
 function chooseNext(){
- if(choosing.size||!autoOn()||limitedUntil(analyst)||s.containerOps.has(analyst))return;
+ if(choosing.size||!autoOn()||limitedUntil(analyst)||s.containerOps.has(analyst)||analystOut&&Date.now()-analystOut.at<45000)return;
  // The analysis assigns an issue to you. With several people, that only happens when an agent
  // of yours is free and nothing of yours waits, so that others get issues too.
  const waits=people.several&&(s.issues.some(q=>mine(q)&&find(q,"status:")==="status:ready"&&!needsChoice(q)&&!barred(q))||!Object.keys(cfg.agentCommands).some(agent=>freeFor(agent,"development")));
@@ -693,7 +764,7 @@ function rowStatus(q,state,work=statusFor(q)){
  }
  return shownStatus(q,state,work);
 }
-const CHOOSING={short:"Choosing",text:"Opus is choosing the agent and the model level",tone:"33"};
+const CHOOSING={short:"Routing",text:"Agent Routing: Opus is choosing the agent and the model level",tone:"33"};
 function shownStatus(q,state,work=statusFor(q)){
  if(choosing.has(q.number))return CHOOSING;
  if(pausedIssue(q.number)&&!undecided(state))return {short:"Paused",text:"Paused · Space resumes it",tone:"35"};
@@ -850,14 +921,22 @@ const stepsButton=()=>{
 };
 // What happens now with an issue or its pull request, in one line, or null.
 function flowNow(q){
+ if(choosing.get(q.number)?.since)return nowLine([{...routingOf(q),agent:"Claude"}]);
  const r=latestRunner(q.number),prs=linkedPrs();
  if(r?.status==="stopping")return null;
  return (r?.status==="running"&&r.kind==="work"?issueNow({state:issueState(q.number),agent:r.agent,since:r.started,changes:prs.changes(q.number),number:q.number}):null)||prs.now(q.number);
 }
+function routingOf(q,state=workflow(s.repo,q.number).read()){
+ const until=limitedUntil(analyst),tries=triesOf(q),turnedOff=!analyzer.enabled||!Object.hasOwn(cfg.agentCommands||{},analyst);
+ return routingStep({labels:labels(q),record:saved(q.number),choosing:choosing.get(q.number),
+  ran:Boolean(state.stage)||["status:in-progress","status:in-review","status:done"].some(name=>labels(q).includes(name)),ready:labels(q).includes("status:ready"),
+  off:turnedOff?choiceBlocked(q):"",failed:tries&&(tries>1||!autoOn())?missed.get(q.number):"",
+  waits:until?"Claude reached its usage limit, "+resetText({resetsAt:until})+".":analystOut?.why});
+}
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
  return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),outside:barred(q),state,paused:pausedIssue(q.number),auto:autoFor(q.number),
-  chosen:choiceLine(q),choice:choosing.has(q.number)?"now":waitsForChoice(q)?"next":choiceBlocked(q)?"":"possible",
+  routing:routingOf(q,state),choice:choosing.has(q.number)?"now":autoOn()&&waitsForChoice(q)?"next":choosesFirst(q)?"first":choiceBlocked(q)?"":"possible",
   canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)||pullRuns(q)?null:shownStatus(q,state),
   running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
   since:busy&&runner.kind==="work"?runner.started:undefined,reviewing:busy&&runner.kind==="review",
@@ -1050,7 +1129,7 @@ function draw(){
   s.menuMode==="confirm"?s.confirm.title:
   s.forceStop?s.forceStop+({restart:". Restart anyway?",start:". Destroy it anyway?"}[s.forcePower]||". Stop anyway?"):
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
-  focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":"Press w to choose a local agent.");
+  focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":selected&&choosesFirst(selected)?"Start with w. Agent Routing chooses the agent.":"Press w to choose a local agent.");
  a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:pullWork.leaving?quitNotice(pullWorkJobs(holding(pullWork.busy)),w):hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
  terminal.paint(a.slice(0,h).map(line=>terminalSafe(line).length>w?clip(terminalSafe(line),w):line).join("\n"),w,h);
 }
@@ -1378,16 +1457,23 @@ async function launchWork(agent,issueNumber,submitted=false){
  const selected=issueNumber===undefined?currentIssue():s.issues.find(q=>q.number===issueNumber);
  const work=statusFor(selected,agent);
  if(work.reason)return msg(work.reason);
+ if(!submitted&&!work.resume&&choosesFirst(selected))return chooseAndStart(selected,agent);
+ return launchNow(agent,issueNumber,work.resume,submitted);
+}
+async function launchNow(agent,issueNumber,resume,submitted=false){
  s.launching=true;
- try{return await launchWorkCore(agent,issueNumber,work.resume,true,submitted);}finally{s.launching=false;}
+ try{return await launchWorkCore(agent,issueNumber,resume,true,submitted);}finally{s.launching=false;}
 }
 function workAsAssigned(){
  const q=currentIssue();if(!q)return msg("Select an issue first.");
  if(conflictedPr(q))return startConflicts(q);
  const work=statusFor(q);if(work.reason)return msg(work.reason);
  if(work.agent)return launchWork(work.agent);
+ return choosesFirst(q)?chooseAndStart(q):pickAgent();
+}
+function pickAgent(why){
  s.menuMode="work-agent";s.menuIndexes=[0,0,0];s.menuRow=0;
- msg("Choose a local provider for this issue.");
+ msg((why?why+" ":"")+"Choose a local provider for this issue.",why?15000:undefined);
 }
 function launchWorkCore(agent,issueNumber=currentIssue()?.number,resume=false,manual=false,submitted=false){
  if(issueNumber===undefined)return msg("Select an issue first.");
@@ -1420,7 +1506,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
  if(higher&&await changeReviewLabels(q,["model:"+higher],lower.map(level=>"model:"+level))){
   records().update(q.number,record=>({level:higher,raised:[...(record.raised||[]),{at:Date.now(),from:lower[0],to:higher}]}));
  }
- const level=highestLevel(labels(q))||"standard";
+ const level=highestLevel(labels(q))||"standard",why=resume||submitted?undefined:noChoice(q);
  const oldAgents=(d.labels||[]).map(x=>x.name).filter(x=>x.startsWith("agent:")&&x!==agent);
  const add=["status:in-progress",agent],remove=["status:ready","review:pending","review:complete",...oldAgents];
  if(!resume){try{await exec("gh",["issue","edit",String(q.number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")],{cwd:project,timeout:20000});}
@@ -1432,7 +1518,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
  if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
  const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"work",agent);
  const job=startJob({repo:s.repo,on:"issue",number:q.number,kind:"work",provider:runtimeProvider(agent),agent,logfile,keepLog:true,resume},{command:runtimeCommand(agent),args:runtimeArgs},{cwd:project,env:{...levelEnv(level),DISPATCH_MANUAL:manual?"1":"0",DISPATCH_SUBMITTED:submitted?"1":"0"}});
- followJob(job,id);noted(q.number,"starts",{agent:runtimeProvider(agent),level});
+ followJob(job,id);noted(q.number,"starts",{agent:runtimeProvider(agent),level,...(resume?{resume:true}:{...(manual?{manual:true}:{}),...(why?{why}:{})})});
  s.recoveryIssues.delete(q.number);mainMenu();msg((resume?"Resumed ":"Started ")+agent+" on issue #"+q.number+" · "+level+" level · e for output");
 }
 // How work went is only a record, so a problem with it never stops the work.
@@ -1971,7 +2057,7 @@ function duetActions(){
   for(const agent of assigned.length?assigned:Object.keys(cfg.agentCommands||{})){
    const work=statusFor(q,agent);
    if(!workState(labels(q),Object.keys(cfg.agentCommands||{}),agent).reason)list.push(give({...on,action:work.resume?"resume":"start",agent:runtimeProvider(agent),state:[state.updated,state.pending?.id],
-    blocked:work.reason&&whyNot(work.reason),run:()=>launchWork(agent,number)}));
+    routes:!work.resume&&choosesFirst(q),blocked:work.reason&&whyNot(work.reason),run:()=>launchWork(agent,number)}));
   }
   if(!choiceBlocked(q))list.push(give({...on,action:"choose-agent",state:labels(q),run:()=>chooseAgent(q)}));
   const review=reviewButtonFor(q);
@@ -1981,7 +2067,8 @@ function duetActions(){
  return list;
 }
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
-export const useAnalysis=run=>{analysis=run;};
+// Another analysis also starts without the attempts and limits of the last one.
+export const useAnalysis=run=>{analysis=run;analystOut=null;for(const saved of [tried,missed,starting,reviewLimits])saved.clear();};
 export const useReviewPosts=posts=>{heldReviews=posts;};
 export {authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){

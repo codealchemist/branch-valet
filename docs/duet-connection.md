@@ -130,7 +130,7 @@ Do resume on issue 12 of owner/name, seen failed.
 | From Duet | Needs the button |
 | --- | --- |
 | Refresh, pause, resume dispatch, turn Auto Send off, stop an agent | No |
-| Start or resume work, review, test, send back, fix conflicts, check and push an update, post a test report | No |
+| Start or resume work, with [Agent Routing](labels.md#who-chooses-the-agent-and-the-level) before new work, review, test, send back, fix conflicts, check and push an update, post a test report | No |
 | Set the agent of an issue, and set or remove its priority, [model level](labels.md#model-levels) and `status:ready` labels | No |
 | Let Claude Opus choose the agent and the model level of a ready issue | No |
 | Start, stop and restart the containers | No |
