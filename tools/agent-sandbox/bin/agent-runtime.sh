@@ -52,6 +52,14 @@ if [ "$action" = force-start ]; then action=start; confirmed=confirmed; fi
 case "$action" in work|pr-work|discuss|review) repository=${3:-} ;; esac
 container_repo() { node "$tool_dir/../../src/container-repo.mjs" "$@"; }
 
+# Codex runs each command in a sandbox of its own, which Docker's default system call
+# filter refuses. Its container gets the same filter with the few calls that this needs.
+# The label tells a container that was made with another filter, or with none.
+seccomp_profile="$tool_dir/codex-seccomp.json"
+seccomp_label=io.branch-valet.seccomp
+expected_seccomp() { if [ "$agent" = codex ]; then source_fingerprint "$tool_dir" codex-seccomp.json; fi; }
+container_seccomp() { docker container inspect --format "{{with index .Config.Labels \"$seccomp_label\"}}{{.}}{{end}}" "$container" 2>/dev/null || true; }
+
 ensure_networks() {
   docker network inspect "$internal_network" >/dev/null 2>&1 || docker network create --internal "$internal_network" >/dev/null
   docker network inspect "$egress_network" >/dev/null 2>&1 || docker network create "$egress_network" >/dev/null
@@ -116,7 +124,10 @@ ensure_instance() {
   current_image=$(docker image inspect --format '{{.Id}}' "$image")
   old_container_image=$(docker container inspect --format '{{.Image}}' "$container" 2>/dev/null || true)
   old_auth_volume=$(docker container inspect --format '{{range .Mounts}}{{if eq .Destination "/home/agent/.codex"}}{{.Name}}{{end}}{{end}}' "$container" 2>/dev/null || true)
-  if [ -n "$old_container_image" ] && { [ "$old_container_image" != "$current_image" ] || [ "$old_auth_volume" != "$auth_volume" ]; }; then
+  # Only an explicit start replaces a container for its filter, never the start of a job.
+  old_filter=false
+  if [ "$action" = start ] && [ "$(container_seccomp)" != "$(expected_seccomp)" ]; then old_filter=true; fi
+  if [ -n "$old_container_image" ] && { [ "$old_container_image" != "$current_image" ] || [ "$old_auth_volume" != "$auth_volume" ] || [ "$old_filter" = true ]; }; then
     require_idle
     docker rm --force "$container" >/dev/null
     container_was_running=false
@@ -136,6 +147,8 @@ ensure_instance() {
     # A container of an earlier version allowed fewer processes.
     docker update --pids-limit 512 "$container" >/dev/null 2>&1 || true
   else
+    set --
+    if [ "$agent" = codex ]; then set -- --security-opt "seccomp=$seccomp_profile" --label "$seccomp_label=$(expected_seccomp)"; fi
     # auth_mount expands to zero or one already-quoted Docker option.
     # shellcheck disable=SC2086
     docker run --detach --restart unless-stopped --name "$container" --network "$internal_network" \
@@ -143,7 +156,7 @@ ensure_instance() {
       --mount "type=volume,source=$workspace_volume,target=/workspace" \
       --mount "type=volume,source=$home_volume,target=/home/agent" $auth_mount \
       --mount "type=volume,source=$exchange_volume,target=/exchange" \
-      --cap-drop ALL --security-opt no-new-privileges:true \
+      --cap-drop ALL --security-opt no-new-privileges:true "$@" \
       --pids-limit 512 --memory 6g --cpus 4 \
       --env HOME=/home/agent --env CODEX_HOME=/home/agent/.codex \
       --env "HTTPS_PROXY=$proxy_url" --env "HTTP_PROXY=$proxy_url" --env "ALL_PROXY=$proxy_url" \
@@ -162,7 +175,7 @@ if [ "$action" = status ]; then
     expected=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
     built=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$actual" 2>/dev/null || true)
     source=$(source_fingerprint "$tool_dir" Dockerfile clis container agents)
-    if [ "$actual" != "$expected" ] || [ "$built" != "$source" ]; then outdated=true; fi
+    if [ "$actual" != "$expected" ] || [ "$built" != "$source" ] || [ "$(container_seccomp)" != "$(expected_seccomp)" ]; then outdated=true; fi
   fi
   other=
   if [ -n "$repository" ]; then other=$(container_repo other "$agent" "$repository" 2>/dev/null || true); fi

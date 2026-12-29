@@ -584,4 +584,4 @@ The labels stay in your repositories on GitHub.
 
 ## License
 
-BranchValet is available under the [MIT license](LICENSE). The seccomp profile of the test browser comes from Playwright, under the Apache License 2.0. See [third-party notices](THIRD_PARTY_NOTICES.md).
+BranchValet is available under the [MIT license](LICENSE). The seccomp profile of the test browser comes from Playwright and that of the Codex container from Docker, both under the Apache License 2.0. See [third-party notices](THIRD_PARTY_NOTICES.md).
