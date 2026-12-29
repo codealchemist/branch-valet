@@ -54,7 +54,7 @@ If an installer needs the password of your Mac, BranchValet asks before it conti
 
 ## After the setup
 
-The start menu opens. **No agent starts by itself: [Auto Send](../README.md#start-the-issue-queue) is off in each new repository.** BranchValet remembers that you accepted a repository in `~/.branch-valet/repositories` and does not ask again for it.
+The start menu opens. In a project that has no code or plan yet, its first option is [a guide to plan it with BMAD](plan-guide.md), which is optional. **No agent starts by itself: [Auto Send](../README.md#start-the-issue-queue) is off in each new repository.** BranchValet remembers that you accepted a repository in `~/.branch-valet/repositories` and does not ask again for it.
 
 ## If something fails
 

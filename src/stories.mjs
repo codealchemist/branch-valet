@@ -6,7 +6,8 @@ import {execFile} from 'node:child_process';
 import {realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {findPlan,parseEpics,readStories,storyIssue} from './bmad-stories.mjs';
+import {apart,findPlan,parseEpics,readStories,storyIssue} from './bmad-stories.mjs';
+import {chooseTree,readTree} from './bmad-tree.mjs';
 import {bareRepository} from './git-transport.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {clean} from './pr-model.mjs';
@@ -25,8 +26,9 @@ export function options(argv){
   return out;
 }
 
-// {commit, plan, epics, problems} of the default branch, or of a pull request.
-export async function readPlan({repo,pull,planning,run=exec,root=stateRoot()}){
+// The files of the default branch on GitHub, or of a pull request: {commit, paths, read,
+// problems}. read(paths) gives [{path, text}].
+export async function openFiles({repo,pull,run=exec,root=stateRoot()}){
   const {url,host,open}=bareRepository({repo,run,root});
   await open();
   const ref='refs/dispatch/stories/'+(pull?'pr-'+pull:'default');
@@ -36,10 +38,9 @@ export async function readPlan({repo,pull,planning,run=exec,root=stateRoot()}){
     if(!source)throw Error(repo+' has no default branch with commits yet.');
   }
   await host('fetch','-q','--no-tags','--no-write-fetch-head',url,'+'+source+':'+ref);
-  const commit=(await host('rev-parse','--verify',ref+'^{commit}')).trim();
+  const commit=(await host('rev-parse','--verify',ref+'^{commit}')).trim(),problems=[];
   // Only regular files: a link could name another one.
   const sizes=new Map((await host('ls-tree','-r','-l','-z','--full-tree',commit)).split('\0').map(line=>/^100\d+ blob \S+ +(\d+)\t([\s\S]+)$/.exec(line)).filter(Boolean).map(([,size,path])=>[path,Number(size)]));
-  const plan=findPlan([...sizes.keys()],planning),problems=[];
   async function read(paths){
     const out=[];
     if(paths.length>FILES)problems.push('Only the first '+FILES+' story files are read.');
@@ -49,6 +50,22 @@ export async function readPlan({repo,pull,planning,run=exec,root=stateRoot()}){
     }
     return out;
   }
+  return {commit,paths:[...sizes.keys()],read,problems};
+}
+// {commit, plan, epics, problems} of the default branch, or of a pull request.
+export async function readPlan({planning,...from}){
+  const {commit,problems,...files}=await openFiles(from),found=await planOf(files,planning);
+  return {commit,...found,problems:[...problems,...found.problems]};
+}
+// {plan, epics, problems} of any set of files.
+export async function planOf({paths,read},planning){
+  const plan=findPlan(paths,planning);
+  // BMAD 7 keeps everything in one folder. With the epics of BMAD 6 in the setting, that wins.
+  const tree=chooseTree(paths.filter(path=>!apart(path)),planning?.epics);
+  if(tree.root||tree.problem){
+    const found=tree.root?readTree(tree.root,await read(tree.files)):{epics:[],problems:[tree.problem]};
+    return {plan:{...plan,tree:true,root:tree.root,roots:tree.roots},kind:found.kind,refined:found.refined,epics:found.epics,problems:found.problems};
+  }
   let epics=await read(plan.epics);
   if(!planning?.epics){
     // Other documents can have "epics" in their name. The ones with stories count, or else with epics.
@@ -57,12 +74,12 @@ export async function readPlan({repo,pull,planning,run=exec,root=stateRoot()}){
   }
   const files=await read(plan.files),[sprint]=await read(plan.sprint?[plan.sprint]:[]);
   const found=readStories({epics,files,sprint:sprint?.text});
-  return {commit,plan,epics:found.epics,problems:[...problems,...found.problems]};
+  return {plan,epics:found.epics,problems:found.problems};
 }
 
 const count=(n,one,many=one+'s')=>n+' '+(n===1?one:many);
 export function stateText(story){
-  return {detail:'needs detail: only in the epics, without its own file',ready:'ready',waiting:'ready, waits for story '+story.after,
+  return {detail:'needs detail: '+(story.tree?'without an approved file of its own':'only in the epics, without its own file'),ready:'ready',waiting:'ready, waits for story '+story.after,
     progress:'in progress',review:'in review',done:'done',check:'check it: '+story.problem}[story.state];
 }
 const where=(commit,pull)=>pull?'pull request #'+pull+' (not merged)':'the default branch, commit '+commit.slice(0,7);
@@ -70,13 +87,15 @@ const where=(commit,pull)=>pull?'pull request #'+pull+' (not merged)':'the defau
 function advice({plan,planning}){
   if(planning?.method==='none')return ['This project chose not to plan with BMAD, in '+SHARED_FILE+'.'];
   if(planning)return [];
+  if(plan.tree)return ['','To see the stories in the Issues console too, add this to '+SHARED_FILE+':',JSON.stringify({planning:{method:'bmad',...(plan.root?{epics:plan.root}:{})}})];
   const example={planning:{method:'bmad',...(plan.epics.length===1?{epics:plan.epics[0]}:{}),...(plan.stories?{stories:plan.stories}:{})}};
   return plan.epics.length||plan.files.length?['','The project does not say that it plans with BMAD, so these places were guessed. To set them, add this to '+SHARED_FILE+':',JSON.stringify(example)]:[];
 }
 export function listText({repo,commit,pull,plan,planning,epics,problems}){
   const lines=['BMAD stories of '+repo+', from '+where(commit,pull),''],stories=epics.flatMap(epic=>epic.stories);
   if(!stories.length){
-    lines.push(plan.tree?'This project has the ticket tree of BMAD 7 (tickets.toml). BranchValet cannot read it yet.'
+    for(const problem of problems)lines.push('! '+problem);
+    lines.push(plan.tree&&!plan.root?'So there is nothing to show yet.'
       :planning?.method==='bmad'?'No stories were found. Check the paths under "planning" in '+SHARED_FILE+'.'
       :epics.length?'No epic has written stories yet: '+epics.map(epic=>epic.epic).join(', ')+'.'
       :plan.installed?'BMAD is installed, but there are no stories yet.':'This project has no BMAD stories. BranchValet works without them.');

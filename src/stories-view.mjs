@@ -131,7 +131,7 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
     if(s.asking)return question(width);
     if(!row){
       if(!app.s.rows)return wrap(app.s.error?'The stories could not be read. r tries again.':'Reading the stories from GitHub…',width);
-      return wrap(app.s.plan?.tree?'This project has the ticket tree of BMAD 7 (tickets.toml). BranchValet cannot read it yet.':'The default branch has no written stories. Create them with BMAD and merge them. Then they appear here.',width);
+      return wrap(app.s.plan?.tree&&app.s.problems.length?app.s.problems.join(' '):'The default branch has no written stories. Create them with BMAD and merge them. Then they appear here.',width);
     }
     const notes=[row.path,row.why||'',row.changed?'The story and issue #'+row.issue.number+' have a different text. BranchValet does not change the issue.':'',
       row.next?'Its turn has come. Add status:ready to issue #'+row.issue.number+' with l in Issues.':'',

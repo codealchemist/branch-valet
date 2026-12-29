@@ -92,8 +92,9 @@ After that, `branch-valet` opens the start menu, and nothing starts until you ch
 | **d** | The [dashboard](docs/terminal-dashboard.md) | `branch-valet dashboard` |
 | **c** | The [Duet connector](#connect-claude-duet) | `branch-valet duet` |
 | **r** | The [release check](docs/release-check.md), which it adds to this project on GitHub | `branch-valet release-check` |
+| **b** | The [guide to plan with BMAD](docs/plan-guide.md), while the project has something left to plan | `branch-valet plan` |
 
-Each one uses its own terminal, and closing it returns to the shell. Only the release check goes back to the menu. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message. See [all commands](docs/commands.md).
+Each one uses its own terminal, and closing it returns to the shell. Only the release check and the guide go back to the menu. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message. See [all commands](docs/commands.md).
 
 To update, run `branch-valet update`, or choose it when the start offers a [new version](docs/updates.md#new-versions-of-branchvalet). To uninstall, see [below](#uninstall). To work on BranchValet itself, use a [checkout](docs/development.md).
 
@@ -323,6 +324,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 - [The first time](docs/first-run.md) covers the choice of agents, what is installed and what each step changes.
 - [Commands](docs/commands.md) covers every `branch-valet` command and which repository it uses.
+- [Starting a project with BMAD](docs/plan-guide.md) covers the guide from an idea to the first stories.
 - [Planning with BMAD](docs/bmad.md) covers how the stories of a project become issues.
 - [Settings](docs/settings.md) covers what a repository shares and what is only yours.
 - [Several people](docs/several-people.md) covers how a team splits the issues.

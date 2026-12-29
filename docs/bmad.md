@@ -1,6 +1,6 @@
 # Planning with BMAD
 
-A project can plan its work with [BMAD](https://github.com/bmad-code-org/BMAD-METHOD) and let BranchValet's agents do it. BMAD is optional. Without it, everything works as described in [creating issues](new-issues.md).
+A project can plan its work with [BMAD](https://github.com/bmad-code-org/BMAD-METHOD) and let BranchValet's agents do it. BMAD is optional. Without it, everything works as described in [creating issues](new-issues.md). If the project has no plan yet, start with the [guide](plan-guide.md).
 
 1. Create the stories with BMAD, for example from Claude Duet, one file for each story, and open a pull request with them.
 2. Read them and merge the pull request.
@@ -23,11 +23,11 @@ The stories come from GitHub: the default branch, or the pull request that you n
 
 | State | Meaning |
 | --- | --- |
-| needs detail | The story is only in the epics. Create its own file, with `gds-create-story` or `bmad-create-story` |
-| ready | It has its own file with `Status: ready-for-dev`, and the earlier stories of its epic are done |
-| ready, waits for story 2.1 | An earlier story of the same epic is not done yet |
-| in progress, in review, done | What the story's file or `sprint-status.yaml` says |
-| check it | Something does not fit, such as two files for one story, or a different status in each place |
+| needs detail | The story has no file of its own, or in BMAD 7 the file is not approved. Create it with `gds-create-story` or `bmad-create-story`, or in BMAD 7 with `bmad-agent-po` |
+| ready | It has its own file with `Status: ready-for-dev`, or `refined: true` in BMAD 7, and the earlier stories of its epic are done |
+| ready, waits for story 2.1 | An earlier story of the same epic is not done yet, or one that BMAD 7 names under `after` |
+| in progress, in review, done | What the story's file, its result file in BMAD 7 or `sprint-status.yaml` says |
+| check it | Something does not fit, such as two files for one story, or a different status in each place. In BMAD 7 also a story that is blocked, has an open question or is marked for a person |
 
 ## Create the issues
 
@@ -40,7 +40,7 @@ The project has to [say that it plans with BMAD](#say-where-the-plan-is). The Is
 | **o** | Opens the issue on GitHub, or the story if it has none |
 | **U** | Decides on private data that held back an issue |
 
-- **Only stories with their own file and `Status: ready-for-dev` can be published.**
+- **Only stories with their own approved file can be published**: `Status: ready-for-dev`, or `refined: true` in BMAD 7.
 - **Only the next story of each epic gets `status:ready`.** The others have no label, and their text ends with "Depends on #" and the issue before them. With [Auto Send](../README.md) on, an agent starts on what has `status:ready`.
 - **No agent label.** Agent Routing chooses the agent and the level.
 - **In order.** A story cannot be published before the one that comes first in its epic.
@@ -69,16 +69,24 @@ The commands above look for the files by themselves. The view needs this setting
 | Setting | Meaning |
 | --- | --- |
 | `method` | `bmad`, or `none` for a project that has BMAD installed but does not plan with it |
-| `epics` | The epics file, or a folder with one file per epic |
+| `epics` | The epics file, or a folder with one file per epic. In BMAD 7, the folder of the initiative or the epic |
 | `stories` | The folder with the story files and `sprint-status.yaml` |
 
 ## Which files it reads
 
+BMAD 6 and its Game Dev Studio:
+
 - **Epics:** `## Epic 2: Title`, and inside it `### Story 2.1: Title`.
-- **Stories:** `2-1-title.md`, as BMAD 6 and its Game Dev Studio write them.
+- **Stories:** `2-1-title.md`.
 - **Status:** `sprint-status.yaml`, in the folder of the stories.
 
-The ticket tree of BMAD 7 (`tickets.toml`) is recognized, but not read yet.
+BMAD 7, which keeps the plan in one folder such as `_bmad-output/initiative-shop`:
+
+- **Order:** `tickets/tickets.toml`, with the epics of an initiative or the stories of an epic.
+- **Stories:** `story-title.md`, and also `bug-` and `spike-` files. Story 3 of epic 2 is 2.3. An epic without an initiative counts as epic 1.
+- **Status:** the result file next to the story, such as `story-title-result.md`.
+
+**One plan at a time.** With several plans in the repository, name the folder of one as `epics`. The number of a story can repeat in another plan, so an issue only counts for the plan that its story comes from.
 
 ## The text of the issue
 

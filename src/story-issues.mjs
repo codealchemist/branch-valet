@@ -25,19 +25,21 @@ export async function readStoryIssues(repo,ask=api){
     const list=await ask('repos/'+repo+'/issues?state=all&sort=created&direction=asc&per_page=100&page='+page);
     for(const item of list){
       const mark=!item.pull_request&&hasRole(item)&&MARK.exec(item.body||'');
-      if(mark)found.push({number:item.number,url:item.html_url,open:item.state==='open',story:mark[1],commit:mark[3],title:item.title,body:item.body,status:status(item)});
+      if(mark)found.push({number:item.number,url:item.html_url,open:item.state==='open',story:mark[1],path:mark[2],commit:mark[3],title:item.title,body:item.body,status:status(item)});
     }
     if(list.length<100)return found;
   }
 }
 
+// A plan of BMAD 7 starts its numbers again, so there the folder of the plan also counts.
+const inPlan=({path},{scope})=>!scope||!path||path.startsWith(scope.split('/').map(encodeURIComponent).join('/')+'/');
 // One row for each story, in the order of the plan, with its issue. state is one word:
 // detail, ready, waiting, progress, review, done, check, or published when it has an issue
 // and is not done. can says that its issue can be created. why says why not, or what to know.
 export function storyRows({repo,commit,epics,issues}){
   const rows=[];
   for(const epic of epics)for(const [index,story] of epic.stories.entries()){
-    const own=issues.filter(issue=>issue.story===story.number),issue=own.find(item=>item.open)||own.at(-1);
+    const own=issues.filter(issue=>issue.story===story.number&&inPlan(issue,story)),issue=own.find(item=>item.open)||own.at(-1);
     const before=story.after?rows.find(row=>row.number===story.after):undefined,depends=before?.issue?.number;
     const text=storyIssue(story,{repo,commit,epic:epic.title,depends}),problem=story.problem||text.problem;
     const row={number:story.number,epic:epic.epic,epicTitle:epic.title,first:!index,title:story.title,path:story.path,after:story.after,issue,post:{title:text.title,body:text.body},
@@ -53,7 +55,7 @@ export function storyRows({repo,commit,epics,issues}){
       row.changed=issue.open&&(same(then.body)!==same(issue.body)||then.title!==issue.title);
       row.next=issue.open&&story.state==='ready'&&!issue.status;
     }
-    else if(word==='detail')row.why='BMAD still has to write its own file, with gds-create-story or bmad-create-story.';
+    else if(word==='detail')row.why=story.tree?'BMAD still has to detail it in its own file, and you approve it there. Ask bmad-agent-po for it.':'BMAD still has to write its own file, with gds-create-story or bmad-create-story.';
     else if(word==='waiting'&&!before.issue&&!['progress','review'].includes(before.state)){row.why='Story '+story.after+' comes first and has no issue yet.';row.needs=story.after;}
     row.can=!issue&&own.length<2&&!problem&&['ready','waiting'].includes(word);
     rows.push(row);

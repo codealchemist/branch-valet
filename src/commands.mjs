@@ -9,6 +9,7 @@ export const COMMANDS=[
   {name:'setup',project:'optional',about:'Check what is installed, choose agents and sign in'},
   {name:'release',project:true,script:'release.mjs',usage:'release [options]',about:'Prepare or finish a release'},
   {name:'release-check',project:true,script:'install-check.mjs',about:'Add the release check to this project on GitHub'},
+  {name:'plan',project:'optional',script:'plan-guide.mjs',about:'Plan a new project with BMAD, step by step'},
   {name:'stories',project:true,script:'stories.mjs',usage:'stories [number] [--pr N]',about:'Show the BMAD stories, and the GitHub issue of one'},
   {name:'logs',project:true,script:'pr-logs.mjs',usage:'logs <PR>',about:'Read the log of a pull request'},
   {name:'routing',project:true,script:'routing-report.mjs',about:'Show how the choice of agent and model worked out'},

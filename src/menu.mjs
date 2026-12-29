@@ -2,6 +2,7 @@
 // before that, not even Auto Send. Each tool can also be opened directly, see commands.mjs.
 import wrapAnsi from 'wrap-ansi';
 import {banner} from './banner.mjs';
+import {folderStages,nextStage} from './bmad-stage.mjs';
 import {color,fitWidth} from './dashboard.mjs';
 import {docsLink,moreLine,openLink} from './docs-link.mjs';
 import {openFor} from './open-consoles.mjs';
@@ -28,37 +29,48 @@ export const TOOLS=[
     'BranchValet already checks this before it pushes a release. The check on GitHub also covers what somebody pushes later. You add it once.',
     'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and change the settings of the repository on GitHub. To prepare a release, open the Issues console and press 3.']}
 ];
+// Only while a project has something left to plan, see menuTools(). It works without GitHub.
+export const PLAN={key:'b',name:'Plan with BMAD',about:'from an idea to the first stories',script:'plan-guide.mjs',project:true,local:true,back:true,more:'plan-guide.md',detail:[
+  'A guide for a project that starts from nothing. It shows which documents of the plan are there, what comes next and the text to give to BMAD.',
+  'You talk to BMAD in Claude Code, Codex or Claude Duet. This only reads the project. Once the stories are there, they become issues for the agents.']};
+// plan is what folderStages() in bmad-stage.mjs gives, or null. The guide comes first in a
+// project without a plan or code, and last where it would only be in the way.
+export function menuTools(plan){
+  if(!plan||plan.planning?.method==='none'||plan.started&&plan.planning?.method==='bmad')return TOOLS;
+  const stage=nextStage(plan.stages),guide=plan.planned?{...PLAN,about:stage?'next: '+(stage.key==='setup'?'install or set up BMAD':stage.name.toLowerCase()):'next: bring the plan to GitHub'}:PLAN;
+  return plan.fresh?[guide,...TOOLS]:[...TOOLS,guide];
+}
 // The dashboard and the connector open once. A second Issues console asks first, because the
 // one that is open can belong to other work.
 // repo is the GitHub repository of the current folder, or '' without one.
-export const usable=(tool,repo,open=[])=>tool.single?!open.includes(tool.key):Boolean(repo);
+export const usable=(tool,repo,open=[])=>tool.local||(tool.single?!open.includes(tool.key):Boolean(repo));
 
 // Returns the new selection, and open or quit when the key asks for that.
-export function press(key,selected,repo,open=[]){
+export function press(key,selected,repo,open=[],tools=TOOLS){
   if(['q','\x03'].includes(key))return {selected,quit:true};
-  if(['\x1b[A','k'].includes(key))return {selected:(selected+TOOLS.length-1)%TOOLS.length};
-  if(['\x1b[B','j'].includes(key))return {selected:(selected+1)%TOOLS.length};
-  if(key.toLowerCase()==='m')return {selected,more:TOOLS[selected].more};
-  const direct=TOOLS.findIndex(tool=>tool.key===key.toLowerCase()),at=direct<0?selected:direct;
-  return {selected:at,open:(direct>=0||['\r','\n','\x1b[C'].includes(key))&&usable(TOOLS[at],repo,open)};
+  if(['\x1b[A','k'].includes(key))return {selected:(selected+tools.length-1)%tools.length};
+  if(['\x1b[B','j'].includes(key))return {selected:(selected+1)%tools.length};
+  if(key.toLowerCase()==='m')return {selected,more:tools[selected].more};
+  const direct=tools.findIndex(tool=>tool.key===key.toLowerCase()),at=direct<0?selected:direct;
+  return {selected:at,open:(direct>=0||['\r','\n','\x1b[C'].includes(key))&&usable(tools[at],repo,open)};
 }
 
-export function menuLines({repo='',problem='',selected,open=[],width=80,height=24}){
+export function menuLines({repo='',problem='',selected,open=[],tools=TOOLS,width=80,height=24}){
   const lines=[fitWidth(TITLE+(repo?' · '+repo:''),width),''];
-  TOOLS.forEach((tool,i)=>{
+  tools.forEach((tool,i)=>{
     const note=open.includes(tool.key)?'already open':!usable(tool,repo)?'needs a GitHub repository':'';
     const row=fitWidth((i===selected?'> ':'  ')+tool.key.toUpperCase()+'  '+tool.name.padEnd(17)+tool.about+(note?' · '+note:''),width);
     lines.push(i===selected?color(row,'30;103'):usable(tool,repo,open)?row:color(row,'90'));
   });
-  lines.push('',...(problem?[...wrapAnsi(problem,Math.max(20,width-1),{hard:true}).split('\n'),'']:[]),fitWidth('↑/↓ move   Enter open   I/D/C/R open directly   q quit'+(TOOLS[selected].more?'   m more':''),width));
+  lines.push('',...(problem?[...wrapAnsi(problem,Math.max(20,width-1),{hard:true}).split('\n'),'']:[]),fitWidth('↑/↓ move   Enter open   '+tools.map(tool=>tool.key.toUpperCase()).join('/')+' open directly   q quit'+(tools[selected].more?'   m more':''),width));
   // The space of the longest detail, so that nothing moves with the selection. A terminal
   // without room for all of it gets the first paragraph, or none.
   const wide=Math.min(92,Math.max(20,width-6)),detail=(tool,parts)=>[...tool.detail.slice(0,parts).flatMap(text=>wrapAnsi(text,wide,{hard:true}).split('\n')),
     ...(tool.more&&parts>1?[moreLine(tool.more,width-5)]:[])];
-  const longest=parts=>Math.max(...TOOLS.map(tool=>detail(tool,parts).length)),parts=[3,1].find(parts=>lines.length+longest(parts)<height);
+  const longest=parts=>Math.max(...tools.map(tool=>detail(tool,parts).length)),parts=[3,1].find(parts=>lines.length+longest(parts)<height);
   if(parts){
-    const text=detail(TOOLS[selected],parts).map(line=>'  '+color('│','36')+' '+line);
-    lines.splice(3+TOOLS.length,0,...text,...Array(longest(parts)-text.length).fill(''),'');
+    const text=detail(tools[selected],parts).map(line=>'  '+color('│','36')+' '+line);
+    lines.splice(3+tools.length,0,...text,...Array(longest(parts)-text.length).fill(''),'');
   }
   return [...banner(width,height-lines.length),...lines];
 }
@@ -69,25 +81,27 @@ async function openNow(folder){
 }
 
 // Resolves to the chosen tool, or to nothing after q. last is the tool that was open before.
-export function chooseTool({root,repo='',problem},last){
+export async function chooseTool({root,repo='',problem},last){
   const {stdin,stdout}=process;
-  let selected=last?TOOLS.indexOf(last):repo?0:1,open=[],done=false,timer;
+  // A folder that cannot be read has no guide. The rest of the menu works as always.
+  const plan=root?await folderStages(root).catch(()=>null):null,tools=menuTools(plan),at=key=>Math.max(0,tools.findIndex(tool=>tool.key===key));
+  let selected=last&&tools.some(tool=>tool.key===last.key)?at(last.key):tools!==TOOLS&&(plan.fresh||!repo&&plan.planned)?at('b'):at(repo?'i':'d'),open=[],done=false,timer;
   const clear=()=>stdout.write('\x1b[2J\x1b[H');
   function draw(){
     if(done)return;
     const width=stdout.columns||80;
-    stdout.write('\x1b[H'+menuLines({repo,problem:problem?.text,selected,open,width,height:stdout.rows||24}).map(line=>'\x1b[K'+line).join('\n')+'\x1b[J');
+    stdout.write('\x1b[H'+menuLines({repo,problem:problem?.text,selected,open,tools,width,height:stdout.rows||24}).map(line=>'\x1b[K'+line).join('\n')+'\x1b[J');
   }
   return new Promise(resolve=>{
     function leave(tool){done=true;clearTimeout(timer);stdin.off('data',onKey);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();clear();resolve(tool);}
     // Keys pressed fast can arrive together.
     function onKey(text){
       for(const key of text.match(/\x1b\[[A-Z]|./gs)||[]){
-        const next=press(key,selected,repo,open);
+        const next=press(key,selected,repo,open,tools);
         selected=next.selected;
         if(next.quit)return leave();
         if(next.more)openLink(docsLink(next.more));
-        if(next.open)return leave(TOOLS[selected]);
+        if(next.open)return leave(tools[selected]);
       }
       draw();
     }

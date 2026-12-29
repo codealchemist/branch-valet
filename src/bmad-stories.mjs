@@ -165,8 +165,9 @@ export function storyIssue(story,{repo,commit,epic='',depends}){
 
 // Where the plan of a repository is, from the paths of all its files. The setting wins.
 const EPICS=/(?:^|\/)(?:[\w-]*epics?|epic-\d+)\.md$/i;
+export const apart=path=>/(?:^|\/)(?:node_modules|_bmad|archive[^/]*|\.[^/]+)\//.test(path);
 export function findPlan(paths,planning){
-  const apart=path=>/(?:^|\/)(?:node_modules|_bmad|archive[^/]*|\.[^/]+)\//.test(path),files=paths.filter(path=>!apart(path));
+  const files=paths.filter(path=>!apart(path));
   const skills=paths.some(path=>/(?:^|\/)skills\/(?:bmad|gds)[\w-]*\/SKILL\.md$/i.test(path)),sprint=files.find(path=>posix.basename(path)==='sprint-status.yaml');
   const installed=skills||Boolean(sprint)||paths.some(path=>/^_bmad\//.test(path)),tree=files.some(path=>posix.basename(path)==='tickets.toml');
   const within=(folder,path)=>path.startsWith(folder.replace(/\/+$/,'')+'/');

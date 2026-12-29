@@ -76,7 +76,7 @@ export function watchUpdates({ours=installed(),hours=personal.updates.checkHours
 }
 
 // What runs from this copy of the program, by its own name. The update replaces its files.
-const TOOLS={'dispatcher.mjs':'an Issues console','pr-dispatcher.mjs':'PR Dispatcher','live-dashboard.mjs':'the dashboard','duet.mjs':'the Duet connector','install-check.mjs':'Release check','release.mjs':'a release'};
+const TOOLS={'dispatcher.mjs':'an Issues console','pr-dispatcher.mjs':'PR Dispatcher','live-dashboard.mjs':'the dashboard','duet.mjs':'the Duet connector','install-check.mjs':'Release check','plan-guide.mjs':'Plan with BMAD','release.mjs':'a release'};
 export async function inUse({run=exec,folder=home,own=process.pid}={}){
   const {stdout}=await run('ps',['-axo','pid=,args='],{maxBuffer:16<<20,timeout:10000}),found=new Set();
   for(const line of stdout.split('\n')){
