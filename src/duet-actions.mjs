@@ -7,6 +7,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,readdirSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {choose,decide,oneByOne} from './approvals.mjs';
+import {CHANGE_TYPES} from './change-types.mjs';
 import {repositoryLabels} from './labels.mjs';
 import {settings} from './settings.mjs';
 import {clean,providerName} from './pr-model.mjs';
@@ -26,7 +27,7 @@ const ACTIONS={
   'auto-on':{sensitive:true,say:()=>'Turn Auto Send on, so that agents start work, push it and review it without asking you'},
   release:{say:({repo})=>'Prepare the next release of '+repo+': raise the version, write the changelog and open or update its pull request. Nothing is merged or deployed'},
   'release-tag':{sensitive:true,say:item=>'Tag v'+item.version+' of '+item.repo+' and create its GitHub release, with '+item.missing+' added to its notes because the changelog does not have '+(item.missing.includes(',')?'them':'it')},
-  publish:{sensitive:true,say:item=>'Create the GitHub issue of '+on(item)+', with the text of the story as it is'},
+  publish:{sensitive:true,say:item=>'Create the GitHub issue of '+on(item)+', with the text of the story as it is'+(item.type?' and type:'+item.type:'')},
   'publish-stories':{sensitive:true,say:({repo,stories})=>'Create the GitHub issues of '+(stories===1?'1 story':stories+' stories')+' of '+repo+', with the text of each story as it is'},
   'test-button':{sensitive:true,say:()=>'Try the confirmation button. Nothing else happens'},
   'containers-start':{say:({agent})=>'Start the containers of '+providerName(agent)},
@@ -35,6 +36,8 @@ const ACTIONS={
   start:{say:item=>'Start '+providerName(item.agent)+' on '+on(item)+'.'+(item.routes?' Claude Opus reads it first to choose its model level.':'')+PUSHES},
   resume:{say:item=>'Resume '+providerName(item.agent)+' on '+on(item)+'.'+PUSHES},
   'choose-agent':{say:item=>'Have Claude Opus read '+on(item)+' and set its agent and model level. With Auto Send on, that agent then starts'},
+  'choose-type':{say:item=>'Have an agent read '+on(item)+' and set its type for the changelog. It changes nothing else'},
+  'choose-types':{say:({repo,issues})=>'Have an agent read '+count(issues,'issue')+' of '+repo+' without a type and set the type of each for the changelog. It changes nothing else'},
   review:{say:item=>'Have '+providerName(item.agent)+' review '+on(item)+' and post the review on GitHub'},
   stop:{say:item=>'Stop the agent that works on '+on(item)+'. Its work is kept and can be resumed'},
   label:{say:item=>(item.add.length?'Put '+item.add.join(' and '):'Take '+item.remove.join(' and '))+(item.add.length?' on ':' off ')+on(item)+(item.add.length&&item.remove.length?', instead of '+item.remove.join(' and '):'')+(item.add.includes('status:ready')?'. With Auto Send on, its agent starts':'')},
@@ -61,12 +64,14 @@ export function parseRequest(line){
   return name&&{name,agent,on:story||kind?.toLowerCase(),number:part||number&&Number(number),repo,seen};
 }
 export const requestLine=({name,agent,on:kind,number,repo},state)=>'Do '+name+(agent?' with '+agent:'')+' on '+(number?on({on:kind,number,repo})+', seen '+state:repo)+'.';
-const nameOf=({action,add=[],remove=[],push,role})=>action==='label'?(add.length?'add '+add[0]:'remove '+remove[0]):action==='conflicts'?'conflicts-'+(push?'push':'hold'):action==='post-report'?'post-'+role+'-report':action;
+const nameOf=({action,add=[],remove=[],push,role,type})=>action==='label'?(add.length?'add '+add[0]:'remove '+remove[0]):action==='conflicts'?'conflicts-'+(push?'push':'hold'):action==='publish'&&type?'publish-'+type:action==='post-report'?'post-'+role+'-report':action;
 // Where each request usually fits: the state, then the names. The consoles have
 // the last word, because a busy agent or a pause also counts.
 const FINDINGS=['accept','reject'];
+// A story that does not say its type of change needs one of the others.
+const PUBLISH=['publish',...CHANGE_TYPES.map(type=>'publish-'+type)];
 export const FITS={
-  repo:['refresh','pause','unpause','auto-on','auto-off','release','release-tag','publish-stories','test-button','containers-start','containers-stop','containers-restart'],
+  repo:['refresh','pause','unpause','auto-on','auto-off','release','release-tag','publish-stories','choose-types','test-button','containers-start','containers-stop','containers-restart'],
   issue:{new:['add status:ready'],ready:['start','choose-agent','remove status:ready'],failed:['resume'],interrupted:['resume'],'needs-you':['resume'],'in-progress':['resume'],decided:['resume'],'in-review':['review'],
     working:['stop'],reviewing:['stop'],discussing:['stop'],privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],blocked:[],done:[]},
   pr:{open:['review','test','send-back'],draft:['conflicts-push','conflicts-hold'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'review-comment':['send-back','review','test'],'review-limit':['send-back','review','test'],'tests-failed':['send-back','review','test'],
@@ -74,9 +79,9 @@ export const FITS={
     conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push','check-privacy','check-security'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
     privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]},
   // Only in a project that plans with BMAD.
-  story:{ready:['publish'],waiting:['publish'],detail:[],published:[],progress:[],review:[],done:[],check:[]}
+  story:{ready:PUBLISH,waiting:PUBLISH,detail:[],published:[],progress:[],review:[],done:[],check:[]}
 };
-const LABELS='Any state: add or remove priority:NAME and model:light, model:standard or model:deep, add agent:NAME.';
+const LABELS='Any state: add or remove priority:NAME, model:light, model:standard or model:deep, and type:feature, type:fix, type:refactor, type:docs or type:chore, add agent:NAME, and choose-type if "type" is none.';
 // The agreement in words, for Duet. It holds nothing about your work.
 export function contract(){
   const rows=states=>Object.entries(states).map(([state,names])=>'- '+state+': '+(names.join(', ')||'nothing')).join('\n');
@@ -96,7 +101,8 @@ For a PR, by state:
 ${rows(FITS.pr)}
 For a story, in a project that plans with BMAD ("stories" in get_status), by state:
 ${rows(FITS.story)}
-publish-stories creates the issues of the next ready story of every epic, and publish the one of a single story. BranchValet copies the text of the story. Do not create these issues in another way, because then they could be created twice.
+The type of an issue gives the section of the changelog. choose-types lets an agent set it on every open issue without one.
+publish-stories creates the issues of the next ready story of every epic, and publish the one of a single story. A story whose "type" is none does not say its type of change: ask the owner which one it is and send publish-feature, publish-fix, publish-refactor, publish-docs or publish-chore. Do not guess it. BranchValet copies the text of the story. Do not create these issues in another way, because then they could be created twice.
 
 How much runs at the same time:
 - Each agent takes up to ${SLOTS.development} development jobs and ${SLOTS.review} reviews at a time. The two limits are separate, so a review never holds up development. Issues and PRs count together.
@@ -198,7 +204,7 @@ const manual=repositoryLabels(settings.labels).filter(label=>label.manual).map(l
 export const manualLabels=labels=>labels.filter(name=>manual.includes(name));
 export function labelActions(repo,{number,status,labels=[]},apply){
   const put=(add,remove)=>offer(repo,{action:'label',on:'issue',number,add,remove,derived:true,run:apply&&(()=>apply(number,add,remove))});
-  const found=manual.filter(name=>/^(agent|priority|model):/.test(name)).map(name=>{
+  const found=manual.filter(name=>/^(agent|priority|model|type):/.test(name)).map(name=>{
     const family=name.split(':')[0]+':',old=labels.filter(other=>other.startsWith(family)&&other!==name);
     return labels.includes(name)?(old.length||family==='agent:'?null:put([],[name])):put([name],old);
   });

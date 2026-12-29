@@ -68,8 +68,9 @@ export function github(repo, run=gh) {
     pr.reviews=pr.reviews.filter(shownReview);
     pr.owners=authors(pr,issues);
     pr.other=otherPullOwner(pr,pr.closingIssuesReferences.map(ref=>issues.get(ref.number)).filter(Boolean));
+    pr.issueLabels=pr.closingIssuesReferences.flatMap(ref=>names(issues.get(ref.number)||{}));
     // Work on a PR uses the model of its issue.
-    pr.level=highestLevel(pr.closingIssuesReferences.flatMap(ref=>names(issues.get(ref.number)||{})));
+    pr.level=highestLevel(pr.issueLabels);
     pr.legacyPending=pr.closingIssuesReferences.some(ref=>names(issues.get(ref.number)||{}).includes('review:pending'));
     return pr;
   };
@@ -144,6 +145,15 @@ export function github(repo, run=gh) {
   }
   return {linkedIssues,list,view,assign,verify,requestCopilot,discussion,labelTimes,
     takeLabel:(number,name)=>takeLabel(run,repo,number,name),
+    // {add, remove}, see typeChange(). The Issues console creates the labels, but it may never have run here.
+    async setType(number,{add,remove}){
+      const known=add.length?await json(['label','list','-R',repo,'--limit','1000','--json','name']):[];
+      for(const name of add)if(!known.some(x=>x.name===name)){
+        const {color,description}=repositoryLabels(settings.labels).find(x=>x.name===name);
+        await run(['label','create',name,'-R',repo,'--color',color,'--description',description]);
+      }
+      if(add.length||remove.length)await run(['pr','edit',String(number),'-R',repo,...(add.length?['--add-label',add.join(',')]:[]),...(remove.length?['--remove-label',remove.join(',')]:[])]);
+    },
     putLabel:(number,name)=>api('issues/'+number+'/labels','-X','POST','-f','labels[]='+name),
     commitTime:async sha=>Date.parse(JSON.parse(await api('commits/'+sha)).commit.committer.date),
     diff:pr=>run(['pr','diff',String(pr.number),'-R',repo,'--color','never']),

@@ -79,6 +79,17 @@ const from={repo:'o/r',commit:'c'.repeat(40)};
 const story=(body,path='docs/plan/epics.md')=>storyIssue({number:'2.1',epic:'2',title:'T',body,path},from).body;
 const states=found=>found.epics.flatMap(epic=>epic.stories.map(item=>item.number+' '+item.state));
 
+test('a story can say its type of change under its status, and nothing else counts as one',()=>{
+  const of=top=>parseStory('# Story 2.1: A\n\n'+top+'\n\n## Story\n\nChange: later\n','2-1-a.md');
+  const said=of('**Status:** ready-for-dev\n**Change:** refactor\nRelease: patch');
+  assert.deepEqual([said.status,said.change,said.release,said.wrong,said.body],['ready-for-dev','refactor','patch','','## Story\n\nChange: later']);
+  assert.deepEqual([of('Status: done').change,of('Status: done').wrong],['','']);
+  assert.match(of('Status: done\nChange: feat').wrong,/does not know its change "feat"\. It can be feature, fix/);
+  assert.match(of('Status: done\nRelease: big').wrong,/its release "big"/);
+  assert.match(of('Status: done\nChange: the old map goes away').body,/^Change: the old map/,'a sentence stays text');
+  assert.equal(parseStory('# A\n\n## Status\n\nready-for-dev\nChange: docs\n\n## Story\n\nText','2-1-a.md').change,'docs');
+});
+
 test('epics and stories are read from epics.md, but not from its code blocks',()=>{
   const epics=parseEpics(EPICS.replaceAll('\n','\r\n'));
   assert.deepEqual(epics.map(epic=>[epic.epic,epic.title,epic.stories.map(item=>item.number)]),[['1','Clean-up',[]],['2','Summit video',['2.1','2.2']],['3','Balance',[]]]);

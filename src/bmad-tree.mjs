@@ -3,6 +3,7 @@
 // that says how far each one is. It gives the same stories as bmad-stories.mjs, so the rest of
 // BranchValet does not notice the format. It only works with text. See docs/bmad.md.
 import {posix} from 'node:path';
+import {storyChange} from './change-types.mjs';
 
 const {basename,dirname}=posix;
 const lf=text=>String(text??'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
@@ -199,16 +200,19 @@ function stories({number:epic,folder},data,files,problems){
     const name=leaf&&basename(leaf.path,'.md'),told=results.filter(item=>id(item.own.ticket)===own||name&&item.own.ticket===name),result=told[0];
     const status=(result?result.own.status:leaf?.own.status)||'',detailed=Boolean(leaf)&&flag(leaf.own.refined);
     const hitl=flag(leaf?leaf.own.hitl:entry.hitl),open=leaf?[...leaf.body.replace(/<!--[\s\S]*?-->/g,'').matchAll(/^[ \t]*(?:[-*][ \t]+)?\**Unknown:?\**:?[ \t]+(.+)$/gm)].map(found=>oneLine(found[1])).join('; '):oneLine(entry.unknown);
+    // A bug of BMAD is a fix, unless it says something else.
+    const said=storyChange(oneLine(leaf?.own.change)||oneLine(entry.change)||(oneLine(leaf?.own.type||entry.type)==='bug'?'fix':''),oneLine(leaf?.own.release)||oneLine(entry.release));
     const problem=extra.length?'There are several files for it: '+[leaf.path,...extra].join(', ')
       :told.length>1?'There are several results for it: '+told.map(({path})=>path).join(', ')
       :!['','draft','ready-for-dev','in-progress','blocked','in-review','built','done','dropped'].includes(status)?'BranchValet does not know its status "'+oneLine(status)+'".'
       :status==='blocked'?'BMAD marked it as blocked'+(result?.own.blocked_reason?': '+oneLine(result.own.blocked_reason):'.')
       :['in-progress','in-review','built','done','dropped'].includes(status)?''
+      :said.wrong?said.wrong
       :open?'It has an open question: '+open
       :hitl?'BMAD marked it for a person, so it does not go to an agent.':'';
     const context=list(leaf?.own.context).map(path=>path.replace(/^\{project-root\}\//,''));
     const body=leaf?[leaf.body.replace(/^\s*#[ \t]+[^\n]*\n?/,'').replaceAll('{project-root}/','').trim(),...(context.length?['## Context\n\n'+context.map(path=>'- `'+path.replaceAll('`','')+'`').join('\n')]:[])].join('\n\n').trim():oneLine(entry.description);
-    return {number:epic+'.'+own,epic,title:oneLine(leaf?.own.title)||oneLine(entry.title)||name||'Story '+epic+'.'+own,path:leaf?.path||at+'/tickets.toml',body,detailed,status,problem,
+    return {number:epic+'.'+own,epic,title:oneLine(leaf?.own.title)||oneLine(entry.title)||name||'Story '+epic+'.'+own,path:leaf?.path||at+'/tickets.toml',body,detailed,status,problem,change:said.change,release:said.release,
       before:list(leaf&&'after' in leaf.own?leaf.own.after:entry.after)};
   });
 }

@@ -64,3 +64,11 @@ test('several plans ask which one counts, and the setting says it',async()=>{
   assert.ok(!text.problem);assert.match(text.body,/Do it\./);assert.ok(text.body.includes(T+'story-a.md'));
   assert.match(listText({repo:'o/r',commit:'abcdef1',plan:one.plan,epics:one.epics,problems:[]}),/"epics":"_bmad-output\/epic-pay"/);
 });
+
+test('the type of change comes from the story, then from its entry, and a bug is a fix',()=>{
+  const entry=(id,more)=>`[[entry]]\nid = ${id}\ntitle = "S"\n${more}\n`;
+  const [a,b,c,d]=tree({[E+'/epic-pay.md']:spec,[T+'tickets.toml']:entry(1,'change = "docs"')+entry(2,'change = "refactor"\nrelease = "patch"')+entry(3,'type = "bug"')+entry(4,''),
+    [T+'story-a.md']:story(1,{more:'change: chore\n'}),[T+'story-b.md']:story(2),[T+'story-c.md']:story(3,{type:'bug'}),[T+'story-d.md']:story(4,{more:'change: big\n'})}).epics[0].stories;
+  assert.deepEqual([a,b,c,d].map(item=>[item.change,item.release]),[['chore',''],['refactor','patch'],['fix',''],['','']]);
+  assert.match(d.problem,/does not know its change "big"/);assert.equal(d.state,'check');
+});

@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {api,releaseRunning,releaseStore} from './release.mjs';
 import {RELEASE_LEVELS} from './release-plan.mjs';
 import {chosen as local,providerName} from './pr-model.mjs';
+import {CHANGE_TYPES,labelledType,typeChange} from './change-types.mjs';
 import {rewriteDue} from './release-review.mjs';
 import {cancelDrafts} from './resource-scheduler.mjs';
 
@@ -47,6 +48,29 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     // Your own start gives it all its rounds again.
     if(rewrite&&!working()){const {pr}=store.read();store.save({rounds:round||{pr,count:0,request:review().request}});}
     return run(['--prepare','--agent',name,...(version?['--version',version]:[]),...(rewrite?['--rewrite']:[])]);
+  }
+  // The types that you confirmed or changed for pull requests without one, as {number, type}.
+  // They become labels, and the update writes the changelog with them.
+  let labeling=false;
+  async function setTypes(chosen){
+    if(working()||labeling)return say('A release is already running.');
+    const reason=busy();
+    if(reason)return say(reason+'.');
+    labeling=true;
+    const done=[],kept=[];
+    try{
+      say('Release · writing the types on '+chosen.length+(chosen.length===1?' pull request':' pull requests'));
+      for(const {number,type} of chosen){
+        if(!CHANGE_TYPES.includes(type))throw Error('Unknown type.');
+        const path='repos/'+repo+'/issues/'+number+'/labels',now=(await ask(path)).map(label=>label.name);
+        // Somebody may have set one since the last update. That one counts.
+        if(labelledType(now)){kept.push(number);continue;}
+        await ask(path,{method:'POST',body:{labels:typeChange(now,type).add}});done.push(number);
+      }
+    }catch(error){return say('✗ The types were not all written'+(done.length?', only on '+list(done):'')+' · '+error.message.replace(/\s+/g,' ').slice(0,160),30000);}
+    finally{labeling=false;}
+    prepare();
+    if(kept.length)say('Release · '+list(kept)+' had a type already, so that one stays');
   }
   const tag=()=>run(['--finish','--anyway']);
   const canStop=()=>{const {run:now,job}=saved();return Boolean(working()&&job?.pid&&!now?.renaming&&Object.entries(now?.steps||{}).find(([id,item])=>item.status==='running'&&STOPPABLE.includes(id)));};
@@ -114,5 +138,5 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     const reason=name=>blocked||(agents().find(item=>item.name===name)?.reason||'').replace(/\.$/,'');
     return [{action:'release',blocked:reason(agent()),run:()=>prepare()},...agents().map(({name})=>({action:'release',agent:name,blocked:reason(name),run:()=>prepare({agent:name})}))];
   }
-  return {watch,tick,review,offers,working,prepare,tag,stop,canStop,agent,agents,busy,saved,reload,job,step:()=>step,outdated:()=>Boolean(moved),onEnd(run){ended=run;}};
+  return {watch,tick,review,offers,working,prepare,setTypes,tag,stop,canStop,agent,agents,busy,saved,reload,job,step:()=>step,outdated:()=>Boolean(moved),onEnd(run){ended=run;}};
 }

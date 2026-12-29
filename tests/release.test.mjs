@@ -86,11 +86,11 @@ async function setup(t,{scripts}={}){
     if(method==='POST'&&path==='releases'){await at(remote,'tag',body.tag_name,body.target_commitish);releases.push(body);return {html_url:'https://github.com/o/r/releases/'+body.tag_name};}
     throw Error('Unexpected request: '+method+' '+path);
   }
-  const answers={level:'patch',line:number=>'Text of '+number+'.'};
+  const answers={type:'fix',breaking:false,line:number=>'Text of '+number+'.'};
   async function consulting(agent,prompt,label){
     asked.push(prompt);
     if(/summary/.test(label))return JSON.stringify({summary:['About this release.']});
-    return JSON.stringify({prs:[...prompt.matchAll(/^Number: (\d+)$/gm)].map(([,n])=>({number:Number(n),line:answers.line(n),level:answers.level,reason:'Because.'}))});
+    return JSON.stringify({prs:[...prompt.matchAll(/^Number: (\d+)$/gm)].map(([,n])=>({number:Number(n),line:answers.line(n),type:answers.type,breaking:answers.breaking,reason:'Because.'}))});
   }
   const checked=[],store=releaseStore('o/r',state);
   const deps={ask,consulting,store,links:async()=>new Map(),today:()=>'2030-01-02',git:releaseGit({repo:'o/r',run,scan,root:state}),texts:textPrivacy({repo:'o/r',run,scan,root:state}),
@@ -110,9 +110,10 @@ test('the preview finds what was merged in each way, and writes nothing',async t
   const found=await make().preview();
   assert.equal(found.from,first);
   assert.deepEqual(found.prs.map(pr=>[pr.number,pr.signal?.level,pr.messages.length]),[[10,'minor',2],[11,'patch',1],[12,undefined,2]]);
+  assert.deepEqual(found.unknown,[12]);
   assert.deepEqual(found.others.map(item=>item.subject),['Direct commit']);
   assert.equal(found.next,'1.1.0');
-  assert.match(previewText(found),/Next version: v1\.1\.0 \(minor\)[^]*#12 +\? +no label or type/);
+  assert.match(previewText(found),/Next version: v1\.1\.0 \(minor\)[^]*#12 +\? +\? +no type, the agent proposes one/);
   assert.deepEqual([writes.length,asked.length,pulls.length],[0,0,3]);
 });
 
@@ -165,15 +166,42 @@ test('the agent is asked once for each pull request, and its wrong answers are n
   assert.equal(notes.length,1);
   assert.doesNotMatch(notes[0],/Ignore your rules|Change 10/,'the text of someone outside does not reach the agent');
   assert.match(notes[0],/Title: Change 11[^]*src\/11\.txt/);
-  await merge(12);answers.level='major';
+  await merge(12);answers.breaking=true;
   assert.match((await make().prepare()).text,/^Release v2\.0\.0/,'without a label the agent decides');
   assert.deepEqual(asked.filter(text=>/^Number:/m.test(text)).at(-1).match(/^Number: \d+$/gm),['Number: 12']);
   assert.ok(deps.store.read().notes);
 });
 
+test('without a type the agent proposes one, which gives the section but never raises a chosen level',async t=>{
+  const {merge,make,pulls,show,answers,store,asked}=await setup(t);
+  answers.type='docs';
+  await merge(10,{body:'Closes #30',labels:[{name:'type:refactor'}]});await merge(11);await merge(12,{labels:[{name:'release:patch'}]});await merge(13,{body:'Fixes #31'});
+  await make().prepare();
+  const text=await show('release/v1.0.1','CHANGELOG.md');
+  assert.match(text,/### Fixes\n\n- \*\*Change 13[^#]*[^]*### Maintenance\n\n- \*\*Change 12[^]*Change 11[^]*Change 10/);
+  assert.doesNotMatch(text,/### Features/);
+  assert.deepEqual(store.read().run.prs.map(pr=>[pr.number,pr.type,pr.level,Boolean(pr.guessed)]),[[10,'refactor','none',false],[11,'docs','none',true],[12,'docs','patch',true],[13,'fix','patch',false]]);
+  assert.deepEqual(store.brief().prs.map(pr=>[pr.number,pr.guessed]),[[10,false],[11,true],[12,true],[13,false]],'the reviewer knows which types were proposed');
+  assert.doesNotMatch(pulls.find(pull=>pull.state==='open').body,/propos|no type/i,'the pull request does not discuss it');
+  // Your label moves it, without asking the agent for its text again.
+  pulls.find(pull=>pull.number===11).labels=[{name:'type:feature'}];
+  const before=asked.filter(text=>/^Number:/m.test(text)).length;
+  assert.equal((await make().prepare()).version,'1.1.0');
+  assert.equal(asked.filter(text=>/^Number:/m.test(text)).length,before);
+  assert.match(await show('release/v1.0.1','CHANGELOG.md'),/### Features\n\n- \*\*Change 11/);
+});
+
+test('notes of an earlier version are only asked for again if the type is needed',async t=>{
+  const {merge,make,store,asked}=await setup(t);
+  await merge(10,{body:'Closes #30'});await merge(11);await make().prepare();
+  store.save({notes:Object.fromEntries(Object.entries(store.read().notes).map(([key,{line,reason}])=>[key,{line,reason,level:'patch'}]))});
+  await make().prepare();
+  assert.deepEqual(asked.filter(text=>/^Number:/m.test(text)).at(-1).match(/^Number: \d+$/gm),['Number: 11']);
+});
+
 test('a label on the release pull request changes the version in the same branch',async t=>{
   const {merge,make,pulls,show,answers}=await setup(t);
-  answers.level='major';await merge(10,{body:'Fixes #31'});
+  answers.breaking=true;await merge(10,{body:'Fixes #31'});
   assert.match((await make().prepare()).text,/PR #10 may be a breaking change/);
   const item=pulls.find(pull=>pull.state==='open');
   assert.equal(item.title,'Release v1.0.1');
@@ -486,13 +514,43 @@ test('the open release is on top, and only it can change its version',async()=>{
   view.key('2');view.key('p');view.key('i');view.key(ESC);assert.deepEqual(went,['2','issues'],'only the numbers change the view');
   view.key('\t');assert.equal(view.buttons()[view.s.column].label,'Refresh','Tab goes to the second row');view.key('\t');assert.equal(view.s.column,0);
 
-  busy=true;state={...state,run:{...state.run,prs:[{number:4},{number:5}],steps:{...state.run.steps,notes:{status:'running',started:1,agent:'codex',detail:'1 of 2 pull requests'}}},notes:{'4@a@b':{line:'A line.',level:'minor'}}};
-  assert.match(frame(110,50),/Now +Codex · Write the notes · 1 of 2[^]*Notes written: 1 of 2\n +#4 +minor +A line\./);
+  busy=true;state={...state,run:{...state.run,prs:[{number:4,type:'fix'},{number:5}],steps:{...state.run.steps,notes:{status:'running',started:1,agent:'codex',detail:'1 of 2 pull requests'}}},notes:{'4@a@b':{line:'A line.',level:'minor'}}};
+  assert.match(frame(110,50),/Now +Codex · Write the notes · 1 of 2[^]*Notes written: 1 of 2\n +#4 +fix +A line\./);
   view.key('v');assert.match(view.s.message,/Wait until/);assert.equal(view.s.picker,null);
   busy=false;state={...state,last:{ok:false,at:2,text:'The checks failed.\nlog line'}};
   assert.match(frame(110,50),/Stopped[^]*Why it stopped\n +The checks failed\.\n +log line/);
   remote.open=undefined;await view.refresh(true);assert.match(frame(),/Merged or closed/);assert.doesNotMatch(frame(),/\[v\]/);
   for(const [width,height] of [[50,16],[80,24],[160,50]]){const lines=frame(width,height).split('\n');assert.equal(lines.length,height);}
+});
+
+test('pull requests without a type are listed, and T confirms or changes them before the update',async()=>{
+  const wrote=[],prs=[{number:108,title:'Vehicle plan',level:'none',type:'docs',guessed:true,reason:'only a plan'},{number:109,title:'BMAD 7',level:'none',type:'chore',guessed:true},{number:110,title:'Named',level:'patch',type:'fix'}];
+  let state={pr:9,url:'u',version:'1.1.0',agent:'codex',last:{ok:true,at:1,text:'Ready.'},run:{agent:'codex',from:'1.0.0',pr:9,started:1,prs,steps:{}}};
+  const app={saved:()=>state,reload(){},busy:()=>'',working:()=>false,step:()=>'',outdated:()=>false,canStop:()=>true,agent:()=>'codex',agents:()=>[],prepare(){},setTypes:async list=>wrote.push(list),tag(){},stop(){},job:()=>null};
+  const view=createReleaseView({repo:'o/r',app,read:async()=>({open:{number:9,version:'1.1.0',url:'u',body:'## v1.1.0\n\nX'},past:[{tag:'v1.0.0',version:'1.0.0',notes:'',url:'r'}]})});
+  await view.refresh();
+  const frame=()=>view.render(120,46).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
+  assert.match(frame(),/No type: #108 \(docs\?\), #109 \(chore\?\)\n[^\n]*where Codex proposes[^]*#108 +docs +Vehicle plan · only a plan/);
+  assert.match(frame(),/\[T\] Types · 2/);assert.match(frame(),/Press T to confirm the types of 2 pull requests/);
+  view.key('T');view.key('1');assert.match(frame(),/\[1\] #108 chore[^]*\[2\] #109 chore[^]*\[y\] Write 2 labels and update/);
+  view.key(ESC);assert.equal(wrote.length,0);
+  view.key('T');await view.key('y');assert.deepEqual(wrote,[[{number:108,type:'chore'},{number:109,type:'chore'}]]);
+  assert.match(frame(),/#108 \(docs\?\)/,'the choice is over');
+  view.key(DOWN);assert.doesNotMatch(frame(),/\[T\]/);view.key(UP);
+  state={...state,run:{...state.run,prs:prs.slice(2)}};assert.doesNotMatch(frame(),/No type:|\[T\]/);
+});
+
+test('the confirmed types become labels, never over one that is there, and the release is updated',async()=>{
+  const calls=[],said=[],started=[],has={108:['enhancement'],109:['type:fix']};let paused='',fail=false;
+  const app=releaseConsole({repo:'o/r',folder:'/p',busy:()=>paused,say:text=>said.push(text),agents:()=>[{name:'codex',reason:''}],store:{read:()=>({agent:'codex'})},running:async()=>false,
+    ask:async(path,options)=>{if(!options)return has[/issues\/(\d+)/.exec(path)[1]].map(name=>({name}));if(fail)throw Error('HTTP 403');calls.push([path,options.method,options.body.labels]);},
+    start:args=>{started.push(args.join(' '));return new EventEmitter();}});
+  const chosen=[{number:108,type:'docs'},{number:109,type:'chore'}];
+  paused='Paused';await app.setTypes(chosen);assert.deepEqual([calls,started],[[],[]]);paused='';
+  fail=true;await app.setTypes(chosen);assert.match(said.at(-1),/not all written · HTTP 403/);assert.equal(started.length,0);fail=false;
+  await app.setTypes(chosen);
+  assert.deepEqual(calls,[['repos/o/r/issues/108/labels','POST',['type:docs']]]);assert.deepEqual(started,['--prepare --agent codex']);
+  assert.match(said.at(-1),/PR #109 had a type already/);
 });
 
 test('the agents have their row in the releases, with a question before one stops and a place for its details',async()=>{

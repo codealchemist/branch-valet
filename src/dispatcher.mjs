@@ -35,7 +35,7 @@ import {resourceStats} from "./resource-stats.mjs";
 import {usage,ready,rework,control,status as runtimeStatus,withoutStages} from "./pr-runtime.mjs";
 import {createInterface} from "node:readline";
 import {createConsole,consoleWork} from "./pr-console.mjs";
-import {analyze,runTests,discuss as discussPr} from "./pr-workers.mjs";
+import {analyze,consult,runTests,discuss as discussPr} from "./pr-workers.mjs";
 import {diagnostic,prLog} from "./pr-log.mjs";
 import {issueContext} from "./issue-context.mjs";
 import {reasonsGuide,reviewNote} from "./test-guard.mjs";
@@ -57,8 +57,10 @@ import {isReleasePr} from "./release-plan.mjs";
 import {releaseReview} from "./release-review.mjs";
 import {createReleaseView} from "./release-view.mjs";
 import {createStoriesView} from "./stories-view.mjs";
-import {storyConsole} from "./story-issues.mjs";
+import {storyConsole,storyLabels} from "./story-issues.mjs";
 import {queueHold,stayAwake} from "./stay-awake.mjs";
+import {createTypes} from "./type-agent.mjs";
+import {CHANGE_TYPES,typeLabel,typeOf} from "./change-types.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mjs";
 import {analyzer,highestLevel,levelEnv,levelsOf} from "./agent-models.mjs";
@@ -325,12 +327,16 @@ function openStories(){
 function storyOffers(){
  if(!planned()||!storyScreen)return [];
  const app=storyApp(),blocked=app.s.busy?"Issues are being created":"",next=app.next();
+ const untold=rows=>rows.filter(row=>!row.type),noType=rows=>"Story "+rows.map(row=>row.number).join(", ")+(rows.length===1?" does":" do")+" not say the type of change. Ask the owner which one it is, then send publish-feature, publish-fix, publish-refactor, publish-docs or publish-chore for "+(rows.length===1?"it":"each one");
  const offer=(rows,item,why="")=>({...item,state:rows.map(row=>row.mark),blocked:blocked||why.replace(/\.$/,""),
-  details:["Create on GitHub, in "+s.repo+", with the text of each story as it is:","",...rows.map(row=>"Story "+row.number+": "+masked(row.title)+" ("+(row.state==="ready"?"status:ready":"without a label, because story "+row.after+" comes first")+")"),"",
+  details:["Create on GitHub, in "+s.repo+", with the text of each story as it is:","",...rows.map(row=>"Story "+row.number+": "+masked(row.title)+" ("+[...storyLabels(row,item.type),...(row.state==="ready"?[]:["without status:ready, because story "+row.after+" comes first"])].join(", ")+")"),"",
    ...(rows.some(row=>row.state==="ready")?[autoOn()?"Auto Send is on, so agents start on what has status:ready.":"Auto Send is off, so nothing starts by itself."]:[]),"Private data is checked first, and a finding holds back that issue."].join("\n"),
-  run:async()=>msg(app.said(await app.publish(rows.map(row=>row.number),Object.fromEntries(rows.map(row=>[row.number,row.mark])))),15000)});
- return [...(next.length?[offer(next,{action:"publish-stories",stories:next.length})]:[]),
-  ...app.rows().filter(row=>row.can&&!app.held.has(row.number)).map(row=>offer([row],{action:"publish",on:"story",number:row.number},row.needs?row.why:""))];
+  run:async()=>msg(app.said(await app.publish(rows.map(row=>row.number),Object.fromEntries(rows.map(row=>[row.number,row.mark])),Object.fromEntries(rows.map(row=>[row.number,item.type])))),15000)});
+ return [...(next.length?[offer(next,{action:"publish-stories",stories:next.length},untold(next).length?noType(untold(next)):"")]:[]),
+  ...app.rows().filter(row=>row.can&&!app.held.has(row.number)).flatMap(row=>{
+   const on={action:"publish",on:"story",number:row.number},why=row.needs?row.why:"";
+   return row.type?[offer([row],on,why)]:[offer([row],on,why||noType([row])),...CHANGE_TYPES.map(type=>offer([row],{...on,type},why))];
+  })];
 }
 // The views of the console, on 1, 2, 3 and 4. Each keeps its place while another one is open.
 const VIEWS=()=>["issues","pulls","releases",...(planned()?["stories"]:[])];
@@ -386,7 +392,7 @@ function reviewView(issue,pr){
  const git=github(s.repo),view={issue};
  prConsole(view,"PR #"+pr.number+" · ",{
   git:{...git,list:async()=>[await git.view(pr.number)]},
-  embed:{busy:pullBlocked,agentJobs:provider=>issuesOfAgent("agent:"+provider),issueWork,heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
+  embed:{typeAgents:releaseAgents,busy:pullBlocked,agentJobs:provider=>issuesOfAgent("agent:"+provider),issueWork,heading:"Issues console  "+s.repo+"  |  Issue #"+issue+" · PR #"+pr.number,
    close(){s.review=null;draw();},
    reviewRequest(){
     const button=reviewButtonFor(s.issues.find(q=>q.number===issue));
@@ -419,7 +425,7 @@ function pullsView(){
   cleanMerged:()=>{s.cleanPrs=true;return cleanPrCheckouts();},
   git:{...git,list:()=>savePrs(git.list())},
   waiting:()=>waitingLine(bridge?.waiting()||[]),
-  embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),
+  embed:{list:true,typeAgents:releaseAgents,agentJobs:provider=>issuesOfAgent("agent:"+provider),
    agent(provider){const agent="agent:"+provider,{busy,working}=powerState(agent);return {state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)};},
    close:closePulls,jump:jumpToWork,move:goView,busy:pullBlocked,paused:pausedPull,returns:pr=>autoOn()&&Boolean(testAgent(pr,workflow(s.repo,pr.number,true).read())),pause:pr=>pauseRequest({pr}),
    header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("pulls")}),
@@ -597,12 +603,14 @@ async function readAndChoose(q,turn){
   const choice=settle({number,labels:own,body:fresh.body,found,others:others.map(x=>({number:x.number,agent:runtimeProvider(routesOf(x)[0]||"")})),records:records().read(),
    free:agent=>freeFor("agent:"+agent,"development"),waiting:of,limited:agent=>Boolean(limitedUntil("agent:"+agent))});
   const add=["agent:"+choice.agent,"model:"+choice.level].filter(name=>!labels(fresh).includes(name));
+  // Opus also says what type of change it is, when no label does.
+  if(found.type&&!typeOf(labels(fresh)))add.push(typeLabel(found.type));
   if(add.length)await exec("gh",["issue","edit",String(number),"--repo",s.repo,"--add-label",add.join(",")],{cwd:project,timeout:20000});
   records().update(number,()=>({...choice,yours:[...(own.some(x=>x.startsWith("agent:"))?["agent"]:[]),...(levelsOf(own).length?["level"]:[])],reason:found.reason,files:found.files,dependsOn:dependencies(fresh.body),cost:found.cost,at:Date.now(),raised:[]}));choices=null;missed.delete(number);
   // A poll that ran meanwhile can have replaced the list.
   const shown=s.issues.find(x=>x.number===number);
   if(shown){shown.labels=[...labels(shown).filter(x=>!add.includes(x)),...add];syncIssueDetails(shown);}
-  msg("Issue #"+number+": "+choiceText({...choice,reason:found.reason}),15000);
+  msg("Issue #"+number+": "+choiceText({...choice,reason:found.reason})+(add.some(x=>x.startsWith("type:"))?" · type:"+found.type:""),15000);
   return true;
  }catch(e){
   const why=clip(terminalSafe(e.stderr||e.message).replace(/\s+/g," ").trim(),160),known=!asked&&analystOut?.why===why;
@@ -1016,6 +1024,7 @@ function menuRows(){
   // Work or a discussion with an agent that you name, whatever the labels say.
   {label:"Agents",shortcut:"W",action:()=>{s.menuMode="agent-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();}},
   {label:"Stop",shortcut:"s",action:askStop},
+  ...typeButton(),
   {label:"Labels",shortcut:"l",action:openLabels},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
   flowButton(),...stepsButton(),
@@ -1044,6 +1053,22 @@ const pauseButton=()=>{
  const request=pauseRequest({q});
  return [{label:request.label,shortcut:" ",active:pausedIssue(q.number),disabled:Boolean(request.reason),reason:request.reason,action:()=>confirmFirst(request)}];
 };
+// The type of a change, for the changelog. An issue without one is only pointed out.
+let typing,askTypes=consult;
+const untyped=q=>!typeOf(labels(q));
+const issueBy=number=>s.issues.find(q=>q.number===number);
+const types=()=>typing||=createTypes({repo:s.repo,agents:releaseAgents,say:text=>msg(text,15000),changed:draw,asking:(...args)=>askTypes(...args),
+ labels:number=>{const q=issueBy(number);return q?labels(q):null;},
+ missing:()=>s.issues.filter(q=>untyped(q)&&!barred(q)).map(q=>q.number),
+ async read(number){const q=issueBy(number),d=q&&await readIssue(q);return d&&d.state==="OPEN"&&!barred(q)&&!typeOf(labels(d))?{title:d.title,body:d.body}:null;},
+ apply:(number,{add,remove},quiet)=>quiet?editLabels(number,add,remove):changeLabels(number,add,remove),done:poll});
+const typeText=q=>types().busy.has(q.number)?"asking…":typeOf(labels(q))||"? none";
+const typeButton=()=>{const q=currentIssue();return q?[{label:"Type",shortcut:"T",action:()=>openTypes(q.number)}]:[];};
+function openTypes(number){
+ confirmFirst({title:"What type of change is #"+number+"? It decides the section of the changelog.",label:"Type",items:types().menu(number,askAllTypes).map(({key:shortcut,title,active,reason,action})=>
+  ({label:title,shortcut,active,disabled:Boolean(reason),reason,action:()=>{if(shortcut!=="7")mainMenu();return action();}}))});
+}
+function askAllTypes(numbers){confirmFirst({title:types().question(numbers),label:"Ask for "+numbers.length,run:()=>types().ask(numbers)});}
 // Only on an issue that lacks an agent or a level.
 const chooseButton=()=>{const q=currentIssue();return q&&(!choiceBlocked(q)||choosing.has(q.number))?[{label:"Let Opus choose",shortcut:"i",disabled:choosing.has(q.number),reason:choiceBlocked(q),action:()=>{mainMenu();return chooseAgent(q);}}]:[];};
 const flowButton=()=>({label:"Flow",shortcut:"f",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("f")});
@@ -1195,7 +1220,7 @@ function draw(){
  const rows=s.labelPicker?[]:s.issues.slice(start,start+listRows).map(q=>rowStatus(q,workflow(s.repo,q.number).read()));
  // The Agent column only grows for a text that asks for it. The titles give way.
  const agentWidth=Math.max(11,...rows.map(now=>now.wide?now.short.length:0));
- if(!full)a[a.length-1]=color(clip("   #  STATUS          ASSIGNMENT      "+"AGENT".padEnd(agentWidth+2)+(w>=100?"PR     Y S T P R  ":"PR     ")+"ISSUE",w),"1;36");
+ if(!full)a[a.length-1]=color(clip("   #  STATUS          ASSIGNMENT      "+"AGENT".padEnd(agentWidth+2)+(w>=100?"PR     Y S T P R  TYPE      ":"PR     ")+"ISSUE",w),"1;36");
  if(s.labelPicker){
   if(!s.labelPicker.names.length)a.push("   No manually assignable labels found.");
   for(let i=start;i<Math.min(s.labelPicker.names.length,start+listRows);i++){
@@ -1207,10 +1232,10 @@ function draw(){
   for(let i=start;i<Math.min(s.issues.length,start+listRows);i++){
    const q=s.issues[i],st=find(q,"status:");
    const now=rows[i-start];
-   const head=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,agentWidth).padEnd(agentWidth)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+clip(q.title,Math.max(8,w-(w>=100?59:48)-agentWidth));
+   const head=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,agentWidth).padEnd(agentWidth)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+(w>=100?"\0"+typeText(q).padEnd(10)+"\0":untyped(q)?"\0? \0":"\0\0")+clip(q.title,Math.max(8,w-(w>=100?69:48)-(w<100&&untyped(q)?2:0)-agentWidth));
    const statusColor=st==="status:ready"?"32":st==="status:in-progress"?"33":st==="status:in-review"?"36":st==="status:done"?"90":"37";
-   const [before,state,after]=row.split("\0");
-   a.push(i===s.sel?color((head+before+state+after).padEnd(w),"30;103"):color(head,issueWorking(q.number)?"1;33":statusColor)+color(before,statusColor)+color(state,now.tone||statusColor)+color(after,statusColor));
+   const [before,state,links,type,after]=row.split("\0");
+   a.push(i===s.sel?color((head+before+state+links+type+after).padEnd(w),"30;103"):color(head,issueWorking(q.number)?"1;33":statusColor)+color(before,statusColor)+color(state,now.tone||statusColor)+color(links,statusColor)+color(type,untyped(q)?"33":statusColor)+color(after,statusColor));
   }
  }
  const rule="─".repeat(Math.min(w,160)),caption=s.jobsView?" Shared jobs · J to return ":s.flow&&!flowOver()?(full?" Flow · f or Esc to close ":" Flow · f full screen · Esc to close "):s.containerDetails?" Container details ":s.errorViewer?" Output #"+s.errorViewer.issue+" · "+s.errorViewer.agent+" ":s.errorLoading?" Agent output ":" Issue details ",ruleStart=Math.max(0,Math.floor((rule.length-caption.length)/2));
@@ -1234,6 +1259,7 @@ function draw(){
  if(selected&&!s.flow&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading&&!s.labelPicker){
   const link=linkedPrs().summary(selected.number,find(selected,"status:")),runner=latestRunner(selected.number);
   if(!ACTIVE.includes(runner?.status)&&!reviewHeld(selected.number)&&!pullRuns(selected)){const now=shownStatus(selected,issueState(selected.number));if(now.text)state({before:"",phase:now.text,after:""},"1;"+now.tone);}
+  if(untyped(selected))a.push(color(clip("  "+types().hint(selected.number),w),"33"));
   const chosen=choiceLine(selected);if(chosen)a.push(color(clip("  "+chosen,w),"90"));
   if(link){a.push(clip("  "+link.flow+"   f Flow",w));if(link.next&&!pullRuns(selected)&&!pausedIssue(selected.number))a.push(color(clip("  Next: "+link.next,w),"1;36"));}
  }
@@ -1961,16 +1987,23 @@ async function applyLabels(){
  if(!add.length&&!remove.length){cancelLabels();return msg("No label changes.");}
  return changeLabels(p.issue,add,remove,cancelLabels);
 }
-async function changeLabels(number,add,remove,sent=()=>{}){
+async function editLabels(number,add,remove){
  const args=["issue","edit",String(number),"--repo",s.repo];
  if(add.length)args.push("--add-label",add.join(","));if(remove.length)args.push("--remove-label",remove.join(","));
+ await exec("gh",args,{cwd:project,timeout:20000});
+ showLabels(number,add,remove);
+}
+function showLabels(number,add,remove){
+ const q=s.issues.find(x=>x.number===number);
+ if(q){setLabels(q,[...labels(q).filter(x=>!remove.includes(x)&&!add.includes(x)),...add]);if(currentIssue()===q)syncIssueDetails(q);}
+}
+// Returns false when GitHub refused it.
+async function changeLabels(number,add,remove,sent=()=>{}){
  try{
-  await exec("gh",args,{cwd:project,timeout:20000});sent();await poll();
-  const q=s.issues.find(x=>x.number===number);
-  if(q){setLabels(q,[...labels(q).filter(x=>!remove.includes(x)&&!add.includes(x)),...add]);if(currentIssue()===q)syncIssueDetails(q);}
+  await editLabels(number,add,remove);sent();await poll();showLabels(number,add,remove);
   msg("#"+number+": "+[...(add.length?["added "+add.join(", ")]:[]),...(remove.length?["removed "+remove.join(", ")]:[])].join(" · ")+".");
  }
- catch(e){msg("Could not apply labels: "+clip(e.stderr||e.message,70));}
+ catch(e){msg("Could not apply labels: "+clip(e.stderr||e.message,70));return false;}
 }
 function cancelLabels(){s.labelPicker=null;mainMenu();}
 function askStop(){
@@ -2207,9 +2240,12 @@ function duetActions(){
   if(s.containerStates[agent])for(const action of [...(all||s.containerOps.has(agent)?[]:["start"]),...(unstoppable?[]:["stop","restart"])])
    list.push(give({action:"containers-"+action,agent:runtimeProvider(agent),run:()=>setContainerPower(agent,action)}));
  }
+ const open=s.issues.filter(q=>untyped(q)&&!barred(q)&&!types().busy.has(q.number)).map(q=>q.number);
+ if(open.length)list.push(give({action:"choose-types",issues:open.length,run:()=>types().ask(open)}));
  for(const q of s.issues){
   const number=q.number,on={on:"issue",number},runner=latestRunner(number),status=find(q,"status:").slice(7);
   list.push(...labelActions(s.repo,{number,status,labels:labels(q).filter(isManuallyAssignable)},changeLabels).map(item=>({...item,said})));
+  if(untyped(q)&&!barred(q)&&!types().busy.has(number))list.push(give({...on,action:"choose-type",run:()=>types().ask([number])}));
   if(["running","reviewing","discussing"].includes(runner?.status)){list.push(give({...on,action:"stop",state:runner.id,run:()=>stop(q)}));continue;}
   if(issueAgent(number)||prWork(number))continue;
   if(reviewHeld(number)){
@@ -2233,6 +2269,7 @@ function duetActions(){
 // Keep terminal startup separate so the menu can be exercised without GitHub or Docker.
 // Another analysis also starts without the attempts and limits of the last one.
 export const useAnalysis=run=>{analysis=run;analystOut=null;for(const saved of [tried,missed,starting,reviewLimits])saved.clear();};
+export const useTypes=asking=>{askTypes=asking;typing=null;};
 export const useReviewPosts=posts=>{heldReviews=posts;};
 export {authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){

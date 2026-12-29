@@ -9,6 +9,7 @@ import {workflowSteps} from './flow.mjs';
 import {resumeAt,resumesItself} from './agent-end.mjs';
 import {outcome} from './issue-status.mjs';
 import {FITS,manualLabels} from './duet-actions.mjs';
+import {CHANGE_TYPES,typeOf} from './change-types.mjs';
 import {awaitingUpdate,changesOf,stepOf} from './pr-flow.mjs';
 
 export const STALE=60000;
@@ -82,7 +83,7 @@ export function issueRecord(repo,{number:id,labels,state={},running,heldReview,a
   const label=status.length===1?known(LABELS,status[0]):undefined,ended=stop||status.includes('in-progress')?known(OUTCOMES,outcome(state)):undefined;
   const now=running?RUNNING[running]||'working':stop&&stop.kind!=='stopped'?word(stop):ended||word(stop)||label||(status.length?'blocked':'new');
   return {record:{number:id,url:link(repo,'issue',id),state:now,status:label,agent:agents.length===1?known(AGENTS,agents[0]):undefined,
-    running:known(['work','review','discussion'],running),labels:manualLabels(labels),updated:date(state.updated),
+    running:known(['work','review','discussion'],running),labels:manualLabels(labels),type:typeOf(labels)||'none',updated:date(state.updated),
     outcome:running||!status.includes('in-progress')?undefined:known(OUTCOMES,outcome(state)),steps:steps(workflowSteps(state,{live:Boolean(running)}))},waiting:stop};
 }
 
@@ -124,8 +125,8 @@ export const issueOf=pr=>branchIssue(pr)||pr.closingIssuesReferences?.[0]?.numbe
 export const agentPull=({pr,state})=>Boolean(pr.owners?.some(owner=>AGENTS.includes(owner))||state.stage||state.proposal||state.pending||branchIssue(pr));
 export const signIn=(repo,agent)=>waiting(repo,'agent',agent,'sign-in','',{agent});
 
-// A story of a project that plans with BMAD: {number, state, issue}. Its title stays here.
-export const storyRecord=(repo,{number:id,state,issue})=>({number:/^\d+\.\d+[a-z]?$/.test(id)?id:undefined,state:known(Object.keys(FITS.story),state),
+// A story of a project that plans with BMAD: {number, state, issue, type}. Its title stays here.
+export const storyRecord=(repo,{number:id,state,issue,type})=>({type:known(CHANGE_TYPES,type)||'none',number:/^\d+\.\d+[a-z]?$/.test(id)?id:undefined,state:known(Object.keys(FITS.story),state),
   ...(number(issue?.number)?{issue:issue.number,url:link(repo,'issue',issue.number)}:{})});
 
 // The part of one console. input: {console, repo, auto, paused, issues, pulls,

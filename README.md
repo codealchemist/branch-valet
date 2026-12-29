@@ -282,6 +282,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **v** | Independent review of an issue in review, by the other provider | Start review or re-review |
 | **u** | Open the [usage page](#usage-of-the-agents) in the browser | Review an unpushed edit and run the push pipeline (**P**) |
 | **b** | — | Live test: run the checked update or the PR head in a sandboxed container and open it in a throwaway local browser profile |
+| **T** | Set the [type of change](docs/labels.md#types-of-change) for the changelog, by hand or with an agent. A yellow `?` marks what has none | Same. In the releases, confirm the types that nobody gave |
 | **l** | Edit issue labels | Set author, reviewer, tester or the result of your test |
 | **e** | Last task output | Local reports for this revision |
 | **S** | [Captures](docs/local-captures.md) of what changed on screen: open their folder or delete them. Only shown when there are any | Same, for the PR |

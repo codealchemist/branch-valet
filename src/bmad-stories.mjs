@@ -3,6 +3,7 @@
 // Studio: epics.md, one file per detailed story and sprint-status.yaml. This file only works
 // with text: stories.mjs reads it from GitHub. See docs/bmad.md.
 import {posix} from 'node:path';
+import {storyChange} from './change-types.mjs';
 
 export const METHODS=['bmad','none'];
 // Agents get the first 40,000 characters of an issue, title included.
@@ -54,17 +55,20 @@ export const storyFile=name=>{const found=/^(\d+)-(\d+[a-z]?)-[^/]+\.md$/i.exec(
 // One detailed story. The agents' own records and the status are not part of the text.
 export function parseStory(source,name){
   const text=lf(source).replace(/^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/,''),number=storyFile(name),list=headings(text),first=list.find(item=>item.level===1);
-  const status=/^\**Status:?\**:?[ \t]*(.+)$/im.exec(text.slice(first?.end??0,list.find(item=>item.start>(first?.start??-1))?.start??text.length));
+  const top=text.slice(first?.end??0,list.find(item=>item.start>(first?.start??-1))?.start??text.length),status=/^\**Status:?\**:?[ \t]*(.+)$/im.exec(top);
   // Older versions have a section for it.
   const section=status?-1:list.findIndex(item=>/^status$/i.test(item.text)),below=section<0?'':text.slice(list[section].end,until(list,section,text,list[section].level));
+  // "Change: fix" and "Release: patch" of the whole line, next to the status.
+  const own=name=>new RegExp('^\\**'+name+':?\\**:?[ \\t]*[`*]*([a-z]+)[`*]*[ \\t]*$','im').exec(section<0?top:below),change=own('Change'),release=own('Release');
   const said=status?.[1]||below.trim().split('\n')[0];
-  const cuts=[...(first?[[first.start,first.end]]:[]),...(status?[[(first?.end??0)+status.index,(first?.end??0)+status.index+status[0].length]]:[])];
+  const cuts=[...(first?[[first.start,first.end]]:[]),...(status?[[(first?.end??0)+status.index,(first?.end??0)+status.index+status[0].length]]:[]),
+    ...(section<0?[change,release].filter(Boolean).map(found=>[(first?.end??0)+found.index,(first?.end??0)+found.index+found[0].length]):[])];
   list.forEach((item,index)=>{if(index===section||RECORD.test(item.text))cuts.push([item.start,until(list,index,text,item.level)]);});
   let body='',at=0;
   for(const [start,end] of cuts.sort((a,b)=>a[0]-b[0])){if(start>at)body+=text.slice(at,start);at=Math.max(at,end);}
   body+=text.slice(at);
   const title=first?.text.replace(new RegExp('^Story '+NUMBER+'\\s*[:.–—-]\\s*','i'),'')||name.replace(/^\d+-\d+[a-z]?-|\.md$/gi,'').replaceAll('-',' ');
-  return {number,epic:number.split('.')[0],title,status:oneLine(said.replace(/<!--.*?-->|[*`]/g,'')).toLowerCase(),body:body.trim()};
+  return {number,epic:number.split('.')[0],title,status:oneLine(said.replace(/<!--.*?-->|[*`]/g,'')).toLowerCase(),body:body.trim(),...storyChange(change?.[1],release?.[1])};
 }
 
 // {'2.1': 'ready-for-dev'} from development_status in sprint-status.yaml.
@@ -117,6 +121,7 @@ export function readStories({epics=[],files=[],sprint=''}){
         :story.detailed&&!story.status?'It has no Status line.'
         :!ORDER.includes(story.status)?'BranchValet does not know its status "'+story.status+'".'
         :own&&listed&&own!==listed?'Its file says '+own+' and sprint-status.yaml says '+listed+'.'
+        :story.wrong?story.wrong
         :!story.body?'It has no text.'
         :story.title.length>TITLE_LIMIT?'Its title is longer than '+TITLE_LIMIT+' characters.':'';
       story.problem=wrong;

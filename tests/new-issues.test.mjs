@@ -190,6 +190,18 @@ test('labels are only added when chosen, and skipped items create nothing',async
   assert.equal(readFileSync(file,'utf8'),'- Add sound (#101)\n- Dark mode\n');
 });
 
+test('the type of the draft becomes a label, and T changes it without losing the accept',async t=>{
+  assert.equal(parseDraft(JSON.stringify(draft({type:'docs'}))).type,'docs');
+  assert.ok(!('type' in parseDraft(JSON.stringify(draft({type:'other'})))));
+  const {created,press,screen}=fixture(t,{results:{'Add sound':draft({title:'Sound',type:'feature'}),'Dark mode':draft({title:'Dark'})}});
+  await press('A');assert.match(screen(),/Issue preview · type:feature/);assert.match(screen(160),/\[T\] Type: Feature/);
+  await press('a');assert.match(screen(),/no type yet, press T/);
+  await press('a','s');assert.match(screen(),/No type of change\. The changelog needs one/);
+  await press('\x1b');await press('T');assert.match(screen(),/\[1\] Feature[\s\S]*\[5\] Chore/);
+  const other=screen();await press('4','s','y');
+  assert.deepEqual(created.map(i=>i.labels).sort(),[['type:docs'],['type:feature']].sort(),other);
+});
+
 test('editing or discussing an accepted draft asks for a new decision',async t=>{
   const {app,press,screen}=fixture(t);
   await press('r','a','\x1b[A','e');

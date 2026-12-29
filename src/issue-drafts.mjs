@@ -1,5 +1,6 @@
 // Turns bullet lists, notes and ideas into issue drafts. A bullet list is only
 // changed to add the issue number to an item once its issue exists.
+import {isType,typeGuide} from './change-types.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {clean} from './pr-model.mjs';
@@ -60,11 +61,12 @@ export function markTodo(file,id,numbers){
 }
 
 export const verdicts=['create','unclear','split','duplicate','done'];
-const SHAPE='{"verdict":"create|unclear|split|duplicate|done","note":"...","title":"...","body":"...","acceptance":["..."],"questions":["..."],"duplicateOf":null,"parts":[]}';
+const SHAPE='{"verdict":"create|unclear|split|duplicate|done","note":"...","title":"...","type":"feature|fix|refactor|docs|chore","body":"...","acceptance":["..."],"questions":["..."],"duplicateOf":null,"parts":[]}';
 const FIELDS=[
   'verdict: create when it is ready to become an issue, unclear when an answer from the owner would change the work, split when it holds independent pieces of work, duplicate when an existing issue covers it, done when the code already does it.',
   'note: at most 200 characters explaining the verdict to the owner. For done, name the file that shows it.',
   'title: at most 80 characters, specific and imperative.',
+  'type: what kind of change the work is, for the changelog. '+typeGuide()+' For work of two kinds, the one that people who use the project notice most.',
   'body: short Markdown with the goal, the current behavior you found and the relevant files. No acceptance criteria here. Do not invent requirements.',
   'acceptance: 2 to 6 criteria that someone can check.',
   'questions: up to 4 open questions for the owner. Never guess an answer that changes the scope.',
@@ -126,7 +128,7 @@ export function parseDraft(text){
   if(!verdicts.includes(data?.verdict)||typeof data.title!=='string'||!data.title.trim()||typeof data.body!=='string')
     throw Error('The agent returned an incomplete draft.');
   const parts=list(data.parts,8,2000);
-  return {verdict:data.verdict==='split'&&parts.length<2?'create':data.verdict,note:line(data.note??'',300),title:line(data.title,200),
+  return {verdict:data.verdict==='split'&&parts.length<2?'create':data.verdict,note:line(data.note??'',300),title:line(data.title,200),...(isType(data.type)?{type:data.type}:{}),
     body:clean(data.body.replaceAll('\t','  ')).trim().slice(0,30000),acceptance:list(data.acceptance,12,500),questions:list(data.questions,6,500),
     duplicateOf:Number.isSafeInteger(data.duplicateOf)&&data.duplicateOf>0?data.duplicateOf:null,parts:data.verdict==='split'?parts:[]};
 }

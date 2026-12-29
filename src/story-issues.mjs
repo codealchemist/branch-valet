@@ -3,6 +3,7 @@
 // computer or an interrupted one never creates it again. See docs/bmad.md.
 import {createHash} from 'node:crypto';
 import {storyIssue} from './bmad-stories.mjs';
+import {isType,typeLabel} from './change-types.mjs';
 import {textPrivacy} from './git-transport.mjs';
 import {createIssue} from './new-issues.mjs';
 import {pendingDecision} from './outbox.mjs';
@@ -42,9 +43,9 @@ export function storyRows({repo,commit,epics,issues}){
     const own=issues.filter(issue=>issue.story===story.number&&inPlan(issue,story)),issue=own.find(item=>item.open)||own.at(-1);
     const before=story.after?rows.find(row=>row.number===story.after):undefined,depends=before?.issue?.number;
     const text=storyIssue(story,{repo,commit,epic:epic.title,depends}),problem=story.problem||text.problem;
-    const row={number:story.number,epic:epic.epic,epicTitle:epic.title,first:!index,title:story.title,path:story.path,after:story.after,issue,post:{title:text.title,body:text.body},
+    const row={number:story.number,epic:epic.epic,epicTitle:epic.title,first:!index,title:story.title,path:story.path,after:story.after,issue,post:{title:text.title,body:text.body},type:story.change||'',release:story.release||'',
       // What you confirm. The commit changes with every merge, so it does not count.
-      mark:createHash('sha256').update(JSON.stringify([story.title,story.body,story.state,story.path])).digest('hex').slice(0,16)};
+      mark:createHash('sha256').update(JSON.stringify([story.title,story.body,story.state,story.path,story.change,story.release])).digest('hex').slice(0,16)};
     const word=problem||own.length>1?'check':story.state;
     row.state=issue&&!['done','check'].includes(word)?'published':word;
     if(own.length>1)row.why='It has several issues: '+own.map(item=>'#'+item.number).join(', ')+'. Close the extra ones and delete their first line.';
@@ -62,6 +63,8 @@ export function storyRows({repo,commit,epics,issues}){
   }
   return rows;
 }
+// The labels of its issue. type is the one that you chose, for a story that does not say it.
+export const storyLabels=(row,type)=>[...(row.state==='ready'?['status:ready']:[]),...(row.type||type?[typeLabel(row.type||type)]:[]),...(row.release?['release:'+row.release]:[])];
 export function rowText(row){
   const {issue}=row;
   if(row.state==='check')return 'Check it';
@@ -92,9 +95,9 @@ export function storyConsole({repo,planning,ask=api,plan=()=>readPlan({repo,plan
     return s.loading;
   }
   // Creates the issues of these stories, in the order of the plan. marks: {number: mark} of
-  // what you confirmed. Returns {made: [{number, issue}], held,
+  // what you confirmed. types: {number: type} for the stories that do not say theirs. Returns {made: [{number, issue}], held,
   // later}: the ones with private data, and the ones that come after those.
-  async function publish(numbers,marks={}){
+  async function publish(numbers,marks={},types={}){
     if(s.busy)throw Error('Issues are already being created.');
     s.busy='Reading the stories';changed();
     const made=[],stopped=[],later=[];
@@ -111,6 +114,8 @@ export function storyConsole({repo,planning,ask=api,plan=()=>readPlan({repo,plan
         if(!row.can)throw Error('Story '+row.number+' cannot be published: '+(row.why||'it is '+rowText(row).toLowerCase()+'.'));
         if(row.needs&&!numbers.includes(row.needs))throw Error('Story '+row.number+' cannot be published yet. '+row.why);
       }
+      const untold=wanted.find(row=>!row.type&&!isType(types[row.number]));
+      if(untold)throw Error('Story '+untold.number+' does not say its type of change. Choose one, or add it to the story.');
       for(const {number} of wanted){
         s.busy='Creating issue '+(made.length+stopped.length+later.length+1)+' of '+wanted.length;changed();
         // Read again for each one: the story before it may have its issue now, and somebody
@@ -121,8 +126,8 @@ export function storyConsole({repo,planning,ask=api,plan=()=>readPlan({repo,plan
         // The story before it was held.
         if(row.needs){later.push(number);continue;}
         const result=await check({cleared:cleared.get(number)||[],texts:[{place:'Issue title',scope:'github:issues',text:row.post.title},{place:'Issue text',scope:'github:issues',text:row.post.body}]});
-        if(result.items.length){held.set(number,{mark:row.mark,title:row.title,problems:result.problems,store:pendingDecision(result.items,'claude')});stopped.push(number);continue;}
-        const labels=row.state==='ready'?['status:ready']:[],issue=await create({...row.post,labels});
+        if(result.items.length){held.set(number,{mark:row.mark,type:types[number],title:row.title,problems:result.problems,store:pendingDecision(result.items,'claude')});stopped.push(number);continue;}
+        const labels=storyLabels(row,types[number]),issue=await create({...row.post,labels});
         cleared.delete(number);held.delete(number);
         made.push({number,issue,row,commit:found.commit,labels});
         s.rows=storyRows({repo,...found,issues:merge(found.issues,made)});
@@ -136,7 +141,7 @@ export function storyConsole({repo,planning,ask=api,plan=()=>readPlan({repo,plan
   // GitHub can take a moment to list a new issue.
   function merge(issues,made){
     return [...issues,...made.filter(({issue})=>!issues.some(item=>item.number===issue.number)).map(({number,issue,row,commit,labels})=>
-      ({number:issue.number,url:issue.url,open:true,story:number,commit,title:row.post.title,body:row.post.body,status:labels.join('').replace('status:','')}))];
+      ({number:issue.number,url:issue.url,open:true,story:number,commit,title:row.post.title,body:row.post.body,status:status({labels})}))];
   }
   const said=({made,held:stopped,later=[]})=>[made.length?'Created '+list(made)+'.':'No issues were created.',...(stopped.length?[several(stopped.length,'story','stories')+' held back for private data: '+stopped.join(', ')+'. Press U in the Stories view.']:[]),...(later.length?['Not created, because an earlier story has no issue: '+later.join(', ')+'.']:[])].join(' ');
   return {s,refresh,publish,said,held,accept(number,keys){cleared.set(number,[...new Set([...(cleared.get(number)||[]),...keys])]);held.delete(number);},

@@ -339,7 +339,7 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  const kinds=()=>duetActions().filter(item=>!item.derived).map(item=>[item.action,item.agent,item.number].filter(Boolean).join(' '));
  s.repo='o/r';s.paused=false;s.autoDispatch=false;s.launching=false;s.runners.clear();s.containerStates={[codex]:{agent:'running',proxy:'running'}};
  s.issues=[issue('status:ready')];
- assert.deepEqual(kinds(),['refresh','pause','auto-on','release','release claude','release codex','test-button','containers-stop codex','containers-restart codex','start claude 42','start codex 42','choose-agent 42']);
+ assert.deepEqual(kinds(),['refresh','pause','auto-on','release','release claude','release codex','test-button','containers-stop codex','containers-restart codex','choose-types','choose-type 42','start claude 42','start codex 42','choose-agent 42']);
  assert.ok(duetActions().find(item=>item.action==='auto-on').button);
  duetActions().find(item=>item.action==='pause').run();assert.equal(s.paused,true);
  assert.ok(kinds().includes('unpause'));
@@ -355,15 +355,15 @@ test('Duet is offered what the menus allow, and a stopped issue its decision',as
  assert.ok(kinds().includes('resume codex 42'));
  for(const [labels,state] of [[['status:ready',codex],'ready'],[['status:in-progress',codex],'in-progress'],[['status:in-review',codex],'in-review'],[['status:done'],'done'],[[],'new']]){
   s.issues=[issue(...labels)];
-  const fits=[...FITS.issue[state],'stop'];
+  const fits=[...FITS.issue[state],'stop','choose-type'];
   assert.equal(issueRecord('o/r',{number:42,labels}).record.state,state);
-  for(const item of duetActions().filter(item=>item.number===42&&!/^(add|remove) (agent|priority|model):/.test(item.name)))assert.ok(fits.includes(item.name),state+' '+item.name);
+  for(const item of duetActions().filter(item=>item.number===42&&!/^(add|remove) (agent|priority|model|type):/.test(item.name)))assert.ok(fits.includes(item.name),state+' '+item.name);
  }
  s.issues=[issue(codex,'status:in-progress')];
  s.runners.set(1,{id:'x',issue:42,agent:codex,kind:'work',status:'running'});
- assert.deepEqual(kinds().slice(7),['stop 42'],'no container power while it works');s.runners.clear();
+ assert.deepEqual(kinds().slice(7),['choose-types','choose-type 42','stop 42'],'no container power while it works');s.runners.clear();
  workflow('o/r',42).save({stage:'Security review',held:true,provider:'codex',failures:0,history:[],pending:{kind:'security',id:'p',sha:'a'.repeat(40),items:['CI file a/x b/x']}});
- const [accept,reject]=duetActions().filter(item=>item.number===42&&!item.derived);
+ const [accept,reject]=duetActions().filter(item=>item.number===42&&!item.derived&&item.name!=='choose-type');
  assert.deepEqual([accept.action,accept.button,reject.action,reject.button],['accept',true,'reject',undefined]);
  // A decision made elsewhere closes the screen here.
  key('U');assert.ok(s.approval);s.paused=true;

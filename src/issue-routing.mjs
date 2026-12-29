@@ -5,6 +5,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {isType,typeGuide} from './change-types.mjs';
 import {agentEnd} from './agent-end.mjs';
 import {LEVELS,analyzer,highestLevel,levelsOf,modelArgs,turnName} from './agent-models.mjs';
 import {gitTransport} from './git-transport.mjs';
@@ -33,8 +34,9 @@ export function routingPrompt({repo,number,title,body}){
     '- light: text, documentation, settings, or a mechanical change whose place and result are clear.',
     '- standard: normal features and fixes. Choose it when in doubt.',
     '- deep: architecture, security, data loss, concurrency, or a problem that needs long reasoning before the first change.',
+    'Types, for the changelog: '+typeGuide(),
     'Judge the work itself, not how long the text is. A short issue can be deep, and a long one light.',
-    'Your last message must be one JSON object and nothing else: {"agent":"claude|codex|either","level":"light|standard|deep","reason":"...","files":["..."]}',
+    'Your last message must be one JSON object and nothing else: {"agent":"claude|codex|either","level":"light|standard|deep","type":"feature|fix|refactor|docs|chore","reason":"...","files":["..."]}',
     'reason: one sentence of at most 200 characters, for the owner, about what makes the work small or hard.',
     'files: the existing files that the work will most likely change, as paths from the repository root, at most 10.',
     untrusted('issue_data','Title: '+line(title,300)+'\nBody:\n'+(body||'(empty)'),20000)
@@ -44,7 +46,7 @@ export function routingPrompt({repo,number,title,body}){
 export function parseChoice(text){
   const source=String(text),data=(()=>{try{return JSON.parse(source.slice(source.indexOf('{'),source.lastIndexOf('}')+1));}catch{return null;}})();
   if(![...local,'either'].includes(data?.agent)||!LEVELS.includes(data.level))throw Error('The analysis has no readable choice.');
-  return {agent:data.agent,level:data.level,reason:line(data.reason??'',200),
+  return {agent:data.agent,level:data.level,...(isType(data.type)?{type:data.type}:{}),reason:line(data.reason??'',200),
     files:(Array.isArray(data.files)?data.files:[]).filter(file=>typeof file==='string').map(file=>line(file,200).replace(/^\.\//,'')).filter(Boolean).slice(0,10)};
 }
 

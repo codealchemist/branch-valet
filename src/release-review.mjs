@@ -2,6 +2,7 @@
 // already checks that only the version and the changelog change, so this review compares the
 // texts and the version with what was merged.
 import {container} from './pr-runtime.mjs';
+import {typeGuide} from './change-types.mjs';
 import {clean} from './pr-model.mjs';
 import {consult} from './pr-workers.mjs';
 import {releaseStore} from './release.mjs';
@@ -23,7 +24,7 @@ export function releaseReviewPrompt(repo,brief,diff,{known=[],earlier=''}={}){
     'A program already checked that only the version and the changelog change, and the tests of the project passed. Do not review that again. Compare the new entry of the changelog with what was merged:',
     '- Each line says what its pull request really did, in words that people who use the project understand. It promises nothing that the change does not do.',
     '- The summary at the top matches the lines and does not leave out what matters most.',
-    '- Each pull request is in the right section. Labels and commit types decide the section and the level, not the writer. If one is wrong, say so: the owner corrects the label.',
+    '- Each pull request is in the right section. Labels and commit types decide the section and the level. Without them, the writer proposed the type: check that one against what changed first, and say which type is right. The types: '+typeGuide()+' Features, Fixes and Maintenance, for the other three, are the sections. The owner corrects a wrong one with a label.',
     brief.chosen?'- The owner chose this version, so do not question it.':'- The version fits. It goes from '+brief.previous+' to '+brief.version+' ('+brief.level+'), because of '+brief.why+'. A breaking change here means: '+brief.breaking+'. Before 1.0.0 it only raises the minor number.',
     ...(fresh.length<brief.prs.length?['An earlier review already compared the pull requests that have no changes below, and their lines are the same since then. Only check that they fit the whole.']:[]),
     ...(earlier?['The last review is below. A finding that still stands counts again. Leave out the ones that are solved.']:[]),
@@ -32,7 +33,7 @@ export function releaseReviewPrompt(repo,brief,diff,{known=[],earlier=''}={}){
     'End your final message with this block, the decision alone on its first line. Only the block is posted, publicly on GitHub:\n'+reviewBlock.start+'\nAPPROVE or REQUEST_CHANGES\nYour findings in Markdown\n'+reviewBlock.end,
     untrusted('release',diff,DIFF),
     ...(earlier?[untrusted('earlier_review',clean(earlier),8000)]:[]),
-    ...brief.prs.map(pr=>untrusted('pull_request','Number: '+pr.number+'\nTitle: '+clean(pr.title)+'\nSection: '+pr.kind+'\nLevel: '+pr.level+(pr.why?', from '+clean(pr.why):', proposed by the writer')+'\nLabels: '+(pr.labels.join(', ')||'none')+
+    ...brief.prs.map(pr=>untrusted('pull_request','Number: '+pr.number+'\nTitle: '+clean(pr.title)+'\nSection: '+pr.kind+(pr.type?', type '+pr.type:'')+(pr.guessed?', proposed by the writer':'')+'\nLevel: '+pr.level+(pr.why?', from '+clean(pr.why):', from that type')+'\nLabels: '+(pr.labels.join(', ')||'none')+
       (fresh.includes(pr)?'\nText:\n'+clean(pr.body).slice(0,body)+'\nChanges:\n'+pr.patch.slice(0,patch):'')))
   ].join('\n');
 }

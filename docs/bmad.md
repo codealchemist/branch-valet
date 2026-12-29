@@ -36,12 +36,12 @@ The project has to [say that it plans with BMAD](#say-where-the-plan-is). The Is
 | Key | What it does |
 | --- | --- |
 | **Space** | Selects a story, or takes it off the selection |
-| **p** | Creates the issues of the selected stories, or of the one under the cursor. It first shows the titles and labels and asks |
+| **p** | Creates the issues of the selected stories, or of the one under the cursor. It asks for the [type](#the-type-of-change) of a story that does not say it, then shows the titles and labels and asks |
 | **o** | Opens the issue on GitHub, or the story if it has none |
 | **U** | Decides on private data that held back an issue |
 
 - **Only stories with their own approved file can be published**: `Status: ready-for-dev`, or `refined: true` in BMAD 7.
-- **Only the next story of each epic gets `status:ready`.** The others have no label, and their text ends with "Depends on #" and the issue before them. With [Auto Send](../README.md) on, an agent starts on what has `status:ready`.
+- **Only the next story of each epic gets `status:ready`.** The others only have their type, and their text ends with "Depends on #" and the issue before them. With [Auto Send](../README.md) on, an agent starts on what has `status:ready`.
 - **No agent label.** Agent Routing chooses the agent and the level.
 - **In order.** A story cannot be published before the one that comes first in its epic.
 - **Private data is checked first**, as in every issue that BranchValet creates. If you reject a finding, no issue is created: correct the story in its file.
@@ -87,6 +87,25 @@ BMAD 7, which keeps the plan in one folder such as `_bmad-output/initiative-shop
 - **Status:** the result file next to the story, such as `story-title-result.md`.
 
 **One plan at a time.** With several plans in the repository, name the folder of one as `epics`. The number of a story can repeat in another plan, so an issue only counts for the plan that its story comes from.
+
+## The type of change
+
+The [type](labels.md#types-of-change) of a story becomes the `type:` label of its issue, and later its section of the changelog. Decide it when you write the story: `feature`, `fix`, `refactor`, `docs` or `chore`.
+
+In BMAD 6, add a line under the status of the story:
+
+```
+Status: ready-for-dev
+Change: feature
+```
+
+In BMAD 7, add `change: feature` to the first lines of the story or to its entry in `tickets.toml`. The field is not called `type`, because BMAD 7 uses that one for `story`, `bug` and `spike`. A `bug` without a `change` counts as a fix.
+
+Few stories need `Release:` too, with `major`, `minor`, `patch` or `none`. It becomes a `release:` label and only changes [how much the version goes up](releases.md#how-the-version-is-chosen).
+
+**A story that does not say its type is not guessed.** The console asks you when you create its issue, and Claude Duet gets one request per type to choose from. An unknown value shows as "check it".
+
+To have BMAD write the line by itself, ask for it in the instructions that its agents always read, for example: "Every story says its type of change under its status: Change: feature, fix, refactor, docs or chore."
 
 ## The text of the issue
 

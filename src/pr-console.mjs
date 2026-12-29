@@ -35,6 +35,8 @@ import {wheelRows} from './wheel.mjs';
 import {systemLine,systemText} from './system-failure.mjs';
 import {reviewNote} from './test-guard.mjs';
 import {isReleasePr} from './release-plan.mjs';
+import {pullType} from './change-types.mjs';
+import {createTypes} from './type-agent.mjs';
 import {releaseReview} from './release-review.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
@@ -53,7 +55,7 @@ const pick=(key,title,action)=>({key,title,action});
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
 // background runs updates and fixes so that they outlive the console, see
 // background-work.mjs. Without it they run in this process.
-export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,blender=()=>'',runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},releases=()=>releaseReview(repo),notice='Manual dispatch · labels alone do not start jobs'}) {
+export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,blender=()=>'',runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},releases=()=>releaseReview(repo),notice='Manual dispatch · labels alone do not start jobs',askTypes}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reading:false,reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
@@ -593,6 +595,23 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         show('Assigned '+key+':'+provider);await refresh();
       })));
     })));
+  }
+  // A release has no type of its own, and the changelog leaves it out.
+  const untyped=pr=>pr.state==='OPEN'&&!isReleasePr(pr)&&!pullType(pr.title,names(pr),pr.issueLabels);
+  const inList=number=>s.prs.find(pr=>pr.number===number);
+  const types=createTypes({repo,kind:'PR',agents:()=>embed?.typeAgents?.()||local.map(name=>({name,reason:''})),asking:askTypes,changed:paint,
+    say:text=>{s.message=text;paint();},labels:number=>{const pr=inList(number);return pr?names(pr):null;},
+    missing:()=>s.prs.filter(pr=>untyped(pr)&&!pr.outside&&!pr.other).map(pr=>pr.number),
+    async read(number){const pr=await git.view(number);return untyped(pr)&&!pr.outside&&!pr.other?{title:pr.title,body:pr.body,files:(pr.files||[]).map(file=>file.path)}:null;},
+    async apply(number,change,quiet){
+      await git.setType(number,change);
+      const pr=inList(number);
+      if(pr)pr.labels=[...(pr.labels||[]).filter(label=>!change.remove.includes(label.name)&&!change.add.includes(label.name)),...change.add.map(name=>({name}))];
+      if(!quiet)await refresh();
+    },done:()=>refresh()});
+  function openTypes(pr){
+    push('Type of #'+pr.number+' · it decides the section of the changelog',types.menu(pr.number,numbers=>ask(types.question(numbers),'Ask for '+numbers.length,()=>{closeMenu();return types.ask(numbers);})).map(({key,title,active,reason,action})=>
+      ({...pick(key,title,()=>{if(key!=='7')closeMenu();return action();}),active,disabled:()=>Boolean(reason),reason,note:'not now'})));
   }
   function assigned(pr){
     const choices=runnableAssignments(pr).map(({role,provider},i)=>
@@ -1136,6 +1155,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     ])));
     if(startable.includes('test'))actions.push(pick('t',report?.test?'Retest':'Test',()=>choose(pr,'test')));
     if(embed?.pause)actions.push(pauseButton(pr));
+    if(pr.state==='OPEN'&&!isReleasePr(pr))actions.push(pick('T','Type',()=>openTypes(pr)));
     if(!running&&pr.state==='OPEN')actions.push(pick('l','Labels',()=>labels(pr)));
     if(log)actions.push(pick('L','Logs',()=>logs(pr)));
     if(pr.state==='OPEN'&&!pr.isCrossRepository)actions.push(pick('b','Live test',()=>startLive(pr,{kind:'pr',repo,sha:pr.headRefOid,base:pr.baseRefOid})));
@@ -1356,7 +1376,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     for(const {item,steps,reviewer,tests,status,working} of list){
       const columns=compact?field(shorten(reviewer,11),12):field(item.owners.join('/')||'?',10)+
         field(shorten(reviewer,12),13)+field(tests,10)+field(ci(item)==='none'?'no CI':ci(item),9);
-      const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(steps.slice(0,5)),11)+field(status,statusWidth)+item.title;
+      const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(steps.slice(0,5)),11)+field(status,statusWidth)+(untyped(item)?'? ':'')+item.title;
       const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||status.startsWith('your turn')||['changes needed','advisory fixes','not posted [L]','test: fix','changes asked'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(fillWidth(clean(row).replaceAll('\n',' '),width),item===pr?'30;103':tone));
@@ -1385,6 +1405,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       if(paused)out.push(color(shorten('  Paused · Space resumes it',width),'1;35'));
       const next=!paused&&!s.menus.length&&!jobs(pr).length&&!pending(pr)&&nextStep(pr,usable(rows.flat()));
       if(next)out.push(color(shorten('  '+next,width),'1;36'));
+      if(untyped(pr))out.push(color(shorten('  '+types.hint(pr.number),width),'33'));
     }
     const report=pr&&s.reports.get(revision(pr));
     const task=s.overlay?.task;

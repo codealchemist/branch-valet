@@ -32,7 +32,7 @@ Asking Claude for a privacy check helps, but it is not a guarantee: BranchValet 
 1. Open the Claude Duet app and tell Claude which repository the work is for and what you want.
 2. Discuss the goal, scope and acceptance criteria until they are clear. Ask Claude to split independent work into separate issues.
 3. Ask Claude to check the text for private data and show it to you before anything is created. For example: "Before you create these issues, check the titles and descriptions for keys, passwords, tokens and personal data. List what you find without repeating the values, and wait for my OK."
-4. Read the text, then ask Claude to create the issues on GitHub. For example: "Create these as two issues in OWNER/REPO, each with acceptance criteria. Don't add labels yet."
+4. Read the text, then ask Claude to create the issues on GitHub. For example: "Create these as two issues in OWNER/REPO, each with acceptance criteria. Add the type of change as a label, type:feature, type:fix, type:refactor, type:docs or type:chore, and no other label yet."
 5. Check them on GitHub or in the Issues console, then [hand them to an agent](#hand-an-issue-to-an-agent).
 
 ## Create one on GitHub
@@ -49,6 +49,7 @@ The Issues console lists up to 100 open issues and polls every minute by default
 
 - **The author must be a collaborator.** Agents do not work on an issue that [someone else](security-architecture.md#who-can-take-part) opened, whatever its labels say.
 - **Labels start the work.** An issue needs `status:ready` and one agent label, `agent:claude` or `agent:codex`. Press **l** in the Issues console, or add them in Duet or on GitHub. The [standard labels](labels.md) exist once the Issues console has started on that repository.
+- **Give it a type.** One of the [`type:` labels](labels.md#types-of-change) says where the change goes in the changelog. The console marks the issues that lack it, and **T** sets it or asks an agent.
 - **Auto Send acts on them.** With Auto Send on, an issue with both labels starts on the next poll. Leave out `status:ready` until you have checked the issue. With Auto Send off, press **w** to start it.
 - **Put the requirements in the description.** The implementing agent receives the title and description, not the issue comments. Discussions and reviews receive the comments too.
 
@@ -75,7 +76,7 @@ A file without bullets goes straight to the agent. **X** takes an idea or a file
 
 1. **Analyze.** **A** analyzes every new item, **r** only the selected one. The agent reads the code and drafts a title, description and acceptance criteria. It also says when an item has open questions, looks finished, duplicates an issue or should be split. **p** switches between Claude and Codex. You can review drafts as they arrive.
 2. **Refine.** **D** opens a discussion with the agent about the draft. It updates the draft, which you see when you exit. The first discussion per repository asks whether to trust the folder: it is the disposable copy inside the container. **e** opens the draft in `$VISUAL`, `$EDITOR` or `vi`. **S** splits an item into the suggested parts and **J** undoes that. Changing a draft clears its acceptance.
-3. **Decide.** **a** accepts and **x** skips. **l** adds labels: an agent and `status:ready`. Without it the issue gets no labels. With Auto Send on, a ready issue starts on the next poll.
+3. **Decide.** **a** accepts and **x** skips. The agent also proposes the [type of change](labels.md#types-of-change), which becomes a label of the issue. **T** changes it, also after you accept. **l** adds an agent and `status:ready`. Without it the issue only gets its type. With Auto Send on, a ready issue starts on the next poll.
 4. **Create.** **s** lists the accepted issues and **y** creates them. Nothing is created before that. Each text is then checked for [private data](../README.md#privacy-check). An issue with a finding is not created: it shows **privacy [U]**, and **U** opens the decision. Accepting every value creates it. Rejecting one replaces it with `[removed]` in the draft, which you read and accept again. The other issues are created as usual. Open questions are not copied into the issue. The issue list refreshes right away.
 
 ### Good to know

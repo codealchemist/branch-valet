@@ -300,6 +300,14 @@ test('an agent that you pick for an issue stays, and Opus only chooses the level
   assert.ok(run.labels(7).includes(claude));assert.deepEqual(levels(run),['light']);
 });
 
+test('Agent Routing adds the type of an issue that has none, and keeps the one it has',async t=>{
+  const run=setup(t,[[7,ready],[8,ready,'enhancement'],[9,ready,'type:docs']],async()=>({...found,type:'fix'}));
+  s.autoDispatch=false;await run.round();
+  for(const number of [7,8,9]){await chooseAgent(s.issues.find(x=>x.number===number));await run.quiet();}
+  assert.deepEqual([7,8,9].map(number=>run.labels(number).filter(name=>/^type:/.test(name))),[['type:fix'],[],['type:docs']]);
+  assert.equal(readAnswer(JSON.stringify({result:'{"agent":"codex","level":"light","type":"chore"}'})).type,'chore');
+});
+
 test('a manual start never waits for an analysis that fails',async t=>{
   let asked=0;
   const run=setup(t,[[7,ready,codex],[8,ready]],async()=>{asked++;throw Error('no answer');});

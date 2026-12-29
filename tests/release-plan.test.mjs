@@ -14,12 +14,39 @@ test('the level comes from the release label, then the commit type, then the iss
   assert.equal(level({messages:['Work\n\nBREAKING CHANGE: saves are gone','More']}),'major');
   assert.equal(level({messages:['feat: a','fix: b']}),'minor');
   assert.equal(level({messages:['feat: a','Something else']}),undefined,'one typed commit does not speak for the others');
-  assert.equal(level({issues:[issue('bug','enhancement')]}),'minor');
-  assert.equal(level({issues:[issue('cleanup')]}),'patch');
+  assert.equal(level({issues:[issue('bug','enhancement')]}),'patch','enhancement comes last, GitHub offers it for any work');
+  assert.equal(level({issues:[issue('cleanup')]}),'none');
   assert.equal(signal(pr({issues:[issue('cleanup')]})).kind,'maintenance');
   assert.equal(level({issues:[issue('status:done','constructor')]}),undefined);
   assert.equal(signal(pr({labels:['balance']}),parseConfig('{"labels":{"balance":"minor"}}').labels).level,'minor');
-  assert.deepEqual(['feat: x','docs: x','Plain words'].map(text=>commitSignal(text).level),['minor','patch','patch']);
+  assert.deepEqual(['feat: x','docs: x','chore!: x','Plain words'].map(text=>commitSignal(text).level),['minor','none','major','patch']);
+});
+
+test('the type gives the section and a release label only the level',()=>{
+  const of=(change,labels)=>{const {type,level,kind}=signal(pr(change),labels)||{};return [type,level,kind];};
+  assert.deepEqual(of({labels:['type:docs'],title:'feat: x',issues:[issue('type:feature')]}),['docs','none','maintenance']);
+  assert.deepEqual(of({title:'feat: x',issues:[issue('type:chore','enhancement')]}),['chore','none','maintenance']);
+  assert.deepEqual(of({issues:[issue('type:docs'),issue('type:refactor'),issue('type:fix')]}),['fix','patch','fix']);
+  assert.match(signal(pr({issues:[issue('type:docs'),issue('type:fix')]})).why,/several types, so type:fix on its issues/);
+  assert.deepEqual(of({messages:['docs: a','perf: b']}),['fix','patch','fix']);
+  assert.deepEqual(of({labels:['release:patch'],issues:[issue('type:refactor')]}),['refactor','patch','maintenance']);
+  assert.deepEqual(of({labels:['release:major','type:chore']}),['chore','major','breaking']);
+  assert.deepEqual(of({title:'refactor!: x',labels:['release:minor']}),['refactor','minor','maintenance'],'a release label says otherwise');
+  assert.deepEqual(of({labels:['release:none']}),[undefined,'none',undefined],'the section is still missing');
+  assert.deepEqual(of({issues:[issue('Documentation')]}),['docs','none','maintenance']);
+  // The levels that a project gives to its labels stay.
+  assert.deepEqual(of({issues:[issue('cleanup')]},{cleanup:'patch'}),['refactor','patch','maintenance']);
+  assert.deepEqual(of({title:'fix: x',issues:[issue('cleanup')]},{cleanup:'minor'}),['fix','patch','fix']);
+});
+
+test('the sections of a release that had them wrong',()=>{
+  // v1.3.0 of the game: cleanup next to enhancement, and two pull requests without a label.
+  const section=change=>signal(pr(change))?.kind;
+  assert.equal(section({title:'Split the main file into modules',issues:[issue('enhancement','cleanup')]}),'maintenance');
+  assert.equal(section({title:'Plan the second epic'}),undefined,'the agent proposes docs, not a level that means fix');
+  assert.equal(section({title:'Plan the second epic',labels:['type:docs']}),'maintenance');
+  assert.equal(section({title:'Update the tools',labels:['type:chore']}),'maintenance');
+  assert.equal(section({title:'A new enemy',issues:[issue('enhancement')]}),'feature');
 });
 
 test('the highest level decides, and before 1.0.0 a breaking change is minor',()=>{
@@ -34,7 +61,7 @@ test('the highest level decides, and before 1.0.0 a breaking change is minor',()
 });
 
 test('the settings of a project are checked',()=>{
-  assert.equal(parseConfig('').labels.bug,'patch');
+  assert.deepEqual(parseConfig('').labels,{});
   for(const [text,error] of [['{',/not valid JSON/],['{"labels":{"x":"huge"}}',/must be major/],['{"start":"--all"}',/must be a commit/],['{"deploy":"a\\nb"}',/one line/]])assert.throws(()=>parseConfig(text),error);
 });
 
@@ -78,10 +105,10 @@ test('the description does not discuss single levels, and never closes an issue'
 });
 
 test('notes must cover every pull request once and no others',()=>{
-  const item=(number,change={})=>({number,line:'Text',level:'minor',reason:'r',...change}),answer=prs=>'Here it is:\n'+JSON.stringify({prs});
+  const item=(number,change={})=>({number,line:'Text',type:'feature',breaking:false,reason:'r',...change}),answer=prs=>'Here it is:\n'+JSON.stringify({prs});
   assert.equal(parseNotes(answer([item(1),item(2)]),[1,2]).size,2);
   assert.throws(()=>parseNotes(answer([item(1)]),[1,2]),/left out PR 2/);
-  for(const prs of [[item(1),item(3)],[item(1),item(1)],[item(1,{level:'huge'}),item(2)],[item(1,{line:' '}),item(2)]])assert.throws(()=>parseNotes(answer(prs),[1,2]),/wrong or repeated/);
+  for(const prs of [[item(1),item(3)],[item(1),item(1)],[item(1,{type:'huge'}),item(2)],[item(1,{breaking:'no'}),item(2)],[item(1,{line:' '}),item(2)]])assert.throws(()=>parseNotes(answer(prs),[1,2]),/wrong or repeated/);
   assert.throws(()=>parseNotes('no',[1]),/readable/);
   assert.equal(parseSummary('{"summary":["One.","Two @x."]}'),'One.\n\nTwo x.');
   assert.throws(()=>parseSummary('{"summary":[]}'),/did not write/);

@@ -1,5 +1,6 @@
 // What a release contains: the level of each merged pull request, the next version and
 // the texts. It only works on data. release.mjs reads GitHub and Git, and asks the agent.
+import {commitType,isType,labelledType,mainType,olderType,severalTypes,typeKind,typeLevel} from './change-types.mjs';
 import {clean} from './pr-model.mjs';
 import {compareVersions,heading,plainVersion} from './release-guard.mjs';
 
@@ -9,59 +10,62 @@ export const RELEASE_BRANCH='release/v';
 export const isReleasePr=pr=>!pr.isCrossRepository&&String(pr.headRefName||'').startsWith(RELEASE_BRANCH);
 export const RELEASE_CONFIG='.branch-valet/release.json';
 export const CHANGELOG='CHANGELOG.md';
-const KIND={major:'breaking',minor:'feature',patch:'fix'};
 const SECTIONS=[['breaking','Breaking changes'],['feature','Features'],['fix','Fixes'],['maintenance','Maintenance']];
-const LABELS={enhancement:'minor',bug:'patch',cleanup:'patch',documentation:'patch'};
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
 const highest=levels=>RELEASE_LEVELS.find(level=>levels.includes(level));
 
 // The project's own settings, from its base branch. All of them are optional.
 export function parseConfig(text){
-  if(!text)return {labels:LABELS,breaking:'an incompatible change for the people who use it',deploy:'',start:''};
+  if(!text)return {labels:{},breaking:'an incompatible change for the people who use it',deploy:'',start:''};
   let data;
   try{data=JSON.parse(text);}catch{throw Error(RELEASE_CONFIG+' is not valid JSON.');}
   const {labels={},breaking,deploy,start}=data||{};
   for(const [name,level] of Object.entries(labels))if(!RELEASE_LEVELS.includes(level))throw Error(RELEASE_CONFIG+': the level of the label "'+name+'" must be major, minor or patch.');
   for(const [name,value] of Object.entries({breaking,deploy,start}))if(value!==undefined&&(typeof value!=='string'||value.length>300||/[\r\n]/.test(value)))throw Error(RELEASE_CONFIG+': "'+name+'" must be one line of text.');
   if(start&&!/^[a-f0-9]{7,40}$/.test(start))throw Error(RELEASE_CONFIG+': "start" must be a commit.');
-  return {labels:{...LABELS,...labels},breaking:breaking||'an incompatible change for the people who use it',deploy:deploy||'',start:start||''};
+  return {labels,breaking:breaking||'an incompatible change for the people who use it',deploy:deploy||'',start:start||''};
 }
 
-// "feat(map)!: text" gives its type and whether it breaks something.
-const TYPES=['feat','fix','perf','refactor','docs','style','test','build','ci','chore','revert'];
+// "feat(map)!: text" gives its type of change and whether it breaks something.
 function conventional(message){
-  const [subject]=String(message).split('\n'),[,type,bang]=/^([a-z]+)(?:\([^)]*\))?(!)?: \S/.exec(subject)||[];
+  const [subject]=String(message).split('\n'),[,word,bang]=/^([a-z]+)(?:\([^)]*\))?(!)?: \S/.exec(subject)||[],type=commitType(word);
   const breaking=/^BREAKING[ -]CHANGE: \S/m.test(message);
-  return TYPES.includes(type)?{type,breaking:Boolean(bang)||breaking}:breaking?{breaking}:null;
+  return type?{type,word,breaking:Boolean(bang)||breaking}:breaking?{breaking}:null;
 }
-const typeLevel=({type,breaking})=>breaking?'major':type==='feat'?'minor':'patch';
-const typeKind=item=>item.breaking?'breaking':item.type==='feat'?'feature':item.type==='fix'?'fix':'maintenance';
 
-// pr: {title, labels, issues: [{labels}], messages: [of its commits]}. Returns
-// {level, kind, why}, or null when nothing says it. level is "none" for release:none.
-export function signal(pr,labels=LABELS){
-  const own=pr.labels.concat(pr.issues.flatMap(issue=>issue.labels));
-  const maintenance=()=>own.some(name=>['cleanup','documentation'].includes(name))&&!own.some(name=>['bug','enhancement'].includes(name));
-  for(const [place,names] of [['the pull request',pr.labels],['its issue',pr.issues.flatMap(issue=>issue.labels)]]){
+// The type of a pull request and what says it, or undefined. The first of these decides: its
+// own type: label, the one of its issues, the commit types, then older labels such as bug.
+function typeFrom(pr,commits,issues){
+  for(const [place,names] of [['the pull request',pr.labels],[pr.issues.length>1?'its issues':'its issue',issues]]){
+    const type=labelledType(names);
+    if(type)return {type,why:(severalTypes(names)?'several types, so ':'')+'type:'+type+' on '+place};
+  }
+  // One commit of many with a type says nothing about the others.
+  const [title,...found]=commits,typed=title?.type?[title]:found.length&&found.every(item=>item?.type)?found:[];
+  if(typed.length){const type=mainType(typed.map(item=>item.type));return {type,commit:true,why:'commit type '+typed.find(item=>item.type===type).word};}
+  const old=olderType([...pr.labels,...issues]);
+  return old&&{type:old.type,why:'label '+old.label};
+}
+// pr: {title, labels, issues: [{labels}], messages: [of its commits]}. labels: the levels that
+// the project gives to its own labels. Returns {type, level, kind, why}, where type and kind
+// are missing if only the level is known, or null when nothing says either. The type gives
+// the section, and a release: label only the level, unless the change breaks something.
+export function signal(pr,labels={}){
+  const issues=pr.issues.flatMap(issue=>issue.labels),commits=[pr.title,...pr.messages].map(conventional),found=typeFrom(pr,commits,issues);
+  const result=(level,why)=>({type:found?.type,level,kind:level==='major'?'breaking':found&&typeKind(found.type),why});
+  for(const [place,names] of [['the pull request',pr.labels],['its issue',issues]]){
     const set=[...RELEASE_LEVELS,'none'].find(level=>names.includes('release:'+level));
-    if(set)return {level:set,kind:KIND[set]&&!(set==='patch'&&maintenance())?KIND[set]:'maintenance',why:'release:'+set+' on '+place};
+    if(set)return result(set,'release:'+set+' on '+place+(found?', '+found.why:''));
   }
-  // One commit of many with a type says nothing about the others, unless it breaks something.
-  const found=pr.messages.map(conventional),title=conventional(pr.title),breaks=[title,...found].find(item=>item?.breaking);
-  if(breaks)return {level:'major',kind:'breaking',why:'a commit marked as breaking'};
-  const typed=title?.type?[title]:found.length&&found.every(item=>item?.type)?found:[];
-  if(typed.length){
-    const level=highest(typed.map(typeLevel)),item=typed.find(item=>typeLevel(item)===level&&(level!=='patch'||item.type==='fix'))||typed[0];
-    return {level,kind:typeKind(item),why:'commit type '+item.type};
-  }
-  const known=[...new Set(own)].filter(name=>Object.hasOwn(labels,name)),level=highest(known.map(name=>labels[name]));
-  if(!level)return null;
-  return {level,kind:maintenance()&&level==='patch'?'maintenance':KIND[level],why:'label '+known.find(name=>labels[name]===level)};
+  if(commits.some(item=>item?.breaking))return result('major','a commit marked as breaking');
+  const known=[...new Set([...pr.labels,...issues])].filter(name=>Object.hasOwn(labels,name)),level=highest(known.map(name=>labels[name]));
+  if(level&&!found?.commit)return result(level,'label '+known.find(name=>labels[name]===level)+(found&&!found.why.startsWith('label ')?', '+found.why:''));
+  return found?result(typeLevel(found.type),found.why):null;
 }
 // A commit that no pull request brought.
 export function commitSignal(message){
   const item=conventional(message);
-  return item?{level:typeLevel(item),why:item.breaking?'a commit marked as breaking':'commit type '+item.type}:{level:'patch',why:'no type'};
+  return item?.breaking?{level:'major',why:'a commit marked as breaking'}:item?{level:typeLevel(item.type),why:'commit type '+item.word}:{level:'patch',why:'no type'};
 }
 
 const VERSION=/^(\d+)\.(\d+)\.(\d+)$/;
@@ -154,8 +158,8 @@ export function parseNotes(text,numbers){
   const list=Array.isArray(data?.prs)?data.prs:[],notes=new Map();
   for(const item of list){
     const line=plainText(typeof item?.line==='string'?item.line:'',300);
-    if(!numbers.includes(item?.number)||notes.has(item.number)||!line||!RELEASE_LEVELS.includes(item.level))throw Error('The agent answered with a wrong or repeated pull request, or without its text or level.');
-    notes.set(item.number,{line,level:item.level,reason:plainText(typeof item.reason==='string'?item.reason:'',250)});
+    if(!numbers.includes(item?.number)||notes.has(item.number)||!line||!isType(item.type)||typeof item.breaking!=='boolean')throw Error('The agent answered with a wrong or repeated pull request, or without its text or type.');
+    notes.set(item.number,{line,type:item.type,breaking:item.breaking,reason:plainText(typeof item.reason==='string'?item.reason:'',250)});
   }
   const missing=numbers.filter(number=>!notes.has(number));
   if(missing.length)throw Error('The agent left out '+missing.map(number=>'PR '+number).join(', ')+'.');

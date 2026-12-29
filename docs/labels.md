@@ -13,6 +13,7 @@ The [Issues console](../README.md) creates missing standard issue labels at star
 | `model:light` | Small or mechanical work. | Agents use the lighter model. See [model levels](#model-levels). |
 | `model:standard` | Normal work. | Agents use their usual model. The same as no model label once work starts. |
 | `model:deep` | Hard or risky work. | Agents use their strongest settings. |
+| `type:feature`, `type:fix`, `type:refactor`, `type:docs`, `type:chore` | What kind of change it is. | Gives the section of the changelog and, without a `release:` label, the level of the version. See [types of change](#types-of-change). |
 | `release:major`, `release:minor`, `release:patch` | How much the next version goes up because of this change. | Decides before any other sign. On a release pull request, it sets the version. See [releases](releases.md#how-the-version-is-chosen). |
 | `release:none` | The change does not count for the version. | It is still listed in the changelog. |
 | `priority:critical` | Highest priority. | Metadata only; the dispatcher does not sort by priority. |
@@ -21,6 +22,28 @@ The [Issues console](../README.md) creates missing standard issue labels at star
 | `priority:low` | Lower priority. | Metadata only; the dispatcher does not sort by priority. |
 
 Exactly one `agent:` label may be used on a locally dispatched issue. Auto Send skips issues with no configured route or multiple `agent:` labels. The legacy labels `claude`, `codex`, and `copilot` are not routing labels.
+
+### Types of change
+
+The [changelog](releases.md#how-the-version-is-chosen) groups what was merged by its type. The type is decided when the work is created, not when the release is prepared.
+
+| Label | For | Section | Raises |
+| --- | --- | --- | --- |
+| `type:feature` | Something new that people can do or see | Features | Minor |
+| `type:fix` | Something that worked wrong and now works, or works faster | Fixes | Patch |
+| `type:refactor` | Code reorganized, moved or removed, without a change that people notice | Maintenance | Nothing |
+| `type:docs` | Only documentation, plans, specifications or stories | Maintenance | Nothing |
+| `type:chore` | Tools, tests, dependencies, builds, CI or settings | Maintenance | Nothing |
+
+**Older labels count too**, so you do not have to label everything again: `bug` and `fix` are a fix, `cleanup` and `refactor` a refactor, `documentation` and `docs` are docs, `chore` is a chore, and `feature` and `enhancement` a feature. With several of them, the first in that order counts. A `type:` label always goes before them.
+
+**The TYPE column of the Issues console** shows the type, or `? none` in yellow if no label says it. On a terminal under 100 columns, a `?` before the title says the same. The pull request list has the `?` too, and there a commit type such as `fix:` in the title or the type of its issue is enough. Press **T** to set it:
+
+- **1** to **5** set a type by hand. It replaces another `type:` label and leaves the rest alone.
+- **6** lets an agent read the title and the text and choose. It only fills in what is missing, and only on work by people who [can take part](security-architecture.md#who-can-take-part). If the text does not say enough, it leaves it to you and says so.
+- **7** does that for all that lack one, after you confirm.
+
+New work gets its type by itself where BranchValet creates it: in [drafts of new issues](new-issues.md#draft-in-the-issues-console), in [BMAD stories](bmad.md#the-type-of-change) and in [Agent Routing](#who-chooses-the-agent-and-the-level). Nothing waits for a type: work starts and releases are prepared without one.
 
 ### Model levels
 
@@ -36,7 +59,7 @@ The level of an issue applies to its implementation, discussions, reviews and se
 
 ### Who chooses the agent and the level
 
-**Agent Routing runs before any new work**, whether Auto Send, **w** or Claude Duet starts it. A ready issue that lacks an agent label or a model label is first read by Claude Opus. It can only read: the issue and a copy of the default branch. It answers with an agent, a level and one sentence of why. Your own labels always stay, and it only fills in what is missing. To skip it, set both labels.
+**Agent Routing runs before any new work**, whether Auto Send, **w** or Claude Duet starts it. A ready issue that lacks an agent label or a model label is first read by Claude Opus. It can only read: the issue and a copy of the default branch. It answers with an agent, a level and one sentence of why. Your own labels always stay, and it only fills in what is missing. To skip it, set both labels. If no label says the [type of change](#types-of-change), it adds that one as well.
 
 The console then decides the rest without a model, in this order:
 

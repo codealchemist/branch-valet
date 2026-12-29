@@ -12,7 +12,7 @@ import {createStoriesView} from '../src/stories-view.mjs';
 
 const plain=text=>text.replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
 const EPICS='## Epic 2: Video\n### Story 2.1: Draw it\nA\n### Story 2.2: Render it\nB\n### Story 2.3: Show it\nC\n## Epic 3: Balance\n### Story 3.1: Tune it\nD\n### Story 3.2: Later\nE\n';
-const file=(number,title,status='ready-for-dev',text='As a player, I want it.')=>({path:'out/'+number.replace('.','-')+'-x.md',text:'# Story '+number+': '+title+'\n\nStatus: '+status+'\n\n## Story\n\n'+text+'\n'});
+const file=(number,title,status='ready-for-dev',text='As a player, I want it.',more='Change: feature\n')=>({path:'out/'+number.replace('.','-')+'-x.md',text:'# Story '+number+': '+title+'\n\nStatus: '+status+'\n'+more+'\n## Story\n\n'+text+'\n'});
 const FILES=()=>[file('2.1','Draw it'),file('2.2','Render it'),file('2.3','Show it'),file('3.1','Tune it')];
 // A GitHub that only exists here. fail() can throw before or after an issue is created.
 function world({files=FILES(),check=async()=>({items:[],problems:[]}),before=()=>{},after=()=>{}}={}){
@@ -32,9 +32,9 @@ test('stories become issues once, in order, and only the next of each epic can s
   assert.deepEqual(state(app),{'2.1':'ready','2.2':'waiting','2.3':'waiting','3.1':'ready','3.2':'detail'});
   assert.deepEqual(app.next().map(row=>row.number),['2.1','3.1']);
   assert.match(app.said(await app.publish(['3.1','2.2','2.1'])),/^Created #10 \(story 2\.1\), #11 \(story 2\.2\), #12 \(story 3\.1\)\.$/);
-  assert.deepEqual(github.issues.map(item=>[item.title,item.labels.map(label=>label.name).join()]),[['Draw it','status:ready'],['Render it',''],['Tune it','status:ready']]);
+  assert.deepEqual(github.issues.map(item=>[item.title,item.labels.map(label=>label.name).join()]),[['Draw it','status:ready,type:feature'],['Render it','type:feature'],['Tune it','status:ready,type:feature']]);
   assert.match(github.issues[1].body,/^<!-- branch-valet:story v1 story=2\.2 [^\n]+ -->\n> Generated from \[story 2\.2\][\s\S]*\n\nDepends on #10\n$/);
-  assert.doesNotMatch(github.issues[0].body,/Depends on|Status:/);
+  assert.doesNotMatch(github.issues[0].body,/Depends on|Status:|Change:/);
   // Another run, also on another computer, finds them.
   const other=open();await other.refresh();
   assert.equal(state(other)['2.1'],'published');assert.deepEqual(other.next(),[]);
@@ -105,9 +105,9 @@ test('the view lists, selects, asks first and creates',async()=>{
   const frame=(width=120,height=40)=>plain(view.render(width,height));
   assert.match(frame(),/Reading the stories/);await view.refresh();
   assert.match(frame(),/‹\[4\] Stories›[\s\S]*Epic 2: Video\n[^\n]*2\.1 +Draw it +Ready +—[\s\S]*2\.2 +Render it +Ready, waits for 2\.1[\s\S]*3\.2 +Later +Needs detail/);
-  assert.match(frame(),/1 2 3 4 views/);assert.match(frame(),/Labels: status:ready[\s\S]*Generated from/);assert.doesNotMatch(frame(),/<!--/);
+  assert.match(frame(),/1 2 3 4 views/);assert.match(frame(),/Labels: status:ready, type:feature[\s\S]*Generated from/);assert.doesNotMatch(frame(),/<!--/);
   view.key(' ');view.key(' ');assert.match(frame(),/2 selected[\s\S]*✓ +2\.1[\s\S]*\[p\] Create 2 issues/);
-  view.key('p');assert.match(frame(),/This creates on GitHub:[\s\S]*2\.1 +Draw it\n +Labels: status:ready[\s\S]*2\.2 +Render it\n +Labels: none, because story 2\.1 comes first[\s\S]*Auto Send is off/);
+  view.key('p');assert.match(frame(),/This creates on GitHub:[\s\S]*2\.1 +Draw it\n +Labels: status:ready, type:feature\n[\s\S]*2\.2 +Render it\n +Labels: type:feature\. No status:ready, because story 2\.1 comes first[\s\S]*Auto Send is off/);
   assert.equal(github.issues.length,0);view.key('\x1b');view.key('p');
   await view.key('y');assert.equal(github.issues.length,2);
   assert.match(frame(),/2\.1 +Draw it +Issue: ready +#10[\s\S]*2\.2 +Render it +Issue waits for 2\.1 +#11[\s\S]*Created #10/);
@@ -115,6 +115,21 @@ test('the view lists, selects, asks first and creates',async()=>{
   view.key('p');assert.equal(view.s.asking,null);assert.match(view.s.message,/BMAD still has to write/);
   view.key('2');for(let i=0;i<9;i++)view.key('\x1b[A');view.key('o');assert.deepEqual(went,['2','https://github.com/o/r/issues/10']);
   for(const [width,height] of [[40,12],[60,20],[200,60]]){const lines=frame(width,height).split('\n');assert.equal(lines.length,height);assert.ok(lines.every(line=>line.length<=width||line.startsWith('Poll ')),width+'');}
+});
+
+test('a story without a type asks for it, and the choice becomes its label',async()=>{
+  const files=[file('2.1','Draw it','ready-for-dev','A','Release: patch\n'),file('2.2','Render it','ready-for-dev','B','Change: docs\n'),file('2.3','Show it','ready-for-dev','C','')];
+  const {github,app}=world({files}),view=createStoriesView({repo:'o/r',app});
+  await view.refresh();
+  await assert.rejects(app.publish(['2.1']),/2\.1 does not say its type of change/);assert.equal(github.issues.length,0);
+  for(let i=0;i<3;i++)view.key(' ');
+  view.key('p');assert.equal(view.s.asking,null);
+  assert.match(plain(view.render(120,40)),/What type of change is story 2\.1\?|\[1\] Feature[\s\S]*\[5\] Chore/);
+  view.key('\x1b');assert.equal(view.s.choosing,null);
+  view.key('p');view.key('3');assert.match(plain(view.render(120,40)),/type of change is story 2\.3/,'2.2 says its own');
+  view.key('2');assert.match(plain(view.render(120,40)),/Labels: status:ready, type:refactor, release:patch[\s\S]*Labels: type:docs\. No[\s\S]*Labels: type:fix\. No/);
+  await view.key('y');
+  assert.deepEqual(github.issues.map(item=>item.labels.map(label=>label.name).join()),['status:ready,type:refactor,release:patch','type:docs','type:fix']);
 });
 
 test('a decision on private data in the view creates the issue, or leaves the story to correct',async()=>{
@@ -142,7 +157,7 @@ test('Duet publishes with the button, and only what it saw',()=>{
   assert.ok(make('a').button);assert.notEqual(make('a').line,make('b').line);
   assert.match(offer('o/r',{action:'publish-stories',stories:2,run(){}}).line,/issues of 2 stories of o\/r/);
   const part=consolePart({console:'issues',repo:'o/r',stories:[{number:'2.1',state:'ready',title:'Secret'},{number:'2.2',state:'published',issue:{number:7}}]});
-  assert.deepEqual(part.stories,[{number:'2.1',state:'ready'},{number:'2.2',state:'published',issue:7,url:'https://github.com/o/r/issues/7'}]);
+  assert.deepEqual(part.stories,[{type:'none',number:'2.1',state:'ready'},{type:'none',number:'2.2',state:'published',issue:7,url:'https://github.com/o/r/issues/7'}]);
   assert.equal(consolePart({console:'issues',repo:'o/r'}).stories,undefined);
   const {run,...item}=make('a');
   assert.equal(offered({consoles:[{...part,heartbeat:new Date().toISOString(),actions:[item]}]}).find(found=>found.name==='publish').number,'2.1');

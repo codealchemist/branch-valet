@@ -13,6 +13,7 @@ import {headerLines} from './running-work.mjs';
 import {reviewStatus,rewriteDue,roundsOf} from './release-review.mjs';
 import {settings} from './settings.mjs';
 import {versionPicker} from './version-picker.mjs';
+import {CHANGE_TYPES,isType} from './change-types.mjs';
 import {wheelRows} from './wheel.mjs';
 
 const one=text=>clean(text||'').replace(/\s+/g,' ').trim();
@@ -155,6 +156,22 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
   }
   // The agent of the notes corrects them. The other one then reviews the new texts.
   function rewrite(){s.notes=null;app.prepare({rewrite:true});reload();}
+  // Pull requests without a type: the changelog has them where the writer proposes, until
+  // you confirm or change the type here.
+  const picked=new Map(),typeOfPull=pr=>picked.get(pr.number)||pr.type;
+  const untyped=row=>row.current&&row.changeable&&!row.failed?(saved().run?.prs||[]).filter(pr=>pr.guessed&&isType(pr.type)):[];
+  const KEYS='123456789abcdefghijklmnopqrstuvwxz';
+  function chooseTypes(){
+    const list=untyped(selected());
+    s.notes=false;s.scroll=s.column=0;
+    s.menu={title:'Types of the changelog',ask:'Each key goes to the next type. y writes them as labels on the pull requests and updates the release.',
+      get items(){return [...list.map((pr,i)=>({shortcut:KEYS[i]||' ',label:'#'+pr.number+' '+typeOfPull(pr),
+        run(){picked.set(pr.number,CHANGE_TYPES[(CHANGE_TYPES.indexOf(typeOfPull(pr))+1)%CHANGE_TYPES.length]);}})),
+        {shortcut:'y',label:'Write '+list.length+(list.length===1?' label':' labels')+' and update',run(){
+          closeMenu();const chosen=list.map(pr=>({number:pr.number,type:typeOfPull(pr)}));
+          return Promise.resolve(app.setTypes(chosen)).then(()=>{picked.clear();reload();paint();});}},
+        {shortcut:'Esc',label:'Back',run:closeMenu}];}};
+  }
   const closeMenu=()=>{s.menu=s.menu?.parent||null;s.column=0;};
   function openAgent(agent){
     const parent=s.menu?.agent||s.menu?.ask?s.menu.parent:s.menu;
@@ -198,6 +215,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       else if(!row.working)list.push(act('w',row.failed?'Try again':row.pr?'Update':'Prepare release',chooseAgent,paused));
       if(row.changeable&&review().id==='changes')list.push(act('e','Rewrite with the review',rewrite,paused));
       if(row.changeable||row.pr&&row.working)list.push(act('v','Change version',chooseVersion,paused||(row.working?'Wait until the release is ready.':'')));
+      if(untyped(row).length)list.push(act('T','Types · '+untyped(row).length,chooseTypes,paused));
       if(row.working)list.push(act('s','Stop',()=>question('Stop',{label:'Stop',text:'Stop the release that is running? Nothing was changed on GitHub yet.',run:()=>Promise.resolve(app.stop()).then(reload)}),app.canStop()?'':'It is already changing GitHub.'));
     }
     if(row.current?row.body:saved().history?.[row.version]?.run)list.push(act('n',showsNotes(row)?'Steps':'Notes',()=>{s.notes=!showsNotes(row);s.scroll=0;}));
@@ -253,7 +271,11 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     return [...count].map(([text,n])=>'container '+text+(n>1?' · '+n+' turns':''));
   }
   function stepsPane(steps,row,width){
-    const out=flowLines(steps,{width}),{run,notes={},last,held}=saved();
+    const state=saved(),{run,notes={},last,held}=state,none=held?[]:untyped(row),out=[];
+    // Above the steps, because it is for you to decide and the steps fill a normal screen.
+    if(none.length)out.push(color('No type: '+none.map(pr=>'#'+pr.number+' ('+typeOfPull(pr)+'?)').join(', '),'1;33'),...wrap('The changelog has '+(none.length===1?'it':'them')+' where '+providerName(state.writer||state.agent||'claude')+' proposes. T confirms or changes that.',width),
+      ...none.map(pr=>fitWidth('#'+String(pr.number).padEnd(6)+typeOfPull(pr).padEnd(9)+[one(pr.title),one(pr.reason)].filter(Boolean).join(' · '),width)),'');
+    out.push(...flowLines(steps,{width}));
     if(held)out.push('',...wrap('v'+held.version+' is merged but not tagged. '+held.prs.map(n=>'PR #'+n).join(', ')+' came in before it and the changelog does not have '+(held.prs.length===1?'it':'them')+'. t tags it and adds '+(held.prs.length===1?'it':'them')+' to the notes on GitHub.',width));
     if(row.failed&&last&&!last.ok)out.push('',color('Why it stopped','1;31'),...last.text.split('\n').flatMap(line=>wrap(line,width)));
     else if(row.failed)out.push('',color('It ended without saying why. w tries again.','1;31'));
@@ -262,7 +284,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     if(id==='changes'&&body&&!row.working&&!held)out.push('',color('What the review of '+providerName(provider)+' says','1;35'),...markdown(clean(body),width));
     if(row.working&&run?.steps?.notes){
       const lines=new Map(Object.entries(notes).map(([id,note])=>[Number(id.split('@')[0]),note])),written=(run.prs||[]).filter(pr=>lines.has(pr.number)).reverse();
-      out.push('',color('Notes written: '+written.length+' of '+(run.prs||[]).length,'1;36'),...written.map(pr=>fitWidth('#'+String(pr.number).padEnd(6)+(pr.level||lines.get(pr.number).level).padEnd(7)+one(lines.get(pr.number).line),width)));
+      out.push('',color('Notes written: '+written.length+' of '+(run.prs||[]).length,'1;36'),...written.map(pr=>fitWidth('#'+String(pr.number).padEnd(6)+(pr.type||lines.get(pr.number).type||pr.level||lines.get(pr.number).level||'').padEnd(9)+one(lines.get(pr.number).line),width)));
     }
     return out;
   }
@@ -291,6 +313,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     if(saved().held)return 'Press t to tag the version that is merged.';
     if(row.working)return 'The release is running. Its steps are above.';
     if(row.failed)return 'Press w to try again.';
+    if(row.pr&&untyped(row).length&&!['changes','running'].includes(review().id))return 'Press T to confirm the types of '+untyped(row).length+(untyped(row).length===1?' pull request':' pull requests')+', or merge pull request #'+row.pr+' as it is.';
     if(row.pr&&review().id==='changes')return 'Press e to write the texts again with the review, or merge pull request #'+row.pr+' as it is.';
     if(row.pr&&review().id==='running')return providerName(review().provider)+' is reviewing it. You can also merge pull request #'+row.pr+' now.';
     return row.pr?'Merge pull request #'+row.pr+' on GitHub to release it. Press o to open it.':'Press w to prepare the next release.';

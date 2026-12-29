@@ -139,7 +139,7 @@ test('both lists say Long, and the details explain it',async t=>{
   const work=consoleWork(),app=createConsole({repo:'o/r',work,paint(){},quit(){},open(){},git:{list:async()=>[pr],view:async()=>pr,discussion:async()=>({comments:[],inline:[]})}});
   await app.refresh();work.busy.set('codex',{number:58,role:'fix',phase:'Addressing reviews',started:Date.now()});
   const frame=plain(app.render(150,40));
-  assert.match(frame,/58 .*Long · codex +A change/);assert.match(frame,/Agent turn 40 min · normal 30 min · Long · active 2 min ago/);
+  assert.match(frame,/58 .*Long · codex +\? A change/);assert.match(frame,/Agent turn 40 min · normal 30 min · Long · active 2 min ago/);
 });
 
 // The probe is the program that runs inside the container.

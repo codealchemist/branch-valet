@@ -31,6 +31,7 @@ Below the list is the selected release:
 | **w** | Prepare the release, bring the open one up to date or try again. Then **1** for Claude or **2** for Codex. An agent that cannot work now says why |
 | **e** | Rewrite with the review: write the texts again that a [review](#the-review-by-the-other-agent) asks to change |
 | **v** | [Change the version](#change-the-version) of the open release |
+| **T** | [Confirm or change the types](#pull-requests-without-a-type) that nobody gave. Only shown when there are any |
 | **s** | Stop, after **y**. Possible until the pull request is written. Finished notes are kept |
 | **t** | Tag a merged release that [was held](#when-it-stops) |
 | **n** | Switch between steps and notes |
@@ -81,14 +82,29 @@ Agents never edit the release branch directly, because the next update replaces 
 
 ## How the version is chosen
 
-Each pull request gets a level. The first of these that says something decides:
+Each pull request has a [type](labels.md#types-of-change): feature, fix, refactor, docs or chore. The type gives its section of the changelog. The first of these that says something decides:
 
-1. A label `release:major`, `release:minor`, `release:patch` or `release:none`, on the pull request or on its issue. `release:none` lists it without counting it.
-2. A commit type such as `feat:` or `fix:` in its title, or in all its commits. `feat!:` or `BREAKING CHANGE:` is major, also in only one commit.
-3. The labels of its issues: `enhancement` is minor. `bug`, `cleanup` and `documentation` are patch.
-4. If nothing says it, the agent proposes a level.
+1. A `type:` label on the pull request.
+2. A `type:` label on its issue.
+3. A commit type such as `feat:` or `fix:` in its title, or in all its commits.
+4. An older label on either of them, such as `bug`, `cleanup` or `enhancement`.
+5. If nothing says it, the agent [proposes a type](#pull-requests-without-a-type).
 
-The highest level decides the version. A commit without a pull request or a type counts as patch. Before `1.0.0`, a breaking change raises the minor number.
+The type also gives the level: a feature is minor, a fix is patch, and the others raise nothing. Three things change the level without changing the section:
+
+- **A `release:` label**, on the pull request or on its issue. `release:none` lists it without counting it.
+- **A breaking change**, marked with `release:major`, `feat!:` or `BREAKING CHANGE:`, also in only one commit. It is major and goes under **Breaking changes**.
+- **A label of the project** that its settings give a level, if there is no commit type.
+
+The highest level decides the version. If everything that was merged raises nothing, such as only docs and chores, no release is prepared. A `release:patch` label on one of the pull requests is enough to make one. A commit without a pull request or a type counts as patch. Before `1.0.0`, a breaking change raises the minor number.
+
+### Pull requests without a type
+
+**They do not stop the release.** The agent that writes the notes proposes a type from the changes, and the pull request goes to that section. The release view lists them above the steps, such as `No type: #108 (docs?), #109 (chore?)`. The release pull request on GitHub does not mention it, and the agent that reviews the release is told which types were proposed, to check them.
+
+Press **T** to confirm or change them: the key of each pull request goes to the next type, and **y** writes them all as labels and updates the release. A type that somebody set meanwhile stays.
+
+### What the agent cannot change
 
 **The agent never overrules a label or a commit type.** If it finds a breaking change that is labelled as something smaller, the console says so when the pull request is ready, and you decide. The pull request itself does not discuss levels.
 

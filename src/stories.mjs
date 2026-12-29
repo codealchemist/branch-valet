@@ -121,9 +121,10 @@ export function issueText({repo,commit,pull,epics},number){
   const epic=epics.find(item=>item.stories.some(story=>story.number===number)),story=epic?.stories.find(item=>item.number===number);
   if(!story)throw Error('There is no story '+number+' in '+where(commit,pull)+'.');
   const {title,body,problem}=storyIssue(story,{repo,commit,epic:epic.title});
-  const rule='-'.repeat(60),labels=story.state==='ready'&&!problem?'status:ready':'none for now';
+  const rule='-'.repeat(60),labels=[...(story.state==='ready'&&!problem?['status:ready']:[]),...(story.change?['type:'+story.change]:[]),...(story.release?['release:'+story.release]:[])].join(', ')||'none for now';
   return ['Story '+number+' from '+where(commit,pull)+': '+stateText(story),...(problem?['! '+problem]:[]),
     'Title:  '+title,'Labels: '+labels,'Length: '+body.length.toLocaleString('en-US')+' characters',
+    ...(story.change?[]:['It does not say its type of change, so you choose it when you create the issue.']),
     ...(story.after?['Once story '+story.after+' has an issue, the text ends with "Depends on #" and its number.']:[]),
     rule,body.trimEnd(),rule,'This is only a preview. Nothing was created on GitHub.'].join('\n');
 }
