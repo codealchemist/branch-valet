@@ -27,7 +27,7 @@ else
 fi
 
 build_images() {
-  agent_fingerprint=$(source_fingerprint "$tool_dir" Dockerfile clis container agents)
+  agent_fingerprint=$(source_fingerprint "$tool_dir" Dockerfile clis python container agents)
   agent_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$image" 2>/dev/null || true)
   if [ "$agent_fingerprint" != "$agent_image_fingerprint" ]; then
     docker build --label "io.branch-valet.agent-source=$agent_fingerprint" --tag "$image" --file "$tool_dir/Dockerfile" "$tool_dir"
@@ -174,7 +174,7 @@ if [ "$action" = status ]; then
   if [ -n "$actual" ]; then
     expected=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
     built=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$actual" 2>/dev/null || true)
-    source=$(source_fingerprint "$tool_dir" Dockerfile clis container agents)
+    source=$(source_fingerprint "$tool_dir" Dockerfile clis python container agents)
     if [ "$actual" != "$expected" ] || [ "$built" != "$source" ] || [ "$(container_seccomp)" != "$(expected_seccomp)" ]; then outdated=true; fi
   fi
   other=

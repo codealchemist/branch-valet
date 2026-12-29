@@ -13,6 +13,20 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# The scripts of BMAD 7 run with uv, which looks for its packages here and never on the internet.
+COPY --chmod=0444 python/wheels.txt /opt/python-wheels/wheels.txt
+RUN mkdir /opt/uv && cd /opt/python-wheels \
+    && grep -E "^(any|$(uname -m)) " wheels.txt > /opt/uv/list \
+    && while read -r arch sum url; do \
+        case "$url" in */uv-*) dir=/opt/uv;; *) dir=/opt/python-wheels;; esac; \
+        curl -fsSL --proto '=https' -o "$dir/${url##*/}" "$url" && echo "$sum  $dir/${url##*/}" | sha256sum -c - || exit 1; \
+    done < /opt/uv/list \
+    && python3 -m zipfile -e /opt/uv/uv-*.whl /opt/uv/files \
+    && install -m 0555 /opt/uv/files/uv-*.data/scripts/uv /usr/local/bin/uv \
+    && rm -r /opt/uv \
+    && chmod -R a+rX /opt/python-wheels
+ENV UV_OFFLINE=1 UV_NO_INDEX=1 UV_FIND_LINKS=/opt/python-wheels UV_PYTHON_DOWNLOADS=never
+
 COPY --chmod=0555 container/image-preview /usr/local/bin/image-preview
 COPY --chmod=0555 container/image-optimize /usr/local/bin/image-optimize
 COPY container/browser-tool /usr/local/bin/browser-tool
