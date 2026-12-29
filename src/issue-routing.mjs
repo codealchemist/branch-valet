@@ -111,7 +111,7 @@ export function settle({labels,body,number,found,others,records={},free,waiting,
 // second review with changes. Only a level that the analysis chose, never one of yours.
 export function raisedLevel({record,labels,state,resume}){
   const [level,...more]=levelsOf(labels),next=LEVELS[LEVELS.indexOf(level)+1];
-  if(!next||more.length||record?.level!==level)return undefined;
+  if(!level||!next||more.length||record?.level!==level)return undefined;
   return resume?(state.held&&state.failures>=3?next:undefined):state.stage==='Published'&&state.rework===1?next:undefined;
 }
 

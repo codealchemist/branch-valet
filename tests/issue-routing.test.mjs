@@ -123,7 +123,9 @@ test('only problems with the work raise a level, and never one of yours',()=>{
   assert.equal(raise({}),'standard');assert.equal(raise({state:second,resume:false}),'standard');
   assert.equal(raise({record:{...record,level:'standard'},labels:['model:standard']}),'deep');
   for(const change of [{record:undefined},{labels:['model:standard']},{labels:[]},{state:{held:true,failures:1}},{state:{stage:'Published'},resume:false},{state:{stage:'Published',rework:2},resume:false},
-    {record:{...record,level:'deep'},labels:['model:deep']}])assert.equal(raise(change),undefined,JSON.stringify(change));
+    {record:{...record,level:'deep'},labels:['model:deep']},
+    // Without an analysis there is no level to raise: it runs as standard, never below.
+    {record:{agent:'codex'},labels:[]},{record:{agent:'codex'},labels:[],state:second,resume:false}])assert.equal(raise(change),undefined,JSON.stringify(change));
 });
 
 test('a pull request takes the level of its issue, and the record of a turn says its model',async()=>{
