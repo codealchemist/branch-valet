@@ -25,8 +25,8 @@ export const TOOLS=[
     'Opens a Claude Code session on this computer that Claude Duet can talk to. In Duet you can then ask what waits for you, or ask for an action such as resuming an issue.',
     'It is optional and needs Claude Code with Remote Control. Keep it open together with an Issues console. Sensitive actions also need a button that you press.']},
   {key:'r',name:'Release check',about:'add it to this project',script:'install-check.mjs',project:true,back:true,more:'release-check.md',detail:[
-    'Adds a check on GitHub that protects the releases of this project. It fails when a release pull request changes anything besides the version and the changelog, such as code or a dependency.',
-    'BranchValet already checks this before it pushes a release. The check on GitHub also covers what somebody pushes later. You add it once.',
+    'Adds a check on GitHub that protects the releases of this project. A release pull request has to change the version and the changelog, and nothing else. Any other pull request must not touch them.',
+    'BranchValet already checks this before it pushes. The check on GitHub also covers what somebody pushes later. You add it once.',
     'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and change the settings of the repository on GitHub. To prepare a release, open the Issues console and press 3.']}
 ];
 // Only while a project has something left to plan, see menuTools(). It works without GitHub.

@@ -597,8 +597,8 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     const current=same&&!behind;
     if(installed)return {text:'The base branch already has the current release check.'};
     if(left&&await git.author(left)!==IDENTITY.email)throw problem('The branch '+CHECK_BRANCH+' has commits that BranchValet did not make. Merge or delete it first.');
-    const title='Check that release pull requests change only the version',body=[
-      'Adds a check for the release pull requests of BranchValet, the ones from a `'+RELEASE_BRANCH+'` branch. It fails if they change anything but the version in `package.json` and `package-lock.json`, and a new entry in `'+CHANGELOG+'`. For other pull requests it is skipped, which counts as passed.',
+    const title='Check that only releases change the version and the changelog',body=[
+      'Adds a check for all pull requests. The release ones of BranchValet, from a `'+RELEASE_BRANCH+'` branch, must change the version in `package.json` and `package-lock.json` and add an entry to `'+CHANGELOG+'`, and nothing else. All others must leave the version and `'+CHANGELOG+'` alone.',
       'It runs the workflow and the script of the default branch, with read-only permission and without secrets. It does not check out or run anything of the pull request.',
       '**Before you merge this** in a public repository, allow the event `pull_request_target` for `.github/workflows/release-guard.yml`, in **Settings → Actions → Policies**. GitHub blocks it there by default.',
       '**After the merge**, once the check ran, make it required: in the [rules of the repository](https://github.com/'+repo+'/settings/rules), add the status check `Release check` to the rule of `'+base+'`. It does not run on this pull request.',
@@ -673,7 +673,7 @@ const USAGE=`Usage: branch-valet release [option]
   --finish      tag and release a merged release pull request
   --anyway      with --finish: also when a merged pull request is not in its changelog
   --agent NAME  claude (default) or codex
-  --install-check  open a pull request with the GitHub check for release pull requests
+  --install-check  open a pull request with the GitHub check of the version and the changelog
   --here        with --install-check: write its files into the project folder instead`;
 async function main(argv){
   const flags=argv.filter(item=>item.startsWith('--')),valued=['--agent','--version'],valueOf=name=>argv.includes(name)?argv[argv.indexOf(name)+1]||'':undefined;

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Checks that a release pull request changes only the version and the changelog.
-// BranchValet runs it before it opens or updates one. A project can have a copy of this file
-// in .github/workflows, where release-guard.yml runs it for each release pull request. So it
-// needs nothing but Node and Git, and it only reads commits.
+// Checks that a release pull request changes the version and the changelog and nothing else,
+// and that any other pull request leaves both alone. BranchValet runs it before it pushes. A
+// project can have a copy of this file in .github/workflows, where release-guard.yml runs it
+// for each pull request. So it needs nothing but Node and Git, and it only reads commits.
 import {execFile} from 'node:child_process';
 import {realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -86,9 +86,26 @@ export function releaseProblems({changed,before,after,title}){
   return problems;
 }
 
+// The opposite, for a pull request that is not a release. before and after as above.
+export function commonProblems({before,after}){
+  const problems=[],only=' Only a release pull request does that.',[log,lock,manifest]=['CHANGELOG.md','package-lock.json','package.json'].map(path=>[before[path],after[path]]);
+  if(!isDeepStrictEqual(...log))problems.push('It '+(log[0]?log[1]?'changes':'deletes':'adds')+' CHANGELOG.md.'+only);
+  const parse=file=>{try{const data=JSON.parse(file.text);return data&&typeof data==='object'&&!Array.isArray(data)?data:null;}catch{return null;}};
+  const [old,now]=manifest.map(parse);
+  // A project without a version can get its first one.
+  if(old?.version!==undefined){
+    if(manifest[1]&&!now)problems.push('package.json is not valid JSON.');
+    else if(now?.version!==old.version)problems.push('It changes the version in package.json from '+old.version+' to '+(now?.version??'none')+'.'+only);
+  }
+  // npm install corrects a lockfile that did not have the version of package.json.
+  const [was,is]=lock.map(file=>{const data=parse(file);return data&&[data.version,data.packages?.['']?.version];});
+  if(was&&is&&is.some((version,i)=>version!==was[i]&&version!==now?.version))problems.push('It changes the version of the project in package-lock.json.'+only);
+  return problems;
+}
+
 // git: runs Git in the repository and gives its output. The pull request is compared with
 // the commit where it left the base branch, as GitHub does.
-export async function checkRelease({git,base,head,title}){
+async function changesOf({git,base,head}){
   const run=(...args)=>git('--no-replace-objects',...args),from=(await run('merge-base',base,head)).trim();
   const changed=(await run('diff-tree','-r','--name-only','--no-renames','-z',from,head)).split('\0').filter(Boolean);
   async function side(commit){
@@ -99,15 +116,17 @@ export async function checkRelease({git,base,head,title}){
     }
     return files;
   }
-  return releaseProblems({changed,before:await side(from),after:await side(head),title});
+  return {changed,before:await side(from),after:await side(head)};
 }
+export const checkRelease=async({title,...range})=>releaseProblems({...await changesOf(range),title});
+export const checkCommon=async range=>commonProblems(await changesOf(range));
 
 async function main(argv){
   const value=name=>argv[argv.indexOf(name)+1],[base,head,title]=['--base','--head','--title'].map(name=>argv.includes(name)?value(name):'');
-  if(![base,head].every(commit=>/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(commit||''))||!title){console.error('Usage: node release-guard.mjs --base COMMIT --head COMMIT --title "Release v1.2.3"');process.exitCode=2;return;}
+  if(![base,head].every(commit=>/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(commit||''))||!title){console.error('Usage: node release-guard.mjs --base COMMIT --head COMMIT --title "Release v1.2.3" [--common]');process.exitCode=2;return;}
   const git=async(...args)=>(await promisify(execFile)('git',args,{maxBuffer:64<<20})).stdout;
-  const problems=await checkRelease({git,base,head,title});
-  if(!problems.length)return console.log('Only the version and the changelog change.');
+  const common=argv.includes('--common'),problems=common?await checkCommon({git,base,head}):await checkRelease({git,base,head,title});
+  if(!problems.length)return console.log(common?'The version and the changelog stay the same.':'Only the version and the changelog change.');
   // GitHub reads commands from the output, so a file name must not be able to write one.
   for(const problem of problems){const text=problem.replace(/[\x00-\x1f\x7f-\x9f]/g,' ');console.log(process.env.GITHUB_ACTIONS?'::error title=Release check::'+text.replace(/%/g,'%25'):'✗ '+text);}
   process.exitCode=1;

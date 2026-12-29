@@ -32,6 +32,8 @@ import {awaitingUpdate} from './pr-flow.mjs';
 import {tracked} from './pr-checks.mjs';
 import {teeOutput} from './job-logs.mjs';
 import {commentGuide,finalMessage,readable,withoutOldOutput} from './task-output.mjs';
+import {checkCommon} from './release-guard.mjs';
+import {RELEASE_BRANCH} from './release-plan.mjs';
 import {REASONS,explained,guardLog,guardRequest,guardSummary,inspectTests,readReasons,reasonsGuide,unexplained} from './test-guard.mjs';
 import {documentImages,heavyImages,imageList,imageRequest,pathList,screenshotRequest} from './doc-images.mjs';
 import {gitTransport,ciDiff,ciChanges,securityDiff} from './git-transport.mjs';
@@ -132,8 +134,17 @@ async function inspect(sha,state,stage,submission){
   await checkChange(sha,state,stage,submission);
 }
 const contextOf=(sha,submission)=>({sha,base,prBase,expected,branch,submission});
+// Only a release changes the version and the changelog, and no agent edits a release.
+const releaseChanges=sha=>checkCommon({git:trusted,base,head:sha});
+async function checkVersion(sha){
+  if(branch.startsWith(RELEASE_BRANCH))throw Error('Agents do not edit a release. In the releases (3), press e to write its texts again.');
+  const problems=await releaseChanges(sha);
+  if(problems.length)throw Error(problems.join(' ')+' Take that out of the work, then resume.');
+}
 async function checkChange(sha,state,stage,submission){
   const context=contextOf(sha,submission);
+  // Without a submission an agent goes on with this work, and is told at the end.
+  if(submission)await checkVersion(sha);
   // Also first here, for the same reason.
   await checkSecrets(sha,state,stage,submission);
   stage('Checking package manifests');
@@ -464,7 +475,7 @@ async function findImages(sha){
 }
 // Turns of this run to make images smaller. They are no failed verification.
 const IMAGE_TURNS=2;
-async function implement(repair,stage,state,{asked=false,turns=0}={}){
+async function implement(repair,stage,state,{asked=false,turns=0,told=false}={}){
   if(!prepared||state.recovery){
     for(let attempt=1;;attempt++){
       try{const ready=await prepare(state,stage);delete state.recovery;if(ready)return ready;break;}
@@ -476,12 +487,13 @@ async function implement(repair,stage,state,{asked=false,turns=0}={}){
       }
     }
   }
-  const phase=asked||turns?'Implementation · changing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
+  const phase=told?'Implementation · restoring the version and changelog':asked||turns?'Implementation · changing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
   const message=(edit?prompt:repair||prompt+feedback)+
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
     'Never commit or publish a screenshot, also when the task asks for one. '+
+    'Never change CHANGELOG.md or the version of the project in package.json and package-lock.json, also when the task asks for it. Only a release changes them. '+
     (versionNote?versionNote+' ':'')+(edit||repair?'':finishingPass)+reasonsGuide+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
       '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. '+commentGuide+' If blocked, omit that file. Never push.')+
     (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
@@ -556,11 +568,14 @@ async function implement(repair,stage,state,{asked=false,turns=0}={}){
     if(heavy.length)console.error('Heavy documentation images: '+imageList(heavy)+'. Ask the agent to use image-optimize before you push.');
     return null;
   }
+  // Asked once. If it is still there, the check before the push stops the work.
+  const problems=branch.startsWith(RELEASE_BRANCH)?[]:await releaseChanges(sha);
+  if(problems.length&&!told)return implement(versionRequest(sha,problems,await git('merge-base',base,'HEAD')),stage,state,{asked,turns,told:true});
   const {added,heavy}=await findImages(sha),keep=async()=>await remoteHead()||await git('merge-base',base,'HEAD');
   // Asked once, because only the agent knows which of them are screenshots.
-  if(added.length&&!asked&&!turns)return implement(screenshotRequest(sha,added,await keep()),stage,state,{asked:true});
+  if(added.length&&!asked&&!turns)return implement(screenshotRequest(sha,added,await keep()),stage,state,{asked:true,told});
   if(heavy.length){
-    if(turns<IMAGE_TURNS)return implement(imageRequest(sha,heavy,await keep()),stage,state,{asked,turns:turns+1});
+    if(turns<IMAGE_TURNS)return implement(imageRequest(sha,heavy,await keep()),stage,state,{asked,told,turns:turns+1});
     console.error('These documentation images are still heavy: '+imageList(heavy));
     stage('Implementation · '+heavy.length+' heavy image'+(heavy.length===1?'':'s')+' left');
   }
@@ -568,6 +583,9 @@ async function implement(repair,stage,state,{asked=false,turns=0}={}){
   await inspect(sha,state,stage,{ready:true});
   return sha;
 }
+const versionRequest=(sha,problems,from)=>'The work in '+sha+' cannot be published like this: '+problems.join(' ')+' '+
+  'Restore CHANGELOG.md and the version of the project as they are in '+from+', and keep every other change, such as dependencies. '+
+  'If the summary mentions a changelog entry or a new version, take that out. Then commit and submit again. ';
 // Every new piece of work ends with one review and one simplification.
 const finishingPass='When the implementation is complete, finish in this order. '+
   '1. Report "Self-review" and review your full diff against the base once, as a critical reviewer: correctness, regressions, missing tests, security. '+

@@ -1,4 +1,5 @@
-# Checks that a release pull request changes only the version and the changelog.
+# Checks that a release pull request changes the version and the changelog and nothing else, and
+# that any other pull request leaves both alone.
 # BranchValet made this file and release-guard.mjs. Its docs/releases.md describes them.
 name: Release check
 on:
@@ -14,18 +15,18 @@ permissions:
 jobs:
   release-check:
     name: Release check
-    # A skipped job counts as passed, so this check can be required for every pull request.
-    if: startsWith(github.head_ref, 'release/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       # The script comes from the same trusted commit as this file. Nothing of the pull request is checked out or run.
-      - name: Only the version and the changelog
+      - name: Version and changelog
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}
           BASE: ${{ github.base_ref }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          # A release comes from this repository, never from a fork.
+          RELEASE: ${{ github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/v') }}
         run: |
           git config --global credential.helper '!gh auth git-credential'
           git clone -q --bare --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/repo.git"
@@ -33,4 +34,4 @@ jobs:
           git fetch -q origin "refs/pull/$NUMBER/head"
           git show "$GITHUB_WORKFLOW_SHA:.github/workflows/release-guard.mjs" > "$RUNNER_TEMP/release-guard.mjs"
           title=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .title)
-          node "$RUNNER_TEMP/release-guard.mjs" --base "$(git rev-parse "refs/heads/$BASE")" --head "$HEAD" --title "$title"
+          node "$RUNNER_TEMP/release-guard.mjs" --base "$(git rev-parse "refs/heads/$BASE")" --head "$HEAD" --title "$title" $([ "$RELEASE" = true ] || echo --common)

@@ -18,8 +18,10 @@ export function requests(value){
 
 // Allow a subset of trusted direct requirements and unchanged lock entries.
 // Scripts are reviewed separately and never used by the dependency installer.
+// The version of the project has a rule of its own, in release-guard.mjs.
 export function validateChange(before,after){
   const [pkg,lock]=before.map(JSON.parse),[next,newLock]=after.map(JSON.parse);
+  for(const data of [pkg,next,lock,newLock,lock.packages[''],newLock.packages['']])delete data.version;
   const subset=(old={},now={})=>Object.entries(now).every(([key,v])=>Object.hasOwn(old,key)&&same(old[key],v));
   function strip(old,now){
     for(const key of ['dependencies','devDependencies','optionalDependencies','peerDependencies']){

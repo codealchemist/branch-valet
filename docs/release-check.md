@@ -1,6 +1,11 @@
 # Release check on GitHub
 
-BranchValet checks that a release pull request changes [only the version and the changelog](releases.md#only-the-version-and-the-changelog) before it pushes one. This check does the same on GitHub, also after somebody else pushes to that pull request. Install it once in each project.
+This check has two opposite rules for the pull requests of a project:
+
+- **A release pull request** has to change the version and the changelog, [and nothing else](releases.md#only-the-version-and-the-changelog).
+- **Any other pull request** must [leave both alone](releases.md#the-other-pull-requests).
+
+BranchValet checks them before it pushes. This check does the same on GitHub, also for what somebody else pushes. Install it once in each project.
 
 BranchValet adds two files. **You change the settings on GitHub yourself**, as an administrator of the repository:
 
@@ -59,24 +64,26 @@ Review and merge it. The check does not run on this pull request, because GitHub
 
 Without this step, a failed check is shown but does not prevent the merge.
 
-1. Wait until the check ran once after the merge. The next release pull request runs it. On any other pull request it is skipped. GitHub counts that as passed, but does not say whether it is enough for the next step, so you can try after the first one.
+1. Wait until the check ran once after the merge. Any pull request that is opened or gets a push after it runs the check.
 2. Open **Settings → Rules → Rulesets** and the ruleset of the default branch, or create one for it.
 3. Turn on the rule that requires status checks to pass, and add `Release check`.
 4. Save it. The ruleset must be active.
 
-GitHub only accepts a check that [passed in the last seven days](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). If it is not offered, wait for the next release pull request.
+GitHub only accepts a check that [passed in the last seven days](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks). If it is not offered, open a pull request or push to one.
 
-The check can be required for every pull request, because a skipped one does not prevent the merge.
+Pull requests that were already open have no result until their next push. A new title or description runs the check too.
 
 ## Updates
+
+Earlier versions of the check only looked at release pull requests. After the update, an open pull request that changes the version or `CHANGELOG.md` fails until you take that out.
 
 After an update of BranchValet, the same option or command brings the two files up to date, or says that they are. An older version of the check used the event `pull_request`. In a public repository, do [step 3](#3-allow-the-check-to-run) before you merge that update.
 
 ## How it works
 
-It runs for release pull requests, the ones from a `release/v` branch, and again after a push or a new title. For others it is skipped.
+It runs for every pull request, and again after a push or a new title. A release is a pull request from a `release/v` branch of the same repository. One from a fork never counts as a release.
 
-With `pull_request_target`, GitHub takes the workflow from the default branch, and the workflow takes the script from the same commit. So a release pull request cannot change its own check. With `pull_request`, it could.
+With `pull_request_target`, GitHub takes the workflow from the default branch, and the workflow takes the script from the same commit. So a pull request cannot change its own check. With `pull_request`, it could.
 
 That event is blocked by default because a workflow that runs code of the pull request with it can give away secrets. This one does not check out or run anything of the pull request. It reads its files as data, has read-only permission and uses no secrets.
 
@@ -86,7 +93,7 @@ It does not protect against somebody who can change the default branch or the se
 
 | What you see | What to do |
 | --- | --- |
-| The check does not run on a release pull request, or GitHub says that the event is not allowed | Do [step 3](#3-allow-the-check-to-run), then push to the pull request or edit its title |
+| The check does not run on a pull request, or GitHub says that the event is not allowed | Do [step 3](#3-allow-the-check-to-run), then push to the pull request or edit its title |
 | `Release check` is not offered as a required check | It has not run in the last seven days. See [step 5](#5-make-the-check-required) |
 | GitHub does not let your token add workflow files | That is the safe setting. [Write the files into the folder](#2-add-the-two-files) |
-| The check fails | Its log names the file or value that a release must not change |
+| The check fails | Its log names the file or value. In a normal pull request, restore `CHANGELOG.md` and the version as they are in the base branch |

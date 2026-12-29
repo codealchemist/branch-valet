@@ -133,6 +133,8 @@ Before anything is pushed:
 
 ### Only the version and the changelog
 
+A release has to change both, and nothing else. Any other pull request must [leave them alone](#the-other-pull-requests).
+
 A release pull request passes only if all of this is true:
 
 - No other file than `CHANGELOG.md`, `package.json` and `package-lock.json` changes, and none of them changes its file mode.
@@ -142,6 +144,17 @@ A release pull request passes only if all of this is true:
 - The version is higher than before, and the same in both npm files, the changelog and the title of the pull request.
 
 BranchValet checks this before each push. **To check it on GitHub too**, also after someone else pushes to the pull request, install the [release check](release-check.md) once in each project. It needs a few changes in the settings of the repository. Preparing releases needs no installation, only this check does.
+
+### The other pull requests
+
+Only a release changes the version and the changelog. In any other pull request, BranchValet does not publish work that:
+
+- changes the version in `package.json`, or the one of the project in `package-lock.json`,
+- or adds, changes or deletes `CHANGELOG.md`.
+
+The agents know the rule. If one forgets it, it gets one more turn to restore them. If they are still changed, the work stops with the reason and nothing is pushed. New or updated dependencies are fine, and so is a lockfile that takes the version that `package.json` already had. A project without a version can get its first one.
+
+A pull request that merged the base branch passes, because only its own changes count.
 
 ### Agent and data
 

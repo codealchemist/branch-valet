@@ -230,6 +230,24 @@ echo 'Removed the door.' > .git/dispatcher-ready
   assert.equal(reviewNote('o/r','0'.repeat(40),9,7),'');
   assert.match(readFileSync(join(root,'body'),'utf8'),/^Removed the door\.\n\n## Changes to existing tests\n\n- `tests\/a\.test\.js` · `door opens` · `test deleted`[\s\S]*Reason: The issue removes the door\.[\s\S]*Dispatcher verification passed/);
 });
+test('work that touches the changelog goes back once, and then stops before the push',async t=>{
+  const {root,run,turns,store}=await runner(t);
+  writeFileSync(join(root,'agent.sh'),`
+if [ ! -e '${root}/once' ]; then touch '${root}/once'; echo '# Changelog' > CHANGELOG.md; echo work > work.txt; git add .; git commit -qm 'Work and changelog'
+else git rm -q CHANGELOG.md; git commit -qm 'Take out the changelog'; fi
+echo 'Did it.' > .git/dispatcher-ready
+`);
+  await run();
+  const [first,second,...more]=turns();
+  assert.equal(more.length,0);assert.match(first,/Never change CHANGELOG\.md or the version/);assert.match(second,/It adds CHANGELOG\.md\. Only a release pull request does that/);
+  assert.deepEqual([store.read().stage,store.read().failures],['Published',0]);
+});
+test('a changelog that stays in the work is not pushed',async t=>{
+  const {root,run,turns,store}=await runner(t);
+  writeFileSync(join(root,'agent.sh'),`echo x >> CHANGELOG.md; git add .; git commit -qm 'Work'; echo 'Did it.' > .git/dispatcher-ready`);
+  await assert.rejects(run(),/It adds CHANGELOG\.md[^]*Take that out/);
+  assert.equal(turns().length,2);assert.equal(store.read().stage,'Awaiting user review');
+});
 test('private data in a reason stops before the push',async t=>{
   const {root,run,store}=await runner(t),address=['ana','acme-corp.io'].join('@');
   writeFileSync(join(root,'agent.sh'),`

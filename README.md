@@ -335,7 +335,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 - [Dashboard export](docs/dashboard-export.md) covers the JSON file with the issues, PRs and runs of each repository.
 - [PR guide](docs/pr-dispatcher.md) covers review decisions, interactive discussion, tests and follow-up.
 - [Releases](docs/releases.md) covers how the version is chosen, the changelog, the tag and the settings of each project.
-- [Release check](docs/release-check.md) covers how to install the check of release pull requests, with the settings on GitHub.
+- [Release check](docs/release-check.md) covers how to install the check of the version and the changelog on GitHub, with the settings on GitHub.
 - [Test guard](docs/test-guard.md) covers how BranchValet notices deleted, skipped or loosened tests, and what an agent has to explain.
 - [Screenshots and documentation images](docs/documentation-images.md) covers why agents publish no screenshots and how other images are kept small.
 - [Local captures](docs/local-captures.md) covers the folder with screenshots of each change, their screen sizes and when they are deleted.
