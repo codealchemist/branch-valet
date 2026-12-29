@@ -32,7 +32,7 @@ test('leftover processes can be overruled, a task of an open console cannot',()=
 });
 test('force stop is a separate step and Esc returns to the container menu',()=>{
   s.issues=[];s.menuMode='container-mode';s.pendingAgent='agent:codex';
-  s.forceStop='codex container still has: bash (2 h)';s.menuRow=0;s.menuIndexes=[0,0,0];
+  s.forceStop={label:'Force stop',text:'codex container still has: bash (2 h)',run(){}};s.menuRow=0;s.menuIndexes=[0,0,0];
   assert.deepEqual(menuRows()[0].map(item=>item.label),['Back','Force stop'],'Enter goes back');
   key('\x1b');
   assert.equal(s.forceStop,null);assert.equal(s.menuMode,'container-mode');
@@ -134,8 +134,9 @@ test('Restart containers asks about leftover processes and refuses during work',
   assert.equal(s.containerOps.size,0);s.runners.clear();
 
   docker.set('leftover');key('r');
+  assert.match(s.forceStop.text,/^Restart the containers of Codex\?/);assert.equal(s.containerOps.size,0,'it asks first');key('y');
   assert.equal(s.containerStates[agent].operation,'restarting');await settle();
-  assert.match(s.forceStop,/still has: bash/);assert.deepEqual(docker.log(),[]);
+  assert.match(s.forceStop.text,/still has: bash.* Restart anyway\?$/);assert.deepEqual(docker.log(),[]);
   assert.deepEqual(menuRows()[0].map(item=>item.label),['Back','Force restart']);
   key('y');await settle();
   assert.equal(s.forceStop,null);assert.ok(docker.log().includes(stopped[0]));
@@ -149,7 +150,7 @@ test('the PR console confirms a restart and offers to force it',async()=>{
   await app.refresh();await app.poll();
   await app.key('C');await app.key('r');
   assert.deepEqual(calls,[]);
-  assert.match(app.render(120,30),/Restart shared codex agent and proxy\?/);
+  assert.match(app.render(120,30),/Restart the containers of Codex\?/);
   await app.key('y');
   assert.match(app.render(120,30),/still has: bash \(2 h\)\. Restart anyway\?/);
   await app.key('y');

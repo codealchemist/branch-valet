@@ -23,7 +23,7 @@ import {markdown} from "./markdown.mjs";
 import {authorOf,isCopilot,trusted,untrusted} from "./trust.mjs";
 import {capture,commentGuide,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
-import {loadingAnimation, loadingFrame, containerLabel, workState, actionLines, listHelp, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
+import {loadingAnimation, loadingFrame, containerLabel, workState, actionLines, agentLabel, agentMenu, agentRow, powerQuestion, listHelp, scrollHelp, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
 import {withWheel,wheelRows} from "./wheel.mjs";
 import {nextKey,openConsole,openWarning} from "./open-consoles.mjs";
 import {connectBlender, blenderStatus, refreshBlender} from "./blender.mjs";
@@ -155,7 +155,8 @@ async function inTerminal(run){
 }
 const powerState=agent=>{
  const {agent:main,proxy}=s.containerStates[agent]||{},up=main==="running",proxyUp=proxy==="running",busy=s.containerOps.has(agent);
- return {up,busy,all:up&&proxyUp,unstoppable:busy||(!up&&!proxyUp)||activeRunner(agent)||pullBusy(agent)||draftingWith(agent)||Boolean(s.repo)&&"agent:"+releases().job()?.provider===agent};
+ const working=Boolean(activeRunner(agent)||pullBusy(agent)||draftingWith(agent)||s.repo&&"agent:"+releases().job()?.provider===agent);
+ return {up,busy,working,all:up&&proxyUp,unstoppable:busy||(!up&&!proxyUp)||working};
 };
 const loadDrafts=()=>drafts||=newIssues({repo:s.repo,project,paint:draw,inTerminal,created:()=>void poll(),
  announce:text=>msg("New issues · "+text+(/[.!?]$/.test(text)?"":".")+" Press n to open.",15000)});
@@ -283,6 +284,8 @@ const releasesOpen=()=>Boolean(releaseScreen&&s.review===releaseScreen);
 const releaseWork=()=>{const pid=releases().job()?.pid;return pid?jobsNow().filter(job=>job.pid===pid&&job.kind!=="workspace"&&!job.container.startsWith("dispatch-")):[];};
 // Also made by the first poll, because the header counts what it lists.
 const releasesView=()=>releaseScreen||={app:createReleaseView({repo:s.repo,app:releases(),jobs:releaseWork,paint:draw,open:openUrl,go:goView,leave:()=>goView(cameFrom),jump:jumpToWork,quit,
+  agents:{items:()=>containerItems(agent=>{releaseScreen.app.openAgent(agent);refreshAgent(agent);}),menu:agentActions,blender:blenderStatus,
+   title:agent=>providerName(runtimeProvider(agent))+" containers",state:agent=>s.containerStates[agent]},
   waiting:()=>waitingLine(bridge?.waiting()||[]),system:()=>systemLine(s.repo),
   header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("releases"),keys:false})})};
 function openReleases(){
@@ -390,15 +393,23 @@ function openReview(){
 // All open PRs, with or without an issue. A PR on the branch of an issue in review
 // gets its reviews from the Issues console, which also moves the issue's labels.
 const ownIssue=pr=>s.issues.find(q=>q.number===branchIssue(pr));
+// The two views show the same agents, so they read them only once.
+async function agentStatus(provider){
+ const agent="agent:"+provider,state=await refreshContainerStatus(agent);
+ if(state.agent==="running")await checkAuth(agent);
+ return {...state,auth:authOf(agent)};
+}
 function pullsView(){
  if(pullList)return pullList;
  const git=github(s.repo),view={};
  prConsole(view,"PRs · ",{
-  usage,status:runtimeStatus,manage:managePr,
+  usage,status:agentStatus,manage:managePr,blender:blenderStatus,
   cleanMerged:()=>{s.cleanPrs=true;return cleanPrCheckouts();},
   git:{...git,list:()=>savePrs(git.list())},
   waiting:()=>waitingLine(bridge?.waiting()||[]),
-  embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),close:closePulls,jump:jumpToWork,move:goView,busy:pullBlocked,paused:pausedPull,returns:pr=>autoOn()&&Boolean(testAgent(pr,workflow(s.repo,pr.number,true).read())),pause:pr=>pauseRequest({pr}),
+  embed:{list:true,agentJobs:provider=>issuesOfAgent("agent:"+provider),
+   agent(provider){const agent="agent:"+provider,{busy,working}=powerState(agent);return {state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)};},
+   close:closePulls,jump:jumpToWork,move:goView,busy:pullBlocked,paused:pausedPull,returns:pr=>autoOn()&&Boolean(testAgent(pr,workflow(s.repo,pr.number,true).read())),pause:pr=>pauseRequest({pr}),
    header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("pulls")}),
    issueWork,
    decision(pr){
@@ -447,7 +458,8 @@ function jumpToWork(){
 // Containers from the PR list. The issue agents and drafts use the same ones.
 async function managePr(provider,action){
  const agent="agent:"+provider;
- if(["details","activity"].includes(action))return control(provider,action);
+ if(action==="details")return containerText(agent);
+ if(action==="activity"){const runner=latestRunnerForAgent(agent);return runner?lastSaid(runner):"";}
  if(action==="shell")return inTerminal(()=>control(provider,action));
  if(s.containerOps.has(agent))throw Error(agent+" is "+(s.containerStates[agent]?.operation||"busy")+".");
  if(["stop","force-stop","restart","force-restart"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
@@ -914,16 +926,27 @@ function mainMenu(){
  s.menuMode="main";s.menuIndexes=[0,0,0];s.menuRow=0;draw();
 }
 const backButton={label:"Back",shortcut:"Esc",action:back};
-function loginButton(agent){
- const claude=agent==="agent:claude",state=s.containerStates[agent];
- const running=state?.agent==="running";
- const auth=running?(claude?s.claudeAuthReady:s.codexAuthReady):null;
- return {label:auth===true?"Signed in":auth===false?"Sign in required":"Sign in",shortcut:"6",
-  disabled:!running||auth===true||s.containerOps.has(agent),action:claude?runClaudeSetup:runCodexSetup};
-}
-function containerItems(){
+// Whether the agent is signed in, or null while its container does not say.
+const authOf=agent=>s.containerStates[agent]?.agent==="running"?s[runtimeProvider(agent)+"AuthReady"]:null;
+function containerItems(open=openContainerMenu){
  const entries=Object.keys(cfg.agentCommands||{}),keys="1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
- return entries.map((agent,i)=>({label:agent.replace(/^agent:/,"")+" · "+containerLabel(s.containerStates[agent]),shortcut:agent==="agent:claude"?"c":agent==="agent:codex"?"C":keys[i]||"",ready:containerLabel(s.containerStates[agent])==="RUNNING",action:()=>openContainerMenu(agent)}));
+ return entries.map((agent,i)=>({label:agentLabel(agent.replace(/^agent:/,""),s.containerStates[agent],authOf(agent)),shortcut:agent==="agent:claude"?"c":agent==="agent:codex"?"C":keys[i]||"",ready:containerLabel(s.containerStates[agent])==="RUNNING",action:()=>open(agent)}));
+}
+// What the menu of an agent offers, in the issues and in the releases.
+function agentActions(agent){
+ const {busy,working}=powerState(agent),run={start:()=>setContainerPower(agent,"start"),stop:()=>askPower(agent,"stop"),restart:()=>askPower(agent,"restart"),
+  details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:agent==="agent:claude"?runClaudeSetup:runCodexSetup};
+ return agentMenu(providerName(runtimeProvider(agent)),{state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)},action=>run[action]());
+}
+// The question before the containers of an agent stop, with Enter on Back.
+function askContainers(agent,question){
+ if(releasesOpen()&&releaseScreen.app.askAgent(agent,question))return true;
+ if(s.review||s.menuMode!=="container-mode"||s.pendingAgent!==agent)return false;
+ s.forceStop=question;s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();return true;
+}
+function askPower(agent,action){
+ const label=providerName(action)+" containers";
+ askContainers(agent,{label,text:powerQuestion(providerName(runtimeProvider(agent)),action),run:()=>setContainerPower(agent,action)});
 }
 function menuRows(){
  if(s.labelPicker)return [[
@@ -959,13 +982,12 @@ function menuRows(){
   ];
  }
  if(s.menuMode==="container-mode"){
-  const agent=s.pendingAgent,{up,busy,all,unstoppable}=powerState(agent);
-  const activity=latestRunnerForAgent(agent);
-  const power=s.forcePower||"stop";
-  if(s.forceStop)return [[backButton,{label:power==="start"?"Destroy it and start clean":"Force "+power,shortcut:"y",disabled:busy,action:()=>{s.forceStop=null;s.menuIndexes=[0,0,0];setContainerPower(agent,"force-"+power);}}]];
+  const agent=s.pendingAgent;
+  if(s.forceStop)return [[backButton,{label:s.forceStop.label,shortcut:"y",disabled:powerState(agent).busy,action:()=>{const {run}=s.forceStop;s.forceStop=null;s.menuIndexes=[0,0,0];return run();}}],[],containerItems()];
+  const [power,rest]=agentActions(agent);
   return [
-   [{label:"Start containers",shortcut:"1",disabled:busy||all,action:()=>setContainerPower(agent,"start")},{label:"Stop containers",shortcut:"2",disabled:unstoppable,action:()=>setContainerPower(agent,"stop")},{label:"Restart containers",shortcut:"r",disabled:unstoppable,action:()=>setContainerPower(agent,"restart")},{label:"Details",shortcut:"3",action:()=>showContainerDetails(agent)},workButton()],
-   [{label:"Open shell",shortcut:"4",disabled:!up,action:()=>openContainerShell(agent)},{label:"Agent activity",shortcut:"5",disabled:!activity?.logfile,action:()=>viewAgentActivity(agent)},loginButton(agent),backButton],
+   [...power,workButton()],
+   [...rest,backButton],
    containerItems()
   ];
  }
@@ -974,7 +996,7 @@ function menuRows(){
  const item=[
   // Work or a discussion with an agent that you name, whatever the labels say.
   {label:"Agents",shortcut:"W",action:()=>{s.menuMode="agent-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();}},
-  {label:"Stop",shortcut:"s",action:()=>stop()},
+  {label:"Stop",shortcut:"s",action:askStop},
   {label:"Labels",shortcut:"l",action:openLabels},
   {label:"Last output",shortcut:"e",disabled:!currentIssue(),action:()=>viewOutput(currentIssue()?.number)},
   flowButton(),...stepsButton(),
@@ -990,7 +1012,7 @@ function menuRows(){
   {label:"Quit",shortcut:"q",action:quit}
  ];
  return [
-  [...haltButtons(),workButton(),...conflictButton(),...readReviewButton(),...reviewButtons(),...captureButton(),...pauseButton(),...chooseButton(),...item],
+  [...haltButtons(),workButton(),...conflictButton(),...readReviewButton(),...reviewButtons(),...discussButton(),...captureButton(),...pauseButton(),...chooseButton(),...item],
   general,
   containerItems()
  ];
@@ -1078,6 +1100,8 @@ const choiceLine=q=>{
  return record?.agent&&labels(q).includes("agent:"+record.agent)&&labels(q).includes("model:"+record.level)?"Opus chose "+choiceText(record)+(record.raised?.length?" · raised after problems":""):"";
 };
 const issueState=number=>{if(!frameStates.has(number))frameStates.set(number,workflow(s.repo,number).read());return frameStates.get(number);};
+// A held issue has its own discussion on the same key.
+const discussButton=()=>currentIssue()&&!haltButtons().some(item=>item.shortcut==="D")?[{label:"Discuss",shortcut:"D",action:chooseMode}]:[];
 function haltButtons(){
  const q=currentIssue();if(!q)return [];
  if(reviewHeld(q.number))return [{label:"Review private data",shortcut:"U",action:()=>key("U")}];
@@ -1092,34 +1116,22 @@ function menuPath(){
   mode.menuMode==="work-agent"?[workButton().label]:mode.menuMode==="labels"?["Labels"]:[];
  if(s.labelPicker)return ["Labels"];
  if(s.menuMode!=="container-mode")return parent(s);
- return [...(parentMenu?parent(parentMenu):[]),name(s.pendingAgent)+" containers"];
+ return [...(parentMenu?parent(parentMenu):[]),name(s.pendingAgent)+" containers",...(s.forceStop?[s.forceStop.label]:[])];
 }
 function footerLines(width=process.stdout.columns||120){
  const rows=menuRows();
- const statuses=containerItems().map(item=>item.label).concat("Blender · "+blenderStatus());
- const statusLines=buttons=>{
-  const lines=[];
-  for(const button of buttons){
-   if(lines.length&&terminalSafe(lines.at(-1)+" "+button).length<=width)lines[lines.length-1]+=" "+button;
-   else lines.push(button);
-  }
-  return lines;
- };
- const divider=menuDivider(width,menuPath());
- if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · ↑↓ PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":""),...statusLines(statuses)];
  const measure=line=>terminalSafe(line).length,groups=[];
+ const agentLines=(index,plain=false)=>agentRow(containerItems(),{index,width,measure,blender:blenderStatus(),plain});
+ const divider=menuDivider(width,menuPath());
+ if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · ↑↓ PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":""),...agentLines(-1,true)];
  const lines=rows.flatMap((items,row)=>{
   const active=s.labelPicker?(s.labelPicker.focus==="actions"&&row===0):row===s.menuRow,index=s.menuIndexes[row]||0;
-  const buttons=items.map((item,i)=>menuButton(item,i===index&&active,row===2));
-  if(row===2&&s.labelPicker)return statusLines(statuses);
-  if(row===2)buttons.push(color("Blender · "+blenderStatus(),"97;45"));
-  if(row===2&&measure(buttons.join(" "))>width)
-   return statusLines(buttons.map(x=>terminalSafe(x).trim().replaceAll(" · ", " ")));
-  if(row===2)return [buttons.join(" ")];
+  if(row===2)return agentLines(active?index:-1,Boolean(s.labelPicker));
+  const buttons=items.map((item,i)=>menuButton(item,i===index&&active));
   if(buttons.length)groups.push({buttons,index});
   return [];
  });
- return [divider,...actionLines(groups,width,process.stdout.rows||30,measure),...lines].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):flowFull()||s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · "+(flowFull()?"f/Esc close flow":s.flow?"z choose issue · Esc close flow":"z/Esc choose issue"):s.jobsView?"↑↓ scroll · Tab rows · ←/→ move · Enter select · Esc back · PgUp/PgDn page":listHelp("issue",{views:VIEWS().length,submenu:s.menuMode!=="main"})]);
+ return [divider,...actionLines(groups,width,process.stdout.rows||30,measure),...lines].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):flowFull()||s.reading&&!s.jobsView?scrollHelp(flowFull()?"f/Esc close flow":s.flow?"z choose issue   Esc close flow":"z/Esc choose issue"):s.jobsView?scrollHelp("J/Esc back"):listHelp("issue",{views:VIEWS().length,submenu:s.menuMode!=="main"})]);
 }
 const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
@@ -1221,7 +1233,7 @@ function draw(){
   s.labelPicker?"Esc cancels label changes.":
   s.menuMode==="auto"?autoQuestion():
   s.menuMode==="confirm"?s.confirm.title:
-  s.forceStop?s.forceStop+({restart:". Restart anyway?",start:". Destroy it anyway?"}[s.forcePower]||". Stop anyway?"):
+  s.forceStop?s.forceStop.text:
   s.menuMode==="container-mode"?(focus?.reason||s.pendingAgent+" · "+containerLabel(s.containerStates[s.pendingAgent])+" · Esc back"):
   focus?.reason||work.reason||(work.resume?"Resume the assigned work session.":work.agent?"Start "+work.agent+" with w.":selected&&choosesFirst(selected)?"Start with w. Agent Routing chooses the agent.":"Press w to choose a local agent.");
  a.push(...[...footer,clip(Date.now()<s.msgUntil?s.msg:pullWork.leaving?quitNotice(pullWorkJobs(holding(pullWork.busy)),w):hint,w)].map((line,i,lines)=>footerRow(line,w,i===lines.length-1)));
@@ -1372,7 +1384,8 @@ async function refreshContainerStatus(agent){
 async function refreshContainerStatuses(){await Promise.all([refreshBlender(),...Object.keys(cfg.agentCommands||{}).map(refreshContainerStatus)]);draw();}
 function openContainerMenu(agent){
  if(s.menuMode!=="container-mode")parentMenu={menuMode:s.menuMode,pendingAgent:s.pendingAgent,menuRow:s.menuRow,menuIndexes:s.menuIndexes};
- s.forceStop=null;s.pendingAgent=agent;s.menuMode="container-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();if(!interactive)return;refreshContainerStatus(agent).then(state=>{if(state.agent==="running")return checkAuth(agent);}).then(draw);}
+ s.forceStop=null;s.pendingAgent=agent;s.menuMode="container-mode";s.menuIndexes=[0,0,0];s.menuRow=0;draw();refreshAgent(agent);}
+function refreshAgent(agent){if(!interactive)return;refreshContainerStatus(agent).then(state=>{if(state.agent==="running")return checkAuth(agent);}).then(draw);}
 function latestRunnerForAgent(agent){return [...s.runners.values()].filter(r=>r.agent===agent).at(-1);}
 async function setContainerPower(agent,action){
  if(s.containerOps.has(agent))return;
@@ -1395,8 +1408,9 @@ function offerForce(agent,action,e){
  // The container of another repository has work that is nowhere else.
  const lost=e.code===4;
  if(lost)s.resetHeld.set(agent,withoutStages(e.stderr));
- if(!lost&&(e.code!==3||!["stop","restart"].includes(action))||s.menuMode!=="container-mode"||s.pendingAgent!==agent)return false;
- s.forceStop=clip(withoutStages(e.stderr),lost?400:140);s.forcePower=lost?"start":action;s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;return true;
+ if(!lost&&(e.code!==3||!["stop","restart"].includes(action)))return false;
+ const power=lost?"start":action;
+ return askContainers(agent,{label:lost?"Destroy it and start clean":"Force "+power,text:clip(withoutStages(e.stderr),lost?400:140)+({restart:". Restart anyway?",start:". Destroy it anyway?"}[power]||". Stop anyway?"),run:()=>setContainerPower(agent,"force-"+power)});
 }
 async function startRuntimeContainer(agent,action="start"){
  const active=s.containerTasks.get(agent);if(active)return active;
@@ -1421,14 +1435,21 @@ async function startRuntimeContainer(agent,action="start"){
  try{return await task;}finally{s.containerTasks.delete(agent);}
 }
 async function showContainerDetails(agent){
+ if(releasesOpen())return releaseScreen.app.showText(providerName(runtimeProvider(agent))+" details",()=>containerText(agent));
  s.containerDetails={agent,text:"Loading container details…"};s.detailScroll=0;draw();
+ const text=await containerText(agent);
+ if(s.containerDetails?.agent===agent)s.containerDetails.text=text;draw();
+}
+async function containerText(agent){
  const names=["branch-valet-agent-"+runtimeProvider(agent),"branch-valet-proxy-"+runtimeProvider(agent)],rows=[];
  for(const name of names){
   try{const out=(await exec("docker",["inspect","--format","{{.Name}} | status={{.State.Status}} | image={{.Config.Image}} | started={{.State.StartedAt}} | restarts={{.RestartCount}}\nmounts: {{range .Mounts}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}:{{.Destination}} {{end}}","--type","container",name],{cwd:project,timeout:10000})).stdout.trim();rows.push(out);}
   catch{rows.push("/"+name+" | missing");}
  }
- if(s.containerDetails?.agent===agent)s.containerDetails.text=rows.join("\n\n");draw();
+ return rows.join("\n\n");
 }
+// What the agent said last, as text.
+const lastSaid=async runner=>{const {text}=await lastOutput(s.repo,runner.issue,runner);return "Issue #"+runner.issue+"\n\n"+(text||"(No output was captured.)");};
 function openContainerShell(agent){
  if(s.containerShellRunning)return;
  const name="branch-valet-agent-"+runtimeProvider(agent);
@@ -1440,6 +1461,7 @@ function openContainerShell(agent){
 function viewAgentActivity(agent){
  const runner=latestRunnerForAgent(agent);
  if(!runner)return msg("No agent output is available for "+agent+".");
+ if(releasesOpen())return releaseScreen.app.showText(providerName(runtimeProvider(agent))+" activity",()=>lastSaid(runner));
  return viewOutput(runner.issue,runner);
 }
 async function viewOutput(issue,runner=latestRunner(issue)){
@@ -1830,6 +1852,22 @@ async function publishDiscussion(agent,number){
  return launchWork(agent,number,true);
 }
 // Every discussion asks for its mode first, as in the PR list.
+// As on a pull request: first the mode, then the agent.
+function chooseMode(){
+ const q=currentIssue();if(!q)return msg("Select an issue first.");
+ const agents=Object.keys(cfg.agentCommands||{}).filter(agent=>canDiscuss(runtimeProvider(agent)));
+ const mode=(label,shortcut,edit)=>{
+  const full=agent=>agentFull(agent,edit?"development":"review"),reason=agents.every(full)?agents.map(full).join(" "):"";
+  return {label,shortcut,editLaunch:edit,disabled:Boolean(reason),reason,action(){
+   confirmFirst({label:"Discuss",title:"Discuss · issue #"+q.number+" · "+(edit?"edit mode, the agent can change files and commit":"read-only")+" · choose the agent.",
+    items:agents.map((agent,i)=>({label:providerName(runtimeProvider(agent)),shortcut:String(i+1),editLaunch:edit,disabled:Boolean(full(agent)),reason:full(agent),action:()=>{mainMenu();return discuss(agent,edit);}}))});
+   s.menuIndexes[0]=1;draw();
+  }};
+ };
+ confirmFirst({label:"Discuss",title:"Discuss · issue #"+q.number+" · choose the mode. Read-only changes nothing. In edit mode the agent can change files and commit.",
+  items:[mode("Read-only","1",false),mode("Edit mode","e",true)]});
+ s.menuIndexes[0]=1;draw();
+}
 function chooseDiscussion(agent,label="Discuss"){
  const q=currentIssue();if(!q)return msg("Select an issue first.");
  const option=(label,shortcut,edit)=>{
@@ -1912,6 +1950,11 @@ async function changeLabels(number,add,remove,sent=()=>{}){
  catch(e){msg("Could not apply labels: "+clip(e.stderr||e.message,70));}
 }
 function cancelLabels(){s.labelPicker=null;mainMenu();}
+function askStop(){
+ const q=currentIssue(),r=q&&[...s.runners.values()].find(x=>x.issue===q.number&&["running","reviewing","discussing"].includes(x.status));
+ if(!r)return msg("No local agent active for selected issue.");
+ confirmFirst({title:"Stop "+providerName(runtimeProvider(r.agent))+" on issue #"+q.number+"?"+(r.kind==="work"?" Its work is kept.":""),label:"Stop",run:()=>stop(q)});
+}
 function stop(q=currentIssue()){
  const r=q&&[...s.runners.values()].find(x=>x.issue===q.number&&["running","reviewing","discussing"].includes(x.status));if(!r)return msg("No local agent active for selected issue.");
  try{r.status="stopping";r.job?.stopping();cancelAgent(r.job?.status().child??r.pid,runtimeProvider(r.agent)).catch(e=>msg("Agent cancellation: "+e.message));if(process.platform!=="win32")process.kill(-r.pid,"SIGTERM");else r.child.kill("SIGTERM");msg("Stop requested.");setTimeout(()=>{if(r.status==="stopping")try{if(process.platform!=="win32")process.kill(-r.pid,"SIGKILL");else r.child.kill("SIGKILL");}catch{}},5000).unref();}catch(e){r.status=r.kind==="review"?"reviewing":"running";msg(e.message);}
@@ -2099,7 +2142,8 @@ function wheel(lines,row){
 const onInput=withWheel(key,wheel);
 let pt,mt,ct;
 const sampleAll=()=>{void sample();if(pullsOpen())void pullList.app.sample();};
-const refreshContainers=()=>{void refreshContainerStatuses();if(pullsOpen())void pullList.app.poll();};
+// The pull requests read the agents by themselves, with their sign-in.
+const refreshContainers=()=>{if(!pullsOpen())return void refreshContainerStatuses();void refreshBlender();void pullList.app.poll();};
 // Hands the terminal to another program (shell, discussion, setup) and back.
 // The other program starts on a clear screen, so its output never mixes with the
 // console. Resuming resets the screen writer so the next frame repaints every row.

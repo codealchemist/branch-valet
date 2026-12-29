@@ -303,9 +303,32 @@ test('the menus of the three views follow the same rules',async t=>{
  // The same action has one key and one name, and comes in the same order.
  const shared=['o Open on GitHub','m Stats','r Refresh','q Quit'];
  for(const view of ['issues','pulls'])assert.deepEqual(items[view].map(({k,label})=>k+' '+label).filter(text=>shared.includes(text)),shared,view);
- assert.deepEqual(items.releases.map(({k,label})=>k+' '+label).slice(-2),shared.slice(-2));
- const order=view=>items[view].map(({k})=>k).filter(k=>['v','Space','l','f','o','m','r','q'].includes(k));
+ assert.deepEqual(items.releases.map(({k,label})=>k+' '+label).filter(text=>shared.includes(text)),shared.slice(-2));
+ // The agents are the last row, with their state in the button.
+ for(const [view,list] of Object.entries(items))assert.deepEqual(list.slice(-2).map(({k,label})=>k+' '+label.split(' · ')[0]),['c claude','C codex'],view);
+ assert.equal(new Set(Object.values(menus).map(text=>text.split('\n').find(line=>/claude · /.test(line)).trim())).size,1,'the same row in every view');
+ const order=view=>items[view].map(({k})=>k).filter(k=>['v','D','Space','l','f','o','m','r','q'].includes(k));
  assert.deepEqual(order('pulls'),order('issues'));
+
+ // The menu of an agent: the same keys, names and reasons, and a question before it stops.
+ s.containerStates={[claude]:{agent:'running',proxy:'running'},[codex]:{agent:'running',proxy:'running'}};s.claudeAuthReady=true;s.codexAuthReady=false;
+ t.after(()=>{s.containerStates={};s.claudeAuthReady=s.codexAuthReady=null;s.menuMode='main';});
+ const shown=text=>[...text.matchAll(/\[(Esc|.)\] (.+?)(?= {2}|$)/gm)].map(([,k,label])=>k+' '+label.replace(/ ›$/,'')).filter(text=>!text.startsWith('w '));
+ const under=text=>{const lines=plain(text).split('\n');return lines.slice(lines.findLastIndex(line=>line.startsWith('─')));};
+ const agentMenus={},questions={};
+ const states=()=>{s.containerStates={[claude]:{agent:'running',proxy:'running'},[codex]:{agent:'running',proxy:'running'}};s.claudeAuthReady=true;s.codexAuthReady=false;};
+ for(const [view,k] of [['pulls','2'],['releases','3'],['issues','1']]){
+  const press=k=>s.review?s.review.app.key(k):key(k);
+  await press(k);if(view==='pulls')await s.review.app.poll();
+  const frame=()=>{states();return under(s.review?s.review.app.render(400,40):footerLines(400).join('\n'));};
+  states();press('C');agentMenus[view]=shown(frame().join('\n'));assert.match(frame()[0],/Codex containers/);
+  press('2');questions[view]=shown(frame().join('\n')).slice(0,2);assert.match(frame()[0],/Codex containers/);
+  press('\r');assert.deepEqual(shown(frame().join('\n')),agentMenus[view],'Enter goes back in '+view);
+  press(esc);
+ }
+ const wanted=['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','Esc Back','c claude · RUNNING','C codex · RUNNING · sign in'];
+ assert.deepEqual(agentMenus,{pulls:wanted,releases:wanted,issues:wanted});
+ assert.deepEqual(questions,{pulls:['Esc Back','y Stop containers'],releases:['Esc Back','y Stop containers'],issues:['Esc Back','y Stop containers']});
  const keys=Object.values(help).map(line=>line.replace(/^↑↓ \S+/,''));
  assert.equal(new Set(keys).size,1);assert.match(keys[0],/1 2 3 views$/);
 });

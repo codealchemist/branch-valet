@@ -2,7 +2,7 @@
 // the earlier ones with their notes. It only shows and asks. The work is in release.mjs.
 import {stripVTControlCharacters} from 'node:util';
 import wrapAnsi from 'wrap-ansi';
-import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,actionLines,listHelp} from './dashboard.mjs';
+import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,actionLines,agentRow,containerLabel,listHelp,nextRow,scrollHelp} from './dashboard.mjs';
 import {duration,flowLines,nowLine} from './flow.mjs';
 import {markdown} from './markdown.mjs';
 import {clean,providerName} from './pr-model.mjs';
@@ -64,9 +64,10 @@ export function releaseSteps(state,row){
 }
 
 // app: see release-console.mjs. header() gives what headerLines() needs. jobs() lists the
-// jobs of the running release in the shared scheduler. go(where) changes the view.
-export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],waiting=()=>'',system=()=>'',paint=()=>{},open=()=>{},go=()=>{},leave=()=>go('issues'),jump=()=>{},quit=()=>{},ask=api,now=Date.now,read=()=>readReleases(repo,ask)}){
-  const s={index:0,scroll:0,full:false,reading:false,notes:null,menu:null,picker:null,column:0,message:'',loading:false,updated:'not read yet',error:'',remote:null,paneTop:0,page:8};
+// jobs of the running release in the shared scheduler. go(where) changes the view. agents:
+// {items(): their row, menu(agent): its two rows, title(agent), state(agent), blender()}.
+export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],waiting=()=>'',system=()=>'',paint=()=>{},open=()=>{},go=()=>{},leave=()=>go('issues'),jump=()=>{},quit=()=>{},agents,ask=api,now=Date.now,read=()=>readReleases(repo,ask)}){
+  const s={index:0,scroll:0,full:false,reading:false,notes:null,menu:null,picker:null,reader:null,column:0,message:'',loading:false,updated:'not read yet',error:'',remote:null,paneTop:0,page:8};
   let readAt=0;
   async function refresh(force=false){
     // Each refresh of the issues calls this. Releases change rarely.
@@ -109,10 +110,40 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     s.menu={title:'Who writes the notes?',items:app.agents().map(({name,reason},i)=>({shortcut:String(i+1),label:providerName(name)+(reason?' · '+reason:name===app.agent()?' · last choice':''),disabled:Boolean(reason),reason,
       run(){s.menu=null;s.column=0;s.notes=null;app.prepare({agent:name});reload();}}))};
   }
-  // Like the other views: first what acts on the selected release, then the rest. The views
-  // are only on the first line of the screen.
+  const closeMenu=()=>{s.menu=s.menu?.parent||null;s.column=0;};
+  function openAgent(agent){
+    const parent=s.menu?.agent||s.menu?.ask?s.menu.parent:s.menu;
+    s.menu={agent,title:agents.title(agent),rows:()=>agents.menu(agent),parent:parent?.agent?parent.parent:parent};s.reader=null;s.column=0;paint();
+  }
+  // A question that Enter answers with Back.
+  function question(title,{label,text,run}){
+    s.menu={title,ask:text,parent:s.menu,items:[{shortcut:'Esc',label:'Back',run:closeMenu},{shortcut:'y',label,run(){closeMenu();return run();}}]};s.column=0;s.message='';paint();
+  }
+  // Only while the menu of that agent is open. False when nobody would see the question.
+  function askAgent(agent,asked){
+    if(s.menu?.agent!==agent)return false;
+    question(asked.label,asked);return true;
+  }
+  // A text over the lower pane, such as the details of the containers of an agent.
+  async function showText(title,read){
+    const reader=s.reader={title,text:'Loading…'};s.scroll=0;paint();
+    try{reader.text=await read();}catch(error){reader.text=one(error.message);}
+    paint();
+  }
+  // Like the other views: first what acts on the selected release, then the rest, with the
+  // agents last. The views are only on the first line of the screen.
   function groups(){
-    if(s.menu)return [[...s.menu.items,{shortcut:'Esc',label:'Back',run(){s.menu=null;s.column=0;}}]];
+    const list=options(),row=s.reader||s.picker?[]:(agents?.items()||[]).map(({action,...item})=>({...item,run:action}));
+    return row.length?[...list,row]:list;
+  }
+  function options(){
+    if(s.reader)return [[{shortcut:'Esc',label:'Back',run(){s.reader=null;s.column=s.scroll=0;}}]];
+    if(s.menu?.ask)return [s.menu.items];
+    if(s.menu?.rows){
+      const [power,rest]=s.menu.rows().map(items=>items.map(({action,...item})=>({...item,run:action})));
+      return [power,[...rest,{shortcut:'Esc',label:'Back',run:closeMenu}]];
+    }
+    if(s.menu)return [[...s.menu.items,{shortcut:'Esc',label:'Back',run:closeMenu}]];
     if(s.picker)return [[{shortcut:'Enter',label:'Use v'+s.picker.text(),disabled:Boolean(s.picker.problem()),reason:s.picker.problem(),run:()=>applyVersion(s.picker.text())},
       ...(selected().chosen?[{shortcut:'c',label:'Calculated version',run:()=>applyVersion('auto')}]:[]),{shortcut:'Esc',label:'Leave it as it was',run(){s.picker=null;}}]];
     const row=selected(),paused=app.busy(),off=reason=>({disabled:Boolean(reason),reason}),act=(shortcut,label,run,reason='')=>({shortcut,label,run,...off(reason)});
@@ -121,7 +152,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       if(saved().held)list.push(act('t','Tag it anyway',()=>{app.tag();reload();},paused||(row.working?'A release is running.':'')));
       else if(!row.working)list.push(act('w',row.failed?'Try again':row.pr?'Update':'Prepare release',chooseAgent,paused));
       if(row.changeable||row.pr&&row.working)list.push(act('v','Change version',chooseVersion,paused||(row.working?'Wait until the release is ready.':'')));
-      if(row.working)list.push(act('s','Stop',()=>Promise.resolve(app.stop()).then(reload),app.canStop()?'':'It is already changing GitHub.'));
+      if(row.working)list.push(act('s','Stop',()=>question('Stop',{label:'Stop',text:'Stop the release that is running? Nothing was changed on GitHub yet.',run:()=>Promise.resolve(app.stop()).then(reload)}),app.canStop()?'':'It is already changing GitHub.'));
     }
     if(row.current?row.body:saved().history?.[row.version]?.run)list.push(act('n',showsNotes(row)?'Steps':'Notes',()=>{s.notes=!showsNotes(row);s.scroll=0;}));
     const link=row.url?[act('o',row.current?'Open PR #'+row.pr:'Open on GitHub',()=>open(row.url))]:[];
@@ -141,29 +172,30 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       s.picker.key(k);return paint();
     }
     if(k==='\x1b'){
-      if(s.menu){s.menu=null;s.column=0;}
+      if(s.reader){s.reader=null;s.column=s.scroll=0;}
+      else if(s.menu)closeMenu();
       else if(s.reading)s.reading=false;
       else if(s.full)s.full=false;
       else return leave();
       return paint();
     }
     if(k==='\x1b[D'||k==='\x1b[C'){s.column=(Math.min(s.column,list.length-1)+(k==='\x1b[D'?list.length-1:1))%list.length;return paint();}
-    if((k==='\t'||k==='\x1b[Z')&&!s.menu){const first=groups()[0].length;s.column=s.column<first?first:0;return paint();}
+    if(k==='\t'||k==='\x1b[Z'){s.column=nextRow(groups(),s.column,k==='\t'?1:-1);return paint();}
     const pressed=k==='\r'?list[Math.min(s.column,list.length-1)]:list.find(item=>item.shortcut===k);
     if(pressed)return press(pressed);
-    if(s.menu)return;
-    if(k==='v')return say(selected().current?'There is no open release whose version could change.':'v'+selected().version+' is already released. Only the open release can change its version.');
-    if(/^[1234]$/.test(k))return go(k);
-    if(k==='g')return jump();
-    if(k==='z'){s.reading=!s.reading;return paint();}
-    const pane=s.reading||s.full,page={'\x1b[5~':-s.page,'\x1b[6~':s.page,...(pane?{' ':s.page,'\x1b[H':-Infinity,'\x1b[F':Infinity}:{})}[k];
+    if(s.menu&&!s.reader)return;
+    if(k==='v'&&!s.reader)return say(selected().current?'There is no open release whose version could change.':'v'+selected().version+' is already released. Only the open release can change its version.');
+    if(!s.reader&&/^[1234]$/.test(k))return go(k);
+    if(!s.reader&&k==='g')return jump();
+    if(!s.reader&&k==='z'){s.reading=!s.reading;return paint();}
+    const pane=s.reading||s.full||s.reader,page={'\x1b[5~':-s.page,'\x1b[6~':s.page,...(pane?{' ':s.page,'\x1b[H':-Infinity,'\x1b[F':Infinity}:{})}[k];
     const step={'\x1b[A':-1,k:-1,'\x1b[B':1,j:1}[k];
     if(page===undefined&&step&&!pane)return move(step);
     if(page??step){s.scroll=Math.max(0,s.scroll===Infinity?Infinity:s.scroll+(page??step));if(page===-Infinity)s.scroll=0;paint();}
   }
   function wheel(lines,row){
     if(s.picker)return;
-    if(!s.full&&row<=s.paneTop)return move(wheelRows(lines));
+    if(!s.full&&!s.reader&&!s.menu&&row<=s.paneTop)return move(wheelRows(lines));
     s.scroll=Math.max(0,s.scroll+lines);paint();
   }
 
@@ -199,17 +231,33 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       ...(run?[...wrap('Notes by '+providerName(run.agent)+' · prepared in '+duration((run.steps.pull?.ended||run.ended||run.started)-run.started)+(run.steps.tests?.detail?' · tests: '+one(run.steps.tests.detail):''),width)]:[]),
       '',...(row.notes?markdown(clean(row.notes),width):[row.only?'This version only has a tag on GitHub, without notes.':'This release has no notes.'])];
   }
+  const path=menu=>[...(menu.parent?path(menu.parent):[]),menu.title];
+  // The last line while there is no message, never empty.
+  function hint(row,item){
+    if(s.reader)return 'Esc returns to the previous menu.';
+    if(s.picker)return s.picker.text()!==row.version&&s.picker.problem()||'Enter uses this version for the release.';
+    if(item.reason)return item.reason;
+    if(s.menu)return s.menu.ask||(s.menu.agent?s.menu.agent+' · '+containerLabel(agents.state(s.menu.agent))+' · Esc back':s.menu.title);
+    if(s.error)return 'Could not read the releases · '+s.error;
+    if(!row.current)return 'This version is already released. Press o to open it on GitHub.';
+    if(saved().held)return 'Press t to tag the version that is merged.';
+    if(row.working)return 'The release is running. Its steps are above.';
+    if(row.failed)return 'Press w to try again.';
+    return row.pr?'Merge pull request #'+row.pr+' on GitHub to release it. Press o to open it.':'Press w to prepare the next release.';
+  }
   function render(width,height){
     width=Math.max(1,width);
     const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),parts=groups(),items=parts.flat();
     s.column=Math.min(s.column,items.length-1);
-    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.full?'f/Esc show list':'z/Esc choose release'):listHelp('release',{views:header().tabs?.items.length,submenu:Boolean(s.menu)});
+    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':s.reader?scrollHelp('Esc back'):s.menu?listHelp('release',{submenu:true}):s.reading||s.full?scrollHelp(s.full?'f/Esc show list':'z/Esc choose release'):listHelp('release',{views:header().tabs?.items.length});
     let before=0;
-    const drawn=actionLines(parts.map(part=>{
+    const agentItems=agents?.items()||[],onRow=agentItems.length&&!s.reader&&!s.picker,at=items.length-agentItems.length;
+    const drawn=actionLines((onRow?parts.slice(0,-1):parts).map(part=>{
       const at=(s.picker?0:s.column)-before;before+=part.length;
       return {index:part[at]?at:0,buttons:part.map((item,i)=>menuButton({...item,label:item.label+(item.disabled&&!s.menu&&!s.picker?' · not now':'')},i===at))};
     }),width,height,measure);
-    const footer=[menuDivider(width,s.menu?[s.menu.title]:s.picker?['Version of the open release']:[]),...drawn,help,s.message||(s.error?'Could not read the releases · '+s.error:(s.picker?s.picker.text()!==row.version&&s.picker.problem():items[s.column].reason)||'')]
+    if(agentItems.length)drawn.push(...agentRow(agentItems,{index:onRow?s.column-at:-1,width,measure,blender:agents.blender(),plain:!onRow}));
+    const footer=[menuDivider(width,s.reader?[s.reader.title]:s.menu?path(s.menu):s.picker?['Version of the open release']:[]),...drawn,help,s.message||hint(row,items[s.column])]
       .map((line,i,all)=>footerRow(fitWidth(line,width),width,i===all.length-1));
     const out=headerLines({update:updateNotice(),...header(),title:'Releases  '+repo,running:running(),wait:waiting(),system:system(),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width);
     if(!s.full){
@@ -231,9 +279,9 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       for(const line of containers())out.push(color(fitWidth('       '+line,width),'33'));
       out.push('');
     }
-    const room=Math.max(1,height-out.length-footer.length),lines=s.picker?s.picker.lines():pane(row,steps,Math.max(8,width-2)),end=Math.max(0,lines.length-room);
+    const room=Math.max(1,height-out.length-footer.length),lines=s.reader?wrap(s.reader.text,Math.max(8,width-2)):s.picker?s.picker.lines():pane(row,steps,Math.max(8,width-2)),end=Math.max(0,lines.length-room);
     s.scroll=Math.min(s.scroll,end);s.paneTop=captionAt;s.page=Math.max(1,room-1);
-    const caption=' Release '+name+' · '+(s.picker?'version':showsNotes(row)&&(!row.current||row.body)?'notes':'steps')+(end?' · '+(s.scroll+1)+'–'+Math.min(lines.length,s.scroll+room)+' of '+lines.length:'')+' ',left=Math.max(0,Math.floor((width-caption.length)/2));
+    const caption=(s.reader?' '+s.reader.title:' Release '+name+' · ')+(s.reader?'':s.picker?'version':showsNotes(row)&&(!row.current||row.body)?'notes':'steps')+(end?' · '+(s.scroll+1)+'–'+Math.min(lines.length,s.scroll+room)+' of '+lines.length:'')+' ',left=Math.max(0,Math.floor((width-caption.length)/2));
     out[captionAt]=color(fitWidth('─'.repeat(left)+caption+'─'.repeat(Math.max(0,width-left-caption.length)),width),s.reading?'30;103':'90');
     out.push(...lines.slice(s.scroll,s.scroll+room).map(line=>'  '+line));
     while(out.length<height-footer.length)out.push('');
@@ -241,5 +289,5 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
   }
   const running=()=>Boolean(app.working()||s.loading||header().jobs.length);
   app.onEnd?.(()=>{reload();void refresh(true);});
-  return {s,key,wheel,render,running,refresh,rows,count,say,buttons};
+  return {s,key,wheel,render,running,refresh,rows,count,say,buttons,openAgent,askAgent,showText};
 }

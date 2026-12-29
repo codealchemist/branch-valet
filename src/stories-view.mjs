@@ -4,7 +4,7 @@
 import stringWidth from 'string-width';
 import {stripVTControlCharacters} from 'node:util';
 import wrapAnsi from 'wrap-ansi';
-import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,actionLines,listHelp} from './dashboard.mjs';
+import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,actionLines,listHelp,scrollHelp} from './dashboard.mjs';
 import {markdown} from './markdown.mjs';
 import {decided} from './outbox.mjs';
 import {clean} from './pr-model.mjs';
@@ -119,6 +119,9 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
 
   const wrap=(text,width)=>wrapAnsi(clean(text),Math.max(8,width),{hard:true}).split('\n');
   const shown=text=>text.replace(/^<!--.*?-->\n/,'');
+  // The last line while there is nothing else to say, never empty.
+  const hint=row=>s.asking?'Press y to create them on GitHub, or Esc to go back.':!row?app.s.rows?'There are no stories yet.':'Reading the stories.':
+    row.issue?'Press o to open the issue of this story.':row.can?'Press p to create the issue, or Space to select more stories first.':whyNot(row);
   const labels=row=>row.state==='ready'?'status:ready':'none, because '+(row.after?'story '+row.after+' comes first':'it is not ready');
   function question(width){
     const list=s.asking.map(({number})=>rows().find(row=>row.number===number)).filter(Boolean),start=list.filter(row=>row.state==='ready');
@@ -147,13 +150,13 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
     const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),parts=groups(),items=parts.flat();
     s.column=Math.min(s.column,items.length-1);
     const top=header(),views=top.tabs?.items.length;
-    const help=s.asking?'↑↓ scroll   ←→ move   Enter select   Esc back':s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.full?'f/Esc show list':'z/Esc choose story'):listHelp('story',{views});
+    const help=s.asking?'↑↓ scroll   ←→ move   Enter select   Esc back':s.reading||s.full?scrollHelp(s.full?'f/Esc show list':'z/Esc choose story'):listHelp('story',{views});
     let before=0;
     const drawn=actionLines(parts.map(part=>{
       const at=s.column-before;before+=part.length;
       return {index:part[at]?at:0,buttons:part.map((item,i)=>menuButton({...item,label:item.label+(item.disabled?' · not now':'')},i===at))};
     }),width,height,measure);
-    const note=s.message||app.s.busy||(app.s.error?'Could not read the stories · '+app.s.error:items[s.column].reason)||app.s.problems[0]||'';
+    const note=s.message||app.s.busy||(app.s.error?'Could not read the stories · '+app.s.error:items[s.column].reason)||app.s.problems[0]||hint(row);
     const footer=[menuDivider(width,s.asking?['Create '+issues(s.asking.length)+' in '+repo+'?']:[]),...drawn,help,note].map((line,i,all)=>footerRow(fitWidth(line,width),width,i===all.length-1));
     const out=headerLines({update:updateNotice(),...top,title:'Stories  '+repo+(chosen.size?'  |  '+chosen.size+' selected':''),running:running(),wait:waiting(),system:system(),updated:app.s.at?new Date(app.s.at).toLocaleTimeString():'not read yet',polling:Boolean(app.s.loading),frame:loadingFrame(),limit:height<24?1:3},width);
     if(!s.full&&!s.asking&&list.length){

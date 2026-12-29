@@ -34,7 +34,7 @@ export async function ready(provider){
   if(state.other)throw Error('The '+provider+' container belongs to '+state.other+'. Press '+key+' then 1 to start a clean one.');
   if(state.outdated)throw Error('Restart the outdated '+provider+' container first.');
   if(state.auth===null)throw Error(noAnswer(provider));
-  if(!state.auth)throw Error('Press '+key+' then 5 to set up '+provider+' sign-in.');
+  if(!state.auth)throw Error('Press '+key+' then 6 to set up '+provider+' sign-in.');
 }
 export function interactive(file,args,env=process.env){
   return new Promise((resolve,reject)=>{

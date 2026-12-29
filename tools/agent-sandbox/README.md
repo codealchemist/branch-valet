@@ -20,7 +20,7 @@ For Codex, start the headless ChatGPT sign-in from an interactive terminal.
 
 The script runs `codex login --device-auth` inside a container. Open the displayed URL, sign in with the same ChatGPT account, and enter the one-time code. Device code sign-in may need to be enabled in your ChatGPT security settings. The credentials stay in Docker's named volume `branch-valet-codex-auth` (or the volume named by `CODEX_AUTH_VOLUME`); they are never mounted from the host filesystem. Keep that volume private. To remove the saved sign-in, remove that volume with `docker volume rm branch-valet-codex-auth` after stopping agent runs.
 
-Press **c** for Claude or **C** for Codex in either console. Sign-in is **6** in the Issues console and **5** in PR Dispatcher. Use **1** to start the agent and proxy. [`branch-valet setup`](../../docs/first-run.md) does all of this for you.
+Press **c** for Claude or **C** for Codex in either console. Use **6** to sign in and **1** to start the agent and proxy. [`branch-valet setup`](../../docs/first-run.md) does all of this for you.
 
 The following direct launcher examples use the host's GitHub CLI token. They start real implementation work outside the issue scheduler. Replace the repository and number before use.
 

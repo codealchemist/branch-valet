@@ -30,11 +30,12 @@ Below the list is the selected release:
 | **↑** / **↓** | Choose a release. **z** gives the arrows to the pane below, and **PgUp** / **PgDn** and the wheel scroll it |
 | **w** | Prepare the release, bring the open one up to date or try again. Then **1** for Claude or **2** for Codex. An agent that cannot work now says why |
 | **v** | [Change the version](#change-the-version) of the open release |
-| **s** | Stop. Possible until the pull request is written. Finished notes are kept |
+| **s** | Stop, after **y**. Possible until the pull request is written. Finished notes are kept |
 | **t** | Tag a merged release that [was held](#when-it-stops) |
 | **n** | Switch between steps and notes |
 | **o** | Open the pull request or the release on GitHub |
 | **f** | Full screen |
+| **c** / **C** | Claude / Codex containers, with the [same menu](../README.md#keyboard-reference) as in the issues |
 | **r** | Read the releases from GitHub again |
 
 Updates that start by themselves use the agent of the last time.

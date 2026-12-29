@@ -170,10 +170,17 @@ test('standalone container controls work without PRs and require stop confirmati
  await app.refresh();
  await app.poll();
  const screen=stripVTControlCharacters(app.render(100,25));
- assert.match(screen,/Claude RUNNING · Signed in/);
- assert.match(screen,/Codex RUNNING · Setup needed/);
- for(const key of ['C','5','1','2'])await app.key(key);
- assert.deepEqual(calls,[['codex','setup'],['codex','start']]);
+ assert.match(screen,/\[c\] claude · RUNNING +\[C\] codex · RUNNING · sign in/);
+ for(const key of ['C','6','1','2'])await app.key(key);
+ assert.deepEqual(calls,[['codex','setup']]);
+ assert.match(app.s.message,/already running/);
+ // The names and keys of the issues, and Enter answers the question with Back.
+ const buttons=()=>[...stripVTControlCharacters(app.render(400,25)).matchAll(/\[(Esc|.)\] (.+?)(?= {2}|$)/gm)].map(([,k,label])=>k+' '+label.replace(/ ›$/,''));
+ assert.deepEqual(buttons().slice(0,2),['Esc Back','y Stop containers']);
+ await app.key('\r');assert.equal(calls.length,1);
+ assert.deepEqual(buttons(),['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','Esc Back','c claude · RUNNING','C codex · RUNNING · sign in']);
+ assert.match(stripVTControlCharacters(app.render(400,25)),/‹ \[1\] Start containers ›[\s\S]*already running\.\s*$/,'the first option is chosen, and the last line says why it is off');
+ await app.key('2');
  await app.key('y');
  assert.deepEqual(calls.at(-1),['codex','stop']);
  await app.key('\x1b');
@@ -181,7 +188,7 @@ test('standalone container controls work without PRs and require stop confirmati
  app.s.busy.set('claude',{role:'review',number:2});
  await app.key('2');
  await app.key('y');
- assert.equal(calls.length,3);
+ assert.equal(calls.length,2);
 });
 test('failed shared login check blocks assignment before dispatch',async()=>{
  const pr=make();
@@ -280,17 +287,18 @@ test('send back defaults to the implementation agent and overrides last one run'
 });
 
 test('menu divider identifies the selected provider and nested action until Esc',async()=>{
- const app=createConsole({repo,posts:fakePosts(repo),git:{list:async()=>[]},paint(){},manage(){},status:async()=>({})});
+ const app=createConsole({repo,posts:fakePosts(repo),git:{list:async()=>[]},paint(){},manage(){},status:async()=>({agent:'running',proxy:'running'})});
+ await app.poll();
  const screen=()=>stripVTControlCharacters(app.render(42,16));
  for(const [key,name] of [['c','Claude'],['C','Codex']]){
    await app.key(key);
-   assert.ok(screen().includes('─ '+name+' ─'));
+   assert.ok(screen().includes('─ '+name+' containers ─'));
    app.key('2');
-   assert.ok(screen().includes(name+' › Stop'));
+   assert.ok(screen().includes(name+' containers › Stop containers'));
    app.key('\x1b');
-   assert.ok(screen().includes('─ '+name+' ─'));
+   assert.ok(screen().includes('─ '+name+' containers ─'));
    app.key('\x1b');
-   assert.ok(!screen().includes('─ '+name+' ─'));
+   assert.ok(!screen().includes('─ '+name+' containers ─'));
  }
 });
 

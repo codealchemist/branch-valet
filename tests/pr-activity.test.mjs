@@ -102,16 +102,16 @@ test('stale stats are cleared after failure and polling cannot overlap',async()=
   assert.match(screen(),/CPU —/);
 });
 
-test('active provider controls expose inspection only and never stop a shared session',async()=>{
+test('the controls of a working agent dim what would stop it and never stop a shared session',async()=>{
   const calls=[];
   const {app,screen}=await setup({manage:async(p,action)=>{calls.push(action);return 'ok';}});
   app.s.busy.set('claude',{role:'review',number:7});
   await app.key('c');
   assert.match(screen(),/\[3\] Details/);
-  assert.match(screen(),/\[6\] Activity/);
-  assert.doesNotMatch(screen(),/\[2\] Stop|\[5\] Setup/);
+  assert.match(screen(),/\[2\] Stop containers[\s\S]*\[5\] Agent activity/);
   await app.key('2');await app.key('y');assert.deepEqual(calls,[]);
-  await app.key('6');assert.deepEqual(calls,['activity']);
+  assert.match(app.s.message,/Claude is working/);
+  await app.key('5');assert.deepEqual(calls,['activity']);
 });
 
 test('stats toggles are local to the console and avoid hidden Docker sampling',async()=>{

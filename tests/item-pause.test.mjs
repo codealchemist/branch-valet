@@ -178,3 +178,16 @@ test('the PR steps of an issue show the review and the checks that this console 
   pullWork.busy.set('codex test 7',{provider:'codex',number:7,role:'test',phase:'Running tests',started:Date.now()});
   assert.match(steps(),/Tests +Running tests · 0:/);
 });
+
+test('D asks for the mode and the agent of a discussion on any issue, and s asks before it stops an agent',()=>{
+  s.review=null;s.menuMode='main';s.menuRow=0;s.menuIndexes=[0,0,0];s.sel=0;s.paused=false;s.runners.clear();
+  s.issues=[{number:42,title:'T',labels:[{name:'status:ready'}]}];
+  const labels=()=>menuRows()[0].map(item=>item.shortcut+' '+item.label);
+  assert.ok(labels().includes('D Discuss'));
+  key('D');assert.deepEqual(labels(),['Esc Back','1 Read-only','e Edit mode']);assert.equal(s.menuIndexes[0],1);
+  key('e');assert.deepEqual(labels(),['Esc Back','1 Claude','2 Codex']);assert.match(s.confirm.title,/issue #42 · edit mode/);
+  key('\x1b');assert.equal(s.menuMode,'main');
+  const runner={issue:42,agent:'agent:claude',kind:'work',status:'running',started:Date.now()};s.runners.set(1,runner);
+  key('s');assert.match(s.confirm.title,/^Stop Claude on issue #42\?/);assert.deepEqual(labels(),['Esc Back','y Stop']);
+  key('\r');assert.equal(s.menuMode,'main');assert.equal(runner.status,'running');s.runners.clear();s.issues=[];
+});

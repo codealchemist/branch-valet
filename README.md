@@ -104,7 +104,7 @@ All the work happens in the Issues console. Navigate between its views with **1*
 
 If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
-In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Press **r** there to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **5** in the PR list or **6** in the issue list to sign in. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
+In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Press **r** there and confirm with **y** to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **6** to sign in. The row of the agents, with the state of each one, and its menu are the same in the issues, the pull requests and the releases. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
 
 > [!WARNING]
 > **Each provider runs in one agent container, for one repository at a time.** When you start a provider from a console of another repository, BranchValet destroys that container and its volumes and starts a clean one, so no checkout, cache or conversation carries over. Only the provider sign-in is kept, in a separate volume that every repository shares. BranchValet asks first only if there is agent work that is not on this computer yet. Inside a container, the issues and PRs of one repository are not isolated from each other. See [changing repositories](docs/container-reset.md).
@@ -230,7 +230,7 @@ In the Issues console, a push from this view or from the PR list returns the iss
 
 ### Fix an issue in a discussion
 
-**D** on a held issue, or **W** and then **2** for Claude or **4** for Codex on any issue, starts a discussion in the checkout of the issue. First you choose the mode:
+**D** on any issue starts a discussion in its checkout. First you choose the mode, then the agent. On a held issue the agent is the one that worked on it. **W** and then **2** for Claude or **4** for Codex does the same, with the agent first. The modes are:
 
 - **1** **Read-only:** the agent reads the code and answers. It cannot change files, commit or publish.
 - **e** **Edit mode:** the agent can also change files, run checks, merge the base branch to resolve conflicts and commit. It cannot reach GitHub.
@@ -270,10 +270,10 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
 | **Space** | [Pause](#pause-an-issue-or-pr) the selected issue, or resume it, after **y** | Same, for the PR and its issue. PR Dispatcher has no pause |
 | **A** | Pause all, so that no new work starts, or resume, after **y** | — |
-| **s** | Stop the agent of the issue | — |
+| **s** | Stop the agent of the issue, after **y** | — |
 | **W** | Agents: **1** work or **2** discussion with Claude, **3** work or **4** discussion with Codex | — |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
-| **D** / **R** | **D** in a review: discuss it, read-only or in edit mode. **D** on a held issue: [fix it in a discussion](#fix-an-issue-in-a-discussion), read-only or in edit mode | Discuss reviews / send back for fixes |
+| **D** / **R** | **D**: [discuss the issue](#fix-an-issue-in-a-discussion) with an agent, read-only or in edit mode. In a review, it discusses the review | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
 | **f** | Flow of the issue. Press **f** once to open it below the list, again to give it the place of the list, and a third time to close it. **Esc** closes it at any point. It shows every step from ready to merge, the next action, the agent's work and its PR. While something runs, a fixed **Now** line above it says which agent works, on which step and for how long, also after you scroll. While requested changes are addressed, the steps before them that passed take one line. **E** shows them all, and hides them again. The button stays highlighted while it is open. **o** then opens the PR on GitHub | Flow of the PR, with the same three steps: completed steps, history and next actions, and the same **E** |
 | **x** | Fix the conflicts of the issue's PR with the base branch and rerun the checks. Choose the agent, then **P** to push the result or **h** to hold it. The view does not change | Same, for the PR |
@@ -286,7 +286,7 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **e** | Last task output | Local reports for this revision |
 | **S** | [Captures](docs/local-captures.md) of what changed on screen: open their folder or delete them. Only shown when there are any | Same, for the PR |
 | **L** | — | Persistent PR logs |
-| **c** / **C** | Claude / Codex controls | Claude / Codex controls |
+| **c** / **C** | Claude / Codex containers: **1** start, **2** stop, **r** restart, **3** details, **4** shell, **5** agent activity, **6** sign in. Stop and restart ask first | Same, also in the releases |
 | **m** | Stats | Stats |
 | **J** | Shared jobs | Shared jobs |
 | **g** | Go to the running work: the PR or issue of each job in turn | Same. PR Dispatcher only has PR work |

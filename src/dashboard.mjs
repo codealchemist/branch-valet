@@ -103,6 +103,43 @@ export function actionLines(groups,width,height,measure){
 // screen has the numbers of the views, so the menus never repeat them as buttons.
 export const listHelp=(item,{views=true,submenu=false}={})=>'↑↓ '+item+'   Tab rows   ←→ move   Enter select   '+(submenu?'':'z read   ')+'PgUp/PgDn scroll'+(views&&!submenu?'   '+(views===4?'1 2 3 4':'1 2 3')+' views':'')+(submenu?'   Esc back':'');
 
+// The keys while the arrows scroll a pane. close says how to leave it.
+export const scrollHelp=close=>'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+close;
+
+// The row of the agents, the same in every view that has one: the name, the state of its
+// containers and whether it still has to sign in.
+export const agentLabel=(name,state,auth)=>name+' · '+containerLabel(state)+(auth===false?' · sign in':'');
+export function agentRow(items,{index=-1,width,measure,blender='',plain=false}){
+  const labels=[...items.map((item,i)=>plain?item.label:menuButton(item,i===index,true)),...(blender?[plain?'Blender · '+blender:color('Blender · '+blender,'97;45')]:[])];
+  if(!plain&&measure(labels.join(' '))<=width)return [labels.join(' ')];
+  return wrapButtons(plain?labels:labels.map(text=>stripVTControlCharacters(text).trim().replaceAll(' · ',' ')),width,measure);
+}
+
+// What the menu of an agent offers, in two rows and the same in every view. name is the
+// agent as people read it, state its containers, auth true, false or null while nobody knows,
+// changing: they are starting or stopping, working: it has work, output: there is something to
+// read. run(action) does it: start, stop, restart, details, shell, activity or setup.
+export function agentMenu(name,{state,auth=null,changing=false,working=false,output=false},run){
+  const up=state?.agent==='running',some=up||state?.proxy==='running',all=up&&state.proxy==='running';
+  const moves=name+"'s containers are changing.",off='The containers of '+name+' are not running.';
+  const item=(shortcut,label,action,reason='')=>({shortcut,label,disabled:Boolean(reason),reason,action:()=>run(action)});
+  const stops=changing?moves:!some?off:working?name+' is working. Stop its work or wait until it ends.':'';
+  return [
+    [item('1','Start containers','start',changing?moves:all?'The containers of '+name+' are already running.':''),
+      item('2','Stop containers','stop',stops),item('r','Restart containers','restart',stops),item('3','Details','details')],
+    [item('4','Open shell','shell',up?'':off),item('5','Agent activity','activity',output?'':name+' has no output to show yet.'),
+      item('6',!up||auth===null||auth===undefined?'Sign in':auth?'Signed in':'Sign in required','setup',changing?moves:!up?off:auth?name+' is already signed in.':'')]
+  ];
+}
+// The first button of the next row, or of the previous one, for menus with one index over all rows.
+export function nextRow(rows,index,step){
+  const starts=[];let from=0;
+  for(const row of rows){starts.push(from);from+=row.length;}
+  return starts[(starts.findLastIndex(start=>start<=index)+step+rows.length)%rows.length];
+}
+// The question before the containers of an agent stop.
+export const powerQuestion=(name,action)=>action[0].toUpperCase()+action.slice(1)+' the containers of '+name+'? All projects on this computer share them.';
+
 // Restore the footer palette after each individually styled button.
 export function footerRow(line,width,bottom=false){
  if(!useColor)return line;

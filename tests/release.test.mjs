@@ -432,3 +432,21 @@ test('the open release is on top, and only it can change its version',async()=>{
   remote.open=undefined;await view.refresh(true);assert.match(frame(),/Merged or closed/);assert.doesNotMatch(frame(),/\[v\]/);
   for(const [width,height] of [[50,16],[80,24],[160,50]]){const lines=frame(width,height).split('\n');assert.equal(lines.length,height);}
 });
+
+test('the agents have their row in the releases, with a question before one stops and a place for its details',async()=>{
+  const calls=[],entry=(shortcut,label,run)=>({shortcut,label,action:run});
+  const app={saved:()=>({}),reload(){},busy:()=>'',working:()=>false,step:()=>'',outdated:()=>false,canStop:()=>true,agent:()=>'codex',agents:()=>[{name:'codex',reason:''}],prepare(){},tag(){},stop(){},job:()=>null};
+  const view=createReleaseView({repo:'o/r',app,read:async()=>({past:[]}),agents:{items:()=>[{...entry('C','codex · RUNNING',()=>view.openAgent('agent:codex')),ready:true}],title:()=>'Codex containers',state:()=>({agent:'running',proxy:'running'}),blender:()=>'IDLE',
+    menu:agent=>[[entry('2','Stop containers',()=>view.askAgent(agent,{label:'Stop containers',text:'Stop them?',run:()=>calls.push('stop')}))],[entry('3','Details',()=>view.showText('Codex details',async()=>'the image'))]]}});
+  await view.refresh();
+  const frame=()=>view.render(120,30).replace(/\x1b\[[0-9;]*[A-Za-z]/g,''),last=()=>frame().split('\n').at(-1).trim();
+  assert.match(frame(),/\[C\] codex · RUNNING +Blender · IDLE/);assert.equal(last(),'Press w to prepare the next release.');
+  assert.equal(view.askAgent('agent:codex',{label:'x',text:'x',run(){}}),false,'nobody would see it');
+  view.key('C');assert.match(frame(),/─ Codex containers ─[\s\S]*\[2\] Stop containers[\s\S]*\[Esc\] Back/);assert.match(last(),/RUNNING/);
+  view.key('2');assert.equal(last(),'Stop them?');view.key('\r');assert.deepEqual(calls,[]);
+  view.key('2');view.key('y');assert.deepEqual(calls,['stop']);assert.match(frame(),/─ Codex containers ─/);
+  await view.key('3');await new Promise(setImmediate);assert.match(frame(),/ Codex details [\s\S]*the image/);
+  view.key('w');assert.match(frame(),/the image/,'only Esc and scrolling work here');
+  view.key('\x1b');view.key('\x1b');assert.equal(view.s.menu,null);
+  view.key('\t');view.key('\t');view.key('\r');assert.equal(view.s.menu.title,'Codex containers','Tab reaches the agents');
+});

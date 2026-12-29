@@ -15,7 +15,7 @@ import {stripVTControlCharacters} from 'node:util';
 import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
-import {loadingFrame,containerLabel,color,fillWidth,fitWidth,actionLines,listHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
+import {loadingFrame,agentLabel,agentMenu,agentRow,containerLabel,color,fillWidth,fitWidth,actionLines,listHelp,powerQuestion,scrollHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
 import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport} from './test-labels.mjs';
@@ -43,13 +43,14 @@ const pick=(key,title,action)=>({key,title,action});
 // why nothing can start on the PR, reviewRequest(pr): {title, provider, reason, action}|null}.
 // For one PR its review is the home view, under embed.heading. With embed.list it shows
 // all open PRs, plus {jump(): goes to the next running job, header(): {auto, paused, seconds, jobs, error}
-// for the top lines, agentJobs(provider): its work on issues, which takes the same slots, paused(pr), pause(pr): what Space does, as {label, title, reason, run}, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
+// for the top lines, agentJobs(provider): its work on issues, which takes the same slots, agent(provider): what that
+// console knows of the agent, as {state, auth, changing, working, output}, paused(pr), pause(pr): what Space does, as {label, title, reason, run}, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
 // work is what consoles of one process share, so that none starts what another runs.
 // Its leaving is set when quitting had to wait for that work.
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
 // background runs updates and fixes so that they outlive the console, see
 // background-work.mjs. Without it they run in this process.
-export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
+export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,blender=()=>'',runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reading:false,reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
@@ -78,21 +79,27 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   // The flow opens below the list, and f gives it the place of the list. Every
   // other view takes that place at once.
   const listed=()=>!s.overlay||Boolean(s.overlay.flow&&!s.overlay.full);
+  // The flow and the shared jobs only change what is above the menu, as in the issues.
+  const kept=overlay=>Boolean(overlay?.flow||overlay?.jobs);
+  const covered=()=>Boolean(s.overlay&&!kept(s.overlay));
+  const under=()=>kept(s.overlay)?s.overlay:s.overlay?.from||null;
   const reading=()=>s.reading&&listed()&&!s.menus.length;
   let invoking,commands=0;
   const running=()=>Boolean(commands||s.busy.size||embed?.header?.().jobs.length||s.prs.some(pr=>embed?.issueWork?.(pr))||s.loading||s.approval?.running?.()||s.live?.starting);
-  const push=(title,items)=>{if(s.overlay?.review)s.overlay=null;s.menus.push({title,items,parent:invoking?.title||title});s.column=s.row=0;paint();};
+  const push=(title,items,extra)=>{if(s.overlay?.review)s.overlay=null;s.menus.push({title,items,parent:invoking?.title||title,...extra});s.column=s.row=0;paint();};
+  // A question that Enter answers with Back.
+  const ask=(title,label,run,parent=label)=>push(title,[pick('Esc','Back',back),pick('y',label,run)],{ask:title,parent});
   const back=()=>{
     if(s.overlay?.live&&s.live){stopLive();return;}
     if(single&&s.overlay?.review)return embed.close();
     if(fileView()?.reading)return readDiff(false);
     if(reading()&&!s.overlay){s.reading=false;s.message='';paint();return;}
-    if(s.overlay){s.reading=false;s.overlay=s.overlay.from||null;s.column=s.row=s.scroll=0;}
+    if(s.overlay&&!(kept(s.overlay)&&s.menus.length)){s.reading=false;s.overlay=s.overlay.from||null;s.column=s.row=s.scroll=0;}
     else if(s.menus.length){if(fileView())s.scroll=0;s.menus.pop();s.column=s.row=0;}
     else if(embed?.list)return embed.close();
     s.message='';paint();
   };
-  const modal=(title,text,task,actions=[])=>{s.overlay={title,text,task,actions};s.column=s.row=s.scroll=0;paint();};
+  const modal=(title,text,task,actions=[])=>{s.overlay={title,text,task,actions,from:under()};s.column=s.row=s.scroll=0;paint();};
   const fail=err=>show('Error · '+diagnostic(err.message));
   const logErrors=new Map(),history=new Map();
   function record(pr,provider,role,message){
@@ -121,22 +128,19 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     reports:s.reports.get(revision(pr)),jobs:working(pr),pipeline:pipelines.get(pr.number)});
   const flowTitle=pr=>'Flow #'+pr.number+' · '+clean(pr.title).replaceAll('\n',' ');
   function showFlow(pr){
-    s.reading=false;
+    if(s.overlay?.flow)return key('f');
+    s.reading=false;s.overlay=null;
     modal(flowTitle(pr),'');
     s.overlay.flow=pr;
     paint();
   }
-  // The PR's next steps, available without leaving its flow. Actions that open
-  // no view of their own keep the flow on screen, so progress shows in it.
-  function flowActions(overlay,keys='UxuVvRbdLo'){
-    const pr=s.prs.find(item=>item.number===(overlay.flow||overlay.review).number);
+  // The PR's next steps, available without leaving its review.
+  function reviewSteps(overlay,keys){
+    const pr=s.prs.find(item=>item.number===overlay.review.number);
     if(!pr)return [];
     return prActions(pr).filter(item=>keys.includes(item.key)).map(item=>({...item,action:()=>{
-      if(item.key==='o')return item.action();
       s.overlay=null;
       const result=item.action();
-      // The conflict fix returns to this view once you answer.
-      if(item.key==='x'&&s.menus.length)s.menus[0].from=overlay;
       if(!s.overlay&&!s.menus.length&&!s.approval)s.overlay=overlay;
       const link=()=>{if(s.overlay&&s.overlay!==overlay&&['d','L','V'].includes(item.key))s.overlay.from=overlay;};
       link();
@@ -170,11 +174,11 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   // Finished checks take one line while requested changes are addressed.
   function stepsButton(overlay){
     const pr=s.prs.find(item=>item.number===overlay.flow.number)||overlay.flow,steps=stepsFor(pr);
-    return compactSteps(steps)===steps?[]:[pick('E',s.allSteps?'Fewer steps':'All steps',()=>{s.allSteps=!s.allSteps;s.scroll=0;paint();})];
+    return compactSteps(steps)===steps?[]:[{...pick('E',s.allSteps?'Fewer steps':'All steps',()=>{s.allSteps=!s.allSteps;s.scroll=0;paint();}),active:Boolean(s.allSteps)}];
   }
   function reviewActions(overlay){
     const pr=s.prs.find(item=>item.number===overlay.review.number)||overlay.review;
-    return [...flowActions(overlay,single?'UuDxvdL':'UuDRxvdL'),
+    return [...reviewSteps(overlay,single?'UuDxvdL':'UuDRxvdL'),
       pick('o','Sublime',async()=>show(await openText('pr-'+pr.number+'-review',reviewText(pr),'.md'))),
       pick('g','Open on GitHub',()=>open(pr))];
   }
@@ -199,7 +203,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   function logs(pr){
     const events=log.read(pr.number);
     if(logErrors.has(pr.number))events.unshift(logErrors.get(pr.number));
-    const from=s.overlay?.from;
+    const from=under();
     modal('Logs #'+pr.number+' · newest first',events.join('\n\n')||'No recorded events for this PR.');
     Object.assign(s.overlay,{from,reload:()=>logs(pr)});
   }
@@ -249,10 +253,14 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(copilotRequested(pr)||pr.reviews.some(x=>x.commit?.oid===pr.headRefOid&&
        ['copilot','copilot-pull-request-reviewer'].includes(login(x.author))))s.pending.delete(revision(pr));
   }
-  function summary(provider){
-    const state=states[provider];
-    return providerName(provider)+' '+containerLabel(state)+(state?.auth===false?' · Setup needed':state?.auth?' · Signed in':'');
+  const changes={start:'starting','force-start':'starting',stop:'stopping','force-stop':'stopping',restart:'restarting','force-restart':'restarting'};
+  // The state of an agent, with what this console or the Issues console is doing to it.
+  function stateOf(provider){
+    const role=activeJobs().find(([owner,job])=>owner===provider&&changes[job.role])?.[1].role,state=embed?.agent?.(provider).state||states[provider];
+    return role&&!state?.operation?{...state,operation:changes[role]}:state;
   }
+  const agentItems=()=>manage?local.map(provider=>({shortcut:provider==='claude'?'c':'C',label:agentLabel(provider,stateOf(provider),agentFacts(provider).auth),
+    ready:containerLabel(stateOf(provider))==='RUNNING',action:()=>controls(provider)})):[];
   async function operate(provider,action){
     if(action==='details'||action==='activity'){
       return modal(providerName(provider)+' '+action,await manage(provider,action));
@@ -266,21 +274,25 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     }catch(error){
       // Only leftover processes are in the way, not a task.
       // Or the container of another repository has work that is nowhere else.
-      if(error.code===4)return push(clean(withoutStages(error.stderr))+'. Destroy it anyway?',[pick('y','Destroy it and start clean',()=>{back();return operate(provider,'force-start');})]);
+      if(error.code===4)return ask(clean(withoutStages(error.stderr))+'. Destroy it anyway?','Destroy it and start clean',()=>{back();return operate(provider,'force-start');});
       if(!['stop','restart'].includes(action)||error.code!==3)throw error;
-      push(clean(error.stderr).trim()+'. '+providerName(action)+' anyway?',[pick('y','Force '+action,()=>{back();return operate(provider,'force-'+action);})]);
+      ask(clean(error.stderr).trim()+'. '+providerName(action)+' anyway?','Force '+action,()=>{back();return operate(provider,'force-'+action);});
     }finally{
       await check(provider);
       end();paint();
     }
   }
+  function agentFacts(provider){
+    const more=embed?.agent?.(provider),state=stateOf(provider);
+    return {state,auth:more?more.auth:state?.auth,changing:Boolean(state?.operation||more?.changing),working:inUse(provider)||Boolean(more?.working),output:more?more.output:state?.agent==='running'};
+  }
   function controls(provider){
-    const actions=[['1','start'],['2','stop'],['r','restart'],['3','details'],['4','shell'],['5','setup'],['6','activity']];
-    push('Shared '+provider+' containers',actions.map(([key,action])=>pick(key,providerName(action),()=>{
-      if(['stop','restart'].includes(action))return push(providerName(action)+' shared '+provider+' agent and proxy?',[
-        pick('y','Confirm '+action,()=>{back();return operate(provider,action);})]);
-      return operate(provider,action);
-    })).filter(item=>!inUse(provider)||['3','6'].includes(item.key)));
+    const name=providerName(provider),title=name+' containers';
+    // One menu of an agent at a time, over whatever was open.
+    const before=s.menus.findIndex(menu=>menu.agent);
+    if(before>=0)s.menus.length=before;
+    push(title,[],{parent:title,agent:provider,rows:()=>agentMenu(name,agentFacts(provider),action=>
+      ['stop','restart'].includes(action)?ask(powerQuestion(name,action),providerName(action)+' containers',()=>{back();return operate(provider,action);}):operate(provider,action))});
     return check(provider);
   }
   let seq=0;
@@ -501,7 +513,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       const ask=()=>{const now=embed.reviewRequest(pr);return !now||now.reason?show(now?.reason||'The issue is not in review.'):now.action();};
       const choice=(provider,run)=>pick(String(assignments.reviewer.indexOf(provider)+1),providerName(provider),()=>{closeMenu();return run();});
       return pick('v',request.title.split(' · ')[0],()=>{
-        s.overlay=null;
+        s.overlay=under();
         push('Start review on #'+pr.number,[...(request.reason?[]:[choice(request.provider,ask)]),choice('copilot',()=>dispatch(pr,'review','copilot'))]);
       });
     }
@@ -763,7 +775,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       mode('e','Edit mode','edit','development',editBlock(pr))]);
   }
   function fileView(){
-    return !s.overlay && s.menus.at(-1)?.files;
+    return !covered() && s.menus.at(-1)?.files;
   }
   // Arrow keys choose a file, or scroll its diff while reading.
   function readDiff(reading){
@@ -803,7 +815,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   }
   const pipelineTitle=flow=>(flow.actions.includes('sync')?'Fix conflicts':'Push pipeline')+' · #'+flow.pr.number+' · '+(flow.p.sha||flow.pr.headRefOid).slice(0,8);
   function showPipeline(flow){
-    s.overlay={title:pipelineTitle(flow),pipeline:flow};
+    s.overlay={title:pipelineTitle(flow),pipeline:flow,from:under()};
     s.column=s.row=s.scroll=0;paint();
   }
   // resumed is the background job of a console that closed. stay keeps the view.
@@ -914,8 +926,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const agents=conflictAgents(pr),{own,available}=agents;
     if(!available.length)return show((own?providerName(own)+' is busy.':local.length?'Every agent is busy.':'You chose no agent that works on this computer. Add one with branch-valet setup.'));
     const start=(provider,actions)=>{
-      const from=s.menus[0]?.from;
-      closeMenu();s.overlay=from||null;
+      closeMenu();
       return syncPipeline(pr,provider,actions);
     };
     push(conflictTitle(pr),available.map(provider=>pick(String(local.indexOf(provider)+1),agentTitle(provider,agents),()=>{
@@ -1020,7 +1031,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   function proposalMenu(pr){
     const p=workflow(repo,pr.number,true).read().proposal;
     if(!p)return;
-    closeMenu();
+    closeMenu();if(kept(s.overlay))s.overlay=null;
     const title='Review update · #'+pr.number+' '+clean(pr.title)+' · '+p.sha.slice(0,8)+' · '+flowSummary(pipelineSteps(pr,p),{frame:'▶'});
     const act=async action=>{
       if(action==='security')return checkSecurity(pr,p);
@@ -1082,8 +1093,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         const original=pr.owners.length===1?pr.owners[0]:null;
         const choices=local.map((provider,i)=>pick(String(i+1),
           providerName(provider)+(provider===original?' · original':''),
-          ()=>push('Allow '+provider+' to push fixes to #'+pr.number+'?',[
-            pick('y','Start fixes',()=>fix(pr,provider))])));
+          ()=>ask('Allow '+provider+' to push fixes to #'+pr.number+'?','Start fixes',()=>fix(pr,provider),providerName(provider))));
         const index=local.indexOf(original);
         if(index>0)choices.unshift(...choices.splice(index,1));
         push('Address GitHub feedback on #'+pr.number,choices);
@@ -1108,19 +1118,19 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const shots=capturesOf(repo,{pr:pr.number,head:pr.headRefOid});
     if(shots)actions.push(pick('S','Captures',()=>push(shots.text,[
       pick('o','Open folder',()=>{closeMenu();openPage(shots.dir);}),
-      pick('d','Delete',()=>push('Delete the '+shots.text+'?',[pick('y','Delete',()=>{closeMenu();removeCaptures(shots.dir);s.message='Captures deleted.';paint();})]))
+      pick('d','Delete',()=>ask('Delete the '+shots.text+'?','Delete',()=>{closeMenu();removeCaptures(shots.dir);s.message='Captures deleted.';paint();}))
     ])));
     if(startable.includes('test'))actions.push(pick('t',report?.test?'Retest':'Test',()=>choose(pr,'test')));
     if(embed?.pause)actions.push(pauseButton(pr));
     if(!running&&pr.state==='OPEN')actions.push(pick('l','Labels',()=>labels(pr)));
     if(log)actions.push(pick('L','Logs',()=>logs(pr)));
     if(pr.state==='OPEN'&&!pr.isCrossRepository)actions.push(pick('b','Live test',()=>startLive(pr,{kind:'pr',repo,sha:pr.headRefOid,base:pr.baseRefOid})));
-    actions.push(pick('f','Flow',()=>showFlow(pr)),pick('d','Diff',async()=>{
+    actions.push({...pick('f','Flow',()=>showFlow(pr)),active:Boolean(s.overlay?.flow)},...(s.overlay?.flow?stepsButton(s.overlay):[]),pick('d','Diff',async()=>{
       modal('Diff #'+pr.number,await checkedDiff(pr,diffText));s.overlay.diff=true;paint();
     }),pick('o','Open on GitHub',()=>open(pr)));
     return actions;
   }
-  const usable=items=>new Set(items.filter(item=>!item.disabled?.()).map(item=>item.key));
+  const usable=items=>new Set(items.filter(item=>!off(item)).map(item=>item.key));
   // Says where the newest commits are and which keys act on them.
   function nextStep(pr,keys){
     const p=workflow(repo,pr.number,true).read().proposal;
@@ -1139,17 +1149,42 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   // Asks with y. The paused item is the PR together with its issue.
   function pauseButton(pr){
     const {label,title,reason,run}=embed.pause(pr);
-    return {...pick(' ',label,()=>push(title,[pick('y',label,()=>{closeMenu();return run();})])),disabled:()=>Boolean(reason),reason};
+    return {...pick(' ',label,()=>ask(title,label,()=>{closeMenu();return run();})),active:Boolean(embed.paused?.(pr)),disabled:()=>Boolean(reason),reason};
   }
   // The header of the Issues console already says that J shows them.
-  function showJobs(){modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();}
+  function showJobs(){
+    if(s.overlay?.jobs)return back();
+    s.reading=false;s.overlay=null;modal('Shared jobs','');s.overlay.jobs=true;paint();void sample();
+  }
+  const off=item=>typeof item.disabled==='function'?item.disabled():Boolean(item.disabled);
+  // The last line while there is no message, never empty: why an option is off, what a menu
+  // asks, or what to do next.
+  function hint(item){
+    const open=covered()?null:s.menus.at(-1),pr=selected();
+    if(item&&off(item)&&item.reason)return item.reason;
+    if(open?.agent)return open.agent+' · '+containerLabel(stateOf(open.agent))+' · Esc back';
+    if(open)return clean(open.ask||open.title);
+    if(covered())return s.overlay.live?'Esc stops the live test.':single&&s.overlay.review?'Esc returns to the issues.':'Esc returns to the previous view.';
+    if(s.overlay?.flow)return s.overlay.full?'f or Esc closes the flow.':'f full screen   Esc close flow';
+    if(s.overlay?.jobs)return 'J or Esc closes the shared jobs.';
+    if(!embed&&notice)return notice;
+    if(!pr)return s.loading?'Reading the open pull requests.':'There are no open pull requests. Press r to look again.';
+    if(jobs(pr).length)return 'Work on this pull request is running. Press a to follow it.';
+    const keys=usable(prActions(pr));
+    return nextStep(pr,keys)||(keys.has('v')?'Press v to review this pull request.':'Press f to see where this pull request is.');
+  }
   const refreshButton=()=>pick('r','Refresh',()=>Promise.all([refresh(),status&&poll()]));
+  // The rows of the menu, with the agents last. What covers the menu shows them without keys.
   function menu(){
+    const rows=options(),agents=covered()?[]:agentItems();
+    return agents.length?[...rows,agents]:rows;
+  }
+  function options(){
     home();
     const pr=selected();
-    if(s.overlay)return [[...(s.overlay.live?liveActions():s.overlay.flow?[...flowActions(s.overlay),...stepsButton(s.overlay)]:s.overlay.review?reviewActions(s.overlay):s.overlay.pipeline?pipelineActions(s.overlay.pipeline):s.overlay.actions||[]),...(s.overlay.flow||s.overlay.review?[refreshButton()]:[]),...(s.overlay.reload?[pick('r','Reload',s.overlay.reload)]:[]),...(s.overlay.publish?[pick('P',s.overlay.decision||'Post comment',()=>{
+    if(covered())return [[...(s.overlay.live?liveActions():s.overlay.review?reviewActions(s.overlay):s.overlay.pipeline?pipelineActions(s.overlay.pipeline):s.overlay.actions||[]),...(s.overlay.review?[refreshButton()]:[]),...(s.overlay.reload?[pick('r','Reload',s.overlay.reload)]:[]),...(s.overlay.publish?[pick('P',s.overlay.decision||'Post comment',()=>{
       const {publish:send,decision}=s.overlay;s.overlay=null;s.scroll=0;
-      push('Post to GitHub?', [pick('y',decision||'Post public comment',()=>{closeMenu();return send();})]);
+      ask('Post to GitHub?',decision||'Post public comment',()=>{closeMenu();return send();});
     })]:[]),pick('Esc','Back',back)]];
     const view=fileView();
     if(view){
@@ -1158,10 +1193,13 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         ...(view.image&&isImage(view.paths[view.index]||'')?[pick('v','View image',()=>view.image(view.paths[view.index]))]:[]),
         ...step('n','Next file',1),...step('p','Previous file',-1),pick('Esc','Back',back)]];
     }
-    if(s.menus.length)return [s.menus.at(-1).items,[pick('Esc','Back',back)]];
+    const open=s.menus.at(-1);
+    if(open?.ask)return [open.items];
+    if(open?.rows){const [power,rest]=open.rows();return [power,[...rest,pick('Esc','Back',back)]];}
+    if(open)return [open.items,[pick('Esc','Back',back)]];
     return [
       pr?prActions(pr):[],
-      [...(manage?[pick('c','Claude',()=>controls('claude')),pick('C','Codex',()=>controls('codex'))]:[]),...(embed?.header?[]:[pick('J','Jobs',showJobs)]),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
+      [...(embed?.header?[]:[pick('J','Jobs',showJobs)]),pick('m','Stats',()=>push('Stats',statsOptions())),refreshButton(),pick('q','Quit',quit)]
     ].filter(row=>row.length);
   }
   function key(k){
@@ -1187,30 +1225,30 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       try{if(workflow(repo,selected().number,true).read().decision)return Promise.resolve(resumeDecision(selected())).catch(fail);if(!openRequest(selected())){const waits=embed?.decision?.(selected());if(waits)return waits.action();show('No undecided request.');}}catch(e){show(e.message);}
       return;
     }
-    if(k==='f'&&s.overlay?.flow&&listed()){s.overlay.full=true;s.reading=false;paint();return;}
-    if(k==='\x1b'||k==='f'&&s.overlay?.flow)return back();
-    if(k==='\x1b[5~'||k==='\x1b[6~'||(k===' '&&(s.overlay||fileView()||reading()))){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-1:1)*Math.max(1,(s.page||7)-1));paint();return;}
+    if(k==='f'&&s.overlay?.flow&&listed()&&!s.menus.length){s.overlay.full=true;s.reading=false;paint();return;}
+    if(k==='\x1b'||k==='f'&&s.overlay?.flow&&!s.menus.length)return back();
+    if(k==='\x1b[5~'||k==='\x1b[6~'||(k===' '&&(!listed()||fileView()||reading()))){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-1:1)*Math.max(1,(s.page||7)-1));paint();return;}
     if((s.overlay||fileView()||reading())&&['\x1b[H','\x1b[F'].includes(k)){s.scroll=k==='\x1b[H'?0:Infinity;paint();return;}
     if(k==='z'&&listed()&&!s.menus.length&&selected()){s.reading=!s.reading;s.message='';paint();return;}
     if(k==='\x1b[A'||k==='k')return move(-1);
     if(k==='\x1b[B'||k==='j')return move(1);
     if(k==='\t'&&fileView()&&fileView().paths.length)return readDiff(!fileView().reading);
     const rows=menu();
-    if(!s.overlay&&!s.menus.length&&k==='v'&&selected()&&!rows.flat().some(x=>x.key==='v')){
+    if(!covered()&&!s.menus.length&&k==='v'&&selected()&&!rows.flat().some(x=>x.key==='v')){
       const pr=selected(),assigned=route(pr,'reviewer');
       return show(assigned.length>1?'Resolve duplicate reviewer labels with Labels first.':
         locked(pr,'review')?'Review already running or requested. Press a for activity.':
         block(pr,'review',assigned[0]||'claude')||'Reviewer unavailable.');
     }
     if(k==='\t'||k==='\x1b[Z'){s.row=(s.row+(k==='\t'?1:rows.length-1))%rows.length;s.column=0;paint();return;}
-    if(/^[1234]$/.test(k)&&embed?.move&&listed()&&!s.menus.length)return embed.move(k);
-    if(k==='J'&&embed?.header&&!s.overlay&&!s.menus.length&&!fileView())return showJobs();
+    if(/^[1234]$/.test(k)&&embed?.move&&!covered()&&!s.menus.length)return embed.move(k);
+    if(k==='J'&&embed?.header&&!covered()&&!s.menus.length&&!fileView())return showJobs();
     if(k==='g'&&!single&&!rows.flat().some(item=>item.key==='g'))return embed?.jump?embed.jump():jump();
     const row=rows[s.row]||rows[0];
     if(k==='\x1b[D'||k==='\x1b[C'){s.column=(s.column+(k==='\x1b[D'?row.length-1:1))%row.length;paint();return;}
-    const item=k==='\r'?row[s.column]:rows.flat().find(item=>item.key===k);
+    const item=k==='\r'?row[s.column]:rows.flat().find(item=>(item.key??item.shortcut)===k);
     if(item)try{
-      if(item.disabled?.())return show(item.reason);
+      if(off(item))return show(item.reason);
       invoking=item;
       const result=item.action();
       if(!result?.then)return Promise.resolve(result);
@@ -1237,18 +1275,19 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const rows=menu();
     s.row=Math.min(s.row,rows.length-1);
     s.column=Math.min(s.column,rows[s.row].length-1);
-    const buttonRows=rows.map((row,i)=>{
+    const agents=agentItems(),onAgents=!covered()&&agents.length>0&&s.row===rows.length-1;
+    const buttonRows=(covered()||!agents.length?rows:rows.slice(0,-1)).map((row,i)=>{
       const index=i===s.row?s.column:0;
       const buttons=row.map((item,j)=>menuButton({
-        shortcut:item.key,disabled:item.disabled?.(),editLaunch:item.editLaunch,label:shorten(item.title+(item.disabled?.()?' · '+(item.note||'busy'):''),Math.max(1,width-item.key.length-7))
+        shortcut:item.key??item.shortcut,active:item.active,disabled:off(item),editLaunch:item.editLaunch,label:shorten((item.title??item.label)+(off(item)&&item.title?' · '+(item.note||'busy'):''),Math.max(1,width-(item.key??item.shortcut).length-7))
       },i===s.row&&j===index));
       return {buttons,index};
     });
     const actions=actionLines(buttonRows,width,height,measure);
     const files=fileView();
-    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):!listed()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay.flow?'f/Esc close flow':'Esc back'):reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):s.overlay?'↑↓ PR   ←→ move   Enter select   z read   Space/PgDn PgUp page   f full screen   Esc close flow':listHelp('PR',{views:embed?.move&&(embed.header?.().tabs?.items.length||true),submenu:Boolean(s.menus.length)}),width),
+    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...actions,...(agents.length?agentRow(agents,{index:onAgents?s.column:-1,width,measure,blender:blender(),plain:covered()}):[]),shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.menus.length&&!covered()?listHelp('PR',{submenu:true}):!listed()?scrollHelp(s.overlay.flow?'f/Esc close flow':s.overlay.jobs?'J/Esc back':'Esc back'):reading()?scrollHelp(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):listHelp('PR',{views:embed?.move&&(embed.header?.().tabs?.items.length||true),submenu:Boolean(s.menus.length)}),width),
       ...(work.leaving?[shorten(quitNotice(pullJobs(holding(s.busy)),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
-      field(s.message||(embed?'':notice),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
+      field(s.message||hint(rows[s.row]?.[s.column]),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
     const top=embed?.header?.(),name=(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open';
     // The Issues console shows the same header over both lists.
