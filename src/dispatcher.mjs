@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {canCollapse,issueFlowLines,issueNow} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
+import {COPILOT,COPILOT_BOT,didNotStart,localBlock,readTimeline,startLog,startOf} from './agent-start.mjs';
 import {agentEnd,resetText,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
 import {systemLine} from './system-failure.mjs';
@@ -19,7 +20,7 @@ import {duration,nowLine} from "./flow.mjs";
 import {itemPause} from "./item-pause.mjs";
 import {allWork,headerLines,issueJobs,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,holding,quitNotice,stillRunning} from "./running-work.mjs";
 import {markdown} from "./markdown.mjs";
-import {authorOf,trusted,untrusted} from "./trust.mjs";
+import {authorOf,isCopilot,trusted,untrusted} from "./trust.mjs";
 import {capture,commentGuide,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
 import {loadingAnimation, loadingFrame, containerLabel, workState, actionLines, listHelp, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
@@ -758,7 +759,9 @@ function setAutoDispatch(next){
 function latestRunner(issue){return [...s.runners.values()].filter(x=>x.issue===issue).at(-1);}
 function statusFor(q, requested) {
  if(!q)return {reason:"Select an issue first."};
- const work=workState(labels(q),Object.keys(cfg.agentCommands),requested);
+ let work=workState(labels(q),Object.keys(cfg.agentCommands),requested);
+ // Copilot did not start, so an agent of this computer can take the issue.
+ if(work.state==="external"&&leftByCopilot(q))work=requested?workState(givenTo(q,requested),Object.keys(cfg.agentCommands),requested):{state:"external",resume:false};
  const runner=latestRunner(q.number);
  if(["running","stopping","discussing","reviewing"].includes(runner?.status))
   return {...work,state:runner.status,reason:"This issue already has an active agent."};
@@ -775,6 +778,65 @@ function statusFor(q, requested) {
  else if(state?.outdated&&state.agent==="running"&&!state.other)work.reason="Outdated image. Restart "+agent+" from Containers.";
  else if(state?.agent==="unknown")work.reason="Cannot read Docker state.";
  return work;
+}
+// What GitHub says of the issues that Copilot has, see agent-start.mjs. Read after the
+// issues, and only when one changed or Copilot can still answer.
+const copilot=new Map();
+const forCopilot=q=>routesOf(q).length===1&&routesOf(q)[0]===COPILOT&&workState(labels(q),Object.keys(cfg.agentCommands)).state==="external";
+const copilotStart=q=>{const read=copilot.get(q.number);return read&&forCopilot(q)?startOf(read.events,{working:find(q,"status:")==="status:in-progress"}):undefined;};
+let readingCopilot=null;
+function readCopilot(){
+ return readingCopilot||=(async()=>{
+  for(const number of copilot.keys())if(!s.issues.some(q=>q.number===number&&forCopilot(q)))copilot.delete(number);
+  for(const q of s.issues.filter(forCopilot)){
+   const before=copilot.get(q.number);
+   if(before?.updatedAt===q.updatedAt&&copilotStart(q).status!=="starting")continue;
+   try{copilot.set(q.number,{updatedAt:q.updatedAt,events:await readTimeline(s.repo,q.number,gh)});}
+   catch(e){s.error="Copilot on issue #"+q.number+": "+clip(e.stderr||e.message,70);}
+  }
+ })().finally(()=>{readingCopilot=null;draw();});
+}
+const leftByCopilot=q=>forCopilot(q)&&didNotStart(copilotStart(q))&&!linkedPrs().of(q.number).length;
+// The labels that the issue gets when a local agent takes it from Copilot.
+const givenTo=(q,agent)=>[...labels(q).filter(name=>name!==COPILOT&&!name.startsWith("status:")),agent,"status:ready"];
+const localAgents=()=>Object.keys(cfg.agentCommands||{});
+const takers=q=>leftByCopilot(q)?localAgents().map(agent=>providerName(runtimeProvider(agent))).join(" or "):"";
+function askGiveAway(q){
+ confirmFirst({title:"Copilot did not start on #"+q.number+". Which agent takes it?",label:"Start work",items:localAgents().map((agent,i)=>({label:providerName(runtimeProvider(agent)),shortcut:String(i+1),action:()=>{mainMenu();return giveAway(q.number,agent);}}))});
+}
+// Two agents never work on one issue, so this reads GitHub again before it changes anything.
+async function giveAway(number,agent){
+ const name=providerName(runtimeProvider(agent)),stays=why=>msg("Issue #"+number+" was not given to "+name+": "+why,15000);
+ const given=await claimed(number,async()=>{
+  const q=s.issues.find(x=>x.number===number);if(!q)return false;
+  const problem=statusFor(q,agent).reason;if(problem)return msg(problem),false;
+  try{
+   const events=await readTimeline(s.repo,number,gh),d=await readIssue(q);if(!d)return false;
+   copilot.set(number,{updatedAt:q.updatedAt,events});
+   const start=startOf(events,{working:find(d,"status:")==="status:in-progress"});
+   if(d.state!=="OPEN"||barred(q)||!routesOf(d).includes(COPILOT)||routesOf(d).length!==1||workState(labels(d),localAgents()).state!=="external")return stays("it changed on GitHub. Refresh first."),false;
+   if(!didNotStart(start))return stays(start.pr?"Copilot opened PR #"+start.pr+".":"Copilot has it now."),false;
+   if(start.assigned){
+    const left=JSON.parse(await gh(["api","-X","DELETE","repos/"+s.repo+"/issues/"+number+"/assignees","-f","assignees[]="+COPILOT_BOT]));
+    if((left.assignees||[]).some(isCopilot))return stays("Copilot is still assigned. Unassign it on GitHub first."),false;
+   }
+   const next=givenTo(d,agent),add=next.filter(x=>!labels(d).includes(x)),remove=labels(d).filter(x=>!next.includes(x));
+   await gh(["issue","edit",String(number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")]);
+   setLabels(q,next);copilot.delete(number);syncIssueDetails(q);
+   return true;
+  }catch(e){return stays(clip(e.stderr||e.message,90)),false;}
+ });
+ return given===true&&launchWork(agent,number);
+}
+// Why the agent of a queued issue cannot start, or Claude when it has to choose first.
+function blockedStart(q){
+ const work=workState(labels(q),localAgents());
+ if(!["queued","unassigned"].includes(work.state)||barred(q)||pausedIssue(q.number))return null;
+ const why=(agent,routing)=>{
+  const provider=runtimeProvider(agent);
+  return localBlock({name:providerName(provider),key:provider==="claude"?"c":"C",container:s.containerStates[agent],signedIn:s[provider+"AuthReady"],held:s.resetHeld.has(agent),limitedUntil:frameLimit(agent),auto:autoOn(),routing});
+ };
+ return work.agent&&why(work.agent,false)||(autoOn()&&needsChoice(q)&&analystOut?why(analyst,true):null);
 }
 // What the list and the flow say about an issue that no agent works on.
 const undecided=state=>Boolean(state.pending&&!state.decision);
@@ -800,7 +862,7 @@ function shownStatus(q,state,work=statusFor(q)){
  if(choosing.has(q.number))return CHOOSING;
  if(pausedIssue(q.number)&&!undecided(state))return {short:"Paused",text:"Paused · Space resumes it",tone:"35"};
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
- const status=issueStatus({labels:labels(q),state,work,outside:q.outside,other:q.other,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
+ const status=issueStatus({labels:labels(q),state,work,start:linkedPrs().of(q.number).length?undefined:copilotStart(q),others:takers(q),blocked:blockedStart(q),outside:q.outside,other:q.other,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
  const left=gone.get(q.number);
  return left&&left.at>=issuesAsked&&status.short==="No open PR"?left.status:status;
 }
@@ -966,7 +1028,7 @@ function routingOf(q,state=workflow(s.repo,q.number).read()){
 }
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
- return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),outside:barred(q),state,paused:pausedIssue(q.number),auto:autoFor(q.number),
+ return issueFlowLines({number:q.number,title:clip(terminalSafe(q.title),200),labels:labels(q),work:statusFor(q),outside:barred(q),state,start:linkedPrs().of(q.number).length?undefined:copilotStart(q),others:takers(q),blocked:blockedStart(q),paused:pausedIssue(q.number),auto:autoFor(q.number),
   routing:routingOf(q,state),choice:choosing.has(q.number)?"now":autoOn()&&waitsForChoice(q)?"next":choosesFirst(q)?"first":choiceBlocked(q)?"":"possible",
   canDiscuss:Boolean(state.provider)&&canDiscuss(state.provider),status:busy||reviewHeld(q.number)||pullRuns(q)?null:shownStatus(q,state),
   running:busy?runtimeProvider(runner.agent)+" · "+(runner.status==="reviewing"?"independent review":runner.status):"",
@@ -1006,7 +1068,8 @@ async function reviewIssue(q,agent){
  }finally{s.launching=false;draw();}
 }
 // Workflow state read once per frame or keypress; menus and banners share it.
-const frameStates=new Map();
+const frameStates=new Map(),frameLimits=new Map();
+const frameLimit=agent=>{if(!frameLimits.has(agent))frameLimits.set(agent,limitedUntil(agent));return frameLimits.get(agent);};
 let choices=null;
 const saved=number=>(choices||=records().read())[number];
 // What Opus chose, while the labels still say the same.
@@ -1061,7 +1124,7 @@ function footerLines(width=process.stdout.columns||120){
 const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
 function draw(){
- frameStates.clear();
+ frameStates.clear();frameLimits.clear();
  if(s.approval?.over())s.approval=null;
  if(!interactive||!process.stdout.isTTY)return;
  const w=process.stdout.columns||120,h=process.stdout.rows||30;
@@ -1187,7 +1250,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  }
  const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){await adoptWork();void loadPrs();if(!storiesOpen())void s.review?.app.refresh();if(planned()&&(interactive||storiesOpen()))void storiesView().app.refresh(STORIES_EVERY);if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+ if(!s.error){await adoptWork();void loadPrs();void readCopilot();if(!storiesOpen())void s.review?.app.refresh();if(planned()&&(interactive||storiesOpen()))void storiesView().app.refresh(STORIES_EVERY);if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 // Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
 function readUsage(){if(interactive)for(const reading of [...["claude","codex"].filter(agent=>usesAgent(agent)).map(agent=>refresh(agent)),...(usesAgent("copilot")?[refreshCopilot()]:[])])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
@@ -1383,7 +1446,8 @@ async function viewOutput(issue,runner=latestRunner(issue)){
  if(!issue)return;
  const request=Symbol();s.errorLoading=request;s.errorViewer=null;s.containerDetails=null;s.detailScroll=0;draw();
  try{
-  const output=await lastOutput(s.repo,issue,runner);
+  const q=s.issues.find(x=>x.number===issue),start=!runner&&q&&copilotStart(q);
+  const output=start?{issue,agent:"copilot",text:startLog(start)}:await lastOutput(s.repo,issue,runner);
   if(s.errorLoading!==request)return;
   s.errorViewer={...output,runner};s.detailScroll=Number.MAX_SAFE_INTEGER;
  }catch(e){if(s.errorLoading===request)msg("Could not read task output: "+e.message);}
@@ -1488,6 +1552,7 @@ async function launchWork(agent,issueNumber,submitted=false){
  const selected=issueNumber===undefined?currentIssue():s.issues.find(q=>q.number===issueNumber);
  const work=statusFor(selected,agent);
  if(work.reason)return msg(work.reason);
+ if(leftByCopilot(selected))return giveAway(selected.number,agent);
  if(!submitted&&!work.resume&&choosesFirst(selected))return chooseAndStart(selected,agent);
  return launchNow(agent,issueNumber,work.resume,submitted);
 }
@@ -1499,6 +1564,7 @@ function workAsAssigned(){
  const q=currentIssue();if(!q)return msg("Select an issue first.");
  if(conflictedPr(q))return startConflicts(q);
  const work=statusFor(q);if(work.reason)return msg(work.reason);
+ if(leftByCopilot(q))return askGiveAway(q);
  if(work.agent)return launchWork(work.agent);
  return choosesFirst(q)?chooseAndStart(q):pickAgent();
 }
@@ -1942,7 +2008,7 @@ function menuMove(delta){
 function key(k){
  // Fast key repeat can deliver several arrows at once.
  if(/^(?:\u001b\[[AB]){2,}$/.test(k)){for(const arrow of k.match(/\u001b\[[AB]/g))key(arrow);return;}
- frameStates.clear();choices=null;
+ frameStates.clear();frameLimits.clear();choices=null;
  if(s.discussion||s.containerShellRunning)return;
  if(k==="\u0003"){quit();return;}
  if(!holding(pullWork.busy).size)pullWork.leaving=false;
@@ -2020,7 +2086,7 @@ function key(k){
 // The wheel acts on what is under the pointer: it moves along the list, and
 // scrolls the pane below it without taking the arrows from the list.
 function wheel(lines,row){
- frameStates.clear();
+ frameStates.clear();frameLimits.clear();
  if(s.discussion||s.containerShellRunning)return;
  if(s.review)return s.review.app.wheel(lines,row);
  if(s.drafting)drafts.wheel(lines,row);

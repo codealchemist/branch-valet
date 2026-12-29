@@ -11,6 +11,8 @@ const loginOf=person=>String(person?.login||'').toLowerCase().replace(/\[bot\]$/
 export const hasRole=item=>ROLES.includes(item?.authorAssociation??item?.author_association);
 // For entries of the REST API, which also say whether the author is an app.
 export const trusted=item=>hasRole(item)||(item?.user?.type==='Bot'&&APPS.includes(loginOf(item.user)));
+// The coding agent of Copilot, as an assignee or as the author of a comment.
+export const isCopilot=person=>person?.type==='Bot'&&APPS.slice(0,2).includes(loginOf(person));
 // For reviews of gh pr view and gh pr list, which do not say it. A Copilot review
 // only shows that it reviewed, and its text never comes from here.
 export const shownReview=review=>hasRole(review)||loginOf(review?.author)===COPILOT_REVIEW;

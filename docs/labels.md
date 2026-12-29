@@ -84,11 +84,29 @@ Auto Send requires readiness and exactly one configured local route for new impl
 | --- | --- |
 | `status:ready` + `agent:claude` | Start Claude when Auto Send is on. |
 | `status:ready` + `agent:codex` | Start Codex when Auto Send is on. |
-| `status:ready` + `agent:copilot` | Skipped locally. Repository automation can handle this route. |
+| `status:ready` + `agent:copilot` | Skipped locally. Repository automation can handle this route. The console shows [whether Copilot started](#when-an-agent-does-not-start). |
 | Two or more `agent:` labels | Skipped automatically as ambiguous. |
 | `agent:claude` or `agent:codex` without `status:ready` | No new implementation. Other workflow states can trigger recovery or review. |
 
 Resolve multiple `status:` labels before starting work. The picker leaves unrelated labels alone.
+
+## When an agent does not start
+
+The **Agent** column of the Issues console says why, and the line above the details says what to press.
+
+**Copilot** runs on GitHub, so the console reads its answer in the timeline of each open issue with `agent:copilot`. Only comments by GitHub's own Copilot app count, and only since the issue got `agent:copilot` or `status:ready`.
+
+| Agent column | Meaning |
+| --- | --- |
+| Starting | No answer yet. It waits up to 5 minutes. |
+| No credits | Copilot answered that there are no GitHub AI Credits left. |
+| Not started | Copilot answered with another error, which the line above the details shows. |
+| Not taken | Nobody assigned Copilot, or it was unassigned. Check the workflow of the repository that assigns it. |
+| On GitHub | Copilot has the issue. |
+
+**e** shows each attempt with its time and the full answer. When Copilot did not start, **w** asks whether Claude or Codex takes the issue. The console then reads GitHub again, unassigns Copilot if needed, changes the labels and starts the work. It never changes the agent by itself. To try Copilot again, remove `status:ready` and add it again with **l**, if a workflow of the repository assigns Copilot.
+
+**Claude and Codex** run on your computer. Instead of `queued`, a ready issue shows **Sign in**, **Outdated** (the container has an old image), **Container** (it has unsaved work of another repository), **No Docker** or **Usage limit**. A stopped container is not in the way, because it starts with the work. With Auto Send on, the same appears when Agent Routing waits for Claude.
 
 ## PR Dispatcher labels
 

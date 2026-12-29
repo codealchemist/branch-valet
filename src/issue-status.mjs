@@ -1,6 +1,7 @@
 // The state of an issue in words: what ended, what comes next and who acts.
 // "Interrupted" is only for work that something cut short, "Failed" only for errors.
 import {limitText,resetText,resumesItself} from './agent-end.mjs';
+import {startStatus} from './agent-start.mjs';
 import {pendingText,status as pendingStatus} from './approvals.mjs';
 
 const WAITS=/^(Awaiting user review|Privacy review|Security review|Versions diverged|Dependency approval)$/;
@@ -28,8 +29,10 @@ const firstLine=text=>line(String(text||'').replace(/^Workflow stopped: /,'').sp
 // Returns {short, text, tone}. short fits the table, text is the whole sentence.
 // labels are the ones of the issue, work comes from workState, pr is its open pull
 // request and next the next step of that one. prsRead is when the PRs were read.
+// start is what agent-start.mjs says of Copilot, others who can take the issue from it, and
+// blocked why the agent of a queued issue cannot start.
 // cause is the line that failure.mjs found, auto says that Auto Send is on.
-export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFailed=false,cause='',auto=false,outside='',other=''}){
+export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFailed=false,cause='',auto=false,outside='',other='',start,others,blocked}){
   if(outside)return {short:'Outside',text:'Opened by someone who is not a collaborator · agents do not work on it',tone:'35'};
   if(other)return {short:'@'+other,text:'@'+other+' has it · it runs on their computer, change its assignee on GitHub to take it over',tone:'90'};
   const has=name=>labels.includes('status:'+name),end=outcome(state),step=lastStep(state);
@@ -38,6 +41,8 @@ export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFai
     const reason=/^Decision saved/.test(state.reason||'')?'':firstLine(state.reason);
     return {short:'Resume',text:'! Your decision is saved'+(reason?', but the work did not start · '+reason:'')+' · w continues',tone:'35'};
   }
+  // Work that an agent here left before belongs to the past once Copilot has the issue.
+  if(work.state==='external'&&start)return startStatus(start,others);
   if(end==='interrupted'&&(state.held||has('in-progress')||state.interrupted&&!has('in-review')))return {short:'Interrupted',tone:'33',
     text:'Interrupted'+(step?' during '+step:'')+' · '+CAUSES[state.interrupted?.by||'console']+' · w resumes'};
   if(end==='failed')return {short:'✗ Failed',text:'✗ Failed'+(step?' at '+step:'')+' · '+(cause||firstLine(state.reason)||'no cause was recorded, e shows the output')+' · D fixes it with the agent, w resumes',tone:'31'};
@@ -66,5 +71,5 @@ export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFai
   // No agent of this console has it: it may run on another computer.
   if(has('in-progress')&&work.state==='interrupted')return end==='published'?{short:'✓ PR opened',text:'✓ PR opened · updating its labels',tone:'32'}:
     {short:'Not running',text:'In progress on GitHub, but nothing runs here · w resumes',tone:'33'};
-  return {short:work.state,text:'',tone:''};
+  return blocked||{short:work.state,text:'',tone:''};
 }
