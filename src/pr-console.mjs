@@ -15,7 +15,7 @@ import {stripVTControlCharacters} from 'node:util';
 import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
-import {loadingFrame,containerLabel,color,fitWidth,actionLines,listHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
+import {loadingFrame,containerLabel,color,fillWidth,fitWidth,actionLines,listHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
 import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport} from './test-labels.mjs';
@@ -1303,7 +1303,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(steps.slice(0,5)),11)+field(status,statusWidth)+item.title;
       const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||['changes needed','advisory fixes','not posted [L]','test: fix','changes asked'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
-      out.push(color(field(row,width),item===pr?'30;103':tone));
+      out.push(color(fillWidth(clean(row).replaceAll('\n',' '),width),item===pr?'30;103':tone));
     }
     const caption=field(' '+(s.overlay?.title||s.menus.at(-1)?.title||'PR details')+' ',width).trimEnd()+' ';
     const left=Math.max(0,Math.floor((width-caption.length)/2));

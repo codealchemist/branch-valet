@@ -68,18 +68,28 @@ const useColor=process.stdout.isTTY&&process.env.NO_COLOR===undefined&&process.e
 
 export function color(text,code){return useColor?"\x1b["+code+"m"+text+"\x1b[0m":text;}
 
+// Terminal cells of a text. string-width counts ▶, the mark of a running step, as an emoji
+// two cells wide, but terminals draw it in one.
+export const cellWidth=text=>stringWidth(text.replaceAll("▶",">"));
+
 // Cuts a line to width terminal cells, counting wide characters. A cut line
 // loses its styling and ends with the marker.
 export function fitWidth(line,width,marker="…"){
- if(stringWidth(line)<=width)return line;
- const room=width-stringWidth(marker);
+ if(cellWidth(line)<=width)return line;
+ const room=width-cellWidth(marker);
  let clipped="",cells=0;
  for(const char of stripVTControlCharacters(line)){
-  const size=stringWidth(char);
+  const size=cellWidth(char);
   if(cells+size>room)break;
   clipped+=char;cells+=size;
  }
  return clipped+marker;
+}
+
+// A row of exactly width cells, so its color reaches the edge and nothing cuts it later.
+export function fillWidth(line,width){
+ const text=fitWidth(line,width);
+ return text+" ".repeat(Math.max(0,width-cellWidth(text)));
 }
 
 // Every action when the terminal is tall enough, else one scrolling row for each group.
@@ -98,7 +108,7 @@ export function footerRow(line,width,bottom=false){
  if(!useColor)return line;
  const palette=bottom?"\x1b[38;5;214;48;5;233m":"\x1b[38;5;255;48;5;236m";
  line=fitWidth(line,width,"");
- return palette+line.replaceAll("\x1b[0m","\x1b[0m"+palette)+" ".repeat(width-stringWidth(line))+"\x1b[0m";
+ return palette+line.replaceAll("\x1b[0m","\x1b[0m"+palette)+" ".repeat(width-cellWidth(line))+"\x1b[0m";
 }
 
 export function menuButton(item,selected,rowIsSetup=false){
@@ -136,7 +146,7 @@ export function screen(write=text=>process.stdout.write(text)){
    for(let i=0;i<Math.max(lines.length,last.length);i++){
     const line=lines[i]??"";
     // Clearing only a row that gets shorter keeps animated rows from flickering.
-    if(line!==last[i])out+="\x1b["+(i+1)+";1H"+(stringWidth(line)<stringWidth(last[i]??"")?"\x1b[2K":"")+line+"\x1b[0m";
+    if(line!==last[i])out+="\x1b["+(i+1)+";1H"+(cellWidth(line)<cellWidth(last[i]??"")?"\x1b[2K":"")+line+"\x1b[0m";
    }
    last=lines;
    if(out)write(out);
