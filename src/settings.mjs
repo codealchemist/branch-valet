@@ -2,11 +2,13 @@
 // in dispatcher.config.json, and nobody edits that file: an update replaces it. On top go:
 // 1. The project's own file, .branch-valet/config.json, for everyone who works on it. The
 //    start reads it from the default branch on GitHub, see shared-settings.mjs, never from
-//    the open folder. It only has labels, models and limits of the agents.
+//    the open folder. It only has labels, models and limits of the agents, and where the
+//    project plans its work.
 // 2. The personal file of this computer, ~/.branch-valet/config.json.
 // See docs/settings.md.
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {METHODS} from './bmad-stories.mjs';
 import {stateRoot} from './state-root.mjs';
 
 export const SHARED_FILE='.branch-valet/config.json';
@@ -15,6 +17,8 @@ export const PROVIDERS=['claude','codex'],AGENTS=[...PROVIDERS,'copilot'];
 export const DEFAULTS=JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8'));
 
 const LEVELS=['light','standard','deep'],EFFORTS=['low','medium','high','xhigh','max'];
+// A path of the repository, never one that leaves it.
+const inside=path=>typeof path==='string'&&path.length<=300&&/^[^/\\\x00-\x1f\x7f:][^\\\x00-\x1f\x7f:]*$/.test(path)&&!path.split('/').includes('..');
 const isObject=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
 const whole=(value,least)=>Number.isSafeInteger(value)&&value>=least;
 // Only the program chooses the commands that it runs.
@@ -53,7 +57,7 @@ export function parseShared(text){
   let data;
   try{data=parse(text,SHARED_FILE);}catch(error){return {shared,problems:[error.message]};}
   const no=reason=>void problems.push(SHARED_FILE+': '+reason);
-  for(const name of Object.keys(data))if(!['labels','models','agents'].includes(name))no('"'+name+'" is not a setting that a repository can have. It was left out.');
+  for(const name of Object.keys(data))if(!['labels','models','agents','planning'].includes(name))no('"'+name+'" is not a setting that a repository can have. It was left out.');
   if(data.models!==undefined){
     if(!isObject(data.models))no('"models" must be an object.');
     else for(const [level,agents] of Object.entries(data.models)){
@@ -70,6 +74,12 @@ export function parseShared(text){
       if(!['review','development'].includes(name)||!whole(value,1)||value>10)no('"agents" takes review and development, from 1 to 10.');
       else shared.agents[name]=value;
     }
+  }
+  if(data.planning!==undefined){
+    const {method,...paths}=isObject(data.planning)?data.planning:{},own=Object.entries(paths);
+    if(!METHODS.includes(method))no('"planning" needs "method": '+METHODS.join(' or ')+'.');
+    else if(own.some(([name,path])=>!['epics','stories'].includes(name)||!inside(path)))no('"planning" takes "epics" and "stories", each a path inside the repository.');
+    else shared.planning={method,...Object.fromEntries(own.map(([name,path])=>[name,path.replace(/^\.\//,'').replace(/\/+$/,'')]))};
   }
   if(data.labels!==undefined){
     if(!Array.isArray(data.labels))no('"labels" must be a list.');
@@ -127,7 +137,7 @@ export function combine(shared,own,file=personalFile()){
   const base={...DEFAULTS,models,resources:{...DEFAULTS.resources,workers:{...DEFAULTS.resources.workers,agent:limits}}};
   const all=merge(base,own.settings,file),mine=own.settings.resources?.workers?.agent||{};
   for(const name of ['review','development'])if(whole(mine[name],1)&&shared.agents[name])all.resources.workers.agent[name]=Math.min(mine[name],shared.agents[name]);
-  return {...all,labels:shared.labels};
+  return {...all,labels:shared.labels,...(shared.planning?{planning:shared.planning}:{})};
 }
 
 const readText=file=>{try{return readFileSync(file,'utf8');}catch(error){if(error.code==='ENOENT')return '';throw error;}};

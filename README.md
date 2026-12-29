@@ -323,6 +323,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 - [The first time](docs/first-run.md) covers the choice of agents, what is installed and what each step changes.
 - [Commands](docs/commands.md) covers every `branch-valet` command and which repository it uses.
+- [Planning with BMAD](docs/bmad.md) covers how the stories of a project look as issues.
 - [Settings](docs/settings.md) covers what a repository shares and what is only yours.
 - [Several people](docs/several-people.md) covers how a team splits the issues.
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.

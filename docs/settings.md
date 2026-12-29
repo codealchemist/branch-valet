@@ -4,7 +4,7 @@ There are two files, and you need neither to start. The defaults come with Branc
 
 | File | Who it is for | What it can hold |
 | --- | --- | --- |
-| `.branch-valet/config.json` in the repository | Everyone who works on the project | Labels, models and limits of the agents |
+| `.branch-valet/config.json` in the repository | Everyone who works on the project | Labels, models and limits of the agents, and where the work is planned |
 | `~/.branch-valet/config.json` on your computer | You, in all repositories | Your agents, extra network addresses, the update check, and any other default |
 
 When both name the same model, yours counts. For the limits of the agents, the lower number counts. Close and open the console after a change.
@@ -30,6 +30,7 @@ Commit this file as `.branch-valet/config.json`, next to [`release.json`](releas
 | `labels` | More labels to create, or another color or description for the [usual ones](labels.md). The console creates the missing ones when it opens, in a repository that you accepted, and `branch-valet setup` also corrects them |
 | `models` | The model and effort of an agent for the levels `light`, `standard` and `deep` |
 | `agents` | How many development and review turns each agent runs at once, from 1 to 10, on each person's computer |
+| `planning` | Whether the project [plans with BMAD](bmad.md#say-where-the-plan-is), and where |
 
 **BranchValet reads this file from the default branch on GitHub**, never from your folder or from a pull request. A change counts after its merge. If GitHub does not answer, the last copy is used.
 
