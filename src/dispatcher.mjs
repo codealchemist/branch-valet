@@ -55,7 +55,7 @@ import {startExport} from "./export.mjs";
 import {releaseConsole} from "./release-console.mjs";
 import {isReleasePr} from "./release-plan.mjs";
 import {releaseReview} from "./release-review.mjs";
-import {createReleaseView} from "./release-view.mjs";
+import {correctionStep,createReleaseView} from "./release-view.mjs";
 import {createStoriesView} from "./stories-view.mjs";
 import {storyConsole,storyLabels} from "./story-issues.mjs";
 import {queueHold,stayAwake} from "./stay-awake.mjs";
@@ -379,6 +379,7 @@ function prConsole(view,prefix,options){
   view.said=text;draw();
  };
  return view.app=createConsole({repo:s.repo,background:consoleJobs(s.repo),work:pullWork,posts:pullPosts||=outbox({repo:s.repo}),saveOutput:saveLog,paint,quit,log:prLog(s.repo),analyze,runTests,rework,ready:readyHere,
+  correction:pr=>correctionStep(releases().saved(),pr.number,releaseReviewNow(),{working:releases().working()}),
   open:item=>openUrl(item.url),talk:(...args)=>inTerminal(()=>discussPr(...args)),inTerminal,...options});
 }
 // A pull request can also be the first to need the container after another repository.

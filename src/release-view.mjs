@@ -61,6 +61,25 @@ export function fixesStep(review,rounds=[],{running=false,agent}={}){
   if(rounds.length)return {...step,status:'passed',detail:[...new Set(rounds.map(item=>providerName(item.who)))].join(', ')};
   return {...step,...(review?.id==='passed'?{status:'skipped',detail:'nothing to fix'}:{status:'pending',detail:'only if a review asks for changes'})};
 }
+// The review with what follows from it: due says that the writer starts by itself, and over
+// that the last round is done.
+function reviewOf(state,now){
+  const found={...reviewStatus(state,now),listed:now?.reviews};
+  if(found.id==='changes'){
+    if(rewriteDue(state,now))found.due=true;
+    else if(settings.reviewRounds&&state.rounds?.pr===state.pr&&state.rounds.count>=settings.reviewRounds)found.over=true;
+  }
+  return found;
+}
+// The same corrections for the list of pull requests, where the key e means something else.
+// Null for another pull request, and when no review asked for any.
+export function correctionStep(state,number,now,{working=false}={}){
+  if(state.pr!==number)return null;
+  const review=reviewOf(state,now),{fixes}=roundsOf(state,review.listed),running=Boolean(working&&state.run?.rewrite);
+  if(!running&&!fixes.length&&review.id!=='changes')return null;
+  const {name,...step}=fixesStep(review,fixes,{running,agent:state.writer||state.agent});
+  return {...step,...(step.status==='held'?{detail:(review.over?yourTurn()+' · ':'')+'3 Releases, then e'}:step.agent?{detail:step.agent+' · '+step.detail}:{})};
+}
 export function reviewStep(review,rounds){
   const who=review?.provider&&providerName(review.provider),{detail,...step}=REVIEWS[review?.id]?.(who)||{status:'pending'};
   const done=['running','passed','changes'].includes(review?.id);
@@ -119,14 +138,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     finally{s.loading=false;paint();}
   }
   const {saved,reload}=app;
-  function review(){
-    const now=app.review?.(),state=saved(),found={...reviewStatus(state,now),listed:now?.reviews};
-    if(found.id==='changes'){
-      if(rewriteDue(state,now))found.due=true;
-      else if(settings.reviewRounds&&state.rounds?.pr===state.pr&&state.rounds.count>=settings.reviewRounds)found.over=true;
-    }
-    return found;
-  }
+  const review=()=>reviewOf(saved(),app.review?.());
   const current=()=>currentRelease(saved(),s.remote,{working:app.working(),step:app.step(),outdated:app.outdated(),review:review()});
   const rows=()=>[current(),...(s.remote?.past||[])];
   // The listed releases: the open one, unless none is prepared, and the earlier ones. A

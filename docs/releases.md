@@ -78,7 +78,7 @@ The number says how many times, and the dates when each one ended, with reviews 
 
 **After two rounds it is your turn.** The texts of the second correction are not reviewed again by an agent, so that the two do not go on without end. Read them, or press **e** to start again from the first round. The setting `reviewRounds` in your [personal settings](settings.md#personal-settings) changes the number, and `0` leaves every correction to you.
 
-Agents never edit the release branch directly, because the next update replaces what they commit. That is why **R** does not send a release pull request back to its agent.
+Agents never edit the release branch directly, because the next update replaces what they commit. That is why **R** does not send a release pull request back to its agent. In the [pull requests](pr-dispatcher.md), **Changes requested** shows how far the correction is, and the last line says when to go to the releases with **3** and press **e**.
 
 ## How the version is chosen
 

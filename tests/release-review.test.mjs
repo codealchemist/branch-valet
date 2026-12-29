@@ -8,7 +8,8 @@ import {createConsole} from '../src/pr-console.mjs';
 import {releaseConsole} from '../src/release-console.mjs';
 import {releaseReview,releaseReviewPrompt,reviewStatus,rewriteDue,roundsOf,roundsOver} from '../src/release-review.mjs';
 import {flowLines,moments} from '../src/flow.mjs';
-import {createReleaseView,releaseSteps} from '../src/release-view.mjs';
+import {prSteps} from '../src/pr-flow.mjs';
+import {correctionStep,createReleaseView,releaseSteps} from '../src/release-view.mjs';
 import {releaseStore} from '../src/release.mjs';
 import {parsePersonal,settings} from '../src/settings.mjs';
 import {reviewBlock} from '../src/task-output.mjs';
@@ -127,4 +128,27 @@ test('reviews of GitHub and of this computer are counted once',()=>{
   const own=[{pr:9,at:1000000,who:'codex'},{pr:9,at:9000000,who:'codex'},{pr:8,at:1,who:'codex'}];
   assert.deepEqual(roundsOf({pr:9,reviews:own},[{at:500000,who:'@dana'},{at:990000,who:'codex'}]).reviews.map(item=>item.at),[500000,990000,9000000]);
   assert.deepEqual(roundsOf({pr:9,reviews:own}).reviews.map(item=>item.at),[1000000,9000000]);
+});
+
+test('the list of pull requests shows the corrections of a release, not an old attempt to send it back',async()=>{
+  const at=(...time)=>new Date(2030,0,...time).getTime(),asked=pull({labels:[label('review:changes-requested')],reviews:[{state:'COMMENTED',body:'**Codex review · REQUEST_CHANGES** · h1\n\nPR 10 is vague.',submittedAt:new Date(2030,0,2,17,5).toISOString(),authorAssociation:'OWNER',author:{login:'dana'},commit:{oid:'h1'}}]});
+  const log=['Failed during fix: Unexpected manifest or lockfile edits','Checking PR'].map((text,i)=>new Date(2030,0,2,17,20-i).toISOString()+' · claude · fix · h1 · '+text);
+  const changes=(release,change)=>prSteps({pr:{...asked,...change},state:{stage:'Checking package manifests',held:true,updated:at(2,17,20),reason:'Unexpected manifest or lockfile edits',events:[]},log,release}).find(step=>step.short==='Changes');
+  const state={pr:9,agent:'claude',text:'t1',reviewer:'codex'},now={auto:true,asks:true,request:'1'},step=(change,other,options)=>correctionStep({...state,...change},9,{...now,...other},options);
+  assert.match(changes(null,{headRefName:'agent/issue-9'}).detail,/Claude · stopped at Prepare/,'another pull request');
+  assert.deepEqual([changes().status,changes().detail,changes().children],['held','3 Releases, then e',undefined],'without the record of the release');
+  assert.deepEqual([changes(step()).status,changes(step()).detail],['pending','Claude starts by itself']);
+  assert.equal(changes(step({},{auto:false})).detail,'3 Releases, then e');
+  assert.equal(changes(step({rounds:{pr:9,count:2,request:'0'}})).detail,'your turn after 2 rounds · 3 Releases, then e');
+  const fixes=[{pr:9,at:at(2,17,12),who:'claude'}],running=changes(step({fixes,run:{rewrite:true}},{},{working:true}));
+  assert.deepEqual([running.status,running.detail,running.count,running.times],['running','Claude · writes the texts again',2,[at(2,17,12)]]);
+  assert.deepEqual([step({fixes},{asks:false}).status,step({fixes},{asks:false}).detail],['passed','Claude']);
+  assert.equal(correctionStep(state,8,now),null);assert.equal(step({},{asks:false}),null);
+  // The last line of the view says the same, without R.
+  for(const [correction,wanted] of [[()=>null,/A review asks for changes · 3 Releases, then e writes the texts again/],[()=>step(),/A review asks for changes · Claude starts by itself/]]){
+    let screen='';
+    const app=createConsole({repo:'o/r',posts:fakePosts('o/r'),paint(){},rework:async()=>{},correction,git:{list:async()=>[asked]},notice:''});
+    await app.refresh();screen=app.render(150,40).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
+    assert.match(screen,wanted);assert.doesNotMatch(screen,/R Send back|\[R\]/);
+  }
 });

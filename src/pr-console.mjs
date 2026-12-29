@@ -55,7 +55,7 @@ const pick=(key,title,action)=>({key,title,action});
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
 // background runs updates and fixes so that they outlive the console, see
 // background-work.mjs. Without it they run in this process.
-export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,blender=()=>'',runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},releases=()=>releaseReview(repo),notice='Manual dispatch · labels alone do not start jobs',askTypes}) {
+export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,blender=()=>'',runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},releases=()=>releaseReview(repo),correction=()=>null,notice='Manual dispatch · labels alone do not start jobs',askTypes}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reading:false,reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
@@ -130,7 +130,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     return review?.kind==='review'&&review.pull===pr.number?[...jobs(pr),[review.provider,{role:'review',phase:'Independent review',started:review.started}]]:jobs(pr);
   };
   const stepsFor=(pr,state=workflow(repo,pr.number,true).read())=>prSteps({pr,state,...historyOf(pr),
-    reports:s.reports.get(revision(pr)),jobs:working(pr),pipeline:pipelines.get(pr.number)});
+    reports:s.reports.get(revision(pr)),jobs:working(pr),pipeline:pipelines.get(pr.number),release:isReleasePr(pr)?correction(pr):null});
   const flowTitle=pr=>'Flow #'+pr.number+' · '+clean(pr.title).replaceAll('\n',' ');
   function showFlow(pr){
     if(s.overlay?.flow)return key('f');
@@ -1170,6 +1170,12 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const p=workflow(repo,pr.number,true).read().proposal;
     if(awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid))
       return 'Local update '+p.sha.slice(0,8)+' is not pushed yet · u Review update to test and push it';
+    if(isReleasePr(pr)){
+      const fix=stepsFor(pr).find(step=>step.short==='Changes');
+      if(fix?.status==='held')return 'A review asks for changes · '+fix.detail+' writes the texts again';
+      if(fix&&fix.status!=='passed')return 'A review asks for changes · '+fix.detail;
+      if(reviewState(pr)==='comment')return 'V Read the review comment, then merge';
+    }
     if(pr.rounds?.done&&reviewState(pr)==='new commits'&&!requested(pr)&&!conflicted(pr))return 'Your turn after '+roundsText(pr.rounds)+' · '+(keys.has('v')?'v reviews the last changes, or ':'')+'merge on GitHub';
     if(pr.rounds?.blocked&&pr.rounds.used)return 'Your turn after '+roundsText(pr.rounds)+(keys.has('R')?' · R Send back starts another one':'');
     if(requested(pr))return (keys.has('R')?'R Send back · ':'')+'a review asks for changes'+(keys.has('V')?' · V reads it':'');

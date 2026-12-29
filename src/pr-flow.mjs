@@ -3,6 +3,7 @@
 // GitHub, so it survives console restarts.
 import {pendingText} from './approvals.mjs';
 import {color,fitWidth} from './dashboard.mjs';
+import {isReleasePr} from './release-plan.mjs';
 import {workflowSteps} from './flow.mjs';
 import {ci,clean,needsChanges,privacyPassed,providerName,requested,reviewState,reviewsOf} from './pr-model.mjs';
 
@@ -180,8 +181,16 @@ function feedbackStep({pr,state,issues,log,jobs,review,now}){
   return ['changes','advisory fixes'].includes(reviewState(pr))?{name:CHANGES,short:'Changes',status:'pending',detail:'Not started · R Send back'}:null;
 }
 
+// No agent edits a release: it writes its own texts again. An earlier attempt to send it back
+// says nothing about that.
+function releaseFeedback(pr,release){
+  const step=release||(needsChanges(pr)||['changes','advisory fixes'].includes(reviewState(pr))?{status:'held',detail:'3 Releases, then e'}:null);
+  return step&&{name:CHANGES,short:'Changes',...pickStep(step)};
+}
+
 // jobs: [[provider,job]]. pipeline: the current push pipeline of this PR, if any.
-export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=Date.now()}){
+// release: the corrections of a release pull request, see correctionStep().
+export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,release,now=Date.now()}){
   const p=state.proposal;
   const local=awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid);
   const sha=local?p.sha:pr.headRefOid;
@@ -194,7 +203,7 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     return step&&['running','failed','held'].includes(step.status)?step:null;
   };
 
-  const reviewed=review(),feedback=feedbackStep({pr,state,issues,log,jobs,review:reviewed,now});
+  const reviewed=review(),written=isReleasePr(pr),feedback=written?releaseFeedback(pr,release):feedbackStep({pr,state,issues,log,jobs,review:reviewed,now});
   // The step that a request for you belongs to. One about requested changes shows
   // there: these steps are about the version that is on GitHub.
   const asks=state.pending&&!state.decision&&!feedback?.children?.some(step=>step.status==='held')?{privacy:'privacy',diverged:'push'}[state.pending.kind]||'security':'';
@@ -245,7 +254,7 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     {name:'Tests',short:'Tests',...pickStep(tests())},
     {name:'Push',short:'Push',...pickStep(push)},
     rounds({name:'Review',short:'Review',...pickStep(reviewed)},reviewsOf(pr).map(item=>item.at)),
-    ...(feedback?[rounds(feedback,fixed)]:[]),
+    ...(feedback?[rounds(feedback,written?release?.times||[]:fixed)]:[]),
     {name:'Merge',short:'Merge',...pickStep(merge)}
   ];
 }
