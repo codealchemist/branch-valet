@@ -291,7 +291,8 @@ function releaseReviewNow(){
  if(!pr)return {};
  const {review}=testRecord(s.repo,pr).read(),listed=linkedPrs().details().find(item=>item.pr.number===pr)?.pr,state=listed&&reviewState(listed),marked=Boolean(listed&&requested(listed));
  const asks=marked||["changes","advisory fixes"].includes(state),newest=Math.max(0,...(listed?.reviews||[]).map(item=>Date.parse(item.submittedAt)||0));
- return {asks,reviews:listed&&reviewsOf(listed),approved:["approved","advisory OK"].includes(state),request:listed&&(newest||marked)?(marked?"label ":"")+newest:"",running:job&&{provider:job.provider,started:job.started},auto:autoOn()&&!pausedPull({number:pr,closingIssuesReferences:[]}),failed:!job&&Boolean(review)&&(review.text?review.text===text:review.head===head)};
+ const owners=listed?route(listed,"agent"):[],agent=owners.length===1?owners[0]:"";
+ return {asks,agent,same:Boolean(agent)&&route(listed,"reviewer").includes(agent),reviews:listed&&reviewsOf(listed),approved:["approved","advisory OK"].includes(state),request:listed&&(newest||marked)?(marked?"label ":"")+newest:"",running:job&&{provider:job.provider,started:job.started},auto:autoOn()&&!pausedPull({number:pr,closingIssuesReferences:[]}),failed:!job&&Boolean(review)&&(review.text?review.text===text:review.head===head)};
 }
 const releasesOpen=()=>Boolean(releaseScreen&&s.review===releaseScreen);
 // The scheduler's jobs of the running release.

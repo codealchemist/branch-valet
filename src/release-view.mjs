@@ -48,6 +48,7 @@ const REVIEWS={
   failed:who=>({status:'failed',detail:who+' did not finish · v on the pull request tries again'}),
   unlabeled:()=>({status:'failed',detail:'not requested, GitHub refused the labels · w tries again'}),
   over:()=>({status:'skipped',detail:yourTurn()}),
+  same:who=>({status:'pending',detail:who+' is also the reviewer · w asks the other agent'}),
   nobody:()=>({status:'skipped',detail:'no other agent was asked'}),
   old:()=>({status:'pending',detail:'asked for with the next update'})
 };
@@ -61,10 +62,12 @@ export function fixesStep(review,rounds=[],{running=false,agent}={}){
   if(rounds.length)return {...step,status:'passed',detail:[...new Set(rounds.map(item=>providerName(item.who)))].join(', ')};
   return {...step,...(review?.id==='passed'?{status:'skipped',detail:'nothing to fix'}:{status:'pending',detail:'only if a review asks for changes'})};
 }
+// Who corrects the texts: the running one, or else the one of the label.
+const writerOf=(state,review,running)=>running?state.agent:review?.agent||state.writer||state.agent;
 // The review with what follows from it: due says that the writer starts by itself, and over
 // that the last round is done.
 function reviewOf(state,now){
-  const found={...reviewStatus(state,now),listed:now?.reviews};
+  const found={...reviewStatus(state,now),listed:now?.reviews,agent:now?.agent};
   if(found.id==='changes'){
     if(rewriteDue(state,now))found.due=true;
     else if(settings.reviewRounds&&state.rounds?.pr===state.pr&&state.rounds.count>=settings.reviewRounds)found.over=true;
@@ -77,7 +80,7 @@ export function correctionStep(state,number,now,{working=false}={}){
   if(state.pr!==number)return null;
   const review=reviewOf(state,now),{fixes}=roundsOf(state,review.listed),running=Boolean(working&&state.run?.rewrite);
   if(!running&&!fixes.length&&review.id!=='changes')return null;
-  const {name,...step}=fixesStep(review,fixes,{running,agent:state.writer||state.agent});
+  const {name,...step}=fixesStep(review,fixes,{running,agent:writerOf(state,review,running)});
   return {...step,...(step.status==='held'?{detail:(review.over?yourTurn()+' · ':'')+'3 Releases, then e'}:step.agent?{detail:step.agent+' · '+step.detail}:{})};
 }
 export function reviewStep(review,rounds){
@@ -113,7 +116,7 @@ export function releaseSteps(state,row,review){
   const tag=run?.steps?.tag,merged=held||tag,{reviews,fixes}=roundsOf(state,review?.listed),fixing=Boolean(row.working&&run?.rewrite);
   // While an update runs, the review of the new texts is still to come.
   const reviewed=!row.pr||row.failed&&review?.id!=='changes'||row.working&&!fixing?undefined:fixing?{id:'changes'}:review;
-  return [...steps,reviewStep(reviewed,reviews),fixesStep(reviewed,fixes,{running:fixing,agent:state.writer||state.agent}),{name:'Your review and merge',status:merged?'passed':row.pr&&!row.working?'held':'pending',detail:merged?'merged':row.pr&&!row.working?'waits for you · PR #'+row.pr:undefined},
+  return [...steps,reviewStep(reviewed,reviews),fixesStep(reviewed,fixes,{running:fixing,agent:writerOf(state,review,fixing)}),{name:'Your review and merge',status:merged?'passed':row.pr&&!row.working?'held':'pending',detail:merged?'merged':row.pr&&!row.working?'waits for you · PR #'+row.pr:undefined},
     tag?{name:'Tag and release',...tag,...(tag.status==='running'&&!row.working?{status:'failed',ended:tag.started}:{})}:{name:'Tag and release',status:'pending',detail:'after the merge, by itself'},
     {name:'Deploy',status:'pending',detail:'by hand'+(run?.deploy?' · '+one(run.deploy):'')}];
 }
@@ -163,7 +166,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
 
   function chooseAgent(){
     s.column=0;
-    s.menu={title:'Who writes the notes?',items:app.agents().map(({name,reason},i)=>({shortcut:String(i+1),label:providerName(name)+(reason?' · '+reason:name===app.agent()?' · last choice':''),disabled:Boolean(reason),reason,
+    s.menu={title:'Who writes the notes?',items:app.agents().map(({name,reason},i)=>({shortcut:String(i+1),label:providerName(name)+(reason?' · '+reason:name===app.agent()?' · current':''),disabled:Boolean(reason),reason,
       run(){s.menu=null;s.column=0;s.notes=null;app.prepare({agent:name});reload();}}))};
   }
   // The agent of the notes corrects them. The other one then reviews the new texts.

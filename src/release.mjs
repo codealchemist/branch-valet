@@ -374,7 +374,6 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     // The notes of the other parts are saved, so trying again does not ask for them.
     const failed=results.find(result=>result.status==='rejected');
     if(failed)throw failed.reason;
-    if(missing.length)store.save({writer:agent});
     const {notes}=store.read();
     store.save({notes:Object.fromEntries(prs.map(pr=>[key(pr),notes[key(pr)]]))});
     return prs.map(pr=>{
@@ -390,7 +389,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     if(summary?.id===id&&!feedback){at('summary','nothing new to say');return summary.text;}
     at('summary','',agent);
     const text=await twice(async()=>parseSummary(await consulting(agent,summaryPrompt(repo,rows,feedback),repo+' release summary',{kind:'draft'})));
-    store.save({summary:{id,text},writer:agent});
+    store.save({summary:{id,text}});
     return text;
   }
   // Runs the project's own checks on the release commit. Returns the line for the PR.
@@ -420,11 +419,12 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     // The first line of an agent's review has the commit, whose digits are no pull request.
     return {text:wanted.map(item=>about(item)+clean(item.body.replace(/^\*\*\w+ review · [^\n]*\n*/,'')).trim()).filter(Boolean).join('\n\n'),upTo:Math.max(0,...wanted.map(time))};
   }
+  // The agent of this run goes on with the release, whoever wrote most of it.
   // Asks the other agent for a review through the labels of the pull request, see
   // labeledReviewer() in dispatcher.mjs. A label that you took off stays off. Returns what
   // to say when there will be no review.
   async function requestReview(pull){
-    const {asked,writer=agent}=store.read(),path='repos/'+repo+'/issues/'+pull.number+'/labels',has=route(pull,'reviewer'),first=asked!==pull.number;
+    const writer=agent,{asked}=store.read(),path='repos/'+repo+'/issues/'+pull.number+'/labels',has=route(pull,'reviewer'),first=asked!==pull.number;
     const other=reviewers().find(name=>name!==writer)||null;
     // Who you chose stays, unless it is the writer.
     const keep=has.filter(name=>name!==writer),reviewer=keep.length?keep[0]:first||has.length?other:null;

@@ -40,7 +40,7 @@ Below the list is the selected release:
 | **c** / **C** | Claude / Codex containers, with the [same menu](../README.md#keyboard-reference) as in the issues |
 | **r** | Read the releases from GitHub again |
 
-Updates that start by themselves use the agent of the last time.
+Updates and corrections that start by themselves use the agent of the `agent:` label on the pull request, or else the one of the last time. **To give the release to the other agent**, change that label on GitHub, or press **w** and choose it.
 
 The header of all three views has one line for each agent that BranchValet runs for this repository, with its container: work on issues and pull requests, releases, the choice of an agent and drafts of new issues. **g** goes to it. On a narrow terminal the container is left out first.
 
@@ -56,7 +56,7 @@ The list and its links come from Git and GitHub. The agent only writes the summa
 
 ## The review by the other agent
 
-When the pull request is ready, BranchValet puts two labels on it: `agent:` with the agent that wrote the texts, and `reviewer:` with the other one. **With Auto Send on, that agent then reviews the release** and posts the result on GitHub, as for any [review by label](labels.md#reviews-by-label). With Auto Send off, start it with **v** on the pull request. You still approve by merging.
+When the pull request is ready, BranchValet puts two labels on it: `agent:` with the agent that prepared it, and `reviewer:` with the other one. If you change `agent:`, that agent makes the next update or correction, and then the other one becomes the reviewer, also when both labels named the same agent. **With Auto Send on, that agent then reviews the release** and posts the result on GitHub, as for any [review by label](labels.md#reviews-by-label). With Auto Send off, start it with **v** on the pull request. You still approve by merging.
 
 The program already checks that [only the version and the changelog](#only-the-version-and-the-changelog) change. So the review compares the texts with what was merged: whether each line is true and clear, the summary fits, each pull request is in the right section, and the version is right. It gets the text and the changes of each pull request, cut to a fixed size, and has no tools. It needs what the last update saved on this computer. If that is missing, **w** in the releases saves it.
 
@@ -64,7 +64,7 @@ The program already checks that [only the version and the changelog](#only-the-v
 - **If you take the `reviewer:` label off, it stays off** for this release.
 - With only one of Claude and Codex [in use](settings.md#personal-settings), there is no review by an agent.
 
-**If a review asks for changes, the agent that wrote the texts corrects them by itself**, with Auto Send on. It rewrites only the pull requests that the review names, and the summary. Your own review counts too, and so do comments on a line. For plain comments on the pull request, add the label [`review:changes-requested`](labels.md#requesting-changes). Text by people [without a role in the repository](security-architecture.md#who-can-take-part) is ignored. The changes go through the same checks as any update, and then the other agent reviews the new texts.
+**If a review asks for changes, the agent of the `agent:` label corrects them by itself**, with Auto Send on. It rewrites only the pull requests that the review names, and the summary. Your own review counts too, and so do comments on a line. For plain comments on the pull request, add the label [`review:changes-requested`](labels.md#requesting-changes). Text by people [without a role in the repository](security-architecture.md#who-can-take-part) is ignored. The changes go through the same checks as any update, and then the other agent reviews the new texts.
 
 In the steps, **Code review** and **Fixes after review** have one line each, however often they happen:
 

@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {api,releaseRunning,releaseStore} from './release.mjs';
 import {RELEASE_LEVELS} from './release-plan.mjs';
-import {chosen as local,providerName} from './pr-model.mjs';
+import {chosen as local,providerName,route} from './pr-model.mjs';
 import {CHANGE_TYPES,labelledType,typeChange} from './change-types.mjs';
 import {rewriteDue} from './release-review.mjs';
 import {cancelDrafts} from './resource-scheduler.mjs';
@@ -19,7 +19,8 @@ function kill(pid){try{process.kill(-pid,'SIGTERM');}catch(error){if(error.code!
 
 // agents() lists {name, reason}. reason says why the agent cannot work now, or ''.
 // review() says how the review of the open release goes: {running, auto, failed,
-// asks, approved, request}. request names what GitHub says that somebody asked for.
+// asks, approved, request, agent, same}. agent is the one of the agent: label, and same
+// says that the reviewer: label names it too. request names what GitHub says that somebody asked for.
 // busy() says why no new work starts now, or ''. say shows a message.
 export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,reason:''})),say=()=>{},busy=()=>'',review=()=>({}),store=releaseStore(repo),ask=api,running=releaseRunning,now=Date.now,stopAgents=cancelDrafts,end=kill,
   start=args=>spawn(process.execPath,[program,folder,...args],{stdio:'ignore',detached:true})}){
@@ -31,8 +32,9 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
   const tried=new Set();
   const list=numbers=>numbers.map(number=>'PR #'+number).join(', ');
   const working=()=>Boolean(child||step);
-  // The choice for the last release of this project, then Claude.
-  const agent=()=>{const names=agents().map(item=>item.name),{agent:last}=store.read();return names.includes(last)?last:names[0]||'claude';};
+  // The agent of the agent: label on the open release, so that you can give it to the other
+  // one there. Then the choice for the last release of this project, then Claude.
+  const agent=(labelled=review().agent)=>{const names=agents().map(item=>item.name),{agent:last}=store.read();return [labelled,last].find(name=>names.includes(name))||names[0]||'claude';};
   function run(args){
     if(working())return say('A release is already running'+(step?' · '+step:'')+'.');
     step='Starting';
@@ -122,16 +124,16 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
       const tip=(await ask('repos/'+repo+'/commits/'+encodeURIComponent(pull.base.ref))).sha,wanted=RELEASE_LEVELS.find(level=>pull.labels.some(label=>label.name==='release:'+level))||null;
       const key=tip+' '+wanted;
       // A review asks for changes. The update brings in what was merged since, too.
-      const round=rewriteDue(store.read(),review());
-      if(round&&!agents().find(item=>item.name===agent())?.reason){prepare({rewrite:true,round});say('Release · the review asks for changes, so '+providerName(agent())+' writes its texts again');return;}
+      const round=rewriteDue(store.read(),review()),owners=route(pull,'agent'),name=agent(owners.length===1?owners[0]:''),away=agents().find(item=>item.name===name)?.reason;
+      if(round&&!away){prepare({agent:name,rewrite:true,round});say('Release · the review asks for changes, so '+providerName(name)+' writes its texts again');return;}
       if(tip===base&&wanted===(forced||null)){moved=null;return;}
       if(moved?.key!==key)moved={key,at:now()};
       // It waits for an agent that is away, and then tries once.
-      if(now()-moved.at<QUIET||tried.has(key)||agents().find(item=>item.name===agent())?.reason)return;
-      tried.add(key);prepare();
+      if(now()-moved.at<QUIET||tried.has(key)||away)return;
+      tried.add(key);prepare({agent:name});
     }finally{ticking=false;}
   }
-  // What Duet can ask for. Without a name, the agent is the one of the last release.
+  // What Duet can ask for. Without a name, agent() chooses.
   function offers(){
     const {held}=store.read(),blocked=busy()||(working()?'A release is already running':'');
     if(held)return [{action:'release-tag',version:held.version,missing:list(held.prs),blocked,run:tag}];

@@ -79,6 +79,28 @@ test('how many rounds is a setting',()=>{
   for(const wrong of ['-1','1.5','11','"2"'])assert.throws(()=>parsePersonal('{"reviewRounds":'+wrong+'}'),/reviewRounds/);
 });
 
+test('the agent: label says who corrects and updates a release',async()=>{
+  let state,labels,reasons,child,tip='b';
+  const started=[],now={auto:true,asks:true,request:'1'},console=(change={},names=['claude','codex'])=>{
+    state={pr:9,base:'b',text:'t1',agent:'claude',forced:null,...change};started.length=0;child=null;
+    return releaseConsole({repo:'o/r',folder:'/p',now:()=>at,store:{read:()=>state,save:item=>{state={...state,...item};}},running:async({job})=>Boolean(job),agents:()=>names.map(name=>({name,reason:reasons[name]||''})),review:()=>({...now,agent:labels.find(name=>name.startsWith('agent:'))?.slice(6)}),
+      ask:async path=>path.includes('/commits/')?{sha:tip}:{state:'open',base:{ref:'main'},labels:labels.map(label)},start:args=>{started.push(args.join(' '));return child={on(){}};}});
+  };
+  let at=1;reasons={};
+  // Claude prepared it, and you gave it to Codex. Both labels name Codex.
+  labels=['agent:codex','reviewer:codex','review:changes-requested'];await console().tick();assert.deepEqual(started,['--prepare --agent codex --rewrite']);
+  console().prepare({rewrite:true});assert.deepEqual(started,['--prepare --agent codex --rewrite'],'also with the key e');
+  reasons={codex:'Codex is at its limit.'};await console().tick();assert.deepEqual(started,[],'it waits, and does not go to Claude');
+  reasons={};labels=['agent:codex'];await console({},['claude']).tick();assert.match(started[0],/--agent claude/,'an agent that you do not use');
+  labels=['agent:codex','agent:claude'];await console({agent:'codex'}).tick();assert.match(started[0],/--agent codex/,'two labels say nothing');
+  // An update after a merge, too.
+  now.asks=false;tip='c';labels=['agent:codex'];const app=console();await app.tick();at+=6*60000;await app.tick();assert.deepEqual(started,['--prepare --agent codex']);
+  const shown=(labels,change)=>releaseSteps({...state,reviewer:'codex',...change},{pr:9},{id:'changes',due:true,agent:labels}).find(step=>/Fixes/.test(step.name)).detail;
+  assert.deepEqual([shown('codex'),shown('')],['Codex starts by itself','Claude starts by itself']);
+  assert.equal(correctionStep(state,9,{...now,asks:true,agent:'codex'}).detail,'Codex starts by itself');
+  assert.equal(reviewStatus({pr:9,text:'t',reviewer:'codex'},{auto:true,agent:'codex',same:true}).id,'same');
+});
+
 test('the console starts the rewrite with Auto Send on, for some rounds, and e starts them again',async()=>{
   let state={pr:9,base:'b',text:'t1',agent:'codex',forced:null},now={auto:false,asks:true,request:'1'},reason='',child;
   const started=[],app=releaseConsole({repo:'o/r',folder:'/p',store:{read:()=>state,save:change=>{state={...state,...change};}},running:async({job})=>Boolean(job),agents:()=>[{name:'codex',reason}],review:()=>now,

@@ -93,6 +93,7 @@ export function reviewStatus(state,now={}){
   if(now.approved)return {id:'passed'};
   if(!text)return {id:'old'};
   if(state.unlabeled)return {id:'unlabeled'};
+  if(now.same)return {id:'same',provider:now.agent};
   if(!reviewer)return {id:'nobody'};
   if(now.failed)return {id:'failed',provider:reviewer};
   if(roundsOver(state))return {id:'over',provider:reviewer};

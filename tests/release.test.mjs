@@ -265,6 +265,9 @@ test('a release asks the agent that did not write its notes for a review',async 
   item.labels.push({name:'reviewer:codex'});await merge(12);
   await release({repo:'o/r',agent:'codex',deps}).prepare();
   assert.deepEqual([labelsOf(item),store.read().writer],[['agent:codex','reviewer:claude'],'codex']);
+  // You give it back to Claude, which was the reviewer. Nothing is written, and the roles still change.
+  item.labels=['agent:claude','reviewer:claude'].map(name=>({name}));await release({repo:'o/r',agent:'claude',deps}).prepare();
+  assert.deepEqual(labelsOf(item),['agent:claude','reviewer:codex']);
 });
 
 test('without another agent, or without the labels, the release is ready all the same',async t=>{
