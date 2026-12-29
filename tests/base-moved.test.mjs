@@ -62,7 +62,7 @@ case "$1 $*" in
   "run "*"tar -czf -"*) cat > /dev/null; mkdir -p '${root}/deps/node_modules'; cd '${root}/deps'; echo x > package.json; echo x > package-lock.json; tar -czf - package.json package-lock.json node_modules; exit;;
   "run "*"--network none --name pr-tests-"*) cat > '${root}/tested.tgz'; echo tested >> '${root}/tests.log'; if [ -e '${root}/during-tests.sh' ]; then . '${root}/during-tests.sh'; fi; exit;;
   "run "*pr-tests-*) cat > /dev/null; exit;;
-  "run "*) exec '${process.execPath}' '${scanner}' "$@";;
+  "run "*) echo scan >> '${root}/scans.log'; exec '${process.execPath}' '${scanner}' "$@";;
   "exec "*) shift;;
   *) echo "no docker $*" >&2; exit 9;;
 esac
@@ -279,3 +279,27 @@ git add .; git $ID commit -qm work; echo done > .git/dispatcher-ready
   assert.equal(w.store.read().acceptedCi,second.pending.ci);
   assert.equal(await w.published(),await w.git('rev-parse','HEAD'));
 });
+
+test('Privacy reads a commit once while you decide, and everything again before the push',async t=>{
+  const w=await setup(t),scans=()=>w.read('scans.log').split('\n').length-1,privacy=()=>w.names().filter(name=>name.startsWith('Privacy scan')).length;
+  await w.waiting();
+  const [read,shown]=[scans(),privacy()],{scan,pending}=w.store.read();
+  assert.ok(scan.key);
+  w.accept();await w.run();
+  assert.equal(w.store.read().stage,'Published');
+  assert.equal(privacy(),shown,'Privacy is no step again for the same commit');
+  assert.equal(scans(),read+1,'only the scan of the push');
+  // The kept scan ends with the push, and the accepted commit is where the next review starts.
+  assert.equal(w.store.read().scan,undefined);
+  assert.deepEqual(w.store.read().reviewed['run.sh'],{sha:pending.sha,open:[],facts:w.store.read().reviewed['run.sh'].facts});
+
+  // A stop that is no question to you drops it, so the next run reads everything again.
+  const v=await setup(t);
+  await v.waiting();v.accept();
+  const before=scansOf(v);
+  writeFileSync(join(v.root,'during-tests.sh'),`cd '${v.root}/main'; unset GIT_DIR; echo x >> other.txt; git add .; git $ID commit -qm other; git push -q origin master\n`);
+  await assert.rejects(v.run());
+  assert.equal(v.store.read().scan===undefined||v.store.read().scan.key!==scan.key,true);
+  assert.ok(scansOf(v)>before,'the merged commit is another one');
+});
+const scansOf=w=>w.read('scans.log').split('\n').length-1;

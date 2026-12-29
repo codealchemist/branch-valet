@@ -82,10 +82,12 @@ export function groupFindings(items){
   return [...groups.values()];
 }
 
+const all=()=>true;
 // What you decide on inside a file: each line that matched a rule, and each block of
 // other changes in a file that can run code. Every finding belongs to one of them.
 // key identifies the content, so that an accepted one is known after other commits.
-export function warnings(group,diff=''){
+// only(row) leaves out the lines that need no decision.
+export function warnings(group,diff='',only=all,facts=all){
   const hunks=group.path?parseDiff(diff).flatMap(file=>file.hunks):[],rows=hunks.flatMap(hunk=>hunk.rows);
   const found=[],taken=new Set(),seen=new Map();
   const add=(text,content,more={})=>{
@@ -98,6 +100,7 @@ export function warnings(group,diff=''){
   for(const {detail,reason} of group.findings){
     if(reason.text.startsWith('Changed line')){blocks=true;continue;}
     if(!reason.flagged){
+      if(!facts(detail))continue;
       if(/^(?:Execution-sensitive file|CI file)/.test(detail))about.push(reason.text);
       else add(reason.text,detail,{detail:reason.show?detail:''});
       continue;
@@ -105,24 +108,70 @@ export function warnings(group,diff=''){
     const at=rows.filter(row=>row.sign==='+'&&normalize(row.text)===reason.flagged);
     // A removed line is part of its block.
     if(!at.length&&rows.some(row=>row.sign==='-'&&'-'+normalize(row.text)===reason.flagged.replace(/^- /,'-'))){blocks=true;continue;}
-    for(const row of at){taken.add(row);add(reason.text,reason.flagged,{from:row.number,to:row.number,detail:reason.flagged});}
+    for(const row of at){taken.add(row);if(only(row))add(reason.text,reason.flagged,{from:row.number,to:row.number,detail:reason.flagged});}
     if(!at.length)add(reason.text,reason.flagged,{detail:reason.flagged});
   }
   if(blocks){
-    const before=found.length;
     for(const hunk of hunks){
-      const changed=hunk.rows.filter(row=>'+-'.includes(row.sign)&&!taken.has(row)&&normalize(row.text));
-      if(!changed.length)continue;
-      const added=changed.filter(row=>row.sign==='+'),lines=(added.length?added:changed).map(row=>row.number);
-      // Matching lines are decided on their own, but a change in them is a change of the block too.
-      add(added.length?'Changed lines in a file that can run code':'Removed lines in a file that can run code',hunk.rows.filter(row=>'+-'.includes(row.sign)).map(row=>row.sign+row.text).join('\n'),
-        {from:Math.min(...lines),to:Math.max(...lines),...(added.length?{}:{removed:true})});
+      // Lines that need no decision split a block.
+      const parts=[[]];
+      for(const row of hunk.rows){
+        if(!'+-'.includes(row.sign))continue;
+        if(only(row))parts.at(-1).push(row);else if(parts.at(-1).length)parts.push([]);
+      }
+      for(const part of parts){
+        const changed=part.filter(row=>!taken.has(row)&&normalize(row.text));
+        if(!changed.length)continue;
+        const added=changed.filter(row=>row.sign==='+'),lines=(added.length?added:changed).map(row=>row.number);
+        // Matching lines are decided on their own, but a change in them is a change of the block too.
+        add(added.length?'Changed lines in a file that can run code':'Removed lines in a file that can run code',part.map(row=>row.sign+row.text).join('\n'),
+          {from:Math.min(...lines),to:Math.max(...lines),...(added.length?{}:{removed:true})});
+      }
     }
-    if(!hunks.length||!found.length&&found.length===before)add('Changed lines in a file that can run code',group.findings.map(f=>f.detail).join('\n'));
+    if(!hunks.length)add('Changed lines in a file that can run code',group.findings.map(f=>f.detail).join('\n'));
   }
   // Nothing else to decide on, such as a file that is only confirmed or was emptied.
-  if(!found.length)add([...new Set(about)].join(' · ')||group.reasons[0].text,group.findings.map(f=>f.detail).join('\n'));
-  return found.sort((a,b)=>(a.from||0)-(b.from||0)||(a.to||0)-(b.to||0));
+  if(!found.length&&(about.length||only===all))add([...new Set(about)].join(' · ')||group.reasons[0].text,group.findings.map(f=>f.detail).join('\n'));
+  return found.sort(byLine);
+}
+const byLine=(a,b)=>(a.from||0)-(b.from||0)||(a.to||0)-(b.to||0);
+
+// What you decided about a file at a commit: {sha, open, facts}. open has the lines of
+// that version that you rejected. facts are the findings without a line that you accepted.
+// The commit ID names the exact content, so nothing else can pass for it.
+const factOf=detail=>createHash('sha256').update(detail).digest('hex').slice(0,24);
+const lineless=group=>group.findings.filter(({reason})=>!reason.flagged&&!reason.text.startsWith('Changed line'));
+export const reviewedAt=(group,sha,rejected=[])=>({sha,open:rejected.filter(item=>item.from).map(({from,to})=>[from,to]),
+  facts:lineless(group).filter(({reason})=>!rejected.some(item=>item.text.split(' · ').includes(reason.text)||item.text===reason.text)).map(({detail})=>factOf(detail))});
+// Whether the rejected warnings can be found again from their lines in this version. A
+// removed line, or a change since an earlier review, cannot.
+export const traceable=rejected=>rejected.every(item=>!item.removed&&!item.since);
+export const remember=(reviewed={},entries)=>Object.fromEntries([...Object.entries(reviewed).filter(([file])=>!entries.some(([name])=>name===file)),
+  ...entries.map(([file,entry])=>[file,reviewed[file]?.sha===entry.sha?{...entry,facts:[...new Set([...reviewed[file].facts,...entry.facts])]}:entry])].slice(-300));
+
+// What is left to decide in a file that you reviewed at an earlier commit. diff is the
+// whole change and since what changed after that commit. Every one of those changes is
+// listed, also where no rule matches, because it can alter what an accepted line does.
+export function remaining(group,diff,since,{open,facts}){
+  const hunks=parseDiff(since).flatMap(file=>file.hunks),rows=hunks.flatMap(hunk=>hunk.rows);
+  const fresh=new Set(rows.filter(row=>row.sign==='+').map(row=>row.number)),gone=new Set(rows.filter(row=>row.sign==='-').map(row=>row.number));
+  // Where a line of the reviewed version is now.
+  const now=line=>line-[...gone].filter(other=>other<line).length;
+  const kept=[...Array(open.reduce((max,[,to])=>Math.max(max,to),0)).keys()].map(i=>i+1).filter(line=>!gone.has(line)&&open.some(([from,to])=>line>=from&&line<=to));
+  const added=[...fresh].sort((a,b)=>a-b),still=new Set(kept.map(line=>added.reduce((at,other)=>other<=at?at+1:at,now(line))));
+  const known=new Set(facts),fact=detail=>!known.has(factOf(detail));
+  const list=warnings(group,diff,row=>row.sign==='+'&&(still.has(row.number)||fresh.has(row.number)),fact)
+    // The changes themselves are listed from since, with the lines that they replace.
+    .filter(item=>item.detail||!item.from||[...still].some(line=>line>=item.from&&line<=item.to))
+    .map(item=>[...still].some(line=>line>=item.from&&line<=item.to)?{...item,again:true}:item);
+  for(const hunk of hunks){
+    const changed=hunk.rows.filter(row=>'+-'.includes(row.sign)),plus=changed.filter(row=>row.sign==='+'),lines=(plus.length?plus:changed).map(row=>row.number);
+    if(!changed.length||changed.length===1&&plus.length&&list.some(item=>item.detail&&item.from===plus[0].number))continue;
+    const content=changed.map(row=>row.sign+row.text).join('\n');
+    list.push({text:(plus.length?'Changed':'Removed')+' since you reviewed this file',from:Math.min(...lines),to:Math.max(...lines),since:true,...(plus.length?{}:{removed:true}),
+      key:factOf(JSON.stringify([group.file,'since',lines,content]))});
+  }
+  return list.sort(byLine);
 }
 export const place=({from,to,removed})=>from?(removed?'old ':'')+(from===to?'line '+from:'lines '+from+'–'+to):'';
 

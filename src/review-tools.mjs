@@ -33,12 +33,14 @@ export function reviewTools({repo,number,pr=false,store,paint,inTerminal,run=exe
     paint,
     // Read-only comparisons in the paused checkout.
     git:async(...args)=>(await run('docker',['exec','-w',dir,container,'git','--no-replace-objects','-c','core.hooksPath=/dev/null',...args],{maxBuffer:32<<20,timeout:30000})).stdout,
-    async loadDiff(path){
+    // since: a commit that you reviewed, to see only what changed after it.
+    async loadDiff(path,since){
       if(!pending?.base||!pending?.sha)throw Error('The paused request does not record its base commit.');
+      if(since&&!/^[a-f0-9]{40}$/.test(since))throw Error('Not a commit.');
       // Read on this computer, like the Security step, so that the checkout cannot change
       // what you approve.
       const text=await gitTransport({repo,container,dir,run,...(root?{root}:{})}).read('--literal-pathspecs',
-        'diff','--no-color','--text','--no-ext-diff','--no-textconv',pending.base,pending.sha,'--',path);
+        'diff','--no-color','--text','--no-ext-diff','--no-textconv',...(since?['--no-renames']:[]),since||pending.base,pending.sha,'--',path);
       // Shown on screen and sent to the reviewing agent.
       return redact(text,acceptedHashes(store.read()));
     },

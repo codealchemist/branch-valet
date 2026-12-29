@@ -9,6 +9,8 @@ import {watched} from './turn-watch.mjs';
 import {modelEnv,turnModel,withModel} from './agent-models.mjs';
 import {sizeNote} from './push-size.mjs';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {groupFindings,remember,reviewedAt} from './security-review.mjs';
 import {approved,oneByOne,requests,validateChange,alerts,pause} from './approvals.mjs';
 import {acceptedHashes,describe,isSecret,redact,summary as privacySummary} from './privacy.mjs';
 import {checkSecurity} from './security.mjs';
@@ -166,17 +168,23 @@ const publication=async(sha,state,ready)=>{
   return text?[{place:'PR summary',scope:'github:pulls',text}]:[];
 };
 // Both checks read the same scan of every unpublished commit and the texts. It runs
-// whole each time, so that every finding is masked in the context of the others.
-let scanned;
+// whole each time, so that every finding is masked in the context of the others. While
+// you decide about a commit its scan is kept, without values, so the same commit is
+// scanned once. push() never uses it: it scans everything again.
+const scanRules=fingerprint(['privacy.mjs','secret-scanner.mjs'].map(file=>readFileSync(new URL(file,import.meta.url),'utf8')));
+async function scanKey(sha,state,submission){
+  const texts=await publication(sha,state,submission?.ready);
+  return {texts,key:fingerprint([sha,base,pr?expected:'',texts,scanRules])};
+}
 async function scanPublished(sha,state,submission){
-  const texts=await publication(sha,state,submission?.ready),key=fingerprint([sha,base,texts]);
-  if(scanned?.key!==key){
+  const {texts,key}=await scanKey(sha,state,submission);
+  if(state.scan?.key!==key){
     const result=await transport.privacy({sha,base,expected:pr?expected:undefined,texts,onWait});
     for(const problem of result.problems)console.error('Privacy policy ignored in part: '+problem);
-    scanned={key,findings:result.findings,size:sizeNote(result.size)};
-    if(scanned.size)console.log(scanned.size);
+    state.scan={key,findings:result.findings,size:sizeNote(result.size)};
+    if(state.scan.size)console.log(state.scan.size);
   }
-  return scanned.findings;
+  return state.scan.findings;
 }
 // kind: privacy for personal data, secrets for keys and credentials.
 async function decideFindings(kind,name,findings,sha,state,submission){
@@ -186,9 +194,10 @@ async function decideFindings(kind,name,findings,sha,state,submission){
   if(open.length)pause(kind,{...contextOf(sha,submission),secrets:(await scanPublished(sha,state,submission)).filter(isSecret).map(item=>item.hash)},open);
 }
 async function checkPrivacy(sha,state,stage,submission){
-  stage('Privacy scan · checking every unpublished commit');
+  // Not a step of its own again for a commit that it has already read.
+  if(state.scan?.key!==(await scanKey(sha,state,submission)).key)stage('Privacy scan · checking every unpublished commit');
   const findings=(await scanPublished(sha,state,submission)).filter(item=>!isSecret(item));
-  state.pushSize=scanned.size||undefined;
+  state.pushSize=state.scan.size||undefined;
   await decideFindings('privacy','Privacy',findings,sha,state,submission);
 }
 async function checkSecrets(sha,state,stage,submission){
@@ -205,6 +214,8 @@ function accept(state,pending,allowed=pending.items){
   state.acceptedScan=pending.scan;
   if(Array.isArray(pending.audit))state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...pending.audit])];
   if(pending.ci)state.acceptedCi=pending.ci;
+  // The next review of these files starts from this commit.
+  state.reviewed=remember(state.reviewed,groupFindings(allowed).filter(group=>group.path).map(group=>[group.file,reviewedAt(group,pending.sha)]));
 }
 // What the agent gets after a rejection: where the data is, never the data.
 async function removalInstructions(kind,items,message){
@@ -630,6 +641,8 @@ async function proposalAction(action){
     // False, because a missing result means that an earlier version checked both at once.
     if(action==='privacy')proposal.privacy=false;else delete proposal.security;
     store.save(state);
+    // Asked for on its own, so it reads everything again.
+    if(action==='privacy'&&!state.pending)delete state.scan;
     if(state.pending){
       const {pending,decision}=state;
       if(pending.origin!=='proposal'||pending.sha!==sha||pending.base!==base||pending.expected!==expected||
@@ -667,6 +680,8 @@ async function proposalAction(action){
   }else if(action==='push'){
     if(!privacyPassed(proposal)||!proposal.security||!proposal.tests)throw Error('Run the privacy and security checks and the tests before pushing.');
     if(!proposal.onlyMerge)answered=[TEST.changes,REQUEST];
+    // Whatever stops a push, the next checks start with a new scan.
+    delete state.scan;store.save(state);
     await publish(sha,withoutOldOutput(proposal.summary),()=>{proposal.pushed=true;store.save(state);},step);
     console.log('Pushed '+sha+' to '+branch+' and posted the summary comment.');
   }else throw Error('Unknown proposal action');

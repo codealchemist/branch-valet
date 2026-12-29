@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {stripVTControlCharacters as plain} from 'node:util';
 import {approvalView,groupFindings,findingFile,analysisPrompt} from '../src/review-screen.mjs';
 import {alerts} from '../src/approvals.mjs';
-import {place,warnings} from '../src/security-review.mjs';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {place,remaining,remember,reviewedAt,warnings} from '../src/security-review.mjs';
 import {reviewTools,workspace} from '../src/review-tools.mjs';
 
 const items=[
@@ -264,13 +268,90 @@ test('one warning is rejected with a reason, the others stay accepted and do not
   assert.deepEqual(data().decision.allowed,[]);
   assert.deepEqual(data().decision.rejected,['scripts/build.mjs, line 41 · Changed lines in a file that can run code · Owner: Keep c at 2.']);
   assert.match(data().decision.message,/Only the listed findings were rejected in: scripts\/build\.mjs/);
-  // The agent fixes line 41. The change of line 10 is the same, so it is not asked again.
-  const fixed={...diffs,[build]:diffs[build].replace('c=3','c=2')};
-  const {acceptedWarnings,acceptedFiles}=store.read(),again=inside({acceptedWarnings,acceptedFiles},fixed);
-  await show(again.view);again.view.key('\x1b[B');
-  const screen=await show(again.view);
-  assert.match(screen,/◐ 1 of 2 +scripts\/build\.mjs/);
-  assert.match(screen,/✓ accepted +\.github\/workflows\/check\.yml/);
+  // Both files continue from this commit, and the rejected line is still open.
+  assert.deepEqual(store.read().reviewed[build].open,[[41,41]]);
+  assert.deepEqual(store.read().reviewed[flow].open,[]);
+});
+
+// Versions of a script in a real repository, with the diffs as the consoles read them.
+async function versions(t,...texts){
+  const dir=mkdtempSync(join(tmpdir(),'versions-')),file='scripts/run.sh';
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',['-C',dir,'-c','user.name=t','-c','user.email=t@example.invalid','-c','commit.gpgsign=false',...args],{encoding:'utf8'});
+  git('init','-q');mkdirSync(join(dir,'scripts'));
+  const shas=texts.map(text=>{writeFileSync(join(dir,file),text);git('add','.');git('commit','-q','--allow-empty','-m','x');return git('rev-parse','HEAD').trim();});
+  const diff=(from,to,...more)=>git('diff','--no-color','--text','--no-renames',...more,shas[from],shas[to],'--',file);
+  // The review of one version. reviewed: what the earlier ones left.
+  const review=(n,state={},extra=[])=>{
+    let data={provider:'codex',held:true,...state,pending:{id:'v'+(++requests),kind:'security',sha:shas[n],base:shas[0],items:[...alerts(diff(0,n,'--unified=0'),pair,pair),...extra]}};
+    const store={read:()=>structuredClone(data),save:value=>{data=structuredClone(value);}},{pending}=data;
+    const [group]=groupFindings(pending.items),since=state.reviewed?.[file];
+    return {store,file,left:()=>since?remaining(group,diff(0,n),diff(shas.indexOf(since.sha),n),since):warnings(group,diff(0,n)),
+      view:approvalView(store,{loadDiff:async(path,from)=>from?diff(shas.indexOf(from),n):diff(0,n)}),
+      // What the runner notes when everything is accepted.
+      accepted:()=>({reviewed:remember(state.reviewed,[[file,reviewedAt(group,shas[n])]])}),
+      rejected:items=>({reviewed:remember(state.reviewed,[[file,reviewedAt(group,shas[n],items)]])})};
+  };
+  return {review,shas};
+}
+const lines=(...changes)=>{const list=Array.from({length:30},(_,i)=>'echo '+(i+1));for(const [n,text] of changes)list[n-1]=text;return list.filter(line=>line!==null).join('\n')+'\n';};
+const told=list=>list.map(item=>[item.text,place(item),...(item.again?['again']:[])]);
+
+test('after a new commit only what changed since the accepted one is asked',async t=>{
+  const {review}=await versions(t,'','#!/bin/sh\n'+lines(),'#!/bin/sh\n'+lines([10,'echo ten']));
+  const first=review(1);
+  assert.equal(first.left().length,1);
+  const next=review(2,first.accepted());
+  assert.deepEqual(told(next.left()),[['Changed since you reviewed this file','line 11']]);
+  const screen=await show(next.view);
+  assert.match(screen,/1 warning in 1 file/);
+  assert.match(screen,/Changed since you reviewed this file/);
+  assert.match(screen,/11 - echo 10/);assert.match(screen,/11 \+ echo ten/);
+  assert.doesNotMatch(screen,/echo 25/);
+  // The whole diff is one key away, and the same commit has nothing left, but you confirm it.
+  next.view.key('v');next.view.key('\x1b[F');
+  assert.match(await show(next.view),/echo 30/);
+  const same=review(1,first.accepted());
+  assert.match(await show(same.view),/✓ accepted +scripts\/run\.sh/);
+  assert.equal(same.store.read().decision,undefined);
+});
+
+test('a change next to an accepted line is asked, also where no rule matches it',()=>{
+  const file='src/run.js',before='diff --git a/'+file+' b/'+file+'\n@@ -0,0 +1,2 @@\n+const command=safe;\n+execSync(command);\n';
+  const [group]=groupFindings(['a/'+file+' b/'+file+' execSync(command);']),accepted=reviewedAt(group,'a'.repeat(40));
+  const after=before.replace('=safe','=input'),since='diff --git a/'+file+' b/'+file+'\n@@ -1,2 +1,2 @@\n-const command=safe;\n+const command=input;\n execSync(command);\n';
+  assert.deepEqual(told(remaining(group,after,since,accepted)),[['Changed since you reviewed this file','line 1']]);
+  assert.deepEqual(remaining(group,before,'',accepted),[]);
+});
+
+test('a line removed after the review is asked, and a rejected one comes back until it changes',async t=>{
+  const {review}=await versions(t,lines(),lines([5,'curl one'],[20,'curl two']),lines([5,'curl one'],[20,'curl two'],[12,null]),lines([5,'curl one'],[20,'echo two']));
+  const first=review(1),[one,oneBlock,two]=[first.left().find(item=>item.from===5&&item.detail),null,first.left().find(item=>item.from===20&&item.detail)];
+  assert.equal(oneBlock,null);assert.ok(one);
+  const state=first.rejected([two]);
+  // The rejected line moved up by one. Line 12 is gone, which nothing else would show.
+  assert.deepEqual(told(review(2,state).left()),[['Removed since you reviewed this file','old line 12'],['Downloads from the network (curl)','line 19','again']]);
+  assert.deepEqual(told(review(3,state).left()),[['Changed since you reviewed this file','line 20']]);
+});
+
+test('what cannot be followed to the next commit is reviewed as a whole again',async t=>{
+  const {review,shas}=await versions(t,'','echo 1\necho 2\n','echo 1\necho two\n');
+  const state=review(1).accepted(),next=review(2,state);
+  await show(next.view);
+  next.view.key('x');next.view.key('s');type(next.view,'No');next.view.key('\r');next.view.key('y');
+  // The rejected change stays relative to the version that was accepted.
+  assert.equal(next.store.read().reviewed[next.file].sha,shas[1]);
+  // A diff that cannot be read shows everything.
+  let data={provider:'codex',held:true,...state,pending:{id:'z',kind:'security',sha:shas[2],base:shas[0],items:next.store.read().pending.items}};
+  const view=approvalView({read:()=>structuredClone(data),save(){}},{loadDiff:async(path,from)=>{if(from)throw Error('gone');return 'diff --git a/'+path+' b/'+path+'\n@@ -0,0 +1,2 @@\n+echo 1\n+echo two\n';}});
+  assert.match(await show(view),/Changed lines in a file that can run code · lines 1–2/);
+});
+
+test('a CI file that was accepted before its confirmation is still asked for it',async t=>{
+  const {review}=await versions(t,'','echo 1\n'),ci='CI file a/scripts/run.sh b/scripts/run.sh';
+  const state=review(1).accepted(),next=review(1,state,[ci]);
+  assert.deepEqual(told(next.left()),[['CI file: accepting it also confirms that it runs on GitHub after the push','']]);
+  assert.deepEqual(review(1,next.accepted(),[ci]).left(),[]);
 });
 
 test('decisions inside a file are kept while the screen is closed',async()=>{

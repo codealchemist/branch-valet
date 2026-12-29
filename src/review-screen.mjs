@@ -10,7 +10,7 @@ import {diffText,prettyDiff} from './diff-view.mjs';
 import {duration} from './flow.mjs';
 import {literalLines,markdown} from './markdown.mjs';
 import {clean,chosen as local,providerName} from './pr-model.mjs';
-import {contentKey,groupFindings,parseReview,place,reviewPrompt,warnings} from './security-review.mjs';
+import {contentKey,groupFindings,parseReview,place,remaining,remember,reviewedAt,reviewPrompt,traceable,warnings} from './security-review.mjs';
 
 export {findingFile,groupFindings} from './security-review.mjs';
 
@@ -41,7 +41,7 @@ export function analysisPrompt(target,group,diff){
 // key() returns 'saved', 'cancel' or 'discuss'. 'discuss' records a decline so
 // the console can open an edit discussion that fixes the problem in place.
 export function approvalView(store,tools={}){
-  const {pending:p,decision,provider,acceptedFiles={},acceptedWarnings=[]}=store.read();
+  const {pending:p,decision,provider,acceptedFiles={},reviewed={}}=store.read();
   if(!p||decision)throw Error('No undecided request.');
   const security=p.kind==='security';
   const paint=tools.paint||(()=>{});
@@ -60,8 +60,8 @@ export function approvalView(store,tools={}){
   const listed=new Map();
   // The warnings of a file. Their lines come from its diff, once it is loaded.
   function inside(group){
-    const text=diffs.get(group.file)?.text||'';
-    if(listed.get(group.file)?.source!==text)listed.set(group.file,{source:text,list:warnings(group,text)});
+    const {text='',since}=diffs.get(group.file)||{};
+    if(listed.get(group.file)?.source!==text)listed.set(group.file,{source:text,list:since===undefined?warnings(group,text):remaining(group,text,since,reviewed[group.file])});
     return listed.get(group.file).list;
   }
   const flagsOf=group=>flags.get(group.file)||new Map();
@@ -78,17 +78,16 @@ export function approvalView(store,tools={}){
     if(!group?.path||!tools.loadDiff)return Promise.resolve('');
     if(diffs.has(group.file))return diffs.get(group.file).promise;
     const entry={loading:true};
-    entry.promise=Promise.resolve().then(()=>tools.loadDiff(group.path)).then(
-      text=>{
-        Object.assign(entry,{loading:false,text:diffText(text)||'No textual diff.'});
+    const {sha}=reviewed[group.file]||{};
+    // Without the diff since your last review, the whole file is reviewed again.
+    const later=sha?Promise.resolve().then(()=>tools.loadDiff(group.path,sha)).then(diffText,()=>undefined):undefined;
+    entry.promise=Promise.all([Promise.resolve().then(()=>tools.loadDiff(group.path)),later]).then(
+      ([text,since])=>{
+        Object.assign(entry,{loading:false,text:diffText(text)||'No textual diff.',...(since===undefined?{}:{since})});
         entry.key=contentKey(group,entry.text);
         // Accepted in an earlier round and unchanged since then.
         if(!marks.has(group.file)&&acceptedFiles[group.file]===entry.key){marks.set(group.file,'accepted');remembered.add(group.file);}
-        // A warning that you accepted on its own does not come back while it is the same.
-        else if(!marks.has(group.file)&&!flags.has(group.file)){
-          const known=inside(group).filter(item=>acceptedWarnings.includes(item.key));
-          if(known.length){flags.set(group.file,new Map(known.map(item=>[item.key,{kind:'accepted'}])));settle(group);}
-        }
+        else if(!marks.has(group.file)&&!inside(group).length){marks.set(group.file,'accepted');remembered.add(group.file);}
         return entry.text;
       },
       error=>{
@@ -210,9 +209,14 @@ export function approvalView(store,tools={}){
     // First what you rejected on its own, with its line and your reason.
     const own=open.flatMap(group=>flaggedIn(group).map(item=>describe(group,item)));
     const whole=open.filter(group=>!flaggedIn(group).length||!marks.has(group.file)).flatMap(group=>group.findings.map(f=>p.items[f.index]));
-    const kept=groups.flatMap(group=>inside(group).filter(item=>flagsOf(group).get(item.key)?.kind==='accepted').map(item=>item.key));
+    // The next review of each file starts from this commit, with what you rejected still
+    // open. Accepting everything is noted when the work goes on.
+    const next=!open.length?[]:groups.filter(group=>group.path&&marks.has(group.file)&&diffs.get(group.file)?.text).flatMap(group=>{
+      const rejected=marks.get(group.file)==='accepted'?[]:flaggedIn(group).length?flaggedIn(group):inside(group);
+      return traceable(rejected)?[[group.file,reviewedAt(group,p.sha,rejected)]]:[];
+    });
     decide(store,p.id,allowed,text,own.length||open.length<groups.length?[...own,...whole]:undefined);
-    if(kept.length){const state=store.read();state.acceptedWarnings=[...new Set([...(state.acceptedWarnings||[]),...kept])].slice(-1000);store.save(state);}
+    if(next.length){const state=store.read();state.reviewed=remember(state.reviewed,next);store.save(state);}
     const keys=marked('accepted').map(group=>[group.file,diffs.get(group.file)?.key]).filter(([,key])=>key);
     if(!keys.length)return;
     const state=store.read();
@@ -336,11 +340,15 @@ export function approvalView(store,tools={}){
       if(item.detail)out.push(...literalLines('  '+item.detail,cells).map(line=>color(line,'90')));
       if(reason)out.push(...literalLines('Your reason: '+reason,cells).map(line=>color(line,'31')));
       if(!group.path||!item.from||!diff?.text)return out;
-      const focus=item.removed?undefined:{line:item.from,rows:Math.max(6,item.to-item.from+3),mark:Boolean(item.detail)};
-      return [...out,'',...prettyDiff(diff.text,cells,{header:false,flagged:group.flagged,focus}).lines];
+      const focus=item.removed&&!item.since?undefined:{line:item.from,rows:Math.max(6,item.to-item.from+3),mark:Boolean(item.detail)};
+      if(item.again)out.push(...literalLines('You rejected these lines before, and they are still here.',cells).map(line=>color(line,'33')));
+      if(item.since)out.push(color('Compared with commit '+reviewed[group.file].sha.slice(0,10)+', which you reviewed.','90'));
+      return [...out,'',...prettyDiff(item.since?diff.since:diff.text,cells,{header:false,flagged:group.flagged,focus}).lines];
     }
     // Each reason once, with the places where it applies.
-    const facts=group.reasons.filter(reason=>!inside(group).some(item=>item.text===reason.text)&&!reason.text.startsWith('Changed line'));
+    const partial=diff?.since!==undefined;
+    if(partial&&inside(group).length)out.push(...literalLines('You reviewed this file at '+reviewed[group.file].sha.slice(0,10)+'. Only later changes and what you rejected are asked.',cells).map(line=>color(line,'32')));
+    const facts=partial?[]:group.reasons.filter(reason=>!inside(group).some(item=>item.text===reason.text)&&!reason.text.startsWith('Changed line'));
     for(const reason of facts)out.push(...literalLines('• '+reason.text,cells));
     for(const text of new Set(inside(group).map(item=>item.text))){
       const places=inside(group).filter(item=>item.text===text&&item.from);
@@ -357,8 +365,8 @@ export function approvalView(store,tools={}){
       else if(analysis.error)out.push(...literalLines('Analysis failed · '+analysis.error,cells).map(line=>color(line,'31')));
       else out.push(...markdown(analysis.text,cells));
     }
-    out.push('',color(group.path?'Diff'+(group.flagged.size?' · ⚑ marks the lines that matched a rule':''):'No file diff for this finding','1;36'));
-    if(group.path)out.push(...(!diff||diff.loading?[loadingFrame()+' Loading diff…']:diff.error?literalLines('Could not load the diff · '+diff.error,cells):prettyDiff(diff.text,cells,{header:false,flagged:group.flagged}).lines));
+    out.push('',color(group.path?(partial&&mode!=='viewer'?'Changed since '+reviewed[group.file].sha.slice(0,10)+' · v shows the whole diff':'Diff')+(group.flagged.size?' · ⚑ marks the lines that matched a rule':''):'No file diff for this finding','1;36'));
+    if(group.path)out.push(...(!diff||diff.loading?[loadingFrame()+' Loading diff…']:diff.error?literalLines('Could not load the diff · '+diff.error,cells):partial&&mode!=='viewer'?(diff.since?prettyDiff(diff.since,cells,{header:false,flagged:group.flagged}).lines:['Nothing changed in this file.']):prettyDiff(diff.text,cells,{header:false,flagged:group.flagged}).lines));
     return out;
   }
 
@@ -408,7 +416,8 @@ export function approvalView(store,tools={}){
   function fileText(cells,group){
     const state={accepted:'✓ accepted',rejected:'✗ rejected'}[marks.get(group.file)]||(decidedIn(group)?'◐ '+decidedIn(group)+' of '+inside(group).length:'○ decide'+(inside(group).length>1?' '+inside(group).length:''));
     const opinion=run?.files?.[group.file],own=analyses.get(group.file);
-    const reason=opinion?.reason||group.reasons[0].text+(group.reasons.length>1?' · +'+(group.reasons.length-1)+' more':'');
+    const later=diffs.get(group.file)?.since!==undefined&&inside(group)[0];
+    const reason=opinion?.reason||(later?later.text+(inside(group).length>1?' · +'+(inside(group).length-1)+' more':''):'')||group.reasons[0].text+(group.reasons.length>1?' · +'+(group.reasons.length-1)+' more':'');
     return fileRow(cells,[state,group.file,reason,run?.running||own?.running?loadingFrame():opinion?.verdict||(own?.text?'analyzed':'—')]);
   }
 

@@ -108,6 +108,7 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
       state.history.push({sha,result:result.ok?'Passed':'Failed',log:result.log});
       if(result.ok){
         delete state.repair;
+        delete state.scan;
         stage('Publication');
         try{await publish(sha,result);}
         catch(e){
@@ -129,6 +130,8 @@ export async function verifyLoop(store,{resume,implement,verify,publish,provider
     // Most were noted by the job that failed. This has the ones between two jobs.
     await noteFailure(e,{label:store.label,work:state.stage,container:'branch-valet-agent-'+provider});
     if(e.pending){state.pending=e.pending;delete state.decision;}
+    // Only a pause for your decision keeps the scan of its commit.
+    else delete state.scan;
     stage(e.pending?.kind==='privacy'?'Privacy review':['security','secrets'].includes(e.pending?.kind)?'Security review':e.pending?.kind==='diverged'?'Versions diverged':e.pending?'Dependency approval':'Awaiting user review',{held:true,reason:errorText(e),limit:e.limit,...systemPart(e)});
     throw e;
   }
