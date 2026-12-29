@@ -42,6 +42,7 @@ import {reasonsGuide,reviewNote} from "./test-guard.mjs";
 import {branchIssue,issuePrs,issuesOf} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
 import {block,local,needsChanges,providerName,requested,reviewState,reviewedBy,reviewsOf,route,testResult} from "./pr-model.mjs";
+import {askForChanges,resetRounds,roundsOf} from "./review-rounds.mjs";
 import {hasReport,hasRequest,settleTests,testRecord} from "./test-labels.mjs";
 import {awaitingUpdate} from "./pr-flow.mjs";
 import {newIssues} from "./new-issues.mjs";
@@ -96,7 +97,8 @@ const loadPrs=()=>loadingPrs||=readPrs();
 // The issue poll and the PR list both read the PRs. The read that started last counts.
 let prRead=0,prsReadAt=0;
 async function savePrs(read){
- const turn=++prRead,at=Date.now(),list=await settleTests(s.repo,await read,github(s.repo),at);
+ const turn=++prRead,at=Date.now(),git=github(s.repo),list=await settleTests(s.repo,await read,git,at);
+ if(turn===prRead)await askForChanges(s.repo,list,git,{busy:reviewTaken});
  if(turn===prRead){if(interactive)void followReviews(s.repo,list).catch(()=>{});keepLeaving(list,at);linkedPrs().set(list);prsReadAt=at;readPrsAgain(list);}
  return list;
 }
@@ -650,6 +652,9 @@ const autoReady=(q,agent)=>!barred(q)&&!waitsForChoice(q)&&!issueAgent(q.number)
 // The agent that takes the problems of your test, or the changes that a review asks for,
 // by itself, with Auto Send on. After an
 // attempt without new commits it waits for you, except when a usage limit stopped it.
+// The review of this PR is not for a label now: an agent works on it, or its issue takes it.
+const reviewTaken=pr=>[...pullWork.busy.values()].some(job=>job.number===pr.number)||Boolean(issueBusy(pr)||elsewhere(issuesOf(pr),pr.number))||
+ issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress","review:pending"].includes(name))));
 function testAgent(pr,state){
  const [owner]=pr.owners||[];
  // An update would replace what the agent commits there.
@@ -657,6 +662,7 @@ function testAgent(pr,state){
  if(pausedPull(pr)||pr.isDraft||pr.isCrossRepository||pr.legacyPending||state.pending||awaitingUpdate(pr,state.proposal))return null;
  // The run of a requeued or unfinished issue reads the same comments.
  if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
+ if(testResult(pr)!=="changes-needed"&&roundsOf(s.repo,pr).blocked)return null;
  const {fix}=testRecord(s.repo,pr.number).read();
  return !fix||fix.state==="failed"&&resumesItself(state,true)?owner:null;
 }
@@ -665,7 +671,7 @@ function testAgent(pr,state){
 // The reviews of an issue in review have their own way, see reviewerWaiting.
 function labeledReviewer(pr,state){
  const [provider,...more]=route(pr,"reviewer"),q=ownIssue(pr),release=isReleasePr(pr)?releaseReview(s.repo):null;
- if(!provider||more.length||block(pr,"review",provider)||reviewedBy(pr,provider)||needsChanges(pr)&&!release)return null;
+ if(!provider||more.length||block(pr,"review",provider)||reviewedBy(pr,provider)||needsChanges(pr)&&!release||!release&&roundsOf(s.repo,pr).done)return null;
  // A release is reviewed again only for other texts, not while an update is due, and not after the last round.
  if(release&&(releases().working()||releases().outdated()||release.done(pr,provider)||release.over()||provider!=="copilot"&&release.blocked(pr)))return null;
  if(provider!=="copilot"&&!Object.hasOwn(cfg.agentCommands||{},"agent:"+provider))return null;
@@ -680,7 +686,7 @@ function labeledReviewer(pr,state){
 function reviewerWaiting(q){
  if(barred(q)||find(q,"status:")!=="status:in-review"||pausedIssue(q.number)||labels(q).includes("review:complete")||labels(q).includes("review:pending")||issueAgent(q.number)||prWork(q.number)||linkedPrs().unpushed(q.number))return;
  // A review of a version that needs fixes would be out of date.
- if(linkedPrs().of(q.number).some(needsChanges))return;
+ if(linkedPrs().of(q.number).some(pr=>needsChanges(pr)||roundsOf(s.repo,pr).done))return;
  const agents=Object.keys(cfg.agentCommands||{}),route=labels(q).find(x=>x.startsWith("agent:")&&agents.includes(x));
  return route&&agents.find(x=>x!==route);
 }
@@ -1099,6 +1105,7 @@ async function reviewIssue(q,agent){
   s.error="";
   const pr=await findOpenPullRequest(q.number);
   if(!pr)return msg(s.error||"No open pull request on agent/issue-"+q.number+". 2 lists the PRs from other branches.");
+  resetRounds(s.repo,pr);
   if(!await launchReview(agent,q.number,pr)&&Date.now()>=s.msgUntil)msg("The review did not start. Check that "+agent+" is running and signed in.");
  }finally{s.launching=false;draw();}
 }
@@ -1593,6 +1600,7 @@ async function launchWork(agent,issueNumber,submitted=false){
 }
 async function launchNow(agent,issueNumber,resume,submitted=false){
  s.launching=true;
+ for(const pr of linkedPrs().of(issueNumber))resetRounds(s.repo,pr);
  try{return await launchWorkCore(agent,issueNumber,resume,true,submitted);}finally{s.launching=false;}
 }
 function workAsAssigned(){
@@ -1793,10 +1801,12 @@ async function finishReview(number,send,run){
  }
  reviewRuns.delete(number);r.status="finished";
  noted(number,"reviews",{changes:Boolean(sent.result.changes)});
- if(sent.result.changes)await changeReviewLabels(q,["status:ready"],["status:in-review"]);
+ // Without a round left it stays in review, and its PR says that it waits for you.
+ const back=sent.result.changes&&(({used,limit})=>used<limit)(roundsOf(s.repo,{closingIssuesReferences:[{number}],...pr}));
+ if(back)await changeReviewLabels(q,["status:ready"],["status:in-review"]);
  await changeReviewLabels(q,["review:complete"],["review:pending"]);
  draw();void loadPrs();if(pullsOpen())void pullList.app.refresh();
- msg("PR #"+pr.number+" review finished · "+(sent.result.changes?"changes requested"+(s.autoDispatch?" · goes back to its agent":" · press w to send it back"):"recommends approval")+" · V to read it");
+ msg("PR #"+pr.number+" review finished · "+(sent.result.changes?"changes requested"+(!back?" · your turn":s.autoDispatch?" · goes back to its agent":" · press w to send it back"):"recommends approval")+" · V to read it");
 }
 const launchReview=(agent,issueNumber,pr)=>claimed(issueNumber,()=>startReview(agent,issueNumber,pr));
 async function startReview(agent,issueNumber,pr){

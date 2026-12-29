@@ -18,6 +18,7 @@ export function linkPrs(prs){
   return map;
 }
 
+export const roundsText=({used,limit})=>limit+' round'+(limit===1?'':'s')+' of changes'+(used>limit?' ('+used+' done)':'');
 // Step details name keys of the PR list, which mean something else here.
 const withoutKey=text=>text?.replace(/ · [a-zA-Z](?: [A-Z][\w ]*)?$/,'');
 
@@ -30,6 +31,7 @@ export function nextForIssue(pr,state,steps,status,returns=false){
   if(awaitingUpdate(pr,state.proposal)&&(!state.proposal.expected||state.proposal.expected===pr.headRefOid))return inPrs('u','Check and push the local update');
   if(changesOf(steps)?.status==='running')return '';
   if(pr.isDraft)return 'Mark the draft ready on GitHub';
+  if(pr.rounds?.blocked&&pr.rounds.used)return 'Your turn after '+roundsText(pr.rounds)+'. A review asks for more changes · p, then R sends it back';
   if(requested(pr)){
     if(returns)return 'A review asks for changes. Auto Send sends it to its agent';
     const changes=changesOf(steps);
@@ -40,6 +42,7 @@ export function nextForIssue(pr,state,steps,status,returns=false){
   if(tests.status==='failed')return inPrs('D','Fix the failing tests');
   if(review.status==='failed')return 'A review asks for changes · V reads it, '+(status==='status:ready'?'w sends it to its agent':'then R sends it back');
   if(reviewState(pr)==='comment')return 'Read the review comment · V, then merge or send it back';
+  if(pr.rounds?.done&&reviewState(pr)==='new commits')return 'Your turn after '+roundsText(pr.rounds)+'. '+(status==='status:in-review'?'v reviews the last changes':inPrs('v','Review the last changes'))+', or merge';
   if(review.status==='running'||tests.status==='running')return '';
   if(review.status==='passed'&&pr.mergeable==='UNKNOWN')return pr.mergeCheck==='late'?'Check on GitHub whether it has conflicts · f, then o':'Wait for GitHub to check for conflicts';
   if(review.status==='passed')return 'Approve and merge on GitHub · f, then o';

@@ -77,16 +77,22 @@ const advises=review=>/^\*\*(?:Claude|Codex) review · (APPROVE|REQUEST_CHANGES)
 // Someone wrote a review without a decision, so only a person can tell what it asks for.
 // The test reports of agents are no reviews.
 const undecided=review=>hasRole(review)&&review.state==='COMMENTED'&&Boolean(review.body?.trim())&&!/^\*\*(Claude|Codex) test\*\*/.test(review.body);
+const onHead=pr=>(pr.reviews||[]).filter(x=>x.commit?.oid===pr.headRefOid && !['DISMISSED','PENDING'].includes(x.state));
+// The review that decides on the newest version. Only people with a role in the repository decide.
+const deciding=reviews=>reviews.filter(hasRole).findLast(x=>['APPROVED','CHANGES_REQUESTED'].includes(x.state) ||
+  (x.state==='COMMENTED' && advises(x)));
+export const reviewDecision=pr=>deciding(onHead(pr));
+export function changesReview(pr) {
+  const review=reviewDecision(pr);
+  return review&&(review.state==='CHANGES_REQUESTED'||advises(review)==='REQUEST_CHANGES')?review:undefined;
+}
 export function reviewState(pr) {
   if (pr.isDraft) return 'draft';
   if (pr.legacyPending) return 'issue review';
   if (copilotRequested(pr)) return 'Copilot queued';
   if (pr.reviewRequests?.length) return 'requested';
   const reviews=pr.reviews||[];
-  const current=reviews.filter(x=>x.commit?.oid===pr.headRefOid && !['DISMISSED','PENDING'].includes(x.state));
-  // Only people with a role in the repository decide.
-  const decision=current.filter(hasRole).findLast(x=>['APPROVED','CHANGES_REQUESTED'].includes(x.state) ||
-    (x.state==='COMMENTED' && advises(x)));
+  const current=onHead(pr),decision=deciding(current);
   if(reviews.length&&!current.length)return 'new commits';
   if(!(decision&&(decision.state==='CHANGES_REQUESTED'||advises(decision)==='REQUEST_CHANGES'))&&current.slice(current.indexOf(decision)+1).some(undecided))return 'comment';
   if(decision?.state==='COMMENTED')return advises(decision)==='APPROVE'?'advisory OK':'advisory fixes';
@@ -98,7 +104,7 @@ export function reviewState(pr) {
 }
 
 // Claude and Codex post under your account, so the first line of a review says who wrote it.
-function writer(review) {
+export function writer(review) {
   const name=login(review.author);
   return /^\*\*(Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(review.body||'')?.[1].toLowerCase()||
     (['copilot','copilot-pull-request-reviewer'].includes(name)?'copilot':

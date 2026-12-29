@@ -69,7 +69,7 @@ export const FITS={
   repo:['refresh','pause','unpause','auto-on','auto-off','release','release-tag','publish-stories','test-button','containers-start','containers-stop','containers-restart'],
   issue:{new:['add status:ready'],ready:['start','choose-agent','remove status:ready'],failed:['resume'],interrupted:['resume'],'needs-you':['resume'],'in-progress':['resume'],decided:['resume'],'in-review':['review'],
     working:['stop'],reviewing:['stop'],discussing:['stop'],privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],blocked:[],done:[]},
-  pr:{open:['review','test','send-back'],draft:['conflicts-push','conflicts-hold'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'review-comment':['send-back','review','test'],'tests-failed':['send-back','review','test'],
+  pr:{open:['review','test','send-back'],draft:['conflicts-push','conflicts-hold'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'review-comment':['send-back','review','test'],'review-limit':['send-back','review','test'],'tests-failed':['send-back','review','test'],
     'test-changes-needed':['send-back','conflicts-push','conflicts-hold','review','test'],
     conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push','check-privacy','check-security'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
     privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]},

@@ -172,7 +172,20 @@ It starts, waits and comes off like `test:changes-needed`:
 
 While the label is there, the PR never shows as ready to merge, also after an approval or `test:passed`.
 
-**A review without the label starts nothing**, except the reviews that the Issues console runs itself. If its first line is not a recommendation of Claude or Codex, only you can tell what it asks for. The PR then shows **Read comment** instead of **Ready**, until a newer review decides. A review with only inline comments does not change the state, so use the label.
+**A review without a decision starts nothing.** If its first line is not a recommendation of Claude or Codex, only you can tell what it asks for. The PR then shows **Read comment** instead of **Ready**, until a newer review decides. A review with only inline comments does not change the state, so use the label.
+
+### Reviews that ask for changes
+
+The Issues console puts `review:changes-requested` on a pull request by itself when a review of its newest commit asks for changes. It does not matter who ran the review: Claude or Codex with `REQUEST_CHANGES` in the first line, or a collaborator with **Request changes** on GitHub. With Auto Send on, the work then starts.
+
+- **Each review is used once.** If you take the label off, it does not come back for that review.
+- **The author gets the work.** If nobody knows who wrote the pull request, the agent that did not review it does, and the console adds its `agent:` label. After a review by a person, it is the agent that last worked on it here, or else the first one that you chose. With `agent:human`, Copilot or two agents as author, the pull request waits for **R**.
+- **When the issue of the pull request takes the review**, because it is `status:ready` or in progress, nothing is added.
+- **A draft, a fork, a pull request of someone else and a release** get no label by themselves.
+
+**After two rounds it is your turn.** The order is review, changes, review, changes. The last changes get no review by themselves, and the list shows **your turn 2/2**. Press **v** for another review, **R** for more changes, or merge. Your own **v**, **R**, **w** or label starts the count again, and so does an approval. Rounds on the issue count too. Changes after your own test do not. Change the limit with [`reviewRounds`](settings.md).
+
+The second review also needs someone to start it: the pull request of an issue and one with a `reviewer:` label get it by themselves. For any other, press **v**.
 
 ## State labels for Claude Duet
 

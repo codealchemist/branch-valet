@@ -29,18 +29,19 @@ export function moments(times,room=Infinity){
 
 // steps: [{name, status, detail, started, ended}] where status is pending,
 // running, passed, failed, held or skipped. times: when each round of a step that repeats
-// was, instead of how long it took. children are shown below their step, and
+// was, instead of how long it took, and count how many there are. children are shown below their step, and
 // notes, which take as many lines as they need, below both.
 export function flowLines(steps,{width=80,now=Date.now(),styled=true,frame=loadingFrame()}={}){
   const paint=(text,tone)=>styled?color(text,tone):text;
-  const nameWidth=Math.min(24,Math.max(...steps.flatMap(step=>[step.name.length,...(step.children||[]).map(child=>child.name.length+2)]),4)+2);
+  const nameOf=step=>step.name+(step.count>1?' ×'+step.count:'');
+  const nameWidth=Math.min(24,Math.max(...steps.flatMap(step=>[nameOf(step).length,...(step.children||[]).map(child=>child.name.length+2)]),4)+2);
   const lines=[];
   function describe(step,indent){
     const status=step.status||'pending';
     const icon=status==='running'?frame:ICONS[status]||'○';
     const time=step.started&&!step.times?.length?' · '+duration((step.ended||now)-step.started):'';
     const detail=(status==='running'?runningText(step.detail):step.detail||WORDS[status])+(status==='pending'||status==='skipped'?'':time);
-    const most=Math.max(0,width-(indent?6:1)),line=icon+(indent?' ':'  ')+step.name.padEnd(nameWidth-(indent?2:0))+detail,when=step.times?.length?moments(step.times,most-line.length-3):'';
+    const most=Math.max(0,width-(indent?6:1)),line=icon+(indent?' ':'  ')+nameOf(step).padEnd(nameWidth-(indent?2:0))+detail,when=step.times?.length?moments(step.times,most-line.length-3):'';
     const text=(line+(when?' · '+when:'')).slice(0,most);
     return paint(text,status==='running'?'1;'+TONES.running:TONES[status]);
   }

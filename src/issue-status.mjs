@@ -6,7 +6,7 @@ import {pendingText,status as pendingStatus} from './approvals.mjs';
 
 const WAITS=/^(Awaiting user review|Privacy review|Security review|Versions diverged|Dependency approval)$/;
 // The agent or a limit stopped the work on purpose, so nothing broke.
-const NOT_AN_ERROR=/^Agent stopped without submitting|^Two automatic review rework|Decision discarded|^The base branch changed three times/;
+const NOT_AN_ERROR=/^Agent stopped without submitting|^\w+ automatic review rework|Decision discarded|^The base branch changed three times/;
 const CAUSES={you:'you stopped it',container:'its container stopped or restarted',console:'the console closed',process:'its process ended without a result, for example because the computer restarted'};
 
 // The last step that really ran. A hold such as "Awaiting user review" is not one.
@@ -56,6 +56,7 @@ export function issueStatus({labels,state={},work,pr,next='',prsRead=0,reviewFai
       if(/^Wait for GitHub/.test(next))return {short:'Checking',text:name+' passed its review · GitHub is checking for conflicts',tone:'33'};
       if(/^A review asks for changes\. Auto Send/.test(next))return {short:'Changes queued',text:name+' · '+next,tone:'33'};
       if(/^A review asks for changes/.test(next))return {short:'! Changes asked',text:'! '+name+' · '+next,tone:'33'};
+      if(/^Your turn/.test(next))return {short:'! Your turn',text:'! '+name+' · '+next,tone:'33'};
       if(/^The requested changes are not done/.test(next))return {short:'! Needs you',text:'! '+name+' · '+next,tone:'33'};
       if(/^Read the review comment/.test(next))return {short:'! Read comment',text:'! '+name+' · '+next,tone:'33'};
       if(/^Your test found problems/.test(next))return {short:'! Test: fix',text:'! '+name+' · '+next,tone:'33'};

@@ -4,7 +4,7 @@
 import {pendingText} from './approvals.mjs';
 import {color,fitWidth} from './dashboard.mjs';
 import {workflowSteps} from './flow.mjs';
-import {ci,clean,needsChanges,privacyPassed,providerName,requested,reviewState} from './pr-model.mjs';
+import {ci,clean,needsChanges,privacyPassed,providerName,requested,reviewState,reviewsOf} from './pr-model.mjs';
 
 const MISSING='No record for this commit';
 const short=sha=>String(sha||'').slice(0,8);
@@ -236,13 +236,16 @@ export function prSteps({pr,state={},issues=[],reports,log=[],jobs,pipeline,now=
     pr.mergeable==='CONFLICTING'?{status:'failed',detail:'Conflicts with '+(pr.baseRefName||'the base branch')+(pr.mergeCheck?' · GitHub is checking again':'')+' · x Fix conflicts'}:
     pr.mergeable==='UNKNOWN'?{status:'pending',detail:pr.mergeCheck==='late'?'GitHub has not said whether it has conflicts':'GitHub is checking for conflicts'}:
     {status:'pending',detail:'You approve and merge on GitHub'};
+  // A step that repeats keeps one line, with how many times and when.
+  const rounds=(step,times)=>times.length?{...step,times,count:times.length+Number(step.status==='running')}:step;
+  const fixed=log.map(parseLog).filter(event=>event.role==='fix'&&/^New head/.test(event.message)&&event.time).map(event=>event.time).sort((a,b)=>a-b);
   return [
     {name:'Privacy',short:'Privacy',...pickStep(privacy())},
     {name:'Security',short:'Security',...pickStep(security())},
     {name:'Tests',short:'Tests',...pickStep(tests())},
     {name:'Push',short:'Push',...pickStep(push)},
-    {name:'Review',short:'Review',...pickStep(reviewed)},
-    ...(feedback?[feedback]:[]),
+    rounds({name:'Review',short:'Review',...pickStep(reviewed)},reviewsOf(pr).map(item=>item.at)),
+    ...(feedback?[rounds(feedback,fixed)]:[]),
     {name:'Merge',short:'Merge',...pickStep(merge)}
   ];
 }

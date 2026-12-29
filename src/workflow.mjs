@@ -62,15 +62,16 @@ export function graph(state,{timeline=true,diagram=true,head}={}){
 
 // Only an explicit submission can enter the gate. A successful provider exit
 // alone can also mean the agent stopped to ask a question.
-export async function verifyLoop(store,{resume,implement,verify,publish,provider}){
+// rounds: how often a published issue may start again without you, see settings.reviewRounds.
+export async function verifyLoop(store,{resume,implement,verify,publish,provider,rounds=2}){
   const state=store.read();
   if(state.pending&&(!state.decision||state.provider!==provider))
     throw Error('Resolve the request with U and resume the original provider.');
   if(state.held&&!resume)throw Error('Awaiting user review. Resume manually.');
   if(state.stage==='Published'){
     state.rework=resume?0:(state.rework||0)+1;
-    if(state.rework>2){
-      Object.assign(state,{held:true,reason:'Two automatic review rework cycles exhausted. Resume manually.'});
+    if(state.rework>rounds){
+      Object.assign(state,{held:true,reason:(rounds===2?'Two':rounds)+' automatic review rework cycles exhausted. Resume manually.'});
       store.save(state);
       throw Error(state.reason);
     }

@@ -18,11 +18,12 @@ import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} fr
 import {loadingFrame,agentLabel,agentMenu,agentRow,containerLabel,color,fillWidth,fitWidth,actionLines,listHelp,powerQuestion,scrollHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
 import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
-import {claimReport,hasReport,hasRequest,releaseReport} from './test-labels.mjs';
+import {claimReport,hasReport,hasRequest,releaseReport,testRecord} from './test-labels.mjs';
+import {resetRounds} from './review-rounds.mjs';
 import {diagnostic} from './pr-log.mjs';
 import {resourceStats} from './resource-stats.mjs';
 import {issueOf} from './bridge-state.mjs';
-import {issuesOf} from './issue-prs.mjs';
+import {issuesOf,roundsText} from './issue-prs.mjs';
 import {container,proposalAction,withoutStages} from './pr-runtime.mjs';
 import {decisions,offer} from './duet-actions.mjs';
 import {bucketOf,busyText,freeSlots} from './agent-capacity.mjs';
@@ -360,7 +361,8 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const id=revision(pr);
     s.reports.set(id,{...s.reports.get(id),[role]:entry});
   }
-  async function dispatch(pr,role,provider,failed=()=>{}){
+  // failed: Auto Send starts it, and gets why it stopped.
+  async function dispatch(pr,role,provider,failed){
     const id=revision(pr),key=roleKey(role);
     const reason=embed?.busy?.(pr)||block(pr,role,provider);
     if(reason)throw Error(reason);
@@ -371,6 +373,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(occupied(provider,bucketOf({role})))throw Error(busyText(provider,bucketOf({role}),agentJobs(provider))+'.');
     if(role==='review'&&s.pending.has(id))throw Error('Copilot already requested for this revision.');
     const job={number:pr.number,issues:issuesOf(pr),role,started:Date.now(),head:pr.headRefOid,phase:'Checking assignment'};
+    if(role==='review'&&!failed)resetRounds(repo,pr);
     record(pr,provider,role,job.phase);
     let output='',exit=1;
     const keep=text=>{output+=(output?'\n\n':'')+text;};
@@ -436,7 +439,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         show('Report ready for #'+pr.number+' · e to inspect');
       }
     }catch(err){
-      failed(err);
+      failed?.(err);
       const cause=err.system?.system?systemText(err.system):'';
       record(pr,provider,role,'Failed during '+job.phase+' · '+(cause&&cause+' · ')+err.message);
       keep('Failed during '+job.phase+'\n'+(cause&&cause+'\n')+err.message);exit=exit||1;
@@ -654,6 +657,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const job={number:pr.number,issues:issuesOf(pr),role:'fix',started:resumed?.started||Date.now(),head:pr.headRefOid,phase:'Checking PR'};
     let claimed=resumed?.claimed||false,after,run;
     const started=job_=>{run=job_;job.background=true;};
+    if(!resumed&&!automatic)resetRounds(repo,pr);
     if(!resumed)record(pr,provider,'fix',job.phase);
     const end=begin(provider,job);paint();
     async function start(){
@@ -664,7 +668,9 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       if(needsChanges(fresh)){
         // Your own R also takes a request without a new comment, for another try.
         if(!(requested(fresh)&&await hasRequest(repo,fresh,git)||(!automatic||testResult(fresh)==='changes-needed')&&await hasReport(fresh,git)))throw Error('Write what to fix in a comment on the PR first.');
-        claimed=await claimReport(repo,fresh,git);
+        // A label that you put starts the count again.
+        if(requested(fresh)&&!testRecord(repo,fresh.number).read().ours)resetRounds(repo,fresh);
+        claimed=await claimReport(repo,fresh,git,{automatic});
         if(!claimed)throw Error('Another console has just taken this request.');
       }
       job.phase='Addressing reviews and comments';record(pr,provider,'fix',job.phase);paint();
@@ -1144,6 +1150,8 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const p=workflow(repo,pr.number,true).read().proposal;
     if(awaitingUpdate(pr,p)&&(!p.expected||p.expected===pr.headRefOid))
       return 'Local update '+p.sha.slice(0,8)+' is not pushed yet · u Review update to test and push it';
+    if(pr.rounds?.done&&reviewState(pr)==='new commits'&&!requested(pr)&&!conflicted(pr))return 'Your turn after '+roundsText(pr.rounds)+' · '+(keys.has('v')?'v reviews the last changes, or ':'')+'merge on GitHub';
+    if(pr.rounds?.blocked&&pr.rounds.used)return 'Your turn after '+roundsText(pr.rounds)+(keys.has('R')?' · R Send back starts another one':'');
     if(requested(pr))return (keys.has('R')?'R Send back · ':'')+'a review asks for changes'+(keys.has('V')?' · V reads it':'');
     if(needsChanges(pr))return (keys.has('R')?'R Send back · ':'')+'your test found problems, and its comments say what to fix';
     if(conflicted(pr))return (keys.has('x')?'x Fix conflicts · ':'')+'conflicts with '+clean(pr.baseRefName||'the base branch')+(reviewState(pr)==='new commits'?' · re-review after they are fixed':'');
@@ -1329,6 +1337,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         elsewhere?'issue '+elsewhere.kind:
         pending(item)?(item.legacyPending?'issue review':'Copilot queued'):
         embed?.paused?.(item)?'paused':
+        item.rounds?.used&&(item.rounds.blocked||item.rounds.done&&state==='new commits')?'your turn '+item.rounds.used+'/'+item.rounds.limit:
         requested(item)?(embed?.returns?.(item)?'changes queued':'changes asked'):
         needsChanges(item)?'test: fix':
         review&&!review.published?'not posted [L]':
@@ -1348,7 +1357,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       const columns=compact?field(shorten(reviewer,11),12):field(item.owners.join('/')||'?',10)+
         field(shorten(reviewer,12),13)+field(tests,10)+field(ci(item)==='none'?'no CI':ci(item),9);
       const row=rowStart(item.number,item===pr,working&&loadingFrame(),{width:8})+columns+field(flowIcons(steps.slice(0,5)),11)+field(status,statusWidth)+item.title;
-      const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||['changes needed','advisory fixes','not posted [L]','test: fix','changes asked'].includes(status)?'31':
+      const tone=working?'1;33':status==='paused'?'35':ci(item)==='failed'||status.startsWith('your turn')||['changes needed','advisory fixes','not posted [L]','test: fix','changes asked'].includes(status)?'31':
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(fillWidth(clean(row).replaceAll('\n',' '),width),item===pr?'30;103':tone));
     }

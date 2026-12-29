@@ -16,6 +16,9 @@ import {workflow} from './workflow.mjs';
 // passed: {head, at} is the version that test:passed belongs to.
 // review: {head, provider, at} is the last review that Auto Send started for a reviewer label.
 // answered: {upTo, at} is what the last such work solved, and when it ended.
+// asked: the time of the last review that got its label by itself. ours: when BranchValet
+// put the label that is there now, instead of you. rounds: {count, head} counts the corrections that
+// started that way, and head is the version that the last one made. See review-rounds.mjs.
 export function testRecord(repo,number){
   const {dir}=workflow(repo,number,true),file=join(dir,'test.json');
   return {
@@ -64,11 +67,13 @@ export async function hasReport(pr,git){
 // Takes the label off GitHub when the work starts. GitHub lets only one console
 // remove it, so the same report never starts two agents.
 // Returns the labels that this console took, or false.
-export async function claimReport(repo,pr,git){
+// automatic: Auto Send starts it. Your own start does not count as a round.
+export async function claimReport(repo,pr,git,{automatic=false}={}){
   const wanted=[TEST.changes,REQUEST].filter(name=>names(pr).includes(name)),labels=[];
   // Read first, so that feedback which comes later counts as new.
   const upTo=wanted.includes(REQUEST)?newest(Object.values(await git.discussion(pr)).flat()):undefined;
-  const save=()=>testRecord(repo,pr.number).save({fix:{head:pr.headRefOid,at:Date.now(),pid:process.pid,state:'running',labels,...(upTo?{upTo}:{})}});
+  const record=testRecord(repo,pr.number),ours=automatic&&wanted.includes(REQUEST)&&Boolean(record.read().ours);
+  const save=()=>record.save({ours:undefined,fix:{head:pr.headRefOid,at:Date.now(),pid:process.pid,state:'running',labels,...(ours?{ours}:{}),...(upTo?{upTo}:{})}});
   for(const name of wanted){
     let taken;
     try{taken=await git.takeLabel(pr.number,name);}
@@ -81,22 +86,26 @@ export async function claimReport(repo,pr,git){
 }
 // A review or comment that came while the agent worked is not in its commits, so the
 // request goes back and one more round starts.
-async function finished(repo,pr,git,fix){
+async function finished(repo,pr,git,fix,head){
   const record=testRecord(repo,pr.number),answered=fix.upTo?{upTo:fix.upTo,at:Date.now()}:undefined;
-  record.save({fix:undefined,...(answered?{answered}:{})});
+  // A report of your own test says nothing about the rounds of reviews.
+  const count=fix.ours?(record.read().rounds?.count||0)+1:0,rounds=fix.ours?{count,head}:undefined;
+  record.save({fix:undefined,...(fix.labels?.includes(REQUEST)?{rounds}:{}),...(answered?{answered}:{})});
   if(!answered||!fix.labels?.includes(REQUEST))return false;
   const late=anything(openRequest(await git.discussion(pr),answered,false));
-  if(late)await git.putLabel(pr.number,REQUEST);
+  if(late){record.save({ours:Date.now()});await git.putLabel(pr.number,REQUEST);}
   return late;
 }
 // Without new commits your report still stands, so its label goes back.
 export async function releaseReport(repo,pr,git,after){
   const record=testRecord(repo,pr.number),last=record.read().fix||{},labels=last.labels||[TEST.changes];
-  const fix=state=>({head:pr.headRefOid,at:Date.now(),pid:process.pid,state,labels});
+  const fix=state=>({head:pr.headRefOid,at:Date.now(),pid:process.pid,state,labels,...(last.ours?{ours:true}:{})});
   let pushed=false;
   try{
-    pushed=(after||await git.view(pr.number)).headRefOid!==pr.headRefOid;
-    if(pushed)return void await finished(repo,pr,git,last);
+    const {headRefOid}=after||await git.view(pr.number);
+    pushed=headRefOid!==pr.headRefOid;
+    if(pushed)return void await finished(repo,pr,git,last,headRefOid);
+    if(last.ours)record.save({ours:Date.now()});
     for(const name of labels)await git.putLabel(pr.number,name);
     record.save({fix:fix('failed')});
   }catch{if(!pushed)record.save({fix:fix('lost')});}
@@ -114,14 +123,17 @@ async function settle(repo,pr,git,asked){
   if(fix&&fix.at<asked){
     const cut=fix.state==='lost'||fix.state==='running'&&!alive(fix.pid),labels=fix.labels||[TEST.changes];
     const put=name=>{if(!has(name))pr.labels=[...pr.labels,{name}];};
-    if(fix.head!==pr.headRefOid&&fix.state==='running'&&cut){if(await finished(repo,pr,git,fix))put(REQUEST);}
+    if(fix.head!==pr.headRefOid&&fix.state==='running'&&cut){if(await finished(repo,pr,git,fix,pr.headRefOid))put(REQUEST);}
     else if(fix.head!==pr.headRefOid&&(cut||fix.state==='failed'))record.save({fix:undefined});
     else if(cut){
+      if(fix.ours)record.save({ours:Date.now()});
       for(const name of labels)if(!has(name)){await git.putLabel(pr.number,name);put(name);}
       record.save({fix:{...fix,at:Date.now(),state:'failed'}});
     // A label that came off, or another one, is your new word.
     }else if(fix.state==='failed'&&[TEST.changes,REQUEST].some(name=>has(name)!==labels.includes(name)))record.save({fix:undefined});
   }
+  // You took the label off, so the next one is yours.
+  if(record.read().ours<asked&&!has(REQUEST)&&!record.read().fix)record.save({ours:undefined});
   if(!has(TEST.passed)){if(passed)record.save({passed:undefined});return;}
   const both=has(TEST.changes);
   if(!both&&passed?.head===pr.headRefOid)return;

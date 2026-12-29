@@ -23,6 +23,7 @@ import {runTests} from './pr-workers.mjs';
 import {gh,issueTitle,publishPr,takeLabel} from './pr-github.mjs';
 import {pullContext} from './issue-context.mjs';
 import {testRecord} from './test-labels.mjs';
+import {settings} from './settings.mjs';
 import {REQUEST,TEST,names,privacyPassed} from './pr-model.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
@@ -692,7 +693,7 @@ async function runProposal(action){
   catch(error){store.failed(error);throw error;}
 }
 const verify=async(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,await transport.archive(sha),pair,toLog);
-resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>proposalStep?runProposal(proposalStep):verifyLoop(store,{provider,resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
+resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>proposalStep?runProposal(proposalStep):verifyLoop(store,{provider,rounds:Math.max(2,settings.reviewRounds),resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
     try{return await implement(...args);}catch(error){if(edit&&error.pending)error.pending.origin='edit';throw error;}
   },publish,
   verify:async(sha,state)=>{

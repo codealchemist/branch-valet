@@ -33,6 +33,7 @@ export const KINDS={
   tests:{type:'blocked',weak:true,say:on=>'fix the failing tests of '+on,resolve:'D'},
   changes:{type:'approval',weak:true,say:on=>'read the review of '+on+', which asks for changes',resolve:{issues:'V, or w to send it back',prs:'V, or R to send it back'}},
   'review-comment':{type:'approval',weak:true,say:on=>'read the review comment on '+on,resolve:{issues:'V',prs:'V'}},
+  'review-limit':{type:'approval',weak:true,say:on=>'decide on '+on+', which used up its automatic rounds of changes',resolve:{issues:'v, or merge',prs:'v, or merge'}},
   draft:{type:'approval',weak:true,where:'GitHub',say:on=>'mark '+on+' as ready',resolve:'Ready for review'},
   merge:{type:'approval',weak:true,where:'GitHub',say:on=>'approve and merge '+on,resolve:'merge'},
   'sign-in':{type:'blocked',say:on=>'sign in to '+on,resolve:'c or C, then 6'}
@@ -107,6 +108,7 @@ export function pullRecord(repo,{pr,state={},steps:all,issue,heldReview,reports,
     if(testResult(pr)==='changes-needed')return find('test-changes',head);
     if(merge.status==='failed')return find('conflicts',[head,pr.baseRefOid]);
     if(tests.status==='failed')return find('tests',head);
+    if(pr.rounds?.done&&reviewState(pr)==='new commits')return find('review-limit',[head,pr.rounds.used]);
     if(review.status==='failed')return auto?undefined:find('changes',head);
     if(review.status==='held'&&reviewState(pr)==='comment')return find('review-comment',[head,pr.reviews.length]);
     // Not ready while GitHub has not said whether it has conflicts.
@@ -186,7 +188,7 @@ export function describeWaiting(item,{many=false}={}){
 // The Issues console reaches a pull request through its PR list, which has the keys of PR Dispatcher.
 export function howTo(item){
   const {resolve:how,where}=KINDS[item.kind]||{};
-  if(typeof how==='object'&&(item.on!=='pr'||item.console==='prs'||['changes','review-comment'].includes(item.kind)))return how[item.console];
+  if(typeof how==='object'&&(item.on!=='pr'||item.console==='prs'||['changes','review-comment','review-limit'].includes(item.kind)))return how[item.console];
   const key=typeof how==='object'?how.prs:how;
   return key&&item.on==='pr'&&item.console==='issues'&&!where?'p, then '+key:key;
 }

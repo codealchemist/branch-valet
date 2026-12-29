@@ -160,6 +160,8 @@ const save=()=>fs.writeFileSync(dir+'pr',JSON.stringify(pr)),out=value=>console.
 if(/^api -X DELETE/.test(all)){const name=decodeURIComponent(args[3].split('/').at(-1)),left=pr.labels.filter(x=>x.name!==name);if(left.length===pr.labels.length){console.error('gh: Label does not exist (HTTP 404)');process.exit(1);}pr.labels=left;save();}
 else if(/labels -X POST/.test(all)){pr.labels.push({name:all.split('labels[]=')[1]});save();}
 else if(/^issue list/.test(all))out([read('issue')]);
+else if(/^label list/.test(all))out([]);
+else if(/^pr edit/.test(all)){pr.labels.push({name:args[args.indexOf('--add-label')+1]});save();}
 else if(/^issue view/.test(all))out(read('issue'));
 else if(/^pr list/.test(all))out(/merged/.test(all)?[]:[pr]);
 else if(/^pr view/.test(all))out(pr);
@@ -361,4 +363,17 @@ test('a usage limit lets the labeled review start again after the reset',async t
   assert.equal(await reviews(),1);
   assert.equal(testRecord(repo,64).read().review,undefined);
   assert.equal(await reviews(),0,'not before');
+});
+
+test('Auto Send answers a review without a label, until the rounds are used up',async t=>{
+  const {round,agents,names,read,write}=setup(t,{labels:['reviewer:codex'],comments:[]}),asks=(n,oid)=>review('**Codex review · REQUEST_CHANGES** · x\n\nShorter',n,{commit:{oid}});
+  write('issue',{...read('issue'),labels:['status:in-review','review:complete'].map(label)});
+  write('pr',{...read('pr'),reviews:[asks(1,A)]});
+  await round();await round();
+  assert.equal(agents().length,1);assert.match(agents()[0],/pr-work claude o\/r 64/);
+  assert.deepEqual([names(),read('pr').headRefOid],[['reviewer:codex','agent:claude'],B]);
+  testRecord(repo,64).save({rounds:{count:2,head:B}});
+  write('pr',{...read('pr'),reviews:[asks(1,A),{...asks(2,B),submittedAt:new Date(Date.now()+60000).toISOString()}]});
+  await round();await round();
+  assert.equal(agents().length,1);assert.ok(names().includes(REQUEST));
 });
