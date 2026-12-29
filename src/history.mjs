@@ -13,6 +13,7 @@ import {gh} from './pr-github.mjs';
 import {linkedHere,local,login,names} from './pr-model.mjs';
 import {alive,locked,registry} from './resource-registry.mjs';
 import {jobLogs,repoKey} from './task-output.mjs';
+import {statuses} from './status-labels.mjs';
 import {shownReview} from './trust.mjs';
 import {target} from './usage.mjs';
 import {workflow} from './workflow.mjs';
@@ -144,7 +145,7 @@ const ISSUE='number,title,state,createdAt,closedAt,labels';
 const PULL='number,state,isDraft,isCrossRepository,headRefName,author,createdAt,mergedAt,closedAt,additions,deletions,changedFiles,closingIssuesReferences,reviews';
 const verdict=review=>/^\*\*(?:Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(review.body||'')?.[1]||
   {APPROVED:'APPROVE',CHANGES_REQUESTED:'REQUEST_CHANGES'}[review.state]||(login(review.author)==='copilot-pull-request-reviewer'?'COMMENT':'');
-const issueFacts=({number,title,state,createdAt,closedAt,...item})=>({number,title,state,createdAt,closedAt:closedAt||null,labels:names(item).filter(name=>/^(agent|status):/.test(name))});
+const issueFacts=({number,title,state,createdAt,closedAt,...item})=>({number,title,state,createdAt,closedAt:closedAt||null,labels:statuses.read(names(item)).filter(name=>/^(agent|status):/.test(name))});
 const pullFacts=(repo,pr)=>{
   const found=(pr.reviews||[]).filter(shownReview).map(verdict).filter(Boolean),branch=!pr.isCrossRepository&&Number(/^agent\/issue-(\d+)$/.exec(pr.headRefName||'')?.[1])||null;
   return {number:pr.number,state:pr.state,draft:Boolean(pr.isDraft),branchIssue:branch,copilot:['copilot','copilot-swe-agent'].includes(login(pr.author).replace(/^app\//,'')),
@@ -160,7 +161,7 @@ export async function saveGithub(repo,{all=false,run=gh,now=Date.now}={}){
   const changed=full?[]:['--search','updated:>='+iso(Date.parse(before.readAt)-10*MINUTE).slice(0,19)+'Z'];
   const read=async(kind,fields)=>JSON.parse(await run([kind,'list','-R',repo,'--state','all','--limit',String(LIMIT),...changed,'--json',fields]));
   const labeled=async()=>(await run(['api','repos/'+repo+'/issues/events?per_page=100','--paginate','--jq',
-    '.[]|select(.event=="labeled" and .label.name=="status:in-progress")|[.issue.number,.created_at]|@tsv'])).split('\n').filter(Boolean).map(line=>line.split('\t'));
+    '.[]|select(.event=="labeled" and (.label.name=="status:in-progress" or .label.name=='+JSON.stringify(statuses.shown('status:in-progress'))+'))|[.issue.number,.created_at]|@tsv'])).split('\n').filter(Boolean).map(line=>line.split('\t'));
   const [issues,pulls,labels]=await Promise.all([read('issue',ISSUE),read('pr',PULL),full?labeled():[]]);
   return locked(dir,temp=>{
     const old=readGithub(repo),keep=full?{}:old||{};

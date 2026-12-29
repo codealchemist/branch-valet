@@ -106,7 +106,7 @@ export function checks({project={},agents=[],run=quiet,find=which,platform=proce
     codex:()=>account('codex'),
     async labels(){
       if(!canWrite(project.permission))return {state:'blocked',detail:'your GitHub account cannot write in this repository'};
-      const {create,edit}=await labelPlan(project.repo,args=>run('gh',args),await shared());
+      const {create,edit}=await labelPlan(project.repo,args=>run('gh',args),...await shared());
       return create.length||edit.length?missing([create.length&&create.length+' to create',edit.length&&edit.length+' to change'].filter(Boolean).join(' · ')):ok('all there');
     }
   };

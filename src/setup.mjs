@@ -11,6 +11,7 @@ import wrapAnsi from 'wrap-ansi';
 import {banner} from './banner.mjs';
 import {color,fitWidth,loadingFrame} from './dashboard.mjs';
 import {docsLink,moreLine,openLink} from './docs-link.mjs';
+import {readBmad} from './bmad-repo.mjs';
 import {applyLabels} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {readRepository,updateRepository} from './repositories.mjs';
@@ -279,9 +280,9 @@ export async function setup(project,{read,always=false}){
   const onKeys=text=>{for(const key of text.match(/\x1b\[[A-Z]|./gsu)||[])app.key(key);};
   const take=()=>{stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',onKeys);stdout.write('\x1b[?1049h\x1b[?25l');lent=false;};
   const give=()=>{lent=true;stdin.off('data',onKeys);stdin.setRawMode(false);stdin.pause();stdout.write('\x1b[?25h\x1b[?1049l');};
-  // The labels that the repository adds, from its shared settings.
+  // The labels that the repository adds, from its shared settings, and the names of BMAD.
   let own;
-  const labelsOf=current=>current.repo?(own??=readShared(current).then(({shared})=>shared.labels)):Promise.resolve([]);
+  const labelsOf=current=>current.repo?(own??=readShared(current).then(async({shared})=>[shared.labels,(await readBmad(current,{planning:shared.planning})).bmad?.names||null])):Promise.resolve([[],null]);
   const env=current=>({...process.env,...(current.repo?{BRANCH_VALET_REPO:current.repo}:{})});
   const gh=async args=>(await exec('gh',args,{timeout:30000,maxBuffer:16<<20})).stdout;
   const deps={
@@ -309,7 +310,7 @@ export async function setup(project,{read,always=false}){
       return false;
     },
     open:openLink,
-    labels:current=>labelsOf(current).then(list=>applyLabels(current.repo,gh,list)),
+    labels:current=>labelsOf(current).then(own=>applyLabels(current.repo,gh,...own)),
     accept:repo=>updateRepository(repo,{accepted:readRepository(repo).accepted||Date.now()}),
     save:saveAgents,read
   };

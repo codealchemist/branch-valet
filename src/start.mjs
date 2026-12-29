@@ -7,6 +7,7 @@ import {COMMANDS,helpText,parse} from './commands.mjs';
 import {chooseTool,offerUpdate} from './menu.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {identify,locate,short} from './project.mjs';
+import {readBmad} from './bmad-repo.mjs';
 import {readShared} from './shared-settings.mjs';
 import {requireSettings} from './settings.mjs';
 import {needsSetup,setup} from './setup.mjs';
@@ -34,11 +35,11 @@ export async function readProject(folder){
   try{return {root,folder:at,...await identify(root)};}
   catch(error){if(!error.problem)throw error;return {root,folder:at,problem:error.problem};}
 }
-// What the tools get: the repository, and the copy of its shared settings.
+// What the tools get: the repository, the copy of its shared settings and what BMAD says.
 export async function environment(project){
   if(!project.repo)return {};
-  const {file,problems}=await readShared(project);
-  return {BRANCH_VALET_REPO:project.repo,BRANCH_VALET_SHARED:file,BRANCH_VALET_NOTICE:problems.join('\n')};
+  const {file,shared,problems}=await readShared(project),plan=await readBmad(project,{planning:shared.planning});
+  return {BRANCH_VALET_REPO:project.repo,BRANCH_VALET_SHARED:file,BRANCH_VALET_BMAD:plan.file,BRANCH_VALET_NOTICE:[...problems,...plan.problems].join('\n')};
 }
 
 export async function start(argv){

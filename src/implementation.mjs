@@ -24,6 +24,7 @@ import {gh,issueTitle,publishPr,takeLabel} from './pr-github.mjs';
 import {pullContext} from './issue-context.mjs';
 import {testRecord} from './test-labels.mjs';
 import {settings} from './settings.mjs';
+import {statuses} from './status-labels.mjs';
 import {REQUEST,TEST,names,privacyPassed} from './pr-model.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
@@ -614,7 +615,7 @@ async function publish(sha,savedSummary,onPushed,progress=()=>{}){
   // They only help you look at the PR, so a problem with them never stops the work.
   try{publishCaptures(repo,{issue:pr?undefined:n,pr:existing||await pullNumber(),sha,tree:await trusted('rev-parse',sha+'^{tree}')});}
   catch(error){console.error('The local captures were not updated: '+error.message);}
-  if(!pr)await gh(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']);
+  if(!pr)await gh(statuses.args(['issue','edit',n,'-R',repo,'--add-label','status:in-review','--remove-label','status:in-progress']));
 }
 // The console shows lines with this prefix as the current pipeline step.
 const step=line=>{console.log('::stage '+line);store.phase(line);};

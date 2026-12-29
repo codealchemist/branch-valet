@@ -63,6 +63,7 @@ import {createTypes} from "./type-agent.mjs";
 import {CHANGE_TYPES,typeLabel,typeOf} from "./change-types.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mjs";
+import {readIssueLabels,statuses} from "./status-labels.mjs";
 import {analyzer,highestLevel,levelEnv,levelsOf} from "./agent-models.mjs";
 import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,routingStep,settle} from "./issue-routing.mjs";
 import os from "node:os";
@@ -140,7 +141,7 @@ function setLabels(q,names){
  names=[...new Set(names)];q.labels=names;if(listed)listed.labels=names;
  relabeled.set(q.number,{at:Date.now(),names});
 }
-const manualLabels=new Set(repositoryLabels(cfg.labels).filter(x=>x.manual).map(x=>x.name));
+const manualLabels=new Set(repositoryLabels(cfg.labels,statuses.names).filter(x=>x.manual).map(x=>x.name));
 const isManuallyAssignable=name=>manualLabels.has(name);
 const find=(q,p)=>labels(q).find(x=>x.startsWith(p))||"—";
 const clip=(x,n)=>{x=String(x||"").replace(/[\r\n\t]/g," ");return x.length>n?x.slice(0,n-1)+"…":x;};
@@ -613,7 +614,7 @@ async function readAndChoose(q,turn){
   const add=["agent:"+choice.agent,"model:"+choice.level].filter(name=>!labels(fresh).includes(name));
   // Opus also says what type of change it is, when no label does.
   if(found.type&&!typeOf(labels(fresh)))add.push(typeLabel(found.type));
-  if(add.length)await exec("gh",["issue","edit",String(number),"--repo",s.repo,"--add-label",add.join(",")],{cwd:project,timeout:20000});
+  if(add.length)await editIssue(["issue","edit",String(number),"--repo",s.repo,"--add-label",add.join(",")],{cwd:project,timeout:20000});
   records().update(number,()=>({...choice,yours:[...(own.some(x=>x.startsWith("agent:"))?["agent"]:[]),...(levelsOf(own).length?["level"]:[])],reason:found.reason,files:found.files,dependsOn:dependencies(fresh.body),cost:found.cost,at:Date.now(),raised:[]}));choices=null;missed.delete(number);
   // A poll that ran meanwhile can have replaced the list.
   const shown=s.issues.find(x=>x.number===number);
@@ -914,7 +915,7 @@ async function giveAway(number,agent){
     if((left.assignees||[]).some(isCopilot))return stays("Copilot is still assigned. Unassign it on GitHub first."),false;
    }
    const next=givenTo(d,agent),add=next.filter(x=>!labels(d).includes(x)),remove=labels(d).filter(x=>!next.includes(x));
-   await gh(["issue","edit",String(number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")]);
+   await editIssue(["issue","edit",String(number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")],{cwd:project,timeout:20000});
    setLabels(q,next);copilot.delete(number);syncIssueDetails(q);
    return true;
   }catch(e){return stays(clip(e.stderr||e.message,90)),false;}
@@ -1266,7 +1267,7 @@ function draw(){
  ]:selected?(s.detailsLoading?["Loading issue details…"]:s.issueDetails?[
   ...wrapText("Issue #"+selected.number+": "+s.issueDetails.title,detailWidth),
   ...wrapText("URL: "+s.issueDetails.url,detailWidth),
-  ...wrapText("Labels: "+(s.issueDetails.labels||[]).map(x=>x.name).join(", "),detailWidth),
+  ...wrapText("Labels: "+(s.issueDetails.labels||[]).map(x=>statuses.shown(x.name)).join(", "),detailWidth),
   "","Description:",...markdown(s.issueDetails.body||"(empty)",detailWidth)
  ]:["Issue details unavailable."]):["Select an issue to see its details."];
  const listRows=Math.min(Math.max(0,available-2),Math.max(1,Math.ceil(available/3)),s.labelPicker?s.labelPicker.names.length||1:s.issues.length||1);
@@ -1286,7 +1287,7 @@ function draw(){
   for(let i=start;i<Math.min(s.issues.length,start+listRows);i++){
    const q=s.issues[i],st=find(q,"status:");
    const now=rows[i-start];
-   const head=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(st,15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,agentWidth).padEnd(agentWidth)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+(w>=100?"\0"+typeText(q).padEnd(10)+"\0":untyped(q)?"\0? \0":"\0\0")+clip(q.title,Math.max(8,w-(w>=100?69:48)-(w<100&&untyped(q)?2:0)-agentWidth));
+   const head=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(statuses.shown(st),15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,agentWidth).padEnd(agentWidth)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+(w>=100?"\0"+typeText(q).padEnd(10)+"\0":untyped(q)?"\0? \0":"\0\0")+clip(q.title,Math.max(8,w-(w>=100?69:48)-(w<100&&untyped(q)?2:0)-agentWidth));
    const statusColor=st==="status:ready"?"32":st==="status:in-progress"?"33":st==="status:in-review"?"36":st==="status:done"?"90":"37";
    const [before,state,links,type,after]=row.split("\0");
    a.push(i===s.sel?color((head+before+state+links+type+after).padEnd(w),"30;103"):color(head,issueWorking(q.number)?"1;33":statusColor)+color(before,statusColor)+color(state,now.tone||statusColor)+color(links,statusColor)+color(type,untyped(q)?"33":statusColor)+color(after,statusColor));
@@ -1353,7 +1354,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  const peopleRead=refreshPeople().catch(e=>{s.error="People of the repository: "+clip(e.stderr||e.message,70);});
  const authors=readAuthors().catch(e=>{s.error="Issue authors: "+clip(e.stderr||e.message,70);return null;});
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
- const list=JSON.parse(r.stdout).sort((a,b)=>a.number-b.number),known=await authors;await peopleRead;
+ const list=JSON.parse(r.stdout).map(q=>readIssueLabels(q)).sort((a,b)=>a.number-b.number),known=await authors;await peopleRead;
  // Without the authors, each issue keeps what was known of its own.
  for(const q of list){
   q.outside=(known?known.get(q.number):s.issues.find(x=>x.number===q.number)?.outside)||null;
@@ -1401,6 +1402,7 @@ async function readIssue(q){
  try{
   const [d,author]=(await Promise.all([exec("gh",["issue","view",String(q.number),"--repo",s.repo,"--json","title,body,url,labels,updatedAt,state,assignees"],{cwd:project,timeout:20000}),
    exec("gh",["api","repos/"+s.repo+"/issues/"+q.number,"--jq",authorFields],{cwd:project,timeout:20000})])).map(r=>JSON.parse(r.stdout));
+  d.labels=readIssueLabels(d).labels;
   d.outside=q.outside=trusted(author)?null:authorOf(author);
   if(d.assignees)q.assignees=d.assignees;
   q.other=otherOwner(q);
@@ -1453,7 +1455,7 @@ async function setAgentLabel(issueNumber,details,agent){
  const old=(details.labels||[]).map(x=>x.name).filter(x=>x.startsWith("agent:")&&x!==agent);
  const args=["issue","edit",String(issueNumber),"--repo",s.repo,"--add-label",agent];
  if(old.length)args.push("--remove-label",old.join(","));
- try{await exec("gh",args,{cwd:project,timeout:20000});const q=s.issues.find(x=>x.number===issueNumber);if(q){setLabels(q,[...labels(q).filter(x=>!old.includes(x)),agent]);syncIssueDetails(q);}return true;} catch(e){msg("Could not assign "+agent+": "+clip(e.stderr||e.message,70));return false;}
+ try{await editIssue(args,{cwd:project,timeout:20000});const q=s.issues.find(x=>x.number===issueNumber);if(q){setLabels(q,[...labels(q).filter(x=>!old.includes(x)),agent]);syncIssueDetails(q);}return true;} catch(e){msg("Could not assign "+agent+": "+clip(e.stderr||e.message,70));return false;}
 }
 function makePrompt(q,d,agent,kind){
  const instruction=kind==="work"
@@ -1597,7 +1599,7 @@ const adoptWork=()=>adopting||=adoptJobs(s.repo).then(jobs=>{
 async function startedWorkEnded(r,job,{code,signal,lost}){
  // A program that cannot start never took the issue. workEnded saves why.
  if(job.status().failedToStart&&!job.resume){
-  exec("gh",["issue","edit",String(r.issue),"--repo",s.repo,"--add-label","status:ready","--remove-label","status:in-progress"],{cwd:project}).catch(()=>{});
+  editIssue(["issue","edit",String(r.issue),"--repo",s.repo,"--add-label","status:ready","--remove-label","status:in-progress"],{cwd:project}).catch(()=>{});
   const q=s.issues.find(x=>x.number===r.issue);if(q)setLabels(q,[...labels(q).filter(x=>x!=="status:in-progress"),"status:ready"]);
  }
  return workEnded(r,code,signal,lost);
@@ -1659,7 +1661,7 @@ async function cleanMergedSessions(){
    }
    // GitHub closes the issue on merge. One that is still open may need more work.
    const closed=JSON.parse((await exec("gh",["issue","view",String(number),"--repo",s.repo,"--json","state"],{cwd:project,timeout:20000})).stdout).state==="CLOSED";
-   await exec("gh",["issue","edit",String(number),"--repo",s.repo,...(closed?["--add-label","status:done"]:[]),"--remove-label","status:in-review,review:pending,review:complete"],{cwd:project,timeout:20000}).catch(()=>{});
+   await editIssue(["issue","edit",String(number),"--repo",s.repo,...(closed?["--add-label","status:done"]:[]),"--remove-label","status:in-review,review:pending,review:complete"],{cwd:project,timeout:20000}).catch(()=>{});
    if(cleanupComplete)s.sessionIssues.delete(number);
    const q=s.issues.find(x=>x.number===number);
    if(q){setLabels(q,labels(q).filter(x=>!x.startsWith("review:")&&x!=="status:in-review"));syncIssueDetails(q);}
@@ -1729,7 +1731,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted,insteadOf){
  const level=highestLevel(labels(q))||"standard",why=resume||submitted?undefined:noChoice(q);
  const oldAgents=(d.labels||[]).map(x=>x.name).filter(x=>x.startsWith("agent:")&&x!==agent);
  const add=["status:in-progress",agent],remove=["status:ready","review:pending","review:complete",...oldAgents];
- if(!resume){try{await exec("gh",["issue","edit",String(q.number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")],{cwd:project,timeout:20000});}
+ if(!resume){try{await editIssue(["issue","edit",String(q.number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")],{cwd:project,timeout:20000});}
  catch(e){msg("Could not assign or claim issue: "+clip(e.stderr||e.message,70));return;}
  setLabels(q,[...labels(q).filter(x=>x!=="status:ready"&&!oldAgents.includes(x)&&!remove.includes(x)),agent,"status:in-progress"]);syncIssueDetails(q);}
  if(insteadOf)tookOver(q.number,agent,insteadOf);
@@ -1844,7 +1846,7 @@ async function findOpenPullRequest(issueNumber){
 async function changeReviewLabels(q,add,remove){
  const args=["issue","edit",String(q.number),"--repo",s.repo];
  if(add.length)args.push("--add-label",add.join(","));if(remove.length)args.push("--remove-label",remove.join(","));
- try{await exec("gh",args,{cwd:project,timeout:20000});const now=labels(s.issues.find(x=>x.number===q.number)||q);setLabels(q,[...now.filter(x=>!remove.includes(x)),...add.filter(x=>!now.includes(x))]);syncIssueDetails(q);return true;}
+ try{await editIssue(args,{cwd:project,timeout:20000});const now=labels(s.issues.find(x=>x.number===q.number)||q);setLabels(q,[...now.filter(x=>!remove.includes(x)),...add.filter(x=>!now.includes(x))]);syncIssueDetails(q);return true;}
  catch(e){s.error="Review labels: "+clip(e.stderr||e.message,70);return false;}
 }
 // Posts the review agent's verdict. Requested changes send the issue
@@ -2028,11 +2030,18 @@ async function discuss(agent,edit){
  child.on("error",e=>finish("failed","Discussion agent failed to start: "+e.message,true));
  child.on("close",code=>finish(code===0?"discussed":"discussion-ended",code===0?"Discussion ended. Issue #"+q.number+" remains at its current GitHub status.":"Discussion exited with code "+code+".",code!==0));
 }
+// Every change of the labels of an issue goes through here, because BMAD 7 has other names
+// for two of them. Its labels can be new in this repository, and gh needs them to exist.
+let named;
+async function editIssue(args,options){
+ if(statuses.bmad)await (named||=ensureStandardLabels().catch(e=>{named=null;throw e;}));
+ return exec("gh",statuses.args(args),options);
+}
 // Only in a repository that you accepted: the first-time screen creates them there.
 async function ensureStandardLabels(){
  const run=async args=>(await exec("gh",args,{cwd:project,timeout:20000})).stdout;
  if(!readRepository(s.repo).accepted)return JSON.parse(await run(["label","list","--repo",s.repo,"--limit","1000","--json","name"])).map(x=>x.name);
- return applyRepositoryLabels(s.repo,run,cfg.labels);
+ return applyRepositoryLabels(s.repo,run,cfg.labels,statuses.names);
 }
 async function openLabels(){
  const q=currentIssue();if(!q)return msg("Select an issue first.");
@@ -2052,7 +2061,7 @@ async function applyLabels(){
 async function editLabels(number,add,remove){
  const args=["issue","edit",String(number),"--repo",s.repo];
  if(add.length)args.push("--add-label",add.join(","));if(remove.length)args.push("--remove-label",remove.join(","));
- await exec("gh",args,{cwd:project,timeout:20000});
+ await editIssue(args,{cwd:project,timeout:20000});
  showLabels(number,add,remove);
 }
 function showLabels(number,add,remove){
