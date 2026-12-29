@@ -16,6 +16,7 @@ import {branchIssue} from './issue-prs.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {clean,local,providerName} from './pr-model.mjs';
 import {consult,runTests} from './pr-workers.mjs';
+import {docsLink} from './docs-link.mjs';
 import {describe} from './privacy.mjs';
 import {checkRelease} from './release-guard.mjs';
 import {locked} from './resource-registry.mjs';
@@ -28,6 +29,8 @@ import {stateRoot} from './state-root.mjs';
 const exec=promisify(execFile);
 // The check for GitHub: where a project has it, and the file here that it is a copy of.
 const CHECK_FILES=['release-guard.mjs','release-guard.yml'].map(name=>['.github/workflows/'+name,fileURLToPath(new URL('./'+name,import.meta.url))]);
+// The steps on GitHub, which BranchValet cannot do.
+export const CHECK_GUIDE='release-check.md';
 const CHECK_BRANCH='branch-valet/release-check';
 const IDENTITY={name:'BranchValet',email:'branch-valet@users.noreply.github.com'};
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
@@ -507,8 +510,10 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     if(left&&await git.author(left)!==IDENTITY.email)throw problem('The branch '+CHECK_BRANCH+' has commits that BranchValet did not make. Merge or delete it first.');
     const title='Check that release pull requests change only the version',body=[
       'Adds a check for the release pull requests of BranchValet, the ones from a `'+RELEASE_BRANCH+'` branch. It fails if they change anything but the version in `package.json` and `package-lock.json`, and a new entry in `'+CHANGELOG+'`. For other pull requests it is skipped, which counts as passed.',
-      'It runs the script of the base branch, with read-only permission and without secrets. It does not check out or run anything of the pull request.',
-      '**After you merge this**, make it required: in the [rules of the repository](https://github.com/'+repo+'/settings/rules), add the status check `Release check` to the rule of `'+base+'`. It may only be listed after it ran once.'].join('\n\n');
+      'It runs the workflow and the script of the default branch, with read-only permission and without secrets. It does not check out or run anything of the pull request.',
+      '**Before you merge this** in a public repository, allow the event `pull_request_target` for `.github/workflows/release-guard.yml`, in **Settings → Actions → Policies**. GitHub blocks it there by default.',
+      '**After the merge**, once the check ran, make it required: in the [rules of the repository](https://github.com/'+repo+'/settings/rules), add the status check `Release check` to the rule of `'+base+'`. It does not run on this pull request.',
+      '[All the steps]('+docsLink(CHECK_GUIDE)+')'].join('\n\n');
     if(!current){
       const {sha}=await git.commit({onto:tip,files,message:title+'\n',parents:left?[left,tip]:[tip]});
       say('Pushing the check');
@@ -522,7 +527,7 @@ export function release({repo,agent='claude',say=()=>{},deps={}}){
     // No agent wrote it. Without an author, agents could not review it. The label is not worth
     // a failure when the pull request is already there.
     if(!(pull.labels||[]).some(label=>label.name.startsWith('agent:')))await ask('repos/'+repo+'/issues/'+pull.number+'/labels',{method:'POST',body:{labels:['agent:human']}}).catch(()=>{});
-    return {pr:pull.number,url:pull.html_url,text:(open&&current?'PR #'+pull.number+' already has the current release check, so nothing was pushed. Review and merge it. ':'The release check is ready to review in PR #'+pull.number+'. ')+'After the merge, make "Release check" a required status check.'};
+    return {pr:pull.number,url:pull.html_url,text:(open&&current?'PR #'+pull.number+' already has the current release check, so nothing was pushed. Review and merge it. ':'The release check is ready to review in PR #'+pull.number+'. ')+'It needs changes in the settings of the repository on GitHub, before and after the merge.'};
   }
   // One run at a time for each repository, whoever starts it.
   async function job(work){
@@ -554,7 +559,7 @@ export function writeCheck(folder){
     mkdirSync(join(folder,path,'..'),{recursive:true});
     writeFileSync(join(folder,path),readFileSync(source));
   }
-  return 'Wrote '+CHECK_FILES.map(([path])=>path).join(' and ')+' in '+folder+'. Commit them in a branch and open a pull request. After the merge, make "Release check" a required status check.';
+  return 'Wrote '+CHECK_FILES.map(([path])=>path).join(' and ')+' in '+folder+'. Commit them in a branch, push it with your own Git sign-in and open a pull request. It needs changes in the settings of the repository on GitHub, before and after the merge.';
 }
 
 export function previewText({version,next,level,why,prs,others,unknown,from,tagged}){
@@ -586,10 +591,10 @@ async function main(argv){
   if(!folder||!local.includes(agent)||flags.some(flag=>!['--prepare','--replace','--finish','--anyway','--install-check','--here',...valued].includes(flag))||version!==undefined&&(!version||!flags.includes('--prepare'))||flags.includes('--here')&&!flags.includes('--install-check')||flags.includes('--install-check')&&flags.some(flag=>!['--install-check','--here'].includes(flag))){console.error(USAGE);process.exitCode=2;return;}
   requireMigrated();
   const cwd=resolve(folder.replace(/^~(?=$|\/)/,homedir()));
-  if(flags.includes('--here'))return console.log(writeCheck(await rootOf(cwd)));
+  if(flags.includes('--here'))return console.log(writeCheck(await rootOf(cwd))+'\nSteps: '+docsLink(CHECK_GUIDE));
   const repo=await repositoryOf(cwd);
   const work=release({repo,agent,say:text=>console.error(text)});
-  if(flags.includes('--install-check')){const result=await work.installCheck().catch(error=>{if(error.workflows)error.message+=' Run the same command with --here: it writes the files into the project folder, and you commit and push them yourself.';throw error;});console.log(result.text+(result.url?'\n'+result.url:''));}
+  if(flags.includes('--install-check')){const result=await work.installCheck().catch(error=>{if(error.workflows)error.message+=' Run the same command with --here: it writes the files into the project folder, and you commit and push them yourself.';throw error;});console.log(result.text+(result.url?'\n'+result.url:'')+'\nSteps: '+docsLink(CHECK_GUIDE));}
   else if(flags.includes('--prepare')||flags.includes('--finish')){
     const result=flags.includes('--prepare')?await work.prepare({replace:flags.includes('--replace'),version}):await work.finish({anyway:flags.includes('--anyway')});
     if(result?.finished)console.log(result.finished.text);

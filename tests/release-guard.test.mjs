@@ -50,12 +50,15 @@ test('anything else fails and says why',()=>{
     [{after:{'CHANGELOG.md':OLD}},/must get one new entry, for 1\.1\.0\. New ones: none/],
     [{after:{'CHANGELOG.md':withEntry(NEW+'## v1.0.5\n\n')}},/must get one new entry/],
     [{after:{'CHANGELOG.md':OLD+'\n'+NEW}},/not the first one/],
+    [{after:{'CHANGELOG.md':withEntry(NEW)+'- Never happened\n'}},/changes outside the new entry for 1\.1\.0/],
+    [{after:{'CHANGELOG.md':withEntry(NEW).replace('- One','- Never happened\n- One')}},/changes outside/],
+    [{after:{'CHANGELOG.md':withEntry(NEW).replace('Every release.','Every release.\n\nAnd more.')}},/changes outside/],
     [{title:'Release v1.2.0'},/title of the pull request/],[{title:'Release v1.1.0-beta.1 1.1.0'},/title/],[{title:'Release'},/title/]];
   for(const [change,error] of cases)assert.match(check(change).join('\n'),error);
 });
 
 // The steps of the GitHub workflow, with real Git. Only gh is a stand-in.
-test('the workflow takes the script from the base branch and compares the pull request with it',t=>{
+test('the workflow takes the script from its own commit and compares the pull request with it',t=>{
   const root=mkdtempSync(join(tmpdir(),'release-guard-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
   const seed=join(root,'server','o','r.git'),bin=join(root,'bin'),folder=join(seed,'.github','workflows');
   mkdirSync(folder,{recursive:true});mkdirSync(bin);
@@ -69,19 +72,19 @@ test('the workflow takes the script from the base branch and compares the pull r
   const good=put({'package.json':manifest('1.1.0'),'package-lock.json':lock('1.1.0'),'CHANGELOG.md':withEntry(NEW)},'Release v1.1.0');
   // The copy of the pull request would always pass.
   const bad=put({'.github/workflows/release-guard.mjs':'process.exit(0)','a.txt':'2'},'More');
-  git('switch','-q','main');put({'a.txt':'3'},'Merged since');
+  git('switch','-q','main');const trusted=put({'a.txt':'3'},'Merged since');
   const yaml=readFileSync(source('release-guard.yml'),'utf8'),script=yaml.split('run: |\n')[1].replace(/^ {10}/gm,'');
   const title=join(root,'title');
   writeFileSync(join(bin,'gh'),'#!/bin/sh\n[ "$1" = api ] && [ "$2" = repos/o/r/pulls/7 ] && cat "'+title+'"\n');chmodSync(join(bin,'gh'),0o755);
   let turn=0;
   function run(head,name){
     const temp=join(root,'run'+turn++);mkdirSync(temp);writeFileSync(title,name+'\n');git('update-ref','refs/pull/7/head',head);
-    const {status,stdout,stderr}=spawnSync('bash',['-e','-c',script],{encoding:'utf8',env:{...env,PATH:bin+':'+process.env.PATH,GIT_ALLOW_PROTOCOL:'file',RUNNER_TEMP:temp,GITHUB_ACTIONS:'true',GITHUB_SERVER_URL:'file://'+join(root,'server'),GITHUB_REPOSITORY:'o/r',NUMBER:'7',BASE:'main',HEAD:head}});
+    const {status,stdout,stderr}=spawnSync('bash',['-e','-c',script],{encoding:'utf8',env:{...env,PATH:bin+':'+process.env.PATH,GIT_ALLOW_PROTOCOL:'file',RUNNER_TEMP:temp,GITHUB_ACTIONS:'true',GITHUB_SERVER_URL:'file://'+join(root,'server'),GITHUB_REPOSITORY:'o/r',NUMBER:'7',BASE:'main',HEAD:head,GITHUB_WORKFLOW_SHA:trusted}});
     return {status,stdout,stderr};
   }
   assert.deepEqual(run(good,'Release v1.1.0'),{status:0,stdout:'Only the version and the changelog change.\n',stderr:''});
   const failed=run(bad,'Release v1.1.0');
   assert.equal(failed.status,1);assert.match(failed.stdout,/^::error title=Release check::It changes \.github\/workflows\/release-guard\.mjs[^\n]*\n::error[^\n]*It changes a\.txt/);
   assert.match(run(good,'Release v1.2.0 $(touch x)').stdout,/title of the pull request/);
-  assert.match(yaml,/on:\n  pull_request:\n/);assert.match(yaml,/permissions:\n  contents: read\n  pull-requests: read\n/);assert.doesNotMatch(yaml,/uses:|secrets\./);
+  assert.match(yaml,/\n  pull_request_target:\n/);assert.doesNotMatch(yaml,/^  pull_request:/m);assert.match(yaml,/permissions:\n  contents: read\n  pull-requests: read\n/);assert.doesNotMatch(yaml,/uses:|secrets\./);
 });

@@ -21,6 +21,17 @@ test('it says what it will do, and only then opens the pull request',async()=>{
   await press(ENTER);assert.equal(did.at(-1),'open https://github.com/o/game/pull/5');assert.match(text(),/Opened in the browser/);
 });
 
+test('the settings on GitHub and the guide come first, before anything can be chosen',async()=>{
+  const guide=/\/docs\/release-check\.md$/,{did,app,press,text}=setup();await app.read();
+  const lines=app.lines(100,30),at=lines.findIndex(line=>/You will have to change the GitHub settings/.test(line));
+  assert.ok(at>0&&at<lines.findIndex(line=>/not in main yet/.test(line)));assert.match(lines[at+1],guide);
+  assert.ok(app.lines(80).every(line=>line.length<=80||line.includes('\x1b')),'nothing is cut');assert.match(app.lines(60).join('\n'),/steps:\s+press m to open the page/);
+  await press('m');assert.deepEqual(did.map(item=>item.replace(/https.*docs/,'docs')),['read','open docs/release-check.md'],'it only opens the page');assert.match(text(),/> Create the pull request/);
+  await press(ENTER);assert.match(text(),/✓ Ready in PR #5[^]*You will have to change[^]*release-check\.md/);
+  const {app:refused,press:keys,text:shown}=setup({refused:true});await refused.read();await keys(ENTER);assert.doesNotMatch(shown(),/You will have to/);
+  await keys(ENTER);assert.match(shown(),/✓ Wrote them[^]*release-check\.md/);
+});
+
 test('a token without the Workflows permission gets the files in the folder, after another confirmation',async()=>{
   const {did,app,press,text}=setup({refused:true});
   await app.read();await press(ENTER);
@@ -31,7 +42,7 @@ test('a token without the Workflows permission gets the files in the folder, aft
 
 test('an installed check offers no change, and an open pull request is named',async()=>{
   const done=setup({target:{installed:true}});await done.app.read();
-  assert.match(done.text(),/The check is installed/);assert.doesNotMatch(done.text(),/pull request$|Write the two/m);
+  assert.match(done.text(),/The check is installed[^]*does not require this check yet[^]*release-check\.md/);assert.doesNotMatch(done.text(),/You will have to/);assert.doesNotMatch(done.text(),/pull request$|Write the two/m);
 });
 
 test('an open pull request is shown, and only an old one can be brought up to date',async()=>{

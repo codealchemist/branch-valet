@@ -94,33 +94,10 @@ A release pull request passes only if all of this is true:
 - No other file than `CHANGELOG.md`, `package.json` and `package-lock.json` changes, and none of them changes its file mode.
 - `package.json` is the same without its `version`.
 - `package-lock.json` is the same without the version of the project, so a new or updated dependency fails.
-- `CHANGELOG.md` only gains lines, with one new entry above the others. You can edit that entry as you like.
+- `CHANGELOG.md` only gains one new entry, above the others. You can edit that entry as you like, but the older ones and the introduction stay as they are.
 - The version is higher than before, and the same in both npm files, the changelog and the title of the pull request.
 
-BranchValet checks this before each push. **To check it on GitHub too**, also after someone else pushes to the pull request, install the check once in each project. Preparing releases needs no installation, only this check does.
-
-Run `branch-valet` and choose **Release check**, or press **r**. It works on the project of the current folder. For another project, open `branch-valet` there. It says what it would do, and nothing changes until you choose:
-
-- **Create the pull request**, the usual way. If one is open already, it says so and shows its link instead. **View the pull request on GitHub** opens it in the browser. Bringing it up to date is only offered if it has an older version of the check, or the base branch moved on since.
-- **Write the two files into the folder instead**, for a token without the Workflows permission. If GitHub refuses the pull request for that reason, it offers this again.
-
-The same without the menu:
-
-```bash
-branch-valet release --install-check
-```
-
-1. It opens a pull request with two files in `.github/workflows`: `release-guard.mjs`, the same script that BranchValet runs, and `release-guard.yml`, which runs it. It has the label `agent:human`, so that an agent can [review it](labels.md#reviews-by-label).
-2. Review and merge it.
-3. Open **Settings → Rules** of the repository and add `Release check` as a required status check for the base branch. GitHub may list it only after it ran once. Without this step, a failed check is shown but does not prevent the merge.
-
-**If your token has no Workflows permission**, which is the [recommended setting](../README.md#agent-configuration), GitHub refuses that push and nothing changes. Choose the second option, or add `--here` to the command, to write the two files into the project folder instead, on whatever branch is checked out there. Then commit and push them with your own Git sign-in, or add them on the GitHub website. The token needs no new permission, and later releases do not need it either.
-
-After an update of BranchValet, the same option or command brings the two files up to date, or says that they are.
-
-**How it works.** It runs for release pull requests, the ones from a `release/v` branch. For others it is skipped, which GitHub counts as passed. It takes the script from the base branch, has read-only permission and no secrets, and does not check out or run anything of the pull request. It runs again after a push or a new title.
-
-**What it does not cover.** GitHub takes `release-guard.yml` itself from the pull request, so somebody with write access could change that file there to make the check pass. The changed file is visible in the pull request, and an agent's push of it needs [your confirmation](security-architecture.md). The variant of the workflow that always uses the base branch, `pull_request_target`, is [blocked by default in public repositories](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2).
+BranchValet checks this before each push. **To check it on GitHub too**, also after someone else pushes to the pull request, install the [release check](release-check.md) once in each project. It needs a few changes in the settings of the repository. Preparing releases needs no installation, only this check does.
 
 ### Agent and data
 

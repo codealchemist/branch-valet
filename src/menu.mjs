@@ -23,10 +23,10 @@ export const TOOLS=[
   {key:'c',name:'Duet connector',about:'follow and direct from Claude Duet',script:'duet.mjs',single:'duet',more:'duet-connection.md',detail:[
     'Opens a Claude Code session on this computer that Claude Duet can talk to. In Duet you can then ask what waits for you, or ask for an action such as resuming an issue.',
     'It is optional and needs Claude Code with Remote Control. Keep it open together with an Issues console. Sensitive actions also need a button that you press.']},
-  {key:'r',name:'Release check',about:'add it to this project',script:'install-check.mjs',project:true,back:true,more:'releases.md#only-the-version-and-the-changelog',detail:[
+  {key:'r',name:'Release check',about:'add it to this project',script:'install-check.mjs',project:true,back:true,more:'release-check.md',detail:[
     'Adds a check on GitHub that protects the releases of this project. It fails when a release pull request changes anything besides the version and the changelog, such as code or a dependency.',
     'BranchValet already checks this before it pushes a release. The check on GitHub also covers what somebody pushes later. You add it once.',
-    'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and make the check required in the rules of the repository. To prepare a release, open the Issues console and press 3.']}
+    'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and change the settings of the repository on GitHub. To prepare a release, open the Issues console and press 3.']}
 ];
 // The dashboard and the connector open once. A second Issues console asks first, because the
 // one that is open can belong to other work.

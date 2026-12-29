@@ -292,6 +292,7 @@ test('the check for GitHub is offered as a pull request',async t=>{
   assert.deepEqual(writes.filter(line=>line.endsWith('/labels')),['POST issues/'+item.number+'/labels'],'its author is known, so agents can review it');
   assert.equal(await at(remote,'diff','--name-only','main','branch-valet/release-check'),'.github/workflows/release-guard.mjs\n.github/workflows/release-guard.yml');
   assert.equal(await show('branch-valet/release-check','.github/workflows/release-guard.yml'),readFileSync(new URL('../src/release-guard.yml',import.meta.url),'utf8').trim());
+  assert.match(item.body,/Before you merge this[^]*pull_request_target[^]*After the merge[^]*\/docs\/release-check\.md/);
   const head=await at(remote,'rev-parse','branch-valet/release-check');
   await make().installCheck();assert.deepEqual([pulls.length,await at(remote,'rev-parse','branch-valet/release-check')],[1,head],'a second time changes nothing');
   assert.match((await make().installCheck()).text,/nothing was pushed/);

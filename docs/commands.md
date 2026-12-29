@@ -11,7 +11,7 @@ Run `branch-valet` inside any folder of a repository. It finds the repository, a
 | `branch-valet duet-labels on\|off owner/name` | Turns the [state labels](labels.md#state-labels-for-claude-duet) of a repository on or off | No |
 | `branch-valet setup` | Checks what is installed, changes the agents and [signs in](first-run.md) | Only for the labels |
 | `branch-valet release [options]` | Prepares or finishes a [release](releases.md) | Yes |
-| `branch-valet release-check` | Adds the [release check](releases.md#only-the-version-and-the-changelog) to the project | Yes |
+| `branch-valet release-check` | Adds the [release check](release-check.md) to the project | Yes |
 | `branch-valet logs <PR>` | Shows the [log of a pull request](pr-dispatcher.md) | Yes |
 | `branch-valet routing` | Shows how the [choice of agent and level](labels.md#who-chooses-the-agent-and-the-level) worked out | Yes |
 | `branch-valet usage [days] [--text]` | Shows the [usage of the agents](usage-page.md) | No |

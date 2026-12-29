@@ -21,6 +21,6 @@ test('only the release check and Duet have a page, and it exists',()=>{
   }
   assert.ok(existsSync(fileURLToPath(new URL('../docs/first-run.md',import.meta.url))));
   assert.ok(press('m',3,'o/game').more);assert.ok(!press('m',0,'o/game').more);assert.ok(!press('m',3,'o/game').open);
-  assert.match(menuLines({repo:'o/game',selected:3,width:110,height:30}).join('\n'),/More: https:\/\/github\.com\/\S+\/docs\/releases\.md[^]*m more/);
+  assert.match(menuLines({repo:'o/game',selected:3,width:110,height:30}).join('\n'),/More: https:\/\/github\.com\/\S+\/docs\/release-check\.md[^]*m more/);
   assert.doesNotMatch(menuLines({repo:'o/game',selected:0,width:110,height:30}).join('\n'),/More|m more/);
 });
