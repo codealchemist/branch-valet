@@ -16,8 +16,20 @@ export function duration(ms){
   return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
 }
 
+const dayOf=at=>new Date(at).toLocaleDateString('en-US',{month:'short',day:'numeric'}),clockOf=at=>new Date(at).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+// When something happened, such as "Dec 29 17:05, 17:20, Dec 30 09:10". In less room, the
+// oldest ones are left out first, and then all of them.
+export function moments(times,room=Infinity){
+  for(let from=0;from<times.length;from++){
+    const text=(from?'…, ':'')+times.slice(from).map((at,i,list)=>(i&&dayOf(list[i-1])===dayOf(at)?'':dayOf(at)+' ')+clockOf(at)).join(', ');
+    if(text.length<=room)return text;
+  }
+  return '';
+}
+
 // steps: [{name, status, detail, started, ended}] where status is pending,
-// running, passed, failed, held or skipped. children are shown below their step, and
+// running, passed, failed, held or skipped. times: when each round of a step that repeats
+// was, instead of how long it took. children are shown below their step, and
 // notes, which take as many lines as they need, below both.
 export function flowLines(steps,{width=80,now=Date.now(),styled=true,frame=loadingFrame()}={}){
   const paint=(text,tone)=>styled?color(text,tone):text;
@@ -26,9 +38,10 @@ export function flowLines(steps,{width=80,now=Date.now(),styled=true,frame=loadi
   function describe(step,indent){
     const status=step.status||'pending';
     const icon=status==='running'?frame:ICONS[status]||'○';
-    const time=step.started?' · '+duration((step.ended||now)-step.started):'';
+    const time=step.started&&!step.times?.length?' · '+duration((step.ended||now)-step.started):'';
     const detail=(status==='running'?runningText(step.detail):step.detail||WORDS[status])+(status==='pending'||status==='skipped'?'':time);
-    const text=(icon+(indent?' ':'  ')+step.name.padEnd(nameWidth-(indent?2:0))+detail).slice(0,Math.max(0,width-(indent?6:1)));
+    const most=Math.max(0,width-(indent?6:1)),line=icon+(indent?' ':'  ')+step.name.padEnd(nameWidth-(indent?2:0))+detail,when=step.times?.length?moments(step.times,most-line.length-3):'';
+    const text=(line+(when?' · '+when:'')).slice(0,most);
     return paint(text,status==='running'?'1;'+TONES.running:TONES[status]);
   }
   steps.forEach((step,i)=>{

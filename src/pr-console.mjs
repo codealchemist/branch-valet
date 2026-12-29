@@ -33,6 +33,8 @@ import {headerLines,holding,nextJob,pullJobs,pullStatus,quitNotice,rowStart,stat
 import {wheelRows} from './wheel.mjs';
 import {systemLine,systemText} from './system-failure.mjs';
 import {reviewNote} from './test-guard.mjs';
+import {isReleasePr} from './release-plan.mjs';
+import {releaseReview} from './release-review.mjs';
 
 const revision=pr=>[pr.number,pr.headRefOid,pr.baseRefOid].join('/');
 const shorten=(text,width)=>text.length<=width?text:text.slice(0,width-1)+'…';
@@ -50,7 +52,7 @@ const pick=(key,title,action)=>({key,title,action});
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
 // background runs updates and fixes so that they outlive the console, see
 // background-work.mjs. Without it they run in this process.
-export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,blender=()=>'',runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},notice='Manual dispatch · labels alone do not start jobs'}) {
+export function createConsole({repo,background,talk,inTerminal,showImages=viewImages,cleanMerged,log,git,analyze,runTests,rework,paint,quit,open,status,ready,manage,usage,blender=()=>'',runProposal=proposalAction,reviewTools=defaultReviewTools,liveTest=startLiveTest,openText=openInSublime,embed,posts=outbox({repo}),work=consoleWork(),waiting=()=>'',saveOutput=()=>{},releases=()=>releaseReview(repo),notice='Manual dispatch · labels alone do not start jobs'}) {
   const s={prs:[],index:0,details:null,overlay:null,scroll:0,menus:[],row:0,column:0,
     reading:false,reports:work.reports,busy:work.busy,pending:work.pending,message:'Loading open PRs…',loading:false,updated:'—',
     get live(){return work.live;},set live(value){work.live=value;}};
@@ -362,6 +364,9 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const id=revision(pr),key=roleKey(role);
     const reason=embed?.busy?.(pr)||block(pr,role,provider);
     if(reason)throw Error(reason);
+    // Copilot reads the release on GitHub, without what was merged.
+    const release=role==='review'&&provider!=='copilot'&&isReleasePr(pr);
+    if(release&&releases().blocked(pr))throw Error(releases().blocked(pr));
     if(hasJob(pr,'fix')||hasJob(pr,role))throw Error('Already running.');
     if(occupied(provider,bucketOf({role})))throw Error(busyText(provider,bucketOf({role}),agentJobs(provider))+'.');
     if(role==='review'&&s.pending.has(id))throw Error('Copilot already requested for this revision.');
@@ -399,7 +404,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
           save(pr,role,{provider,tests,text:'Test output only. Provider report pending.'});
         }
         let discussion;
-        if(role==='review'){
+        if(role==='review'&&!release){
           stage('Loading discussion findings');
           const conversation=await git.discussion?.(fresh);
           discussion={
@@ -409,7 +414,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         }
         stage(role==='review'?'Reviewing diff':'Analyzing test results');
         show('Waiting for '+provider+' on #'+pr.number);
-        const text=await analyze(provider,fresh,role,diff,tests?'Exit status '+tests.code+'\n'+tests.log:'',discussion,stage,
+        const text=release?await releases().ask(provider,fresh,diff,stage):await analyze(provider,fresh,role,diff,tests?'Exit status '+tests.code+'\n'+tests.log:'',discussion,stage,
           role==='review'?reviewNote(repo,fresh.headRefOid,fresh.number,/^agent\/issue-(\d+)$/.exec(fresh.headRefName)?.[1]):'');
         const entry={provider,tests,text,complete:true};
         keep(text);exit=tests?.code||0;
@@ -465,6 +470,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     try{
       const held=await postReport(pr,role,entry,send);
       record(pr,entry.provider,role,held?'Not posted yet · '+held.length+' privacy finding'+(held.length===1?'':'s')+' waiting for you':'Posted '+(entry.decision||'comment')+' on GitHub');
+      if(!held&&role==='review'&&isReleasePr(pr))releases().save(pr,entry);
       if(held){
         show('#'+pr.number+' '+role+' has private data and was not posted. Press U to decide.');
         if(selected()?.number===pr.number&&!s.overlay&&!s.menus.length)openHeld(pr);
@@ -629,10 +635,12 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     return fix(pr,state.provider);
   }
   // Reviews, or a label with the problems in a comment, are what an agent can address.
-  const canSendBack=pr=>!pr.other&&(pr.reviews.length>0||needsChanges(pr));
+  // An update of a release replaces what an agent commits to it, so it is written again instead.
+  const canSendBack=pr=>!pr.other&&!isReleasePr(pr)&&(pr.reviews.length>0||needsChanges(pr));
   // automatic: Auto Send starts it for a label, and only for a label.
   // resumed is the background job of a console that closed.
   async function fix(pr,provider,{automatic=false,resumed}={}){
+    if(isReleasePr(pr))throw Error('Agents do not edit a release. Press 3 and then e to write its texts again.');
     if(!resumed&&awaitingUpdate(pr,workflow(repo,pr.number,true).read().proposal)){
       proposalMenu(pr);
       return show('Review the saved edit before starting more fixes.');

@@ -10,6 +10,8 @@ import {RELEASE_STEPS,api} from './release.mjs';
 import {RELEASE_BRANCH,chosenIn,compareVersions,listedIn,plainVersion} from './release-plan.mjs';
 import {updateNotice} from './updates.mjs';
 import {headerLines} from './running-work.mjs';
+import {reviewStatus,rewriteDue,roundsOf} from './release-review.mjs';
+import {settings} from './settings.mjs';
 import {versionPicker} from './version-picker.mjs';
 import {wheelRows} from './wheel.mjs';
 
@@ -34,8 +36,39 @@ export async function readReleases(repo,ask=api){
   return {past,open:open&&{number:open.number,version:versionOf(open),url:open.html_url,body:open.body||'',created:open.created_at,count:listedIn(open.body).length}};
 }
 
+const yourTurn=()=>'your turn after '+settings.reviewRounds+(settings.reviewRounds===1?' round':' rounds');
+// The review by the other agent, as a step and as the state of the release.
+const REVIEWS={
+  running:()=>({status:'running'}),
+  passed:()=>({status:'passed',detail:'nothing to change'}),
+  changes:()=>({status:'held',detail:'asks for changes'}),
+  next:who=>({status:'pending',detail:who+' starts by itself'}),
+  waiting:who=>({status:'pending',detail:who+' starts with Auto Send on, or with v on the pull request'}),
+  failed:who=>({status:'failed',detail:who+' did not finish · v on the pull request tries again'}),
+  unlabeled:()=>({status:'failed',detail:'not requested, GitHub refused the labels · w tries again'}),
+  over:()=>({status:'skipped',detail:yourTurn()}),
+  nobody:()=>({status:'skipped',detail:'no other agent was asked'}),
+  old:()=>({status:'pending',detail:'asked for with the next update'})
+};
+// A step that repeats keeps one line, with how many times and when.
+const counted=(name,list=[],running=false)=>{const n=list.length+Number(running);return {name:name+(n>1?' ×'+n:''),times:list.map(item=>item.at)};};
+// The corrections after a review, by the agent that wrote the texts.
+export function fixesStep(review,rounds=[],{running=false,agent}={}){
+  const who=agent?providerName(agent):'The writer',step=counted('Fixes after review',rounds,running);
+  if(running)return {...step,status:'running',agent:who,detail:'writes the texts again'};
+  if(review?.id==='changes')return {...step,...(review.due?{status:'pending',detail:who+' starts by itself'}:{status:'held',detail:review.over?yourTurn():'e writes the texts again'})};
+  if(rounds.length)return {...step,status:'passed',detail:[...new Set(rounds.map(item=>providerName(item.who)))].join(', ')};
+  return {...step,...(review?.id==='passed'?{status:'skipped',detail:'nothing to fix'}:{status:'pending',detail:'only if a review asks for changes'})};
+}
+export function reviewStep(review,rounds){
+  const who=review?.provider&&providerName(review.provider),{detail,...step}=REVIEWS[review?.id]?.(who)||{status:'pending'};
+  const done=['running','passed','changes'].includes(review?.id);
+  return {...counted('Code review',rounds,review?.id==='running'),...step,...(done?{agent:who}:{}),...(review?.started?{started:review.started}:{}),detail:[done&&review.id!=='running'?who:'',detail].filter(Boolean).join(' · ')||undefined};
+}
+const reviewText=review=>review?.id==='running'?[providerName(review.provider)+' is reviewing','33']:review?.id==='changes'?['Open · review asks for changes','35']:review?.id==='passed'?['Open · review passed','32']:['Open · waits for your review','36'];
+
 // The open release for the list: what it is and who has the next move.
-export function currentRelease(state,remote,{working=false,step='',outdated=false}={}){
+export function currentRelease(state,remote,{working=false,step='',outdated=false,review}={}){
   const {pr,held,run,last,job}=state,open=remote?.open,number=pr||open?.number;
   const failed=!working&&(job||last&&!last.ok);
   // An older reading does not know a pull request that was opened since.
@@ -43,12 +76,12 @@ export function currentRelease(state,remote,{working=false,step='',outdated=fals
   const running=Object.entries(run?.steps||{}).find(([,item])=>item.status==='running');
   const [text,tone]=working?[running?(RELEASE_STEPS.find(([id])=>id===running[0])?.[1]||'Tag and GitHub release'):step||'Starting','33']:
     held?['Tag on hold','35']:gone?['Merged or closed','33']:failed?['Stopped','31']:
-    outdated?['Open · update pending','33']:number?['Open · waits for your review','36']:['Not prepared yet','90'];
+    outdated?['Open · update pending','33']:number?reviewText(review):['Not prepared yet','90'];
   return {current:true,pr:number,changeable:Boolean(number&&!held&&!gone&&!working),from:state.run?.from||/\*\*(\d+\.\d+\.\d+) → /.exec(open?.body)?.[1],chosen:Boolean(state.chosen||chosenIn(open?.body)),version:held?.version||(pr?state.version:open?.version),url:pr?state.url:open?.url,text,tone,working,failed,
     date:open?.created,agent:run?.agent||state.agent,count:run?.prs?.length||open?.count,body:open&&(!pr||open.number===pr)?open.body:''};
 }
 // Everything from finding the changes to the deploy.
-export function releaseSteps(state,row){
+export function releaseSteps(state,row,review){
   const {run,held}=state,done=row.pr&&!row.working&&!row.failed;
   const steps=RELEASE_STEPS.map(([id,name])=>{
     const saved=run?.steps?.[id];
@@ -57,8 +90,10 @@ export function releaseSteps(state,row){
     return {name,...saved,agent:saved.agent&&providerName(saved.agent),...(saved.status==='running'&&!row.working?{status:'failed',ended:saved.started,detail:'interrupted'}:{}),
       detail:[saved.agent&&saved.status!=='running'?providerName(saved.agent):'',saved.status==='running'&&!row.working?'interrupted':one(saved.detail)].filter(Boolean).join(' · ')||undefined};
   });
-  const tag=run?.steps?.tag,merged=held||tag;
-  return [...steps,{name:'Your review and merge',status:merged?'passed':row.pr&&!row.working?'held':'pending',detail:merged?'merged':row.pr&&!row.working?'waits for you · PR #'+row.pr:undefined},
+  const tag=run?.steps?.tag,merged=held||tag,{reviews,fixes}=roundsOf(state,review?.listed),fixing=Boolean(row.working&&run?.rewrite);
+  // While an update runs, the review of the new texts is still to come.
+  const reviewed=!row.pr||row.failed&&review?.id!=='changes'||row.working&&!fixing?undefined:fixing?{id:'changes'}:review;
+  return [...steps,reviewStep(reviewed,reviews),fixesStep(reviewed,fixes,{running:fixing,agent:state.writer||state.agent}),{name:'Your review and merge',status:merged?'passed':row.pr&&!row.working?'held':'pending',detail:merged?'merged':row.pr&&!row.working?'waits for you · PR #'+row.pr:undefined},
     tag?{name:'Tag and release',...tag,...(tag.status==='running'&&!row.working?{status:'failed',ended:tag.started}:{})}:{name:'Tag and release',status:'pending',detail:'after the merge, by itself'},
     {name:'Deploy',status:'pending',detail:'by hand'+(run?.deploy?' · '+one(run.deploy):'')}];
 }
@@ -83,7 +118,15 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     finally{s.loading=false;paint();}
   }
   const {saved,reload}=app;
-  const current=()=>currentRelease(saved(),s.remote,{working:app.working(),step:app.step(),outdated:app.outdated()});
+  function review(){
+    const now=app.review?.(),state=saved(),found={...reviewStatus(state,now),listed:now?.reviews};
+    if(found.id==='changes'){
+      if(rewriteDue(state,now))found.due=true;
+      else if(settings.reviewRounds&&state.rounds?.pr===state.pr&&state.rounds.count>=settings.reviewRounds)found.over=true;
+    }
+    return found;
+  }
+  const current=()=>currentRelease(saved(),s.remote,{working:app.working(),step:app.step(),outdated:app.outdated(),review:review()});
   const rows=()=>[current(),...(s.remote?.past||[])];
   // The listed releases: the open one, unless none is prepared, and the earlier ones. A
   // release that was just tagged can be in both. Nothing until GitHub was read.
@@ -110,6 +153,8 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     s.menu={title:'Who writes the notes?',items:app.agents().map(({name,reason},i)=>({shortcut:String(i+1),label:providerName(name)+(reason?' · '+reason:name===app.agent()?' · last choice':''),disabled:Boolean(reason),reason,
       run(){s.menu=null;s.column=0;s.notes=null;app.prepare({agent:name});reload();}}))};
   }
+  // The agent of the notes corrects them. The other one then reviews the new texts.
+  function rewrite(){s.notes=null;app.prepare({rewrite:true});reload();}
   const closeMenu=()=>{s.menu=s.menu?.parent||null;s.column=0;};
   function openAgent(agent){
     const parent=s.menu?.agent||s.menu?.ask?s.menu.parent:s.menu;
@@ -151,6 +196,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     if(row.current){
       if(saved().held)list.push(act('t','Tag it anyway',()=>{app.tag();reload();},paused||(row.working?'A release is running.':'')));
       else if(!row.working)list.push(act('w',row.failed?'Try again':row.pr?'Update':'Prepare release',chooseAgent,paused));
+      if(row.changeable&&review().id==='changes')list.push(act('e','Rewrite with the review',rewrite,paused));
       if(row.changeable||row.pr&&row.working)list.push(act('v','Change version',chooseVersion,paused||(row.working?'Wait until the release is ready.':'')));
       if(row.working)list.push(act('s','Stop',()=>question('Stop',{label:'Stop',text:'Stop the release that is running? Nothing was changed on GitHub yet.',run:()=>Promise.resolve(app.stop()).then(reload)}),app.canStop()?'':'It is already changing GitHub.'));
     }
@@ -212,6 +258,8 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     if(row.failed&&last&&!last.ok)out.push('',color('Why it stopped','1;31'),...last.text.split('\n').flatMap(line=>wrap(line,width)));
     else if(row.failed)out.push('',color('It ended without saying why. w tries again.','1;31'));
     else if(!row.working&&!row.pr&&last)out.push('',...wrap(last.text,width));
+    const {id,provider,body}=review();
+    if(id==='changes'&&body&&!row.working&&!held)out.push('',color('What the review of '+providerName(provider)+' says','1;35'),...markdown(clean(body),width));
     if(row.working&&run?.steps?.notes){
       const lines=new Map(Object.entries(notes).map(([id,note])=>[Number(id.split('@')[0]),note])),written=(run.prs||[]).filter(pr=>lines.has(pr.number)).reverse();
       out.push('',color('Notes written: '+written.length+' of '+(run.prs||[]).length,'1;36'),...written.map(pr=>fitWidth('#'+String(pr.number).padEnd(6)+(pr.level||lines.get(pr.number).level).padEnd(7)+one(lines.get(pr.number).line),width)));
@@ -226,7 +274,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       return stepsPane(steps,row,width);
     }
     const made=saved().history?.[row.version],run=made?.run;
-    if(run&&!showsNotes(row))return flowLines(RELEASE_STEPS.concat([['tag','Tag and release']]).filter(([id])=>run.steps[id]).map(([id,name])=>({name,...run.steps[id],detail:[run.steps[id].agent&&providerName(run.steps[id].agent),one(run.steps[id].detail)].filter(Boolean).join(' · ')||undefined})),{width});
+    if(run&&!showsNotes(row))return flowLines(RELEASE_STEPS.concat([['review','Code review'],['fixes','Fixes after review'],['tag','Tag and release']]).filter(([id])=>run.steps[id]).map(([id,name])=>({...run.steps[id],...counted(name,(run.steps[id].times||[]).map(at=>({at}))),detail:[run.steps[id].agent&&providerName(run.steps[id].agent),one(run.steps[id].detail)].filter(Boolean).join(' · ')||undefined})),{width});
     return [...wrap([(row.only?'Tagged':'Released')+(row.date?' '+day(row.date):''),row.commit&&'commit '+row.commit.slice(0,7),row.pr&&'PR #'+row.pr].filter(Boolean).join(' · '),width),
       ...(run?[...wrap('Notes by '+providerName(run.agent)+' · prepared in '+duration((run.steps.pull?.ended||run.ended||run.started)-run.started)+(run.steps.tests?.detail?' · tests: '+one(run.steps.tests.detail):''),width)]:[]),
       '',...(row.notes?markdown(clean(row.notes),width):[row.only?'This version only has a tag on GitHub, without notes.':'This release has no notes.'])];
@@ -243,6 +291,8 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     if(saved().held)return 'Press t to tag the version that is merged.';
     if(row.working)return 'The release is running. Its steps are above.';
     if(row.failed)return 'Press w to try again.';
+    if(row.pr&&review().id==='changes')return 'Press e to write the texts again with the review, or merge pull request #'+row.pr+' as it is.';
+    if(row.pr&&review().id==='running')return providerName(review().provider)+' is reviewing it. You can also merge pull request #'+row.pr+' now.';
     return row.pr?'Merge pull request #'+row.pr+' on GitHub to release it. Press o to open it.':'Press w to prepare the next release.';
   }
   function render(width,height){
@@ -272,7 +322,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       if(!s.remote)out.push(color(s.error?'   The earlier releases could not be read. r tries again.':'   Reading the earlier releases…','90'));
       else if(!s.remote.past.length)out.push(color('   There are no earlier releases or version tags on GitHub.','90'));
     }
-    const steps=row.current?releaseSteps(saved(),row):[],name=row.version?'v'+row.version:'Next release',active=row.working&&nowLine(steps,{frame:loadingFrame()});
+    const steps=row.current?releaseSteps(saved(),row,review()):[],name=row.version?'v'+row.version:'Next release',active=row.working&&nowLine(steps,{frame:loadingFrame()});
     const captionAt=out.length;out.push('');
     if(active){
       out.push(color(fitWidth(active.before+active.phase+active.after,width),'1;33'));

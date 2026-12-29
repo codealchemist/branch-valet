@@ -41,7 +41,7 @@ import {issueContext} from "./issue-context.mjs";
 import {reasonsGuide,reviewNote} from "./test-guard.mjs";
 import {branchIssue,issuePrs,issuesOf} from "./issue-prs.mjs";
 import {github} from "./pr-github.mjs";
-import {block,local,needsChanges,providerName,requested,reviewedBy,route,testResult} from "./pr-model.mjs";
+import {block,local,needsChanges,providerName,requested,reviewState,reviewedBy,reviewsOf,route,testResult} from "./pr-model.mjs";
 import {hasReport,hasRequest,settleTests,testRecord} from "./test-labels.mjs";
 import {awaitingUpdate} from "./pr-flow.mjs";
 import {newIssues} from "./new-issues.mjs";
@@ -52,6 +52,8 @@ import {consoleJobs} from "./background-work.mjs";
 import {startBridge,waitingLine} from "./bridge.mjs";
 import {startExport} from "./export.mjs";
 import {releaseConsole} from "./release-console.mjs";
+import {isReleasePr} from "./release-plan.mjs";
+import {releaseReview} from "./release-review.mjs";
 import {createReleaseView} from "./release-view.mjs";
 import {createStoriesView} from "./stories-view.mjs";
 import {storyConsole} from "./story-issues.mjs";
@@ -278,7 +280,15 @@ const releaseAgents=()=>local.filter(name=>Object.hasOwn(cfg.agentCommands||{},"
  const agent="agent:"+name,state=s.containerStates[agent],until=limitedUntil(agent);
  return {name,reason:state?.agent==="unknown"?"Cannot read Docker state.":state&&state.agent!=="running"?"Start the containers of "+providerName(name)+" first.":s[name+"AuthReady"]===false?providerName(name)+" is not signed in.":until?providerName(name)+" is at its usage limit until "+new Date(until).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+".":""};
 });
-const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agents:releaseAgents,say:msg,busy:()=>s.paused?"BranchValet is paused, so no work starts":""});
+const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agents:releaseAgents,say:msg,busy:()=>s.paused?"BranchValet is paused, so no work starts":"",review:releaseReviewNow});
+// How the review of the open release goes, apart from what its record says.
+function releaseReviewNow(){
+ const {pr,head,text}=releases().saved(),job=[...pullWork.busy.values()].find(job=>job.number===pr&&job.role==="review");
+ if(!pr)return {};
+ const {review}=testRecord(s.repo,pr).read(),listed=linkedPrs().details().find(item=>item.pr.number===pr)?.pr,state=listed&&reviewState(listed),marked=Boolean(listed&&requested(listed));
+ const asks=marked||["changes","advisory fixes"].includes(state),newest=Math.max(0,...(listed?.reviews||[]).map(item=>Date.parse(item.submittedAt)||0));
+ return {asks,reviews:listed&&reviewsOf(listed),approved:["approved","advisory OK"].includes(state),request:listed&&(newest||marked)?(marked?"label ":"")+newest:"",running:job&&{provider:job.provider,started:job.started},auto:autoOn()&&!pausedPull({number:pr,closingIssuesReferences:[]}),failed:!job&&Boolean(review)&&(review.text?review.text===text:review.head===head)};
+}
 const releasesOpen=()=>Boolean(releaseScreen&&s.review===releaseScreen);
 // The scheduler's jobs of the running release.
 const releaseWork=()=>{const pid=releases().job()?.pid;return pid?jobsNow().filter(job=>job.pid===pid&&job.kind!=="workspace"&&!job.container.startsWith("dispatch-")):[];};
@@ -642,7 +652,8 @@ const autoReady=(q,agent)=>!barred(q)&&!waitsForChoice(q)&&!issueAgent(q.number)
 // attempt without new commits it waits for you, except when a usage limit stopped it.
 function testAgent(pr,state){
  const [owner]=pr.owners||[];
- if(pr.other||!needsChanges(pr)||pr.owners.length!==1||!local.includes(owner)||!Object.hasOwn(cfg.agentCommands||{},"agent:"+owner))return null;
+ // An update would replace what the agent commits there.
+ if(isReleasePr(pr)||pr.other||!needsChanges(pr)||pr.owners.length!==1||!local.includes(owner)||!Object.hasOwn(cfg.agentCommands||{},"agent:"+owner))return null;
  if(pausedPull(pr)||pr.isDraft||pr.isCrossRepository||pr.legacyPending||state.pending||awaitingUpdate(pr,state.proposal))return null;
  // The run of a requeued or unfinished issue reads the same comments.
  if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
@@ -653,15 +664,17 @@ function testAgent(pr,state){
 // once: the label stays, and a review that failed waits for you, except after a usage limit.
 // The reviews of an issue in review have their own way, see reviewerWaiting.
 function labeledReviewer(pr,state){
- const [provider,...more]=route(pr,"reviewer"),q=ownIssue(pr);
- if(!provider||more.length||block(pr,"review",provider)||reviewedBy(pr,provider)||needsChanges(pr))return null;
+ const [provider,...more]=route(pr,"reviewer"),q=ownIssue(pr),release=isReleasePr(pr)?releaseReview(s.repo):null;
+ if(!provider||more.length||block(pr,"review",provider)||reviewedBy(pr,provider)||needsChanges(pr)&&!release)return null;
+ // A release is reviewed again only for other texts, not while an update is due, and not after the last round.
+ if(release&&(releases().working()||releases().outdated()||release.done(pr,provider)||release.over()||provider!=="copilot"&&release.blocked(pr)))return null;
  if(provider!=="copilot"&&!Object.hasOwn(cfg.agentCommands||{},"agent:"+provider))return null;
  if(pausedPull(pr)||state.pending||awaitingUpdate(pr,state.proposal))return null;
  if(q&&find(q,"status:")==="status:in-review"&&reviewerFor(q)&&labels(q).some(name=>Object.hasOwn(cfg.agentCommands||{},name)))return null;
  // More commits are about to come.
  if(issuesOf(pr).some(number=>s.issues.some(q=>q.number===number&&labels(q).some(name=>["status:ready","status:in-progress"].includes(name)))))return null;
  const {review}=testRecord(s.repo,pr.number).read();
- return review?.head===pr.headRefOid&&review.provider===provider?null:provider;
+ return review?.provider===provider&&(review.head===pr.headRefOid||release&&review.text===release.textOf(pr))?null:provider;
 }
 // The agent that reviews an issue for Auto Send, when its PR needs a review now.
 function reviewerWaiting(q){
@@ -739,7 +752,7 @@ async function reviewLabeledPrs(on){
   if(!on())return;
   // Another console on this computer may have taken it meanwhile.
   if(here&&!freeFor(agent,"review")||pullBlocked(pr)||labeledReviewer(pr,state)!==provider)continue;
-  record.save({review:{head:pr.headRefOid,provider,at:Date.now()}});
+  record.save({review:{head:pr.headRefOid,provider,at:Date.now(),...(isReleasePr(pr)?{text:releaseReview(s.repo).textOf(pr)}:{})}});
   // It takes minutes, and other work goes on meanwhile.
   pullsView().app.reviewLabeled(pr,provider,error=>{
    // A review of Codex prints its own error as "ERROR: …" at the end, not as an event.

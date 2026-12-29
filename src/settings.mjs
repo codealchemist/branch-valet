@@ -122,6 +122,7 @@ export function parsePersonal(text,file=personalFile()){
     if(!isObject(updates)||Object.keys(updates).some(name=>name!=='checkHours')||!Number.isFinite(updates.checkHours)||updates.checkHours<0||updates.checkHours>0&&updates.checkHours<1||updates.checkHours>24*30)throw Error(file+': "updates.checkHours" must be 0, which turns it off, or from 1 to 720.');
     own.updates={checkHours:updates.checkHours};
   }
+  if(settings.reviewRounds!==undefined&&(!whole(settings.reviewRounds,0)||settings.reviewRounds>10))throw Error(file+': "reviewRounds" must be a whole number from 0, which turns it off, to 10.');
   for(const name of FIXED)if(Object.hasOwn(settings,name))throw Error(file+': "'+name+'" cannot be changed.');
   merge(DEFAULTS,settings,file);
   own.settings=settings;

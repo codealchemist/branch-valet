@@ -72,6 +72,12 @@ async function setup(t,{scripts}={}){
     if(path==='')return {default_branch:'main'};
     if(method==='POST'&&path==='pulls')return pull({number:100+pulls.length,state:'open',merged_at:null,title:body.title,body:body.body,head:{ref:body.head}});
     if((match=/^pulls\/(\d+)$/.exec(path))){const item=pulls.find(pull=>pull.number===Number(match[1]));return Object.assign(item,body||{});}
+    if((match=/^issues\/(\d+)\/labels(?:\/(.+))?$/.exec(path))&&method!=='GET'){
+      const item=pulls.find(pull=>pull.number===Number(match[1]));
+      item.labels=method==='DELETE'?item.labels.filter(label=>label.name!==decodeURIComponent(match[2])):[...item.labels,...body.labels.map(name=>({name}))];
+      return item.labels;
+    }
+    if((match=/^(?:pulls|issues)\/(\d+)\/(reviews|comments)/.exec(path)))return pulls.find(pull=>pull.number===Number(match[1]))[path.startsWith('issues')?'talk':match[2]]||[];
     if((match=/^pulls\?state=(\w+)/.exec(path)))return /page=[2-9]/.test(path)?[]:pulls.filter(pull=>pull.state===match[1]).sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at));
     if((match=/^commits\/(\w+)\/pulls$/.exec(path)))return pulls.filter(pull=>pull.rebased?.includes(match[1]));
     if((match=/^commits\/(\w+)$/.exec(path)))return {sha:await at(remote,'rev-parse',match[1])};
@@ -213,6 +219,62 @@ test('you can set the exact version of an open release, and updates keep it',asy
   assert.deepEqual([releases[0].tag_name,await at(remote,'rev-parse','v1.2.0')],['v1.2.0',item.merge_commit_sha]);
   await git('push','-q',remote,'main:refs/tags/v1.3.0');
   await assert.rejects(make().prepare({version:'1.3.0'}),/already exists/);
+});
+
+const labelsOf=item=>item.labels.map(label=>label.name).sort(),said=(body,at,change)=>({state:'COMMENTED',body,submitted_at:'2030-02-0'+at+'T00:00:00Z',author_association:'OWNER',user:{login:'dana'},...change});
+test('a release asks the agent that did not write its notes for a review',async t=>{
+  const {merge,make,pulls,store,deps}=await setup(t);
+  await merge(10,{body:'Closes #30'});await make().prepare();
+  const item=pulls.find(pull=>pull.state==='open');
+  assert.deepEqual(labelsOf(item),['agent:claude','reviewer:codex']);
+  const {text}=store.read(),brief=store.brief();
+  assert.deepEqual([store.read().reviewer,brief.pr,brief.prs.map(pr=>[pr.number,pr.kind,pr.labels])],['codex',item.number,[[10,'feature',['enhancement']]]]);
+  assert.match(brief.prs[0].patch,/src\/10\.txt/);
+  await make().prepare({version:'1.5.0'});assert.equal(store.read().text,text,'only the number changed');
+  await merge(11);item.labels=item.labels.filter(label=>label.name!=='reviewer:codex');await make().prepare();
+  assert.notEqual(store.read().text,text);assert.deepEqual(labelsOf(item),['agent:claude'],'a label that you took off stays off');
+  // The other agent writes the next part, so the roles change.
+  item.labels.push({name:'reviewer:codex'});await merge(12);
+  await release({repo:'o/r',agent:'codex',deps}).prepare();
+  assert.deepEqual([labelsOf(item),store.read().writer],[['agent:codex','reviewer:claude'],'codex']);
+});
+
+test('without another agent, or without the labels, the release is ready all the same',async t=>{
+  const {merge,make,pulls,store,ask}=await setup(t);
+  await merge(10,{body:'Closes #30'});
+  const refused=async(path,options)=>{if(/labels/.test(path)&&options?.method)throw Error('HTTP 403');return ask(path,options);};
+  assert.match((await make({ask:refused}).prepare()).text,/ready to review[^]*GitHub refused its labels[^]*HTTP 403/);
+  assert.equal(store.read().unlabeled,true);
+  const item=pulls.find(pull=>pull.state==='open');
+  assert.match((await make({reviewers:()=>['claude']}).prepare()).text,/No other agent is set up/);
+  assert.deepEqual([labelsOf(item),store.read().reviewer,store.read().unlabeled],[['agent:claude'],null,undefined]);
+});
+
+test('a review that asks for changes is given to the writer, only for what it names',async t=>{
+  const {merge,make,pulls,store,asked,answers,show,approve}=await setup(t);
+  await merge(10,{body:'Closes #30'});await merge(11);await make().prepare();
+  const item=pulls.find(pull=>pull.state==='open'),{text}=store.read(),count=asked.length;
+  await assert.rejects(make().prepare({rewrite:true}),/No review of PR #\d+ asks for changes/);
+  item.reviews=[said('**Codex review · REQUEST_CHANGES** · 10aa\n\nOld one about PR 11.',1),said('**Codex review · APPROVE** · 1\n\nFine.',2),said('**Codex review · REQUEST_CHANGES** · 11\n\nPR 10 promises too much in v1.1.0.',3),
+    said('PR 11 is wrong',4,{author_association:'NONE'})];
+  answers.line=number=>'Better text of '+number+'.';item.labels.push({name:'review:changes-requested'});
+  await make().prepare({rewrite:true});
+  const prompts=asked.slice(count);
+  assert.deepEqual(prompts.flatMap(prompt=>prompt.match(/^Number: \d+$/gm)||[]),['Number: 10']);
+  assert.match(prompts[0],/PR 10 promises too much[^]*Line that was reviewed: Text of 10\./);assert.doesNotMatch(prompts.join(),/Old one|PR 11 is wrong/);
+  assert.match(await show('release/v1.1.0','CHANGELOG.md'),/Better text of 10[^]*Text of 11/);
+  assert.notEqual(store.read().text,text);assert.ok(!labelsOf(item).includes('review:changes-requested'));
+  // A person asks for changes on a line. The review before it was answered.
+  const before=asked.length;
+  item.reviews.push(said('',5,{state:'CHANGES_REQUESTED'}));item.comments=[said('Too vague',5,{diff_hunk:'@@\n+- **Change 11** (PR [#11](x)): Text of 11.'})];
+  await make().prepare({rewrite:true});
+  assert.match(asked[before],/Too vague/);assert.doesNotMatch(asked[before],/promises too much/);assert.match(asked[before],/^Number: 11$/m);
+  assert.match((await make().prepare({rewrite:true})).text,/kept its texts/);
+  assert.deepEqual(store.read().fixes.map(({pr,who})=>[pr,who]),Array(3).fill([item.number,'claude']));
+  // The history of the release keeps how often and when.
+  await approve(item);await make().finish();
+  const {steps}=store.read().history['1.1.0'].run;
+  assert.deepEqual([steps.review.times.length,steps.review.detail,steps.fixes.times.length,steps.fixes.detail,store.read().fixes],[4,'Codex, @dana',3,'Claude',undefined]);
 });
 
 test('your own commits on the release branch are not replaced',async t=>{

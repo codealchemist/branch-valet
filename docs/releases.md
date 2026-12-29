@@ -8,7 +8,7 @@ It works the same in every project with a `package.json` and a version such as `
 
 1. In the Issues console, press **3** to open the [releases](#the-release-view), then **w**, and choose Claude or Codex. You can also ask Claude Duet for `release`, or use the [command](#from-the-command-line).
 2. The agent reads what was merged since the last version, and BranchValet opens the pull request. You see each step as it happens. It goes on if you quit the console.
-3. Read the pull request on GitHub. Edit the changelog there if you want other words, or [change the version](#change-the-version).
+3. The other agent [reviews it](#the-review-by-the-other-agent), if Auto Send is on. Then read the pull request on GitHub. Edit the changelog there if you want other words, or [change the version](#change-the-version).
 4. Merge it. An open Issues console tags the merge commit and creates the GitHub release on its next poll. If none is open, that happens when you open one.
 5. Deploy when you decide to.
 
@@ -29,6 +29,7 @@ Below the list is the selected release:
 | --- | --- |
 | **↑** / **↓** | Choose a release. **z** gives the arrows to the pane below, and **PgUp** / **PgDn** and the wheel scroll it |
 | **w** | Prepare the release, bring the open one up to date or try again. Then **1** for Claude or **2** for Codex. An agent that cannot work now says why |
+| **e** | Rewrite with the review: write the texts again that a [review](#the-review-by-the-other-agent) asks to change |
 | **v** | [Change the version](#change-the-version) of the open release |
 | **s** | Stop, after **y**. Possible until the pull request is written. Finished notes are kept |
 | **t** | Tag a merged release that [was held](#when-it-stops) |
@@ -51,6 +52,32 @@ Only `package.json`, `package-lock.json` and `CHANGELOG.md`, which is [checked](
 - The commits that reached the base branch without a pull request, under **Other commits**.
 
 The list and its links come from Git and GitHub. The agent only writes the summary and the sentences.
+
+## The review by the other agent
+
+When the pull request is ready, BranchValet puts two labels on it: `agent:` with the agent that wrote the texts, and `reviewer:` with the other one. **With Auto Send on, that agent then reviews the release** and posts the result on GitHub, as for any [review by label](labels.md#reviews-by-label). With Auto Send off, start it with **v** on the pull request. You still approve by merging.
+
+The program already checks that [only the version and the changelog](#only-the-version-and-the-changelog) change. So the review compares the texts with what was merged: whether each line is true and clear, the summary fits, each pull request is in the right section, and the version is right. It gets the text and the changes of each pull request, cut to a fixed size, and has no tools. It needs what the last update saved on this computer. If that is missing, **w** in the releases saves it.
+
+- **Each version of the texts is reviewed once.** Another number alone starts no new review. After an update, only the pull requests that are new or have another line are compared again.
+- **If you take the `reviewer:` label off, it stays off** for this release.
+- With only one of Claude and Codex [in use](settings.md#personal-settings), there is no review by an agent.
+
+**If a review asks for changes, the agent that wrote the texts corrects them by itself**, with Auto Send on. It rewrites only the pull requests that the review names, and the summary. Your own review counts too, and so do comments on a line. For plain comments on the pull request, add the label [`review:changes-requested`](labels.md#requesting-changes). Text by people [without a role in the repository](security-architecture.md#who-can-take-part) is ignored. The changes go through the same checks as any update, and then the other agent reviews the new texts.
+
+In the steps, **Code review** and **Fixes after review** have one line each, however often they happen:
+
+```
+ ✓  Code review ×2          Codex · nothing to change · Dec 29 17:05, 17:31
+ │
+ ✓  Fixes after review      Claude · Dec 29 17:18
+```
+
+The number says how many times, and the dates when each one ended, with reviews by people included. With less room, the oldest dates are left out first, and the number always stays.
+
+**After two rounds it is your turn.** The texts of the second correction are not reviewed again by an agent, so that the two do not go on without end. Read them, or press **e** to start again from the first round. The setting `reviewRounds` in your [personal settings](settings.md#personal-settings) changes the number, and `0` leaves every correction to you.
+
+Agents never edit the release branch directly, because the next update replaces what they commit. That is why **R** does not send a release pull request back to its agent.
 
 ## How the version is chosen
 
@@ -144,6 +171,7 @@ All are optional, in `.branch-valet/release.json` on the base branch:
 branch-valet release              # Show the next version and why. Writes nothing
 branch-valet release --prepare    # Open or update the release pull request
 branch-valet release --prepare --version 1.2.0    # Same, with this exact version
+branch-valet release --prepare --rewrite    # Write the texts again that a review asks to change
 branch-valet release --finish     # Tag and release a merged one
 ```
 

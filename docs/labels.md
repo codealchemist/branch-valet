@@ -124,6 +124,7 @@ The PR console checks linked issues in the same repository and recognized Copilo
 - **Each version is reviewed once.** The label stays and shows who reviews. New commits get a new review, a review already posted for the newest commit is not repeated. BranchValet adds this label itself when you start a review with **v**, so later commits on that PR are also reviewed.
 - **A review that fails does not start again by itself.** Press **v**, or take the label off, wait for the next poll and put it back. After a [usage limit](../README.md#after-a-usage-limit) with a known reset time, it starts again.
 - **Without a known author, the label is enough.** Nobody is there to ask, so whoever put the label chose the reviewer. BranchValet cannot check that this agent did not write the PR. Add the author with **l → Author** to be sure. With **v** and no reviewer label, the console asks who wrote it and sets the `agent:` label.
+- **A release pull request** gets its `agent:` and `reviewer:` labels by itself, and has [its own rules](releases.md#the-review-by-the-other-agent).
 - **It does not start** on a draft, on a pull request from outside the project, when the reviewer is the known author, with two `reviewer:` labels, while the PR is paused, has requested changes or waits for a decision, or while an agent works on its issue. The PR of an issue in review keeps its [own review](../README.md#from-issue-to-merge) by the other agent.
 
 ## Test result labels
@@ -154,6 +155,8 @@ Auto Send leaves the PR to you if it is a draft, comes from a fork, has no singl
 ## Requesting changes
 
 Put `review:changes-requested` on a pull request when a review asks for changes. Its author, Claude or Codex, then makes them. GitHub does not let you formally request changes on your own pull request, so any review counts here, also one that is only a comment. So do inline comments and plain comments.
+
+On a [release pull request](releases.md#the-review-by-the-other-agent), the texts are written again by the release itself, and no agent edits the branch.
 
 **Write the review first, then add the label**, on GitHub, with **l → Review result** in a PR list, or through Claude Duet if its GitHub access allows it. **l** also takes it off. The label goes on the pull request. On an issue it does nothing.
 

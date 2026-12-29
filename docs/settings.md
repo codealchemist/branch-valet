@@ -69,6 +69,7 @@ These are the defaults that people change most:
 | --- | --- | --- |
 | `pollIntervalSeconds` | 60 | How often the console reads GitHub |
 | `maxIssues` | 100 | How many open issues it lists |
+| `reviewRounds` | 2 | How many times a review of a [release](releases.md#the-review-by-the-other-agent) can send its texts back to their agent by itself, from 0 to 10. `0` turns it off |
 | `keepAwake` | `true` | [Keep the Mac awake](../README.md#keep-the-mac-awake) while agents work |
 | `resources` | | [Memory and jobs at the same time](../README.md#shared-resource-scheduler) |
 | `buildCache` | 4 GB, 3 days | [Docker cleanup](../README.md#docker-cleanup) |

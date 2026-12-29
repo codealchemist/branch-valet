@@ -16,6 +16,7 @@ import {takeLabel} from '../src/pr-github.mjs';
 import {REQUEST,TEST,reviewState} from '../src/pr-model.mjs';
 import {claimReport,hasReport,hasRequest,openRequest,releaseReport,settleTests,testRecord} from '../src/test-labels.mjs';
 import {workflow} from '../src/workflow.mjs';
+import {releaseStore} from '../src/release.mjs';
 
 const repo='o/r',A='a'.repeat(40),B='b'.repeat(40),label=name=>({name});
 const make=(changes={})=>({number:64,title:'T',url:'u',state:'OPEN',isDraft:false,isCrossRepository:false,headRefOid:A,baseRefOid:'c'.repeat(40),headRefName:'agent/issue-40',baseRefName:'main',mergeable:'MERGEABLE',
@@ -340,6 +341,18 @@ test('a labeled review does not start when it should not',async t=>{
     write('pr',{...pr,...change});assert.equal(await reviews(),0,JSON.stringify(change));
   }
   write('pr',{...pr,reviews:[{...done,commit:{oid:B}}]});assert.equal(await reviews(),1,'only an older version was reviewed');
+});
+
+test('a release is reviewed with its label once for each text, and no agent edits it',async t=>{
+  const {reviews,round,agents,read,write}=reviewSetup(t,['agent:claude','reviewer:codex'],{headRefName:'release/v1.1.0'}),store=releaseStore(repo);
+  assert.equal(await reviews(),0,'nothing to compare it with yet');
+  store.saveBrief({pr:64,version:'1.1.0',previous:'1.0.0',prs:[]});store.save({pr:64,head:A,text:'t1'});
+  assert.equal(await reviews(),1);assert.equal(testRecord(repo,64).read().review.text,'t1');
+  write('pr',{...read('pr'),headRefOid:B});store.save({head:B});assert.equal(await reviews(),0,'only the number changed');
+  store.save({text:'t2'});assert.equal(await reviews(),1);
+  store.save({text:'t3',rounds:{pr:64,count:2},rewritten:{pr:64,text:'t3'}});assert.equal(await reviews(),0,'the last round waits for you');
+  write('pr',{...read('pr'),labels:[label('agent:claude'),label(REQUEST)],reviews:[review('Make it shorter',4)]});
+  const before=agents().length;await round();assert.equal(agents().length,before);
 });
 
 test('a usage limit lets the labeled review start again after the reset',async t=>{

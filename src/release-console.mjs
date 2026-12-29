@@ -4,7 +4,8 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {api,releaseRunning,releaseStore} from './release.mjs';
 import {RELEASE_LEVELS} from './release-plan.mjs';
-import {chosen as local} from './pr-model.mjs';
+import {chosen as local,providerName} from './pr-model.mjs';
+import {rewriteDue} from './release-review.mjs';
 import {cancelDrafts} from './resource-scheduler.mjs';
 
 const program=fileURLToPath(new URL('./release.mjs',import.meta.url));
@@ -16,8 +17,10 @@ const STOPPABLE=['find','notes','summary','version','privacy','tests'];
 function kill(pid){try{process.kill(-pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')throw error;process.kill(pid,'SIGTERM');}}
 
 // agents() lists {name, reason}. reason says why the agent cannot work now, or ''.
+// review() says how the review of the open release goes: {running, auto, failed,
+// asks, approved, request}. request names what GitHub says that somebody asked for.
 // busy() says why no new work starts now, or ''. say shows a message.
-export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,reason:''})),say=()=>{},busy=()=>'',store=releaseStore(repo),ask=api,running=releaseRunning,now=Date.now,stopAgents=cancelDrafts,end=kill,
+export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,reason:''})),say=()=>{},busy=()=>'',review=()=>({}),store=releaseStore(repo),ask=api,running=releaseRunning,now=Date.now,stopAgents=cancelDrafts,end=kill,
   start=args=>spawn(process.execPath,[program,folder,...args],{stdio:'ignore',detached:true})}){
   // The screen is drawn several times a second. The file changes less often.
   let state={},stateAt=0;
@@ -38,10 +41,12 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     child.unref?.();
     say('Release · starting');
   }
-  function prepare({agent:name=agent(),version}={}){
+  function prepare({agent:name=agent(),version,rewrite,round}={}){
     const reason=agents().find(item=>item.name===name)?.reason;
     if(reason)return say('Release · '+reason);
-    return run(['--prepare','--agent',name,...(version?['--version',version]:[])]);
+    // Your own start gives it all its rounds again.
+    if(rewrite&&!working()){const {pr}=store.read();store.save({rounds:round||{pr,count:0,request:review().request}});}
+    return run(['--prepare','--agent',name,...(version?['--version',version]:[]),...(rewrite?['--rewrite']:[])]);
   }
   const tag=()=>run(['--finish','--anyway']);
   const canStop=()=>{const {run:now,job}=saved();return Boolean(working()&&job?.pid&&!now?.renaming&&Object.entries(now?.steps||{}).find(([id,item])=>item.status==='running'&&STOPPABLE.includes(id)));};
@@ -92,6 +97,9 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
       }
       const tip=(await ask('repos/'+repo+'/commits/'+encodeURIComponent(pull.base.ref))).sha,wanted=RELEASE_LEVELS.find(level=>pull.labels.some(label=>label.name==='release:'+level))||null;
       const key=tip+' '+wanted;
+      // A review asks for changes. The update brings in what was merged since, too.
+      const round=rewriteDue(store.read(),review());
+      if(round&&!agents().find(item=>item.name===agent())?.reason){prepare({rewrite:true,round});say('Release · the review asks for changes, so '+providerName(agent())+' writes its texts again');return;}
       if(tip===base&&wanted===(forced||null)){moved=null;return;}
       if(moved?.key!==key)moved={key,at:now()};
       // It waits for an agent that is away, and then tries once.
@@ -106,5 +114,5 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     const reason=name=>blocked||(agents().find(item=>item.name===name)?.reason||'').replace(/\.$/,'');
     return [{action:'release',blocked:reason(agent()),run:()=>prepare()},...agents().map(({name})=>({action:'release',agent:name,blocked:reason(name),run:()=>prepare({agent:name})}))];
   }
-  return {watch,tick,offers,working,prepare,tag,stop,canStop,agent,agents,busy,saved,reload,job,step:()=>step,outdated:()=>Boolean(moved),onEnd(run){ended=run;}};
+  return {watch,tick,review,offers,working,prepare,tag,stop,canStop,agent,agents,busy,saved,reload,job,step:()=>step,outdated:()=>Boolean(moved),onEnd(run){ended=run;}};
 }

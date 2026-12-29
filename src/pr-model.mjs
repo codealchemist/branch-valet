@@ -106,6 +106,8 @@ function writer(review) {
 }
 // Whether this agent already posted its review of the newest version.
 export const reviewedBy=(pr,provider)=>(pr.reviews||[]).some(x=>x.commit?.oid===pr.headRefOid&&!['DISMISSED','PENDING'].includes(x.state)&&writer(x)===provider);
+// The reviews that say something about this PR, oldest first: {at, who}.
+export const reviewsOf=pr=>(pr.reviews||[]).filter(x=>x.state!=='PENDING'&&hasRole(x)&&(writer(x)||undecided(x))).map(x=>({at:Date.parse(x.submittedAt)||0,who:writer(x)||'@'+login(x.author)})).filter(x=>x.at).sort((a,b)=>a.at-b.at);
 // Who reviews this PR: the assigned one, or else who wrote the last review. Reviews
 // from the Issues console set no label. Plain comments are not a review.
 export function reviewerOf(pr) {

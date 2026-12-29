@@ -5,6 +5,8 @@ import {compareVersions,heading,plainVersion} from './release-guard.mjs';
 
 export const RELEASE_LEVELS=['major','minor','patch'];
 export const RELEASE_BRANCH='release/v';
+// A pull request as gh lists it. One from a fork is never a release.
+export const isReleasePr=pr=>!pr.isCrossRepository&&String(pr.headRefName||'').startsWith(RELEASE_BRANCH);
 export const RELEASE_CONFIG='.branch-valet/release.json';
 export const CHANGELOG='CHANGELOG.md';
 const KIND={major:'breaking',minor:'feature',patch:'fix'};
