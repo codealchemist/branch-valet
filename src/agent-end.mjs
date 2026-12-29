@@ -54,6 +54,12 @@ export function agentEnd(provider,output,now=Date.now()){
   }
   return {message};
 }
+// The limit behind an error of a turn that only reads. Codex prints its own error there as
+// "ERROR: …" at the end, not as an event.
+export function limitBehind(provider,error){
+  const {stdout='',stderr=''}=error?.cause||error||{},last=String(stderr).trim().split('\n').slice(-3).flatMap(line=>/^ERROR: /.test(line)?[JSON.stringify({type:'error',message:line.slice(7)})]:[]);
+  return agentEnd(provider,[stdout,stderr,...last].join('\n')).limit;
+}
 export function agentError(provider,code,output){
   const {message,limit}=agentEnd(provider,output);
   return Object.assign(Error((limit?'':'Agent exited '+code+(message?'. ':''))+message),{limit,agent:true,code});

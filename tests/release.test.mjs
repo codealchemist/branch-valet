@@ -545,7 +545,7 @@ test('pull requests without a type are listed, and T confirms or changes them be
 
 test('the confirmed types become labels, never over one that is there, and the release is updated',async()=>{
   const calls=[],said=[],started=[],has={108:['enhancement'],109:['type:fix']};let paused='',fail=false;
-  const app=releaseConsole({repo:'o/r',folder:'/p',busy:()=>paused,say:text=>said.push(text),agents:()=>[{name:'codex',reason:''}],store:{read:()=>({agent:'codex'})},running:async()=>false,
+  const app=releaseConsole({repo:'o/r',folder:'/p',busy:()=>paused,say:text=>said.push(text),agents:()=>[{name:'codex',reason:''}],store:{read:()=>({agent:'codex'}),save(){}},running:async()=>false,
     ask:async(path,options)=>{if(!options)return has[/issues\/(\d+)/.exec(path)[1]].map(name=>({name}));if(fail)throw Error('HTTP 403');calls.push([path,options.method,options.body.labels]);},
     start:args=>{started.push(args.join(' '));return new EventEmitter();}});
   const chosen=[{number:108,type:'docs'},{number:109,type:'chore'}];
@@ -572,4 +572,57 @@ test('the agents have their row in the releases, with a question before one stop
   view.key('w');assert.match(frame(),/the image/,'only Esc and scrolling work here');
   view.key('\x1b');view.key('\x1b');assert.equal(view.s.menu,null);
   view.key('\t');view.key('\t');view.key('\r');assert.equal(view.s.menu.title,'Codex containers','Tab reaches the agents');
+});
+
+test('a type that only a label can change waits for you, and T changes or settles it',async t=>{
+  const {merge,make,pulls,issues,store,answers,asked}=await setup(t);
+  issues.set(33,['type:feature']);
+  await merge(10,{body:'Closes #33'});await merge(11,{body:'Fixes #31'});
+  await make().prepare();const item=pulls.find(pull=>pull.state==='open'),{text}=store.read();
+  assert.deepEqual(store.read().owner,[]);
+  item.reviews=[{id:1,state:'CHANGES_REQUESTED',body:'PR 10 is a refactor, so it belongs in Maintenance.',submitted_at:new Date().toISOString(),author_association:'OWNER',user:{login:'dana',type:'User'},commit_id:'x'}];
+  answers.type='refactor';asked.length=0;
+  const made=await make().prepare({rewrite:true}),{owner}=store.read();
+  assert.deepEqual(owner.map(({number,type,now,why})=>[number,type,now,why]),[[10,'refactor','feature','type:feature on its issue']]);
+  assert.match(made.text,/A review asks for type:refactor on PR #10, but type:feature on its issue decides\. Press 3 and then T/);
+  assert.match(asked[0],/keep its line word for word/);assert.match(asked.at(-1),/reviewed_text[^]*About this release\./);
+  assert.equal(store.read().text,text,'the same texts get no other review');
+  assert.doesNotMatch(item.body,/refactor/,'the description does not mention it');
+  // The label of the pull request wins over the one of its issue.
+  item.reviews=[];pulls.find(pull=>pull.number===10).labels=[{name:'type:refactor'}];
+  await make().prepare();assert.deepEqual(store.read().owner,[]);assert.match(item.body,/### Maintenance/);
+
+  const calls=[];let state={agent:'codex',owner:[{number:10,type:'refactor',now:'feature',why:'w'},{number:12,type:'docs',now:'fix',why:'w'}]};
+  const started=[],app=releaseConsole({repo:'o/r',folder:'/p',agents:()=>[{name:'codex',reason:''}],store:{read:()=>state,save:change=>{state={...state,...change};}},running:async()=>false,
+    ask:async(path,options)=>{if(!options)return [{name:'type:feature'}];calls.push([options.method,path,options.body?.labels]);},start:args=>{started.push(args);return new EventEmitter();}});
+  await app.setTypes([{number:12,type:'fix',now:'fix'}]);
+  assert.deepEqual([calls,started,state.settled,state.owner.length],[[],[],[12],1],'the same type leaves it as it is, for good');
+  await app.setTypes([{number:10,type:'refactor',now:'feature'}]);
+  assert.deepEqual(calls,[['POST','repos/o/r/issues/10/labels',['type:refactor']],['DELETE','repos/o/r/issues/10/labels/type%3Afeature',undefined]]);
+  assert.deepEqual([started.length,state.settled,state.owner],[1,[12,10],[]]);
+});
+
+test('another agent goes on when the writer reaches its usage limit',async t=>{
+  const {merge,make,pulls,store,deps}=await setup(t),used=[],out=new Set(['codex']);
+  const failure=who=>Object.assign(Error('x'),{cause:who==='codex'?{stderr:"ERROR: You've hit your usage limit. Try again later."}:{stdout:"You've hit your 5-hour limit · resets 10:25pm (UTC)"}});
+  const consulting=async(who,...rest)=>{used.push(who);if(out.has(who))throw failure(who);return deps.consulting(who,...rest);},both={consulting,reviewers:()=>['claude','codex']};
+  const start=(options={})=>release({repo:'o/r',agent:'codex',...options,deps:{...deps,...both}});
+  await merge(10,{body:'Closes #30'});await start().prepare();
+  const item=pulls.find(pull=>pull.state==='open'),labels=()=>item.labels.map(label=>label.name).sort();
+  assert.deepEqual(used,['codex','claude','claude'],'it is not asked twice');
+  assert.deepEqual(labels(),['agent:claude','reviewer:codex'],'the label says who did it, and the other one reviews');
+  const {instead,limits,run}=store.read();
+  assert.match(instead.text,/^Codex is at its usage limit, so Claude did this/);assert.deepEqual([run.agent,limits.codex.guess],['claude',true]);
+  // Nobody is left: it says so, keeps the label, and the round does not count.
+  out.add('claude');await merge(11,{body:'Fixes #31'});
+  item.reviews=[{id:1,state:'CHANGES_REQUESTED',body:'PR 10 is vague.',submitted_at:new Date().toISOString(),author_association:'OWNER',user:{login:'dana',type:'User'},commit_id:'x'}];
+  store.save({rounds:{pr:item.number,count:1,request:'7'}});
+  await assert.rejects(start({agent:'claude'}).prepare({rewrite:true}),/No agent is available: Claude is at its usage limit until .*, and Codex is at its usage limit\./);
+  assert.deepEqual([store.read().rounds.count,store.read().rounds.request,store.read().last.limited],[0,undefined,true]);
+  assert.deepEqual(labels(),['agent:claude','reviewer:codex']);
+  // The console knew before the start.
+  out.clear();store.save({limits:undefined});
+  await start({agent:'claude',insteadOf:'codex'}).prepare({rewrite:true});
+  assert.deepEqual([store.read().fixes.at(-1).who,store.read().fixes.at(-1).insteadOf],['claude','codex']);
+  await start({agent:'claude'}).prepare();assert.equal(store.read().instead,undefined);
 });

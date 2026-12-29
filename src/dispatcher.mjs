@@ -2,7 +2,7 @@
 import {canCollapse,issueFlowLines,issueNow} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
 import {COPILOT,COPILOT_BOT,didNotStart,localBlock,readTimeline,startLog,startOf} from './agent-start.mjs';
-import {agentEnd,resetText,resumeAt,resumesItself} from './agent-end.mjs';
+import {agentEnd,limitBehind,resetText,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
 import {systemLine} from './system-failure.mjs';
 import {requireMigrated} from "./migrate.mjs";
@@ -54,7 +54,7 @@ import {startBridge,waitingLine} from "./bridge.mjs";
 import {startExport} from "./export.mjs";
 import {releaseConsole} from "./release-console.mjs";
 import {isReleasePr} from "./release-plan.mjs";
-import {releaseReview} from "./release-review.mjs";
+import {atLimit,releaseReview} from "./release-review.mjs";
 import {correctionStep,createReleaseView} from "./release-view.mjs";
 import {createStoriesView} from "./stories-view.mjs";
 import {storyConsole,storyLabels} from "./story-issues.mjs";
@@ -281,10 +281,13 @@ function confirmFirst({title,label,run,items}){
 // The release of this repository. Made when it is first needed, because the repository is read at startup.
 let releasing,releaseScreen,cameFrom="issues";
 const releaseAgents=()=>local.filter(name=>Object.hasOwn(cfg.agentCommands||{},"agent:"+name)).map(name=>{
- const agent="agent:"+name,state=s.containerStates[agent],until=limitedUntil(agent);
- return {name,reason:state?.agent==="unknown"?"Cannot read Docker state.":state&&state.agent!=="running"?"Start the containers of "+providerName(name)+" first.":s[name+"AuthReady"]===false?providerName(name)+" is not signed in.":until?providerName(name)+" is at its usage limit until "+new Date(until).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+".":""};
+ const agent="agent:"+name,state=s.containerStates[agent],until=Math.max(limitedUntil(agent),releasing?.saved().limits?.[name]?.until||0),limited=until>Date.now()?until:0;
+ return {name,until:limited,reason:state?.agent==="unknown"?"Cannot read Docker state.":state&&state.agent!=="running"?"Start the containers of "+providerName(name)+" first.":s[name+"AuthReady"]===false?providerName(name)+" is not signed in.":limited?atLimit(name,limited)+".":""};
 });
-const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agents:releaseAgents,say:msg,busy:()=>s.paused?"BranchValet is paused, so no work starts":"",review:releaseReviewNow});
+// The screen asks several times for each frame.
+let agentsRead={at:0};
+const releaseAgentsNow=()=>{if(Math.abs(Date.now()-agentsRead.at)>400)agentsRead={at:Date.now(),list:releaseAgents()};return agentsRead.list;};
+const releases=()=>releasing||=releaseConsole({repo:s.repo,folder:project,agents:releaseAgentsNow,say:msg,busy:()=>s.paused?"BranchValet is paused, so no work starts":"",review:releaseReviewNow});
 // How the review of the open release goes, apart from what its record says.
 function releaseReviewNow(){
  const {pr,head,text}=releases().saved(),job=[...pullWork.busy.values()].find(job=>job.number===pr&&job.role==="review");
@@ -292,7 +295,8 @@ function releaseReviewNow(){
  const {review}=testRecord(s.repo,pr).read(),listed=linkedPrs().details().find(item=>item.pr.number===pr)?.pr,state=listed&&reviewState(listed),marked=Boolean(listed&&requested(listed));
  const asks=marked||["changes","advisory fixes"].includes(state),newest=Math.max(0,...(listed?.reviews||[]).map(item=>Date.parse(item.submittedAt)||0));
  const owners=listed?route(listed,"agent"):[],agent=owners.length===1?owners[0]:"";
- return {asks,agent,same:Boolean(agent)&&route(listed,"reviewer").includes(agent),reviews:listed&&reviewsOf(listed),approved:["approved","advisory OK"].includes(state),request:listed&&(newest||marked)?(marked?"label ":"")+newest:"",running:job&&{provider:job.provider,started:job.started},auto:autoOn()&&!pausedPull({number:pr,closingIssuesReferences:[]}),failed:!job&&Boolean(review)&&(review.text?review.text===text:review.head===head)};
+ const who=releases().agent(agent),limits=releaseAgentsNow(),limitOf=name=>limits.find(item=>item.name===name&&item.until);
+ return {asks,agent,writer:who,away:limitOf(who)?.until,reviewerAway:limitOf(releases().saved().reviewer)?.until,same:Boolean(agent)&&route(listed,"reviewer").includes(agent),reviews:listed&&reviewsOf(listed),approved:["approved","advisory OK"].includes(state),request:listed&&(newest||marked)?(marked?"label ":"")+newest:"",running:job&&{provider:job.provider,started:job.started},auto:autoOn()&&!pausedPull({number:pr,closingIssuesReferences:[]}),failed:!job&&Boolean(review)&&(review.text?review.text===text:review.head===head)};
 }
 const releasesOpen=()=>Boolean(releaseScreen&&s.review===releaseScreen);
 // The scheduler's jobs of the running release.
@@ -517,7 +521,9 @@ const reviewLimits=new Map();
 // When Auto Send can use an agent again, or 0. Work that you resumed clears its limit.
 function limitedUntil(agent,now=Date.now()){
  const states=[...s.issues.map(q=>workflow(s.repo,q.number).read()),...linkedPrs().details().map(item=>item.state)].filter(state=>state?.held&&state.limit&&"agent:"+state.limit.provider===agent);
- const until=Math.max(0,...[...states.map(state=>state.limit),reviewLimits.get(agent)].map(limit=>resumeAt(limit)||0));
+ // A release keeps its own. One without a reset time only holds the release.
+ const release=releasing?.saved().limits?.[runtimeProvider(agent)];
+ const until=Math.max(0,release&&!release.guess?release.until:0,...[...states.map(state=>state.limit),reviewLimits.get(agent)].map(limit=>resumeAt(limit)||0));
  return until>now?until:0;
 }
 // Work that a usage limit stopped, once the limit has reset.
@@ -771,9 +777,7 @@ async function reviewLabeledPrs(on){
   record.save({review:{head:pr.headRefOid,provider,at:Date.now(),...(isReleasePr(pr)?{text:releaseReview(s.repo).textOf(pr)}:{})}});
   // It takes minutes, and other work goes on meanwhile.
   pullsView().app.reviewLabeled(pr,provider,error=>{
-   // A review of Codex prints its own error as "ERROR: …" at the end, not as an event.
-   const {stdout="",stderr=""}=error.cause||error,last=String(stderr).trim().split("\n").slice(-3).flatMap(line=>/^ERROR: /.test(line)?[JSON.stringify({type:"error",message:line.slice(7)})]:[]);
-   const {limit}=here?agentEnd(provider,[stdout,stderr,...last].join("\n")):{};
+   const limit=here&&limitBehind(provider,error);
    if(!limit)return;
    reviewLimits.set(agent,limit);
    if(resumeAt(limit))record.save({review:undefined});

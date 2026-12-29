@@ -6,7 +6,7 @@ import {api,releaseRunning,releaseStore} from './release.mjs';
 import {RELEASE_LEVELS} from './release-plan.mjs';
 import {chosen as local,providerName,route} from './pr-model.mjs';
 import {CHANGE_TYPES,labelledType,typeChange} from './change-types.mjs';
-import {rewriteDue} from './release-review.mjs';
+import {atLimit,rewriteDue} from './release-review.mjs';
 import {cancelDrafts} from './resource-scheduler.mjs';
 
 const program=fileURLToPath(new URL('./release.mjs',import.meta.url));
@@ -17,7 +17,8 @@ const STOPPABLE=['find','notes','summary','version','privacy','tests'];
 // The process and what it started, such as docker commands, are one group.
 function kill(pid){try{process.kill(-pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')throw error;process.kill(pid,'SIGTERM');}}
 
-// agents() lists {name, reason}. reason says why the agent cannot work now, or ''.
+// agents() lists {name, reason, until}. reason says why the agent cannot work now, or ''.
+// until is when its usage limit resets, if that is why.
 // review() says how the review of the open release goes: {running, auto, failed,
 // asks, approved, request, agent, same}. agent is the one of the agent: label, and same
 // says that the reviewer: label names it too. request names what GitHub says that somebody asked for.
@@ -34,7 +35,11 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
   const working=()=>Boolean(child||step);
   // The agent of the agent: label on the open release, so that you can give it to the other
   // one there. Then the choice for the last release of this project, then Claude.
-  const agent=(labelled=review().agent)=>{const names=agents().map(item=>item.name),{agent:last}=store.read();return [labelled,last].find(name=>names.includes(name))||names[0]||'claude';};
+  const chosen=(labelled=review().agent)=>{const names=agents().map(item=>item.name),{agent:last}=store.read();return [labelled,last].find(name=>names.includes(name))||names[0]||'claude';};
+  // Work does not wait for a usage limit while another agent can do it. A full slot or a
+  // stopped container changes nothing: the first is short, and the second needs you.
+  const standIn=name=>{const list=agents(),item=list.find(item=>item.name===name);return item?.until&&list.find(other=>other.name!==name&&!other.reason)?.name||name;};
+  const agent=labelled=>standIn(chosen(labelled));
   function run(args){
     if(working())return say('A release is already running'+(step?' · '+step:'')+'.');
     step='Starting';
@@ -44,12 +49,18 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     child.unref?.();
     say('Release · starting');
   }
-  function prepare({agent:name=agent(),version,rewrite,round}={}){
+  function prepare({agent:name,labelled,version,rewrite,round}={}){
+    // instead: the agent that should have done it. An agent that you pick is never replaced.
+    const first=name||labelled||chosen(),until=!name&&agents().find(item=>item.name===first)?.until;
+    name=name||standIn(first);
+    const instead=name!==first&&first;
     const reason=agents().find(item=>item.name===name)?.reason;
     if(reason)return say('Release · '+reason);
     // Your own start gives it all its rounds again.
     if(rewrite&&!working()){const {pr}=store.read();store.save({rounds:round||{pr,count:0,request:review().request}});}
-    return run(['--prepare','--agent',name,...(version?['--version',version]:[]),...(rewrite?['--rewrite']:[])]);
+    const started=run(['--prepare','--agent',name,...(instead?['--instead-of',instead]:[]),...(version?['--version',version]:[]),...(rewrite?['--rewrite']:[])]);
+    if(instead&&step==='Starting')say('Release · '+atLimit(instead,until)+', so '+providerName(name)+' does it');
+    return started;
   }
   // The types that you confirmed or changed for pull requests without one, as {number, type}.
   // They become labels, and the update writes the changelog with them.
@@ -59,18 +70,30 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     const reason=busy();
     if(reason)return say(reason+'.');
     labeling=true;
-    const done=[],kept=[];
+    const done=[],kept=[],same=[];
     try{
       say('Release · writing the types on '+chosen.length+(chosen.length===1?' pull request':' pull requests'));
-      for(const {number,type} of chosen){
+      for(const {number,type,now:before} of chosen){
         if(!CHANGE_TYPES.includes(type))throw Error('Unknown type.');
         const path='repos/'+repo+'/issues/'+number+'/labels',now=(await ask(path)).map(label=>label.name);
+        // before: the type that a label or a commit gave it, which you were asked about.
+        if(before===type){same.push(number);continue;}
         // Somebody may have set one since the last update. That one counts.
-        if(labelledType(now)){kept.push(number);continue;}
-        await ask(path,{method:'POST',body:{labels:typeChange(now,type).add}});done.push(number);
+        if(labelledType(now)&&labelledType(now)!==before){kept.push(number);continue;}
+        const {add,remove}=typeChange(now,type);
+        if(add.length)await ask(path,{method:'POST',body:{labels:add}});
+        for(const name of remove)await ask(path+'/'+encodeURIComponent(name),{method:'DELETE'});
+        done.push(number);
       }
     }catch(error){return say('✗ The types were not all written'+(done.length?', only on '+list(done):'')+' · '+error.message.replace(/\s+/g,' ').slice(0,160),30000);}
-    finally{labeling=false;}
+    finally{
+      labeling=false;
+      // You decided these, so no review asks you again.
+      const {owner=[],settled=[]}=store.read(),decided=[...done,...same];
+      if(decided.length)store.save({owner:owner.filter(item=>!decided.includes(item.number)),settled:[...new Set([...settled,...decided])]});
+      reload();
+    }
+    if(!done.length&&!kept.length)return say('Release · '+list(same)+(same.length===1?' stays as it is':' stay as they are'));
     prepare();
     if(kept.length)say('Release · '+list(kept)+' had a type already, so that one stays');
   }
@@ -114,7 +137,7 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
     if(ticking||working()||busy())return;
     ticking=true;
     try{
-      const {pr,base,forced,held,job}=store.read();
+      const {pr,base,forced,held,job,last}=store.read();
       if(!pr||held||await running({job}))return;
       const pull=await ask('repos/'+repo+'/pulls/'+pr);
       if(pull.state!=='open'){
@@ -124,13 +147,13 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
       const tip=(await ask('repos/'+repo+'/commits/'+encodeURIComponent(pull.base.ref))).sha,wanted=RELEASE_LEVELS.find(level=>pull.labels.some(label=>label.name==='release:'+level))||null;
       const key=tip+' '+wanted;
       // A review asks for changes. The update brings in what was merged since, too.
-      const round=rewriteDue(store.read(),review()),owners=route(pull,'agent'),name=agent(owners.length===1?owners[0]:''),away=agents().find(item=>item.name===name)?.reason;
-      if(round&&!away){prepare({agent:name,rewrite:true,round});say('Release · the review asks for changes, so '+providerName(name)+' writes its texts again');return;}
+      const round=rewriteDue(store.read(),review()),owners=route(pull,'agent'),labelled=chosen(owners.length===1?owners[0]:''),name=standIn(labelled),away=agents().find(item=>item.name===name)?.reason;
+      if(round&&!away){prepare({labelled,rewrite:true,round});say('Release · the review asks for changes, so '+providerName(name)+' writes its texts again'+(name===labelled?'':', because '+atLimit(labelled,agents().find(item=>item.name===labelled)?.until)));return;}
       if(tip===base&&wanted===(forced||null)){moved=null;return;}
       if(moved?.key!==key)moved={key,at:now()};
       // It waits for an agent that is away, and then tries once.
-      if(now()-moved.at<QUIET||tried.has(key)||away)return;
-      tried.add(key);prepare({agent:name});
+      if(now()-moved.at<QUIET||tried.has(key)&&!last?.limited||away)return;
+      tried.add(key);prepare({labelled});
     }finally{ticking=false;}
   }
   // What Duet can ask for. Without a name, agent() chooses.

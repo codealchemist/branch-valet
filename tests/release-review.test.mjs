@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {fakePosts} from './fake-check.mjs';
 import {createConsole} from '../src/pr-console.mjs';
 import {releaseConsole} from '../src/release-console.mjs';
-import {releaseReview,releaseReviewPrompt,reviewStatus,rewriteDue,roundsOf,roundsOver} from '../src/release-review.mjs';
+import {ownerLabels,waitForOwner,releaseReview,releaseReviewPrompt,reviewStatus,rewriteDue,roundsOf,roundsOver} from '../src/release-review.mjs';
 import {flowLines,moments} from '../src/flow.mjs';
 import {prSteps} from '../src/pr-flow.mjs';
 import {correctionStep,createReleaseView,releaseSteps} from '../src/release-view.mjs';
@@ -80,17 +80,22 @@ test('how many rounds is a setting',()=>{
 });
 
 test('the agent: label says who corrects and updates a release',async()=>{
-  let state,labels,reasons,child,tip='b';
+  let state,labels,reasons,child,tip='b',until={};
   const started=[],now={auto:true,asks:true,request:'1'},console=(change={},names=['claude','codex'])=>{
     state={pr:9,base:'b',text:'t1',agent:'claude',forced:null,...change};started.length=0;child=null;
-    return releaseConsole({repo:'o/r',folder:'/p',now:()=>at,store:{read:()=>state,save:item=>{state={...state,...item};}},running:async({job})=>Boolean(job),agents:()=>names.map(name=>({name,reason:reasons[name]||''})),review:()=>({...now,agent:labels.find(name=>name.startsWith('agent:'))?.slice(6)}),
+    return releaseConsole({repo:'o/r',folder:'/p',now:()=>at,store:{read:()=>state,save:item=>{state={...state,...item};}},running:async({job})=>Boolean(job),agents:()=>names.map(name=>({name,reason:reasons[name]||'',until:until[name]})),review:()=>({...now,agent:labels.find(name=>name.startsWith('agent:'))?.slice(6)}),
       ask:async path=>path.includes('/commits/')?{sha:tip}:{state:'open',base:{ref:'main'},labels:labels.map(label)},start:args=>{started.push(args.join(' '));return child={on(){}};}});
   };
   let at=1;reasons={};
   // Claude prepared it, and you gave it to Codex. Both labels name Codex.
   labels=['agent:codex','reviewer:codex','review:changes-requested'];await console().tick();assert.deepEqual(started,['--prepare --agent codex --rewrite']);
   console().prepare({rewrite:true});assert.deepEqual(started,['--prepare --agent codex --rewrite'],'also with the key e');
-  reasons={codex:'Codex is at its limit.'};await console().tick();assert.deepEqual(started,[],'it waits, and does not go to Claude');
+  reasons={codex:'Start the containers of Codex first.'};await console().tick();assert.deepEqual(started,[],'only you can solve that, so it waits');
+  // At its usage limit another agent does it. Without one, it waits.
+  until={codex:Date.now()+3600000};reasons={codex:'Codex is at its limit.'};await console().tick();assert.deepEqual(started,['--prepare --agent claude --instead-of codex --rewrite']);
+  console().prepare({rewrite:true});assert.deepEqual(started,['--prepare --agent claude --instead-of codex --rewrite']);
+  console().prepare({agent:'codex'});assert.deepEqual(started,[],'an agent that you pick is not replaced');
+  reasons.claude='Claude is not signed in.';await console().tick();assert.deepEqual(started,[]);until={};
   reasons={};labels=['agent:codex'];await console({},['claude']).tick();assert.match(started[0],/--agent claude/,'an agent that you do not use');
   labels=['agent:codex','agent:claude'];await console({agent:'codex'}).tick();assert.match(started[0],/--agent codex/,'two labels say nothing');
   // An update after a merge, too.
@@ -173,4 +178,37 @@ test('the list of pull requests shows the corrections of a release, not an old a
     await app.refresh();screen=app.render(150,40).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
     assert.match(screen,wanted);assert.doesNotMatch(screen,/R Send back|\[R\]/);
   }
+});
+
+test('the reviewer leaves what a label decides to the owner',t=>{
+  const prs=[{...brief.prs[0],type:'feature',kind:'feature',why:'type:feature on its issue'},{...brief.prs[1],type:'fix',guessed:true},{...brief.prs[1],number:12,type:'docs',kind:'maintenance',why:'type:docs on the pull request',settled:true}];
+  const prompt=releaseReviewPrompt('o/r',{...brief,prs},'x');
+  assert.match(prompt,/never request changes for that[^]*For the owner: PR 12 needs the label type:refactor[^]*type feature, set by type:feature on its issue[^]*type fix, proposed by the writer[^]*type docs, chosen by the owner/);
+  assert.deepEqual(ownerLabels('Fine.\n- **For the owner:** PR 10 needs the label `type:refactor`, because.\nFor the owner: PR 11 needs the label type:nothing\nPR 12 has type:docs'),[{number:10,type:'refactor'}]);
+  const saved=store(t);saved.saveBrief({...brief,prs});
+  releaseReview('o/r',{store:saved}).save(pull(),{provider:'codex',decision:'APPROVE',text:'For the owner: PR 10 needs the label type:refactor, because x.\nFor the owner: PR 11 needs the label type:docs, because x.'});
+  assert.deepEqual(saved.read().owner.map(item=>[item.number,item.type,item.now]),[[10,'refactor','feature']],'the writer can still change a proposed one');
+  assert.deepEqual(waitForOwner(saved.read().owner,[],prs,[10]),[]);
+  assert.deepEqual(waitForOwner(saved.read().owner,[],[{...prs[0],why:'type:feature on the pull request'}]),[],'its label changed since then');
+});
+
+test('the console shows what waits for you, and T changes the label',async()=>{
+  const owner=[{number:10,title:'Move the menu',type:'refactor',now:'feature',why:'type:feature on its issue'}],wrote=[];
+  let state={pr:9,url:'u',version:'1.1.0',agent:'claude',text:'t1',reviewer:'codex',owner,reviewed:{pr:9,text:'t1',provider:'codex',decision:'APPROVE',body:'Fine.',at:1},last:{ok:true,at:1,text:'Ready.'},run:{agent:'claude',from:'1.0.0',pr:9,started:1,steps:{},prs:[]}},now={};
+  const app={saved:()=>state,reload(){},busy:()=>'',working:()=>false,step:()=>'',outdated:()=>false,canStop:()=>true,agent:()=>'claude',agents:()=>[],prepare(){},setTypes:async list=>wrote.push(list),tag(){},stop(){},job:()=>null,review:()=>now};
+  const view=createReleaseView({repo:'o/r',app,read:async()=>({open:{number:9,version:'1.1.0',url:'u',body:''},past:[]})});await view.refresh();
+  const frame=()=>view.render(130,50).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
+  assert.match(frame(),/Open · needs a label from you[^]*PR #10 needs the label type:refactor from you[^]*type:feature on its issue decides[^]*Fixes after review +PR #10 needs type:refactor · T changes it/);
+  view.key('T');view.key('y');await new Promise(setImmediate);assert.deepEqual(wrote,[[{number:10,type:'refactor',now:'feature'}]]);
+  assert.deepEqual([correctionStep(state,9,now).status,correctionStep(state,9,now).detail],['held','PR #10 needs type:refactor · 3 Releases, then T']);
+  // The last round is over, with and without a review of the last texts.
+  state={...state,owner:[],rounds:{pr:9,count:2,request:'1'},rewritten:{pr:9,text:'t1'},reviewed:undefined,instead:{text:'Codex is at its usage limit until 14:00, so Claude did this.'}};
+  assert.match(frame(),/Open · your turn, 2 rounds[^]*Codex is at its usage limit until 14:00/);assert.equal(correctionStep({...state,fixes:[{pr:9,at:1,who:'claude'}]},9,now).status,'held');
+  state={...state,reviewed:{pr:9,text:'t1',provider:'codex',decision:'REQUEST_CHANGES',body:'x',at:1}};now={auto:true,asks:true,request:'2'};
+  assert.match(frame(),/Open · your turn, changes asked/);
+  // Agents at their limit.
+  const until=Date.now()+3600000;state={...state,rounds:undefined,rewritten:undefined};now={...now,writer:'claude',away:until};
+  assert.match(frame(),/Fixes after review +Claude is at its usage limit until .* · it starts by itself then/);
+  state={...state,reviewed:undefined};now={auto:true,reviewerAway:until};
+  assert.match(frame(),/Code review +Codex is at its usage limit until .* · you can merge without it/);
 });

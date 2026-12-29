@@ -76,9 +76,25 @@ In the steps, **Code review** and **Fixes after review** have one line each, how
 
 The number says how many times, and the dates when each one ended, with reviews by people included. With less room, the oldest dates are left out first, and the number always stays.
 
-**After two rounds it is your turn.** The texts of the second correction are not reviewed again by an agent, so that the two do not go on without end. Read them, or press **e** to start again from the first round. The setting `reviewRounds` in your [personal settings](settings.md#personal-settings) changes the number, and `0` leaves every correction to you.
+**After two rounds it is your turn.** The texts of the second correction are not reviewed again by an agent, so that the two do not go on without end. The list of releases and **Changes requested** in the pull requests say so. Read them, or press **e** to start again from the first round. The setting `reviewRounds` in your [personal settings](settings.md#personal-settings) changes the number, and `0` leaves every correction to you.
 
 Agents never edit the release branch directly, because the next update replaces what they commit. That is why **R** does not send a release pull request back to its agent. In the [pull requests](pr-dispatcher.md), **Changes requested** shows how far the correction is, and the last line says when to go to the releases with **3** and press **e**.
+
+### When only a label can change it
+
+A `type:` label, on the pull request or its issue, or a commit type decides the section of a change, and no agent changes that. The reviewer knows which sections are set that way. It asks for no changes because of them, and writes a line for you instead. If another review asks for such a change anyway, the writer corrects the rest.
+
+The release then shows **needs a label from you**, with the pull request, the label that it needs and the one that decides now. Press **T**, and then **y** to write the label and update the release. If you choose the type that it has now, it stays, and no review asks you again. In the pull requests, press **3** first.
+
+### When an agent reaches its usage limit
+
+The work of a release does not wait for a usage limit while another agent can do it:
+
+- **Preparing, updating and correcting** go to the other agent, also in the middle of the work. Notes that were written stay. The `agent:` label then names who did it, and the release view says why. It stays that way until you change it. An agent that you pick with **w** is not replaced before the start.
+- **The review waits for the reset**, because the only agent left wrote the texts. You can merge without it.
+- **If no agent is available**, the labels stay and the release says until when. With Auto Send on, an open release goes on by itself when the first agent is back. If an agent did not say when that is, it is tried again after an hour. This does not use up a round.
+
+An agent whose slots are all in use only makes the work wait in line. If its container is stopped or it is not signed in, the work waits for you.
 
 ## How the version is chosen
 

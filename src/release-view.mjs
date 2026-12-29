@@ -10,7 +10,7 @@ import {RELEASE_STEPS,api} from './release.mjs';
 import {RELEASE_BRANCH,chosenIn,compareVersions,listedIn,plainVersion} from './release-plan.mjs';
 import {updateNotice} from './updates.mjs';
 import {headerLines} from './running-work.mjs';
-import {reviewStatus,rewriteDue,roundsOf} from './release-review.mjs';
+import {atLimit,reviewStatus,rewriteDue,roundsOf} from './release-review.mjs';
 import {settings} from './settings.mjs';
 import {versionPicker} from './version-picker.mjs';
 import {CHANGE_TYPES,isType} from './change-types.mjs';
@@ -37,13 +37,14 @@ export async function readReleases(repo,ask=api){
   return {past,open:open&&{number:open.number,version:versionOf(open),url:open.html_url,body:open.body||'',created:open.created_at,count:listedIn(open.body).length}};
 }
 
-const yourTurn=()=>'your turn after '+settings.reviewRounds+(settings.reviewRounds===1?' round':' rounds');
+const count=n=>n+(n===1?' round':' rounds'),yourTurn=()=>'your turn after '+count(settings.reviewRounds);
 // The review by the other agent, as a step and as the state of the release.
 const REVIEWS={
   running:()=>({status:'running'}),
   passed:()=>({status:'passed',detail:'nothing to change'}),
   changes:()=>({status:'held',detail:'asks for changes'}),
   next:who=>({status:'pending',detail:who+' starts by itself'}),
+  away:(who,until)=>({status:'pending',detail:atLimit(who.toLowerCase(),until)+' · you can merge without it'}),
   waiting:who=>({status:'pending',detail:who+' starts with Auto Send on, or with v on the pull request'}),
   failed:who=>({status:'failed',detail:who+' did not finish · v on the pull request tries again'}),
   unlabeled:()=>({status:'failed',detail:'not requested, GitHub refused the labels · w tries again'}),
@@ -54,20 +55,23 @@ const REVIEWS={
 };
 // A step that repeats keeps one line, with how many times and when.
 const counted=(name,list=[],running=false)=>{const n=list.length+Number(running);return {name:name+(n>1?' ×'+n:''),times:list.map(item=>item.at)};};
+// What a review asks for and only a label can give.
+const ownerText=owner=>'PR #'+owner[0].number+' needs type:'+owner[0].type+(owner.length>1?' and '+(owner.length-1)+' more':'');
 // The corrections after a review, by the agent that wrote the texts.
 export function fixesStep(review,rounds=[],{running=false,agent}={}){
   const who=agent?providerName(agent):'The writer',step=counted('Fixes after review',rounds,running);
   if(running)return {...step,status:'running',agent:who,detail:'writes the texts again'};
-  if(review?.id==='changes')return {...step,...(review.due?{status:'pending',detail:who+' starts by itself'}:{status:'held',detail:review.over?yourTurn():'e writes the texts again'})};
-  if(rounds.length)return {...step,status:'passed',detail:[...new Set(rounds.map(item=>providerName(item.who)))].join(', ')};
+  if(review?.owner?.length&&!review.due)return {...step,status:'held',detail:ownerText(review.owner)+' · T changes it'};
+  if(review?.id==='changes')return {...step,...(review.due?{status:'pending',detail:review.away?atLimit(agent,review.away)+' · it starts by itself then':who+' starts by itself'}:{status:'held',detail:review.over?yourTurn():'e writes the texts again'})};
+  if(rounds.length)return {...step,status:'passed',detail:[...new Set(rounds.map(item=>providerName(item.who)+(item.insteadOf?' instead of '+providerName(item.insteadOf):'')))].join(', ')};
   return {...step,...(review?.id==='passed'?{status:'skipped',detail:'nothing to fix'}:{status:'pending',detail:'only if a review asks for changes'})};
 }
 // Who corrects the texts: the running one, or else the one of the label.
-const writerOf=(state,review,running)=>running?state.agent:review?.agent||state.writer||state.agent;
+const writerOf=(state,review,running)=>running?state.agent:review?.writer||review?.agent||state.writer||state.agent;
 // The review with what follows from it: due says that the writer starts by itself, and over
 // that the last round is done.
 function reviewOf(state,now){
-  const found={...reviewStatus(state,now),listed:now?.reviews,agent:now?.agent};
+  const found={...reviewStatus(state,now),listed:now?.reviews,agent:now?.agent,writer:now?.writer,away:now?.away,owner:state.owner};
   if(found.id==='changes'){
     if(rewriteDue(state,now))found.due=true;
     else if(settings.reviewRounds&&state.rounds?.pr===state.pr&&state.rounds.count>=settings.reviewRounds)found.over=true;
@@ -79,16 +83,17 @@ function reviewOf(state,now){
 export function correctionStep(state,number,now,{working=false}={}){
   if(state.pr!==number)return null;
   const review=reviewOf(state,now),{fixes}=roundsOf(state,review.listed),running=Boolean(working&&state.run?.rewrite);
-  if(!running&&!fixes.length&&review.id!=='changes')return null;
+  if(!running&&!fixes.length&&review.id!=='changes'&&!review.owner?.length)return null;
   const {name,...step}=fixesStep(review,fixes,{running,agent:writerOf(state,review,running)});
-  return {...step,...(step.status==='held'?{detail:(review.over?yourTurn()+' · ':'')+'3 Releases, then e'}:step.agent?{detail:step.agent+' · '+step.detail}:{})};
+  return {...step,...(step.status==='held'?{detail:review.owner?.length?ownerText(review.owner)+' · 3 Releases, then T':(review.over?yourTurn()+' · ':'')+'3 Releases, then e'}:
+    !running&&review.id==='over'?{status:'held',detail:yourTurn()+' · v reviews the last texts'}:step.agent?{detail:step.agent+' · '+step.detail}:{})};
 }
 export function reviewStep(review,rounds){
-  const who=review?.provider&&providerName(review.provider),{detail,...step}=REVIEWS[review?.id]?.(who)||{status:'pending'};
+  const who=review?.provider&&providerName(review.provider),{detail,...step}=REVIEWS[review?.id]?.(who,review.until)||{status:'pending'};
   const done=['running','passed','changes'].includes(review?.id);
   return {...counted('Code review',rounds,review?.id==='running'),...step,...(done?{agent:who}:{}),...(review?.started?{started:review.started}:{}),detail:[done&&review.id!=='running'?who:'',detail].filter(Boolean).join(' · ')||undefined};
 }
-const reviewText=review=>review?.id==='running'?[providerName(review.provider)+' is reviewing','33']:review?.id==='changes'?['Open · review asks for changes','35']:review?.id==='passed'?['Open · review passed','32']:['Open · waits for your review','36'];
+const reviewText=review=>review?.owner?.length&&!review.due&&review.id!=='running'?['Open · needs a label from you','35']:review?.over?['Open · your turn, changes asked','35']:review?.id==='over'?['Open · your turn, '+count(settings.reviewRounds),'35']:review?.id==='running'?[providerName(review.provider)+' is reviewing','33']:review?.id==='changes'?['Open · review asks for changes','35']:review?.id==='passed'?['Open · review passed','32']:['Open · waits for your review','36'];
 
 // The open release for the list: what it is and who has the next move.
 export function currentRelease(state,remote,{working=false,step='',outdated=false,review}={}){
@@ -176,14 +181,16 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
   const picked=new Map(),typeOfPull=pr=>picked.get(pr.number)||pr.type;
   const untyped=row=>row.current&&row.changeable&&!row.failed?(saved().run?.prs||[]).filter(pr=>pr.guessed&&isType(pr.type)):[];
   const KEYS='123456789abcdefghijklmnopqrstuvwxz';
+  // The ones that a review asks for come with the type they have now.
+  const asked=row=>row.current&&row.changeable&&!row.failed?saved().owner||[]:[],toDecide=row=>[...untyped(row),...asked(row)];
   function chooseTypes(){
-    const list=untyped(selected());
+    const list=toDecide(selected());
     s.notes=false;s.scroll=s.column=0;
     s.menu={title:'Types of the changelog',ask:'Each key goes to the next type. y writes them as labels on the pull requests and updates the release.',
       get items(){return [...list.map((pr,i)=>({shortcut:KEYS[i]||' ',label:'#'+pr.number+' '+typeOfPull(pr),
         run(){picked.set(pr.number,CHANGE_TYPES[(CHANGE_TYPES.indexOf(typeOfPull(pr))+1)%CHANGE_TYPES.length]);}})),
         {shortcut:'y',label:'Write '+list.length+(list.length===1?' label':' labels')+' and update',run(){
-          closeMenu();const chosen=list.map(pr=>({number:pr.number,type:typeOfPull(pr)}));
+          closeMenu();const chosen=list.map(pr=>({number:pr.number,type:typeOfPull(pr),...(pr.now?{now:pr.now}:{})}));
           return Promise.resolve(app.setTypes(chosen)).then(()=>{picked.clear();reload();paint();});}},
         {shortcut:'Esc',label:'Back',run:closeMenu}];}};
   }
@@ -230,7 +237,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       else if(!row.working)list.push(act('w',row.failed?'Try again':row.pr?'Update':'Prepare release',chooseAgent,paused));
       if(row.changeable&&review().id==='changes')list.push(act('e','Rewrite with the review',rewrite,paused));
       if(row.changeable||row.pr&&row.working)list.push(act('v','Change version',chooseVersion,paused||(row.working?'Wait until the release is ready.':'')));
-      if(untyped(row).length)list.push(act('T','Types · '+untyped(row).length,chooseTypes,paused));
+      if(toDecide(row).length)list.push(act('T','Types · '+toDecide(row).length,chooseTypes,paused));
       if(row.working)list.push(act('s','Stop',()=>question('Stop',{label:'Stop',text:'Stop the release that is running? Nothing was changed on GitHub yet.',run:()=>Promise.resolve(app.stop()).then(reload)}),app.canStop()?'':'It is already changing GitHub.'));
     }
     if(row.current?row.body:saved().history?.[row.version]?.run)list.push(act('n',showsNotes(row)?'Steps':'Notes',()=>{s.notes=!showsNotes(row);s.scroll=0;}));
@@ -286,11 +293,15 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     return [...count].map(([text,n])=>'container '+text+(n>1?' · '+n+' turns':''));
   }
   function stepsPane(steps,row,width){
-    const state=saved(),{run,notes={},last,held}=state,none=held?[]:untyped(row),out=[];
+    const state=saved(),{run,notes={},last,held}=state,none=held?[]:untyped(row),wanted=held?[]:asked(row),out=[];
     // Above the steps, because it is for you to decide and the steps fill a normal screen.
+    for(const item of wanted)out.push(...wrap('PR #'+item.number+' needs the label type:'+typeOfPull(item)+' from you',width).map(line=>color(line,'1;35')),
+      ...wrap('A review asks for it, but '+one(item.why)+' decides, and no agent changes that. T changes it to type:'+typeOfPull(item)+'. In the menu, type '+item.now+' leaves it as it is.',width),fitWidth(one(item.title),width),'');
     if(none.length)out.push(color('No type: '+none.map(pr=>'#'+pr.number+' ('+typeOfPull(pr)+'?)').join(', '),'1;33'),...wrap('The changelog has '+(none.length===1?'it':'them')+' where '+providerName(state.writer||state.agent||'claude')+' proposes. T confirms or changes that.',width),
       ...none.map(pr=>fitWidth('#'+String(pr.number).padEnd(6)+typeOfPull(pr).padEnd(9)+[one(pr.title),one(pr.reason)].filter(Boolean).join(' · '),width)),'');
     out.push(...flowLines(steps,{width}));
+    // Who took over, and why.
+    if(state.instead&&!held)out.push('',...wrap(state.instead.text,width).map(line=>color(line,'33')));
     if(held)out.push('',...wrap('v'+held.version+' is merged but not tagged. '+held.prs.map(n=>'PR #'+n).join(', ')+' came in before it and the changelog does not have '+(held.prs.length===1?'it':'them')+'. t tags it and adds '+(held.prs.length===1?'it':'them')+' to the notes on GitHub.',width));
     if(row.failed&&last&&!last.ok)out.push('',color('Why it stopped','1;31'),...last.text.split('\n').flatMap(line=>wrap(line,width)));
     else if(row.failed)out.push('',color('It ended without saying why. w tries again.','1;31'));

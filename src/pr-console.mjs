@@ -1172,7 +1172,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       return 'Local update '+p.sha.slice(0,8)+' is not pushed yet · u Review update to test and push it';
     if(isReleasePr(pr)){
       const fix=stepsFor(pr).find(step=>step.short==='Changes');
-      if(fix?.status==='held')return 'A review asks for changes · '+fix.detail+' writes the texts again';
+      if(fix?.status==='held')return /then e$/.test(fix.detail)?'A review asks for changes · '+fix.detail+' writes the texts again':'This release waits for you · '+fix.detail;
       if(fix&&fix.status!=='passed')return 'A review asks for changes · '+fix.detail;
       if(reviewState(pr)==='comment')return 'V Read the review comment, then merge';
     }
