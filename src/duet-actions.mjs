@@ -26,6 +26,8 @@ const ACTIONS={
   'auto-on':{sensitive:true,say:()=>'Turn Auto Send on, so that agents start work, push it and review it without asking you'},
   release:{say:({repo})=>'Prepare the next release of '+repo+': raise the version, write the changelog and open or update its pull request. Nothing is merged or deployed'},
   'release-tag':{sensitive:true,say:item=>'Tag v'+item.version+' of '+item.repo+' and create its GitHub release, with '+item.missing+' added to its notes because the changelog does not have '+(item.missing.includes(',')?'them':'it')},
+  publish:{sensitive:true,say:item=>'Create the GitHub issue of '+on(item)+', with the text of the story as it is'},
+  'publish-stories':{sensitive:true,say:({repo,stories})=>'Create the GitHub issues of '+(stories===1?'1 story':stories+' stories')+' of '+repo+', with the text of each story as it is'},
   'test-button':{sensitive:true,say:()=>'Try the confirmation button. Nothing else happens'},
   'containers-start':{say:({agent})=>'Start the containers of '+providerName(agent)},
   'containers-stop':{say:({agent})=>'Stop the containers of '+providerName(agent)},
@@ -52,10 +54,11 @@ const ACTIONS={
 };
 // A request names the action, where, and the state that Duet last saw:
 //   Do resume on issue 12 of owner/name, seen failed.
-const REQUEST=/^Do ((?:add |remove )?[a-z][a-z:-]*)(?: with (claude|codex|copilot))? on (?:(issue|PR) (\d+) of )?([\w.-]+\/[\w.-]*[\w-])(?:, seen ([a-z-]+))?\.?$/;
+//   Do publish on story 2.1 of owner/name, seen ready.
+const REQUEST=/^Do ((?:add |remove )?[a-z][a-z:-]*)(?: with (claude|codex|copilot))? on (?:(?:(issue|PR) (\d+)|(story) (\d+\.\d+[a-z]?)) of )?([\w.-]+\/[\w.-]*[\w-])(?:, seen ([a-z-]+))?\.?$/;
 export function parseRequest(line){
-  const [,name,agent,kind,number,repo,seen]=REQUEST.exec(line)||[];
-  return name&&{name,agent,on:kind?.toLowerCase(),number:number&&Number(number),repo,seen};
+  const [,name,agent,kind,number,story,part,repo,seen]=REQUEST.exec(line)||[];
+  return name&&{name,agent,on:story||kind?.toLowerCase(),number:part||number&&Number(number),repo,seen};
 }
 export const requestLine=({name,agent,on:kind,number,repo},state)=>'Do '+name+(agent?' with '+agent:'')+' on '+(number?on({on:kind,number,repo})+', seen '+state:repo)+'.';
 const nameOf=({action,add=[],remove=[],push,role})=>action==='label'?(add.length?'add '+add[0]:'remove '+remove[0]):action==='conflicts'?'conflicts-'+(push?'push':'hold'):action==='post-report'?'post-'+role+'-report':action;
@@ -63,13 +66,15 @@ const nameOf=({action,add=[],remove=[],push,role})=>action==='label'?(add.length
 // the last word, because a busy agent or a pause also counts.
 const FINDINGS=['accept','reject'];
 export const FITS={
-  repo:['refresh','pause','unpause','auto-on','auto-off','release','release-tag','test-button','containers-start','containers-stop','containers-restart'],
+  repo:['refresh','pause','unpause','auto-on','auto-off','release','release-tag','publish-stories','test-button','containers-start','containers-stop','containers-restart'],
   issue:{new:['add status:ready'],ready:['start','choose-agent','remove status:ready'],failed:['resume'],interrupted:['resume'],'needs-you':['resume'],'in-progress':['resume'],decided:['resume'],'in-review':['review'],
     working:['stop'],reviewing:['stop'],discussing:['stop'],privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],blocked:[],done:[]},
   pr:{open:['review','test','send-back'],draft:['conflicts-push','conflicts-hold'],'ready-to-merge':['review','test','send-back'],'changes-requested':['send-back','review','test'],'review-comment':['send-back','review','test'],'tests-failed':['send-back','review','test'],
     'test-changes-needed':['send-back','conflicts-push','conflicts-hold','review','test'],
     conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push','check-privacy','check-security'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
-    privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]}
+    privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]},
+  // Only in a project that plans with BMAD.
+  story:{ready:['publish'],waiting:['publish'],detail:[],published:[],progress:[],review:[],done:[],check:[]}
 };
 const LABELS='Any state: add or remove priority:NAME and model:light, model:standard or model:deep, add agent:NAME.';
 // The agreement in words, for Duet. It holds nothing about your work.
@@ -78,6 +83,7 @@ export function contract(){
   return `A message to this session runs an action when it has one of these on its own line:
 Do ACTION on issue NUMBER of OWNER/REPO, seen STATE.
 Do ACTION on PR NUMBER of OWNER/REPO, seen STATE.
+Do ACTION on story NUMBER of OWNER/REPO, seen STATE.
 Do ACTION on OWNER/REPO.
 Add "with claude", "with codex" or "with copilot" after ACTION when more than one agent could do it. Example: Do resume with codex on issue 12 of owner/name, seen failed.
 STATE is the "state" that get_status shows. If it is another one now, nothing runs, and the answer has the current state and the requests that fit.
@@ -88,6 +94,9 @@ ${rows(FITS.issue)}
 ${LABELS}
 For a PR, by state:
 ${rows(FITS.pr)}
+For a story, in a project that plans with BMAD ("stories" in get_status), by state:
+${rows(FITS.story)}
+publish-stories creates the issues of the next ready story of every epic, and publish the one of a single story. BranchValet copies the text of the story. Do not create these issues in another way, because then they could be created twice.
 
 How much runs at the same time:
 - Each agent takes up to ${SLOTS.development} development jobs and ${SLOTS.review} reviews at a time. The two limits are separate, so a review never holds up development. Issues and PRs count together.
@@ -100,7 +109,7 @@ start, resume, send-back, push, conflicts-push and release push to GitHub if the
 ${Object.keys(ACTIONS).filter(name=>ACTIONS[name].sensitive).join(', ')} also need a button that the owner presses in the BranchValet Duet session.
 If several findings wait, the answer to accept or reject lists one exact line for each choice.`;
 }
-const on=({on:kind,number,repo})=>(kind==='pr'?'PR ':'issue ')+number+' of '+repo;
+const on=({on:kind,number,repo})=>({pr:'PR ',story:'story '}[kind]||'issue ')+number+' of '+repo;
 
 // item: {action, on, number, agent, state, details, run}. state is what the action
 // depends on, such as a commit, so that a change gives another code. run stays here.

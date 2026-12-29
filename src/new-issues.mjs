@@ -16,7 +16,7 @@ import {cancelDrafts} from './resource-scheduler.mjs';
 
 const exec=promisify(execFile);
 // Sends the text on stdin, so it never appears in the process list.
-async function createIssue(repo,{title,body,labels}){
+export async function createIssue(repo,{title,body,labels}){
   if(labels.length){
     const known=JSON.parse(await gh(['label','list','-R',repo,'--limit','1000','--json','name'])).map(label=>label.name);
     for(const {name,color,description} of repositoryLabels(settings.labels))

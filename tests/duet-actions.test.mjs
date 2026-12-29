@@ -231,7 +231,7 @@ test('several findings need the exact line of each choice',async t=>{
 });
 
 test('the contract covers every action, and text from others cannot be one',()=>{
-  const named=[...Object.values(FITS.repo),...Object.values(FITS.issue).flat(),...Object.values(FITS.pr).flat()];
+  const named=[...Object.values(FITS.repo),...Object.values(FITS.issue).flat(),...Object.values(FITS.pr).flat(),...Object.values(FITS.story).flat()];
   for(const name of named)for(const agent of [undefined,'codex']){
     const line=requestLine({name,agent,...(FITS.repo.includes(name)?{}:{on:'pr',number:7}),repo:'some.owner/my-repo.js'},'open');
     const {seen,...parsed}=parseRequest(line);
@@ -240,7 +240,7 @@ test('the contract covers every action, and text from others cannot be one',()=>
   }
   const text=contract(),docs=readFileSync(new URL('../docs/duet-connection.md',import.meta.url),'utf8');
   for(const name of named)assert.ok(text.includes(name)&&docs.includes('`'+name+'`'),name);
-  for(const state of [...Object.keys(FITS.issue),...Object.keys(FITS.pr)])assert.ok(docs.includes('`'+state+'`'),state);
+  for(const state of [...Object.keys(FITS.issue),...Object.keys(FITS.pr),...Object.keys(FITS.story)])assert.ok(docs.includes('`'+state+'`'),state);
   assert.ok(text.split('\n').every(line=>!parseRequest(line)),'reading it runs nothing');
 });
 

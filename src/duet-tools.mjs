@@ -34,12 +34,12 @@ function resolve(status,line,now=Date.now()){
     // An action that needs no agent runs as it is, also when one can be named.
     fits=agent||!found.some(item=>!item.agent)?found:found.filter(item=>!item.agent),held=[...new Set(known.filter(item=>item.blocked&&means(item)).map(item=>item.blocked))].join('. ');
   // Both consoles can know the same pull request. The one that offers it counts.
-  const record=part=>part[on==='pr'?'pullRequests':'issues'].find(item=>item.number===number&&item.state);
+  const record=part=>part[{pr:'pullRequests',story:'stories'}[on]||'issues']?.find(item=>item.number===number&&item.state);
   const state=on&&[...open].sort((a,b)=>(b.console===fits[0]?.console)-(a.console===fits[0]?.console)).map(record).find(Boolean)?.state;
-  if(on&&!state)return {why:'BranchValet has no state for '+line.match(/(issue|PR) \d+/)[0]+' of '+repo+'.'+(here.length?' Call get_actions with its number and use the exact line.':'')};
+  if(on&&!state)return {why:'BranchValet has no state for '+line.match(/(issue|PR|story) [\d.]+[a-z]?/)[0]+' of '+repo+'.'+(here.length?' Call get_actions with its number and use the exact line.':'')};
   const same=item=>here.filter(other=>other.name===item.name&&other.agent===item.agent).length>1;
   const others=[...new Set(here.filter(item=>!item.label).map(item=>item.line?same(item)?item.line:requestLine(item,state):item.effect+': '+item.decideInConsole))].slice(0,EACH);
-  const fitting=others.length?' What fits now:\n'+others.join('\n'):on?' Nothing but label changes fits now.':'';
+  const fitting=others.length?' What fits now:\n'+others.join('\n'):on==='story'?' Nothing fits it now.':on?' Nothing but label changes fits now.':'';
   if(on&&seen!==state)return {why:(seen?'It is now "'+state+'", not "'+seen+'".':'The request must say the state, which is "'+state+'".')+fitting};
   if(!fits.length)return {why:(held?held+'.':'BranchValet does not offer that now.')+fitting};
   // Another agent takes it only if the request names that agent.

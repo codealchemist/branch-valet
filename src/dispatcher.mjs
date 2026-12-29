@@ -52,6 +52,8 @@ import {startBridge,waitingLine} from "./bridge.mjs";
 import {startExport} from "./export.mjs";
 import {releaseConsole} from "./release-console.mjs";
 import {createReleaseView} from "./release-view.mjs";
+import {createStoriesView} from "./stories-view.mjs";
+import {storyConsole} from "./story-issues.mjs";
 import {queueHold,stayAwake} from "./stay-awake.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mjs";
@@ -169,6 +171,7 @@ function msg(x,ms=6000){
  if(pullList&&s.review===pullList)pullList.said=pullList.app.s.message="Issues · "+terminalSafe(x).replace(/\s+/g," ");
  // The release view shows the steps itself.
  if(releasesOpen()&&!(releases().working()&&x.startsWith("Release · ")))releaseScreen.app.s.message=terminalSafe(x).replace(/\s+/g," ");
+ if(storiesOpen())storyScreen.app.s.message=terminalSafe(x).replace(/\s+/g," ");
  draw();
 }
 // Reviews with private data wait here until you decide on each value.
@@ -283,23 +286,51 @@ const releasesView=()=>releaseScreen||={app:createReleaseView({repo:s.repo,app:r
   header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("releases"),keys:false})})};
 function openReleases(){
  releasesView();
- if(!releasesOpen())cameFrom=pullsOpen()?"pulls":"issues";
+ if(!releasesOpen())cameFrom=viewNow();
  s.review=releaseScreen;draw();
  return releaseScreen.app.refresh();
 }
-// The three views of the console, on 1, 2 and 3. Each keeps its place while another one is open.
-const VIEWS=["issues","pulls","releases"];
+// The stories of a project that plans with BMAD. The other projects never see them.
+const planned=()=>settings.planning?.method==="bmad";
+let stories,storyScreen;
+// They change with a merge, and reading them takes a few requests.
+const STORIES_EVERY=300000;
+const storyApp=()=>stories||=storyConsole({repo:s.repo,planning:settings.planning,changed:draw,created:()=>void poll()});
+const storiesOpen=()=>Boolean(storyScreen&&s.review===storyScreen);
+const storiesView=()=>storyScreen||={app:createStoriesView({repo:s.repo,app:storyApp(),paint:draw,open:openUrl,go:goView,jump:jumpToWork,quit,auto:autoOn,
+  waiting:()=>waitingLine(bridge?.waiting()||[]),system:()=>systemLine(s.repo),
+  header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("stories"),keys:false})})};
+function openStories(){
+ s.review=storiesView();draw();
+ return storyScreen.app.refresh(30000);
+}
+// What Duet can publish, with the button. It confirms the text that was read, so a story that
+// changes meanwhile is refused.
+function storyOffers(){
+ if(!planned()||!storyScreen)return [];
+ const app=storyApp(),blocked=app.s.busy?"Issues are being created":"",next=app.next();
+ const offer=(rows,item,why="")=>({...item,state:rows.map(row=>row.mark),blocked:blocked||why.replace(/\.$/,""),
+  details:["Create on GitHub, in "+s.repo+", with the text of each story as it is:","",...rows.map(row=>"Story "+row.number+": "+masked(row.title)+" ("+(row.state==="ready"?"status:ready":"without a label, because story "+row.after+" comes first")+")"),"",
+   ...(rows.some(row=>row.state==="ready")?[autoOn()?"Auto Send is on, so agents start on what has status:ready.":"Auto Send is off, so nothing starts by itself."]:[]),"Private data is checked first, and a finding holds back that issue."].join("\n"),
+  run:async()=>msg(app.said(await app.publish(rows.map(row=>row.number),Object.fromEntries(rows.map(row=>[row.number,row.mark])))),15000)});
+ return [...(next.length?[offer(next,{action:"publish-stories",stories:next.length})]:[]),
+  ...app.rows().filter(row=>row.can&&!app.held.has(row.number)).map(row=>offer([row],{action:"publish",on:"story",number:row.number},row.needs?row.why:""))];
+}
+// The views of the console, on 1, 2, 3 and 4. Each keeps its place while another one is open.
+const VIEWS=()=>["issues","pulls","releases",...(planned()?["stories"]:[])];
+const viewNow=()=>releasesOpen()?"releases":storiesOpen()?"stories":pullsOpen()?"pulls":"issues";
 function goView(where){
- const now=releasesOpen()?"releases":pullsOpen()?"pulls":"issues",next=VIEWS[Number(where)-1]||where;
- if(next===now)return;
+ const now=viewNow(),next=/^\d$/.test(where)?VIEWS()[Number(where)-1]:where;
+ if(!next||next===now)return;
  if(next==="releases")return openReleases();
- return next==="pulls"?openPulls(now==="releases"):closePulls();
+ if(next==="stories")return openStories();
+ return next==="pulls"?openPulls(now!=="issues"):closePulls();
 }
 // Above the header, the only place that shows the views. The counts are the open issues,
 // the open pull requests and all listed releases, each from its first reading on.
 function viewTabs(active){
  const {version,pr}=s.repo?releases().saved():{},count=n=>n===undefined?"":" ("+n+")";
- return {active,items:[["issues","Issues"+count(issuesAsked||s.issues.length?s.issues.length:undefined)],["pulls","Pull requests"+count(linkedPrs().loaded()?linkedPrs().details().length:undefined)],["releases","Releases"+count(releaseScreen?.app.count())+(pr?" · v"+version+" open":"")+(s.repo&&releases().working()?" "+loadingFrame():"")]]};
+ return {active,items:[["issues","Issues"+count(issuesAsked||s.issues.length?s.issues.length:undefined)],["pulls","Pull requests"+count(linkedPrs().loaded()?linkedPrs().details().length:undefined)],["releases","Releases"+count(releaseScreen?.app.count())+(pr?" · v"+version+" open":"")+(s.repo&&releases().working()?" "+loadingFrame():"")],...(planned()?[["stories","Stories"+count(storyScreen?.app.count())]]:[])]};
 }
 function askPauseAll(){
  confirmFirst({label:s.paused?"Resume all":"Pause all",
@@ -399,7 +430,7 @@ const runningWork=()=>allWork([...pullWorkJobs(pullWork.busy),...issueJobs(activ
 // Goes to the next running job: its PR in the PR list, or its issue.
 function jumpToWork(){
  const jobs=pullWork.leaving&&holding(pullWork.busy).size?pullWorkJobs(holding(pullWork.busy)):runningWork();
- const app=pullsOpen()&&pullList.app,at=releasesOpen()?{on:"release"}:app?{on:"pr",number:app.s.prs[app.s.index]?.number}:{on:"issue",number:currentIssue()?.number};
+ const app=pullsOpen()&&pullList.app,at=releasesOpen()?{on:"release"}:storiesOpen()?{on:"story"}:app?{on:"pr",number:app.s.prs[app.s.index]?.number}:{on:"issue",number:currentIssue()?.number};
  const job=nextJob(jobs,at);
  if(!job)return msg(jobs.length?jobs.some(job=>job.on!=="other")?"Only containers are changing.":"What runs now has no issue or pull request to go to.":"Nothing is running.");
  if(job.on==="release")return openReleases();
@@ -1025,7 +1056,7 @@ function footerLines(width=process.stdout.columns||120){
   if(buttons.length)groups.push({buttons,index});
   return [];
  });
- return [divider,...actionLines(groups,width,process.stdout.rows||30,measure),...lines].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):flowFull()||s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · "+(flowFull()?"f/Esc close flow":s.flow?"z choose issue · Esc close flow":"z/Esc choose issue"):s.jobsView?"↑↓ scroll · Tab rows · ←/→ move · Enter select · Esc back · PgUp/PgDn page":listHelp("issue",{submenu:s.menuMode!=="main"})]);
+ return [divider,...actionLines(groups,width,process.stdout.rows||30,measure),...lines].concat([s.labelPicker?(s.labelPicker.focus==="actions"?"Tab or ↑/↓ choose labels · ←/→ choose action · Enter activate · Esc cancel":"↑/↓ choose · Enter/Space toggle · Tab or ←/→ choose Apply/Cancel · a apply · Esc cancel"):flowFull()||s.reading&&!s.jobsView?"↑↓ scroll · Space/PgDn PgUp page · Home/End · ←/→ move · Enter select · "+(flowFull()?"f/Esc close flow":s.flow?"z choose issue · Esc close flow":"z/Esc choose issue"):s.jobsView?"↑↓ scroll · Tab rows · ←/→ move · Enter select · Esc back · PgUp/PgDn page":listHelp("issue",{views:VIEWS().length,submenu:s.menuMode!=="main"})]);
 }
 const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
@@ -1156,7 +1187,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  }
  const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){await adoptWork();void loadPrs();void s.review?.app.refresh();if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+ if(!s.error){await adoptWork();void loadPrs();if(!storiesOpen())void s.review?.app.refresh();if(planned()&&(interactive||storiesOpen()))void storiesView().app.refresh(STORIES_EVERY);if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
 // Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
 function readUsage(){if(interactive)for(const reading of [...["claude","codex"].filter(agent=>usesAgent(agent)).map(agent=>refresh(agent)),...(usesAgent("copilot")?[refreshCopilot()]:[])])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
@@ -1973,7 +2004,7 @@ function key(k){
   draw();return;
  }
  if(k==="g")return jumpToWork();
- if(/^[123]$/.test(k)&&s.menuMode==="main")return goView(k);
+ if(/^[1234]$/.test(k)&&s.menuMode==="main")return goView(k);
  const shortcut=menuRows().flat().find(item=>item.shortcut===k);
  if(shortcut)return runMenuItem(shortcut);
  if(k==="q"){quit();return;}
@@ -2025,7 +2056,7 @@ function progress(){
  });
  const signIn=Object.keys(cfg.agentCommands||{}).map(runtimeProvider).filter(agent=>s.containerStates["agent:"+agent]?.agent==="running"&&s[agent+"AuthReady"]===false);
  const agents=Object.keys(cfg.agentCommands||{}).map(agent=>({agent:runtimeProvider(agent),jobs:agentJobs(agent),until:limitedUntil(agent)}));
- return {console:"issues",repo:s.repo,readAt:issuesAsked,auto:s.autoDispatch,paused:s.paused,issues,pulls,signIn,capacity:capacity(agents)};
+ return {console:"issues",repo:s.repo,readAt:issuesAsked,auto:s.autoDispatch,paused:s.paused,issues,pulls,...(planned()&&storyScreen?.app.count()!==undefined?{stories:storyApp().rows()}:{}),signIn,capacity:capacity(agents)};
 }
 // Why work that fits an issue cannot start now.
 const whyNot=reason=>s.paused?"BranchValet is paused, so no work starts":s.launching?"BranchValet is preparing another launch. Try again in a moment":reason.replace(/\.$/,"");
@@ -2033,10 +2064,10 @@ const whyNot=reason=>s.paused?"BranchValet is paused, so no work starts":s.launc
 function duetActions(){
  const said=()=>s.msg,give=item=>offer(s.repo,{said,...item}),list=[];
  const after=async run=>{await run();maybeAutoDispatch();};
- list.push(give({action:"refresh",run:async()=>{await refreshContainerStatuses();await poll();msg("Refreshed.");}}),
+ list.push(give({action:"refresh",run:async()=>{await refreshContainerStatuses();await poll();if(storyScreen)await storyScreen.app.refresh();msg("Refreshed.");}}),
   s.paused?give({action:"unpause",run:()=>after(()=>{s.paused=false;msg("Dispatch resumed.");})}):give({action:"pause",run:()=>{s.paused=true;msg("Dispatch paused.");}}),
   s.autoDispatch?give({action:"auto-off",run:()=>setAutoDispatch(false)}):give({action:"auto-on",details:masked(autoQuestion()),run:()=>setAutoDispatch(true)}),
-  ...releases().offers().map(give),
+  ...releases().offers().map(give),...storyOffers().map(give),
   give({action:"test-button",run:()=>msg("The confirmation button works.")}));
  for(const agent of Object.keys(cfg.agentCommands||{})){
   const {up,all,unstoppable}=powerState(agent);

@@ -10,7 +10,7 @@ BranchValet works from GitHub issues. There are three ways to create them:
 
 **Check for private data before you create an issue.** Only the Issues console does this for you, for the issues it creates. Issues from Duet or GitHub are published right away, and BranchValet first sees them afterwards. Whoever creates one, a person or an agent such as Duet, is responsible for that check. Look for keys, passwords, tokens and personal data, also in pasted logs and screenshots.
 
-In a project that plans with BMAD, you can also [see its stories as issues](bmad.md).
+In a project that plans with BMAD, you can also [create the issues from its stories](bmad.md).
 
 ## Start in Claude Duet
 

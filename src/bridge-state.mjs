@@ -8,7 +8,7 @@ import {detect} from './privacy.mjs';
 import {workflowSteps} from './flow.mjs';
 import {resumeAt,resumesItself} from './agent-end.mjs';
 import {outcome} from './issue-status.mjs';
-import {manualLabels} from './duet-actions.mjs';
+import {FITS,manualLabels} from './duet-actions.mjs';
 import {awaitingUpdate,changesOf,stepOf} from './pr-flow.mjs';
 
 export const STALE=60000;
@@ -122,26 +122,30 @@ export const issueOf=pr=>branchIssue(pr)||pr.closingIssuesReferences?.[0]?.numbe
 export const agentPull=({pr,state})=>Boolean(pr.owners?.some(owner=>AGENTS.includes(owner))||state.stage||state.proposal||state.pending||branchIssue(pr));
 export const signIn=(repo,agent)=>waiting(repo,'agent',agent,'sign-in','',{agent});
 
+// A story of a project that plans with BMAD: {number, state, issue}. Its title stays here.
+export const storyRecord=(repo,{number:id,state,issue})=>({number:/^\d+\.\d+[a-z]?$/.test(id)?id:undefined,state:known(Object.keys(FITS.story),state),
+  ...(number(issue?.number)?{issue:issue.number,url:link(repo,'issue',issue.number)}:{})});
+
 // The part of one console. input: {console, repo, auto, paused, issues, pulls,
 // signIn: [agents], readAt}. auto, paused and readAt, when GitHub was last read,
 // exist only in the Issues console.
-export function consolePart({console:name,repo,readAt,auto,paused,issues=[],pulls=[],signIn:agents=[]}){
+export function consolePart({console:name,repo,readAt,auto,paused,issues=[],pulls=[],stories,signIn:agents=[]}){
   if(!CONSOLES[name]||!repoName(repo))throw Error('Unknown console or repository name.');
   const work=issues.map(item=>issueRecord(repo,{...item,auto:auto&&!paused&&!item.paused})),prs=pulls.map(item=>pullRecord(repo,item));
   return screened({console:name,repo,...(name==='issues'?{autoSend:Boolean(auto),paused:Boolean(paused),githubReadAt:readAt?date(readAt):undefined}:{}),
-    issues:work.map(item=>item.record),pullRequests:prs.map(item=>item.record),
+    issues:work.map(item=>item.record),pullRequests:prs.map(item=>item.record),...(stories?{stories:stories.map(item=>storyRecord(repo,item))}:{}),
     waitingOnYou:[...work,...prs].map(item=>item.waiting).concat(agents.filter(agent=>AGENTS.includes(agent)).map(agent=>signIn(repo,agent))).filter(Boolean)});
 }
 
 // The same rules as the check before a push, without its scanner container.
 export const screen=record=>detect(JSON.stringify(record)).length?{withheld:true,...(record.waitId?{waitId:record.waitId}:{})}:record;
 function screened(part){
-  const {issues,pullRequests,waitingOnYou,...rest}=JSON.parse(JSON.stringify(part));
+  const {issues,pullRequests,stories,waitingOnYou,...rest}=JSON.parse(JSON.stringify(part));
   const head=screen(rest);
   // Without its header a part belongs to no repository. Its console still counts.
-  return {...(head.withheld?{console:part.console,withheld:true}:head),issues:issues.map(screen),pullRequests:pullRequests.map(screen),waitingOnYou:waitingOnYou.map(screen)};
+  return {...(head.withheld?{console:part.console,withheld:true}:head),issues:issues.map(screen),pullRequests:pullRequests.map(screen),...(stories?{stories:stories.map(screen)}:{}),waitingOnYou:waitingOnYou.map(screen)};
 }
-export const withheld=part=>[part,...part.issues,...part.pullRequests,...part.waitingOnYou].filter(item=>item.withheld).length;
+export const withheld=part=>[part,...part.issues,...part.pullRequests,...(part.stories||[]),...part.waitingOnYou].filter(item=>item.withheld).length;
 
 export const live=(part,now=Date.now())=>now-Date.parse(part.heartbeat)<STALE;
 // Everything that waits for you, once each. Both consoles can report the same

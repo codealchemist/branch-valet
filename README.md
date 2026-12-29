@@ -6,7 +6,7 @@ Install it once and run `branch-valet` in any repository. See [quick start](#qui
 
 | Tool | Open it with | Use it for |
 | --- | --- | --- |
-| Issues console | `branch-valet`, then **i** | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **2** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console): inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. **3** switches to the [releases](docs/releases.md#the-release-view). |
+| Issues console | `branch-valet`, then **i** | Queue issues, [draft more](docs/new-issues.md#draft-in-the-issues-console) from ideas or files, resume implementation, discuss work and schedule independent reviews. **2** switches to [all open PRs](docs/pr-dispatcher.md#inside-the-issues-console): inspect a PR, publish an advisory review, run tests, discuss feedback or send it back for fixes. **3** switches to the [releases](docs/releases.md#the-release-view), and **4** to the [stories](docs/bmad.md#create-the-issues) if the project plans with BMAD. |
 | [Dashboard](docs/terminal-dashboard.md) | `branch-valet`, then **d** | Read-only, for every repository that you use on this computer. Keep in view what waits for you, system failures, running jobs, usage left and PRs, in a second terminal. |
 
 [PR Dispatcher](docs/pr-dispatcher.md), the PR list on its own, is **going away** and only opens from a [checkout](docs/development.md).
@@ -99,7 +99,7 @@ To update, run `branch-valet update`, or choose it when the start offers a [new 
 
 ### Open the console
 
-All the work happens in the Issues console. Navigate between its views with **1** for the issues, **2** for the pull requests and **3** for the releases. **If you left Auto Send on in this repository, agents can start work as soon as the console opens.**
+All the work happens in the Issues console. Navigate between its views with **1** for the issues, **2** for the pull requests and **3** for the releases. A project that [plans with BMAD](docs/bmad.md#create-the-issues) also has its stories on **4**. **If you left Auto Send on in this repository, agents can start work as soon as the console opens.**
 
 If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
@@ -323,7 +323,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 - [The first time](docs/first-run.md) covers the choice of agents, what is installed and what each step changes.
 - [Commands](docs/commands.md) covers every `branch-valet` command and which repository it uses.
-- [Planning with BMAD](docs/bmad.md) covers how the stories of a project look as issues.
+- [Planning with BMAD](docs/bmad.md) covers how the stories of a project become issues.
 - [Settings](docs/settings.md) covers what a repository shares and what is only yours.
 - [Several people](docs/several-people.md) covers how a team splits the issues.
 - [Architecture and workflow](issue_agent_orchestration_flow.md) covers how the consoles, workers and GitHub interact.

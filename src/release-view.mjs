@@ -153,7 +153,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     if(pressed)return press(pressed);
     if(s.menu)return;
     if(k==='v')return say(selected().current?'There is no open release whose version could change.':'v'+selected().version+' is already released. Only the open release can change its version.');
-    if(/^[123]$/.test(k))return go(k);
+    if(/^[1234]$/.test(k))return go(k);
     if(k==='g')return jump();
     if(k==='z'){s.reading=!s.reading;return paint();}
     const pane=s.reading||s.full,page={'\x1b[5~':-s.page,'\x1b[6~':s.page,...(pane?{' ':s.page,'\x1b[H':-Infinity,'\x1b[F':Infinity}:{})}[k];
@@ -203,7 +203,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     width=Math.max(1,width);
     const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),parts=groups(),items=parts.flat();
     s.column=Math.min(s.column,items.length-1);
-    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.full?'f/Esc show list':'z/Esc choose release'):listHelp('release',{submenu:Boolean(s.menu)});
+    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':s.reading||s.full?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.full?'f/Esc show list':'z/Esc choose release'):listHelp('release',{views:header().tabs?.items.length,submenu:Boolean(s.menu)});
     let before=0;
     const drawn=actionLines(parts.map(part=>{
       const at=(s.picker?0:s.column)-before;before+=part.length;

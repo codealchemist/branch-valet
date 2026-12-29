@@ -140,6 +140,7 @@ Do resume on issue 12 of owner/name, seen failed.
 | Accept new packages | **Yes** |
 | Keep only one side of a diverged branch | **Yes** |
 | Turn Auto Send on | **Yes** |
+| Create the issues of [BMAD stories](bmad.md#create-the-issues), in a project that plans with BMAD | **Yes** |
 
 **One approval covers the push.** Work that you start pushes by itself when its checks pass, as in the consoles.
 
@@ -176,9 +177,18 @@ The action comes after `Do`. Add `with claude`, `with codex` or `with copilot` a
 | `privacy`, `security`, `packages`, `held-review`, `diverged` | As for an issue |
 | `working` | Nothing |
 
-`pause` and `unpause` are **A** in the console and cover all issues. A single issue or PR is paused with **Space** in the console only. For the repository there is no state, as in `Do pause on owner/name.`: `refresh`, `pause`, `unpause`, `auto-on`, `auto-off`, `release`, `release-tag`, `test-button`, `containers-start`, `containers-stop` and `containers-restart`.
+`pause` and `unpause` are **A** in the console and cover all issues. A single issue or PR is paused with **Space** in the console only. For the repository there is no state, as in `Do pause on owner/name.`: `refresh`, `pause`, `unpause`, `auto-on`, `auto-off`, `release`, `release-tag`, `publish-stories`, `test-button`, `containers-start`, `containers-stop` and `containers-restart`.
 
 `release` prepares the next [release](releases.md): it opens or updates a pull request with the version and the changelog. It uses the agent of the last release, unless you name one, as in `Do release with codex on owner/name.` `release-tag` is only offered when a merged release waits for you because its changelog lacks a pull request, and it needs the button. Neither one merges or deploys.
+
+In a project that [plans with BMAD](bmad.md), the state of each story is in `stories` in `status.json`, with the number of its issue. A story has no title there.
+
+| Story is | Requests |
+| --- | --- |
+| `ready`, `waiting` (for an earlier story of its epic) | `publish`, as in `Do publish on story 2.1 of owner/name, seen ready.` |
+| `detail` (needs its own file), `published`, `progress`, `review`, `done`, `check` | Nothing |
+
+`publish-stories` creates the issues of the next ready story of every epic, as in `Do publish-stories on owner/name.` Both need the button, which lists the titles and labels. **Ask Duet to use these requests, not to write the issues itself:** BranchValet copies the text without a model, and only finds the issues that it created.
 
 The tables show what usually fits. The console decides, because a busy agent, a pause or a missing review also counts.
 

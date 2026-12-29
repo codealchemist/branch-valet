@@ -125,7 +125,7 @@ test('the issue names its story and commit, and the same story always gives the 
   const item={number:'2.1',epic:'2',title:'T',body:'Text.',path:'docs/my plan/epics.md'},issue=storyIssue(item,{...from,epic:'Summit video',depends:12});
   assert.equal(issue.body,'<!-- branch-valet:story v1 story=2.1 path=docs/my%20plan/epics.md commit='+from.commit+' -->\n'+
     '> Generated from [story 2.1](https://github.com/o/r/blob/'+from.commit+'/docs/my%20plan/epics.md) in `docs/my plan/epics.md`, epic 2: Summit video.\n'+
-    '> Do not edit it here. Change the story, and BranchValet updates this issue.\n\nText.\n\nDepends on #12\n');
+    '> Do not edit it here. Change the story instead.\n\nText.\n\nDepends on #12\n');
   assert.deepEqual(storyIssue(item,{...from,epic:'Summit video',depends:12}),issue);
   assert.equal(issue.problem,'');
   assert.match(storyIssue({...item,body:'x'.repeat(BODY_LIMIT)},from).problem,/Split the story/);

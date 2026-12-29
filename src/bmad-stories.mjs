@@ -123,7 +123,7 @@ export function readStories({epics=[],files=[],sprint=''}){
       story.after=before?.number||'';
       story.state=wrong?'check':story.status==='backlog'||!story.detailed&&story.status==='ready-for-dev'?'detail'
         :story.status==='ready-for-dev'?(before?'waiting':'ready'):{'in-progress':'progress',review:'review',done:'done'}[story.status];
-      if(!before&&story.state!=='done')before=story;
+      if(story.state!=='done')before=story;
     }
   }
   return {epics:all,problems};
@@ -159,7 +159,7 @@ export function storyIssue(story,{repo,commit,epic='',depends}){
   const text=prose(story.body,part=>quiet(links(part,from))).replace(/\n{3,}/g,'\n\n').trim();
   const body=['<!-- branch-valet:story v1 story='+story.number+' path='+encode(story.path)+' commit='+commit+' -->\n'+
     '> Generated from [story '+story.number+']('+url+') in `'+story.path.replaceAll('`','')+'`, epic '+story.epic+(epic?': '+quiet(epic):'')+'.\n'+
-    '> Do not edit it here. Change the story, and BranchValet updates this issue.',text,...(depends?['Depends on #'+depends]:[])].join('\n\n')+'\n';
+    '> Do not edit it here. Change the story instead.',text,...(depends?['Depends on #'+depends]:[])].join('\n\n')+'\n';
   return {title:story.title,body,problem:body.length>BODY_LIMIT?'The text has '+body.length.toLocaleString('en-US')+' characters, and agents only get '+BODY_LIMIT.toLocaleString('en-US')+'. Split the story.':''};
 }
 

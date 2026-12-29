@@ -2,7 +2,12 @@
 
 A project can plan its work with [BMAD](https://github.com/bmad-code-org/BMAD-METHOD) and let BranchValet's agents do it. BMAD is optional. Without it, everything works as described in [creating issues](new-issues.md).
 
-**For now, BranchValet only shows how each story would look as a GitHub issue.** It does not create or change issues from stories yet.
+1. Create the stories with BMAD, for example from Claude Duet, one file for each story, and open a pull request with them.
+2. Read them and merge the pull request.
+3. [Create the issues](#create-the-issues) of the ready ones, in the console or from Duet.
+4. The agents work on them like on any other issue.
+
+**For now, what follows is by hand.** BranchValet does not change an issue after it creates it. When a story is done, update its status in the repository and add `status:ready` to the issue of the next one.
 
 ## See the stories
 
@@ -24,9 +29,32 @@ The stories come from GitHub: the default branch, or the pull request that you n
 | in progress, in review, done | What the story's file or `sprint-status.yaml` says |
 | check it | Something does not fit, such as two files for one story, or a different status in each place |
 
+## Create the issues
+
+The project has to [say that it plans with BMAD](#say-where-the-plan-is). The Issues console then has a fourth view, **Stories**, on **4**. It lists the stories of the default branch by epic, with their state and their issue, and shows the exact text below. It reads GitHub again every 5 minutes, and with **r**.
+
+| Key | What it does |
+| --- | --- |
+| **Space** | Selects a story, or takes it off the selection |
+| **p** | Creates the issues of the selected stories, or of the one under the cursor. It first shows the titles and labels and asks |
+| **o** | Opens the issue on GitHub, or the story if it has none |
+| **U** | Decides on private data that held back an issue |
+
+- **Only stories with their own file and `Status: ready-for-dev` can be published.**
+- **Only the next story of each epic gets `status:ready`.** The others have no label, and their text ends with "Depends on #" and the issue before them. With [Auto Send](../README.md) on, an agent starts on what has `status:ready`.
+- **No agent label.** Agent Routing chooses the agent and the level.
+- **In order.** A story cannot be published before the one that comes first in its epic.
+- **Private data is checked first**, as in every issue that BranchValet creates. If you reject a finding, no issue is created: correct the story in its file.
+- **Never twice.** The first line of the issue is hidden and names the story. BranchValet looks for it in all issues, open and closed, right before it creates one, so an interrupted run can be repeated. To publish a story again, close its issue and delete that line. Only issues by people who [can take part](security-architecture.md#who-can-take-part) count.
+- **If two people publish the same story in the same second**, both issues can be created. The story then shows "Check it".
+
+From Duet, ask it to publish the ready stories. It needs [the session](duet-connection.md#turn-on-the-session), an open Issues console and [the button](duet-connection.md#the-confirmation-button).
+
+A story whose text changed after its issue was created shows "Issue differs from the story", and so does an issue that somebody edited.
+
 ## Say where the plan is
 
-BranchValet looks for the files by itself. When it finds them, it prints the setting that names them. Add it to `.branch-valet/config.json`, next to the other [shared settings](settings.md#shared-settings):
+The commands above look for the files by themselves. The view needs this setting. `branch-valet stories` prints the one for your project when it finds the files. Add it to `.branch-valet/config.json`, next to the other [shared settings](settings.md#shared-settings), and open the console again:
 
 ```json
 {

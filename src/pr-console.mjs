@@ -1203,7 +1203,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         block(pr,'review',assigned[0]||'claude')||'Reviewer unavailable.');
     }
     if(k==='\t'||k==='\x1b[Z'){s.row=(s.row+(k==='\t'?1:rows.length-1))%rows.length;s.column=0;paint();return;}
-    if(/^[123]$/.test(k)&&embed?.move&&listed()&&!s.menus.length)return embed.move(k);
+    if(/^[1234]$/.test(k)&&embed?.move&&listed()&&!s.menus.length)return embed.move(k);
     if(k==='J'&&embed?.header&&!s.overlay&&!s.menus.length&&!fileView())return showJobs();
     if(k==='g'&&!single&&!rows.flat().some(item=>item.key==='g'))return embed?.jump?embed.jump():jump();
     const row=rows[s.row]||rows[0];
@@ -1246,7 +1246,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     });
     const actions=actionLines(buttonRows,width,height,measure);
     const files=fileView();
-    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):!listed()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay.flow?'f/Esc close flow':'Esc back'):reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):s.overlay?'↑↓ PR   ←→ move   Enter select   z read   Space/PgDn PgUp page   f full screen   Esc close flow':listHelp('PR',{views:Boolean(embed?.move),submenu:Boolean(s.menus.length)}),width),
+    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...(status?[shorten(local.map(summary).join('   |   '),width)]:[]),...actions,shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):!listed()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay.flow?'f/Esc close flow':'Esc back'):reading()?'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):s.overlay?'↑↓ PR   ←→ move   Enter select   z read   Space/PgDn PgUp page   f full screen   Esc close flow':listHelp('PR',{views:embed?.move&&(embed.header?.().tabs?.items.length||true),submenu:Boolean(s.menus.length)}),width),
       ...(work.leaving?[shorten(quitNotice(pullJobs(holding(s.busy)),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
       field(s.message||(embed?'':notice),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;

@@ -89,9 +89,9 @@ export function actionLines(groups,width,height,measure){
   return wrapped.length<=Math.max(groups.length,Math.floor(height/4))?wrapped:groups.map(({buttons,index})=>fitButtons(buttons,index,width,measure));
 }
 
-// The keys under the menu of a list, the same in the three views. The first line of the
+// The keys under the menu of a list, the same in every view. views: how many there are. The first line of the
 // screen has the numbers of the views, so the menus never repeat them as buttons.
-export const listHelp=(item,{views=true,submenu=false}={})=>'↑↓ '+item+'   Tab rows   ←→ move   Enter select   '+(submenu?'':'z read   ')+'PgUp/PgDn scroll'+(views&&!submenu?'   1 2 3 views':'')+(submenu?'   Esc back':'');
+export const listHelp=(item,{views=true,submenu=false}={})=>'↑↓ '+item+'   Tab rows   ←→ move   Enter select   '+(submenu?'':'z read   ')+'PgUp/PgDn scroll'+(views&&!submenu?'   '+(views===4?'1 2 3 4':'1 2 3')+' views':'')+(submenu?'   Esc back':'');
 
 // Restore the footer palette after each individually styled button.
 export function footerRow(line,width,bottom=false){
