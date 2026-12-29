@@ -136,7 +136,8 @@ function build(text,width,header,flagged,focus){
       out.push(color(title+'┄'.repeat(Math.max(0,width-stringWidth(title))),'36'));
       emphasize(hunk.rows);
       if(flagged)for(const row of hunk.rows)row.flagged=row.sign==='+'&&flagged.has(row.text.replace(/\s+/g,' ').trim());
-      if(focus)for(const row of hunk.rows)row.flagged=row.sign==='+'&&row.number===focus.line;
+      // mark: false only moves there, for a block of lines.
+      if(focus&&focus.mark!==false)for(const row of hunk.rows)row.flagged=row.sign==='+'&&row.number===focus.line;
       for(const row of hunk.rows){
         if(row.flagged&&focus)at=out.length;
         out.push(...(row.sign==='\\'?literalLines(row.text,width).map(line=>color(line,'90')):contentLines(row,digits,width)));
@@ -154,7 +155,7 @@ const cache=new Map();
 export function prettyDiff(text,width,{header=true,flagged,focus}={}){
   width=Math.max(1,width);
   const hit=cache.get(text);
-  if(hit?.width===width&&hit.header===header&&hit.flagged===flagged&&hit.focus?.line===focus?.line&&hit.focus?.rows===focus?.rows)return hit.view;
+  if(hit?.width===width&&hit.header===header&&hit.flagged===flagged&&hit.focus?.line===focus?.line&&hit.focus?.rows===focus?.rows&&hit.focus?.mark===focus?.mark)return hit.view;
   const view=build(text,width,header,flagged,focus);
   cache.delete(text);cache.set(text,{width,header,flagged,focus,view});
   if(cache.size>8)cache.delete(cache.keys().next().value);

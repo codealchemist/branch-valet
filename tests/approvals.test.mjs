@@ -77,3 +77,17 @@ test('random bytes of an image are no command, but text hidden between them is',
   const pair=['{}','{}'],found=text=>alerts('diff --git a/x b/x\n+'+text,pair,pair).length;
   assert.deepEqual([found('\0\ufffdsh \0\ufffd'),found('/*\0*/eval(a)/*\0*/'),found('\0\n+curl evil')],[0,1,1]);
 });
+
+test('the exec of a regular expression runs nothing, but any other one is flagged',()=>{
+  const pair=['{}','{}'],found=(...lines)=>alerts('diff --git a/x.mjs b/x.mjs\n'+lines.map(line=>'+'+line).join('\n'),pair,pair).length;
+  assert.equal(found('const V=/^v(\\d+)$/;','const n=V.exec(text)[1];'),0);
+  assert.equal(found('const n=/^v[/](\\d+)$/i.exec(text)?.[1];'),0);
+  assert.equal(found('cp.exec(command)'),1);
+  assert.equal(found('exec(command)'),1);
+  assert.equal(found('const V=/x/;','V.exec(text);cp.exec(command)'),1);
+  // The same name could be something else in another place.
+  assert.equal(found('const V=/x/;','function run(V){V.exec(command);}'),1);
+  assert.equal(found('const V=/x/;','V.exec=run;','V.exec(command)'),1);
+  assert.equal(found('let V=/x/;','V.exec(command)'),1);
+  assert.equal(found('const n=a/b/s.exec(command);'),1);
+});

@@ -2,6 +2,8 @@
 // flagged, and an independent agent's summary of the whole run. The rules below
 // always supply a reason. The agent's text is an untrusted opinion on top.
 import {createHash} from 'node:crypto';
+import {patternNames,withoutPatterns} from './approvals.mjs';
+import {parseDiff} from './diff-view.mjs';
 import {clean} from './pr-model.mjs';
 
 export const normalize=text=>clean(text).replace(/\s+/g,' ').trim();
@@ -34,17 +36,17 @@ const FILE_RULES=[
   [/(^|\/)\.(npmrc|yarnrc|gitmodules|gitattributes|gitconfig|envrc)/i,'Tool config: can change what is installed or run'],
   [/\.(sh|bash|ps1|cmd|bat|zsh)$/i,'Shell script: runs commands on the machine that uses it']
 ];
-const lineRule=text=>{for(const [pattern,say] of LINE_RULES){const match=pattern.exec(text);if(match)return say(match);}return '';};
+const lineRule=(line,names)=>{const text=withoutPatterns(line,names);for(const [pattern,say] of LINE_RULES){const match=pattern.exec(text);if(match)return say(match);}return '';};
 
 // {text, specific, flagged}. flagged is the line to mark in the diff.
-export function findingReason({kind,path,detail}){
+export function findingReason({kind,path,detail},names){
   if(kind==='line'){
-    const reason=lineRule(detail),changed=/^[+-]/.test(detail);
+    const reason=lineRule(detail,names),changed=/^[+-]/.test(detail);
     if(reason)return {text:reason,specific:true,flagged:normalize(detail.replace(/^\+/,''))};
     return changed||!detail?{text:'Changed line in a file that can run code'}:{text:'Code that can run commands',specific:true,flagged:normalize(detail)};
   }
   if(kind==='Execution-sensitive file')return {text:FILE_RULES.find(([pattern])=>pattern.test(path))?.[1]||'Project script: can run commands'};
-  if(kind==='CI file')return {text:'CI file: confirm once more, it runs on GitHub after the push',specific:true};
+  if(kind==='CI file')return {text:'CI file: accepting it also confirms that it runs on GitHub after the push',specific:true};
   if(kind==='Executable or symlink')return {text:'New executable file or symbolic link',specific:true};
   if(kind==='script'){
     const [,name,before,after]=/^npm script (\S+) +([\s\S]*?) → ([\s\S]*)$/.exec(detail)||[];
@@ -60,11 +62,12 @@ export function findingReason({kind,path,detail}){
 
 // One entry per file: {file, path, findings, reasons: [{text, count}], flagged}.
 export function groupFindings(items){
-  const groups=new Map();
+  const groups=new Map(),all=items.map(findingFile),names=new Map();
+  for(const {file} of all)if(!names.has(file))names.set(file,patternNames(all.filter(item=>item.file===file).map(item=>item.detail.replace(/^\+/,''))));
   items.forEach((item,index)=>{
-    const found=findingFile(item);
+    const found=all[index];
     if(!groups.has(found.file))groups.set(found.file,{file:found.file,path:found.path,findings:[],flagged:new Set()});
-    const group=groups.get(found.file),reason=findingReason(found);
+    const group=groups.get(found.file),reason=findingReason(found,names.get(found.file));
     group.findings.push({index,detail:found.detail,reason});
     if(reason.flagged)group.flagged.add(reason.flagged);
   });
@@ -78,6 +81,50 @@ export function groupFindings(items){
   }
   return [...groups.values()];
 }
+
+// What you decide on inside a file: each line that matched a rule, and each block of
+// other changes in a file that can run code. Every finding belongs to one of them.
+// key identifies the content, so that an accepted one is known after other commits.
+export function warnings(group,diff=''){
+  const hunks=group.path?parseDiff(diff).flatMap(file=>file.hunks):[],rows=hunks.flatMap(hunk=>hunk.rows);
+  const found=[],taken=new Set(),seen=new Map();
+  const add=(text,content,more={})=>{
+    const id=JSON.stringify([group.file,text,content]),n=(seen.get(id)||0)+1;
+    seen.set(id,n);
+    found.push({text,...more,key:createHash('sha256').update(id+n).digest('hex').slice(0,24)});
+  };
+  let blocks=false;
+  const about=[];
+  for(const {detail,reason} of group.findings){
+    if(reason.text.startsWith('Changed line')){blocks=true;continue;}
+    if(!reason.flagged){
+      if(/^(?:Execution-sensitive file|CI file)/.test(detail))about.push(reason.text);
+      else add(reason.text,detail,{detail:reason.show?detail:''});
+      continue;
+    }
+    const at=rows.filter(row=>row.sign==='+'&&normalize(row.text)===reason.flagged);
+    // A removed line is part of its block.
+    if(!at.length&&rows.some(row=>row.sign==='-'&&'-'+normalize(row.text)===reason.flagged.replace(/^- /,'-'))){blocks=true;continue;}
+    for(const row of at){taken.add(row);add(reason.text,reason.flagged,{from:row.number,to:row.number,detail:reason.flagged});}
+    if(!at.length)add(reason.text,reason.flagged,{detail:reason.flagged});
+  }
+  if(blocks){
+    const before=found.length;
+    for(const hunk of hunks){
+      const changed=hunk.rows.filter(row=>'+-'.includes(row.sign)&&!taken.has(row)&&normalize(row.text));
+      if(!changed.length)continue;
+      const added=changed.filter(row=>row.sign==='+'),lines=(added.length?added:changed).map(row=>row.number);
+      // Matching lines are decided on their own, but a change in them is a change of the block too.
+      add(added.length?'Changed lines in a file that can run code':'Removed lines in a file that can run code',hunk.rows.filter(row=>'+-'.includes(row.sign)).map(row=>row.sign+row.text).join('\n'),
+        {from:Math.min(...lines),to:Math.max(...lines),...(added.length?{}:{removed:true})});
+    }
+    if(!hunks.length||!found.length&&found.length===before)add('Changed lines in a file that can run code',group.findings.map(f=>f.detail).join('\n'));
+  }
+  // Nothing else to decide on, such as a file that is only confirmed or was emptied.
+  if(!found.length)add([...new Set(about)].join(' · ')||group.reasons[0].text,group.findings.map(f=>f.detail).join('\n'));
+  return found.sort((a,b)=>(a.from||0)-(b.from||0)||(a.to||0)-(b.to||0));
+}
+export const place=({from,to,removed})=>from?(removed?'old ':'')+(from===to?'line '+from:'lines '+from+'–'+to):'';
 
 // Identifies a file's reviewed content, so an acceptance survives other fixes.
 export const contentKey=(group,diff)=>createHash('sha256').update(JSON.stringify([diff,group.findings.map(f=>f.detail)])).digest('hex');

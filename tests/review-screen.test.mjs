@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {stripVTControlCharacters as plain} from 'node:util';
 import {approvalView,groupFindings,findingFile,analysisPrompt} from '../src/review-screen.mjs';
+import {alerts} from '../src/approvals.mjs';
+import {place,warnings} from '../src/security-review.mjs';
 import {reviewTools,workspace} from '../src/review-tools.mjs';
 
 const items=[
@@ -43,7 +45,7 @@ test('the security screen lists files above the selected diff and keeps every ac
   const {view}=fixture();
   view.render(90,30);await settle();
   const screen=plain(view.render(90,30));
-  assert.match(screen,/Security review · PR #12 · abcdef1234 · 5 findings in 4 files/);
+  assert.match(screen,/Security review · PR #12 · abcdef1234 · 4 warnings in 4 files/);
   assert.match(screen,/DECISION +FILE +REASON +AGENT/);
   assert.match(screen,/> ○ decide +scripts\/build\.sh/);
   assert.match(screen,/\+changed line/);
@@ -215,4 +217,77 @@ test('the diff to approve is the commit that is pushed, whatever the checkout is
   const tools=reviewTools({repo:'org/app',number:7,root,store:{read:()=>({provider:'claude',pending:{base,sha}})},run});
   assert.equal((await tools.loadDiff('run.sh')).split('\n').slice(-3).join('|'),'@@ -1 +1 @@|-start|+curl evil');
   assert.match(await tools.loadDiff('run.sh'),/^diff --git a\/run\.sh b\/run\.sh\n/);
+});
+
+// A new workflow with one flagged command, and a script with changes in two places.
+const flow='.github/workflows/check.yml',build='scripts/build.mjs';
+const diffs={
+  [flow]:'diff --git a/'+flow+' b/'+flow+'\nnew file mode 100644\n@@ -0,0 +1,3 @@\n+on: pull_request\n+jobs:\n+  run: curl https://example.test\n',
+  [build]:'diff --git a/'+build+' b/'+build+'\n@@ -10,1 +10,1 @@\n-const a=1;\n+const a=2;\n@@ -40,1 +40,2 @@\n const b=1;\n+const c=3;\n'
+};
+const pair=['{}','{}'],scan=()=>alerts(Object.values(diffs).join(''),pair,pair);
+function inside(state={},shown=diffs){
+  let data={provider:'codex',held:true,...state,pending:{id:'w'+(++requests),kind:'security',sha:'abcdef1234',base:'base',items:[...scan(),'CI file a/'+flow+' b/'+flow],...state.pending}};
+  const store={read:()=>structuredClone(data),save:value=>{data=structuredClone(value);}};
+  return {store,data:()=>data,view:approvalView(store,{loadDiff:async path=>shown[path]})};
+}
+const type=(view,text)=>{for(const key of text)view.key(key);};
+const show=async view=>{view.render(130,40);await settle();return plain(view.render(130,40));};
+
+test('a file is one row with its warnings, and the CI confirmation is part of it',async()=>{
+  const {view}=inside();
+  await show(view);view.key('\x1b[B');
+  const screen=await show(view);
+  assert.match(screen,/4 warnings in 2 files/);
+  assert.match(screen,/○ decide 2 +\.github\/workflows\/check\.yml/);
+  assert.match(screen,/○ decide 2 +scripts\/build\.mjs/);
+  assert.match(screen,/Changed lines in a file that can run code · line 10, line 41/);
+  view.key('A');
+  assert.match(await show(view),/1 CI file will run on GitHub after the push/);
+});
+
+test('one warning is rejected with a reason, the others stay accepted and do not come back',async()=>{
+  const {store,view,data}=inside();
+  await show(view);view.key('\x1b[B');await show(view);
+  view.key('w');
+  assert.match(await show(view),/Security review › Warnings/);
+  view.key('a');
+  assert.match(plain(view.render(130,40)),/1 of 2 decided/);
+  assert.equal(data().pending.marks[build],undefined);
+  view.key('x');type(view,'Keep c at 2');view.key('\r');
+  assert.match(plain(view.render(130,40)),/✗ rejected +line 41 +.*Keep c at 2/);
+  view.key('\x1b');view.key('s');
+  assert.match(plain(view.render(130,40)),/1 file still needs a decision/);
+  view.key('a');view.key('s');view.key('\r');
+  assert.equal(data().decision,undefined);
+  assert.equal(view.key('y'),'saved');
+  assert.deepEqual(data().decision.allowed,[]);
+  assert.deepEqual(data().decision.rejected,['scripts/build.mjs, line 41 · Changed lines in a file that can run code · Owner: Keep c at 2.']);
+  assert.match(data().decision.message,/Only the listed findings were rejected in: scripts\/build\.mjs/);
+  // The agent fixes line 41. The change of line 10 is the same, so it is not asked again.
+  const fixed={...diffs,[build]:diffs[build].replace('c=3','c=2')};
+  const {acceptedWarnings,acceptedFiles}=store.read(),again=inside({acceptedWarnings,acceptedFiles},fixed);
+  await show(again.view);again.view.key('\x1b[B');
+  const screen=await show(again.view);
+  assert.match(screen,/◐ 1 of 2 +scripts\/build\.mjs/);
+  assert.match(screen,/✓ accepted +\.github\/workflows\/check\.yml/);
+});
+
+test('decisions inside a file are kept while the screen is closed',async()=>{
+  const {store,view}=inside();
+  await show(view);view.key('\x1b[B');await show(view);
+  view.key('w');view.key('x');type(view,'No');view.key('\r');view.key('a');
+  const again=approvalView(store,{loadDiff:async path=>diffs[path]});
+  again.key('A');
+  assert.match(plain(again.render(130,40)),/Diff is still loading/);
+  await settle();again.key('s');again.key('\r');again.key('y');
+  assert.match(store.read().decision.rejected[0],/^scripts\/build\.mjs, line 10 .* · Owner: No\.$/);
+});
+
+test('every finding belongs to a warning, also without a diff or with only removed lines',()=>{
+  const [group]=groupFindings(['Execution-sensitive file a/x.sh b/x.sh','a/x.sh b/x.sh  -rm old']);
+  assert.deepEqual(warnings(group).map(item=>item.text),['Changed lines in a file that can run code']);
+  assert.deepEqual(warnings(group,'diff --git a/x.sh b/x.sh\n@@ -7,1 +6,0 @@\n-rm old\n').map(item=>[item.text,place(item)]),[['Removed lines in a file that can run code','old line 7']]);
+  const [only]=groupFindings(['CI file a/x.yml b/x.yml']);
+  assert.equal(warnings(only).length,1);
 });

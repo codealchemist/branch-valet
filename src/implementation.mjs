@@ -140,13 +140,12 @@ async function checkChange(sha,state,stage,submission){
   stage('Security scan · inspecting changes and Git hooks');
   const findings=await scanRange(base,sha,original,manifests,acceptedHashes(state));
   const scan=fingerprint([base,findings]);
-  if(findings.length&&scan!==state.acceptedScan)pause('security',{...context,scan},findings);
+  // CI files need a confirmation of their exact content. It is part of the same review.
+  const ci=submission?.ready?await ciFiles(sha):{};
+  const open=[...(scan!==state.acceptedScan?findings:[]),...(ci.key&&ci.key!==state.acceptedCi?ci.files.map(file=>'CI file a/'+file+' b/'+file):[])];
+  if(open.length)pause('security',{...context,scan,...(ci.key?{ci:ci.key}:{})},open);
   if(submission)await checkAudit(state,stage,context);
   if(submission?.packages)pause('dependencies',context,submission.packages);
-  // CI files get their own confirmation, after everything else is settled.
-  const ci=submission?.ready?await ciFiles(sha):{};
-  if(ci.key&&ci.key!==state.acceptedCi)pause('security',{...context,scan:state.acceptedScan,ci:ci.key},
-    ci.files.map(file=>'CI file a/'+file+' b/'+file));
 }
 // Compares the existing tests with the base branch, the pull request and what this
 // work had when the checks failed. A test that got weaker needs a reason.
@@ -306,7 +305,7 @@ const rejection=({kind,items},{allowed,rejected,message})=>{
   return kind==='security'&&!allowed.length?{kind,items:rejected||items,message}:undefined;
 };
 const rejectionText=({kind,items,message})=>oneByOne(kind)?removalInstructions(kind,items,message):
-  'Security changes declined. Fix these findings before testing or requesting packages: '+items.join(' ').slice(0,4500)+' User instructions: '+message;
+  'Security changes declined. Fix these findings before testing or requesting packages: '+items.join(' ').slice(0,12000)+' User instructions: '+message;
 // The base branch moved while finished work waited for a decision or for its tests.
 // Merges it into the work, with the agent only for conflicts. Everything the owner
 // accepted was about the code before the merge, so all of it is asked again.

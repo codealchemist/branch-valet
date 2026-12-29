@@ -1,7 +1,7 @@
 // Interactive decision screen for paused work, shared by both consoles.
 // Security reviews open with an agent's summary of the run, then list one file
 // per row with the reason it was flagged and its diff below. Each file is
-// accepted or rejected. Package requests list one package per row. Both use the
+// accepted or rejected, at once or warning by warning. Package requests list one package per row. Both use the
 // same menu buttons, footer and key bindings as the rest of the dashboard.
 import stringWidth from 'string-width';
 import {decide} from './approvals.mjs';
@@ -10,7 +10,7 @@ import {diffText,prettyDiff} from './diff-view.mjs';
 import {duration} from './flow.mjs';
 import {literalLines,markdown} from './markdown.mjs';
 import {clean,chosen as local,providerName} from './pr-model.mjs';
-import {contentKey,groupFindings,parseReview,reviewPrompt} from './security-review.mjs';
+import {contentKey,groupFindings,parseReview,place,reviewPrompt,warnings} from './security-review.mjs';
 
 export {findingFile,groupFindings} from './security-review.mjs';
 
@@ -41,19 +41,38 @@ export function analysisPrompt(target,group,diff){
 // key() returns 'saved', 'cancel' or 'discuss'. 'discuss' records a decline so
 // the console can open an edit discussion that fixes the problem in place.
 export function approvalView(store,tools={}){
-  const {pending:p,decision,provider,acceptedFiles={}}=store.read();
+  const {pending:p,decision,provider,acceptedFiles={},acceptedWarnings=[]}=store.read();
   if(!p||decision)throw Error('No undecided request.');
   const security=p.kind==='security';
   const paint=tools.paint||(()=>{});
   const target=tools.target||'this change';
   const groups=security?groupFindings(p.items):[];
   const rows=security?groups:p.items;
+  const ci=groups.filter(group=>group.findings.some(finding=>finding.detail.startsWith('CI file')));
   const selected=new Set(),remembered=new Set(),diffs=new Map(),analyses=new Map();
   const marks=new Map(Object.entries(p.marks||{}).filter(([file])=>groups.some(group=>group.file===file)));
-  let index=0,column=0,mode='list',confirm='',message='',scroll=0,menu='main',notice='',reading=false,page=8;
+  // Decisions inside a file: file → warning key → {kind, why}.
+  const flags=new Map(Object.entries(p.flags||{}).filter(([file])=>groups.some(group=>group.file===file)).map(([file,list])=>[file,new Map(Object.entries(list))]));
+  let index=0,column=0,mode='list',confirm='',message='',scroll=0,menu='main',notice='',reading=false,page=8,at=0,why='';
   let run=p.review?{...p.review}:null;
 
   const current=()=>groups[index];
+  const listed=new Map();
+  // The warnings of a file. Their lines come from its diff, once it is loaded.
+  function inside(group){
+    const text=diffs.get(group.file)?.text||'';
+    if(listed.get(group.file)?.source!==text)listed.set(group.file,{source:text,list:warnings(group,text)});
+    return listed.get(group.file).list;
+  }
+  const flagsOf=group=>flags.get(group.file)||new Map();
+  const decidedIn=group=>inside(group).filter(item=>flagsOf(group).has(item.key)).length;
+  const flaggedIn=group=>inside(group).filter(item=>flagsOf(group).get(item.key)?.kind==='rejected');
+  // A file is decided once each of its warnings is.
+  function settle(group){
+    if(decidedIn(group)<inside(group).length)marks.delete(group.file);
+    else marks.set(group.file,flaggedIn(group).length?'rejected':'accepted');
+  }
+  const draft=()=>saveDraft({marks:Object.fromEntries(marks),flags:Object.fromEntries([...flags].map(([file,list])=>[file,Object.fromEntries(list)]))});
   // One load per file. The promise is kept so analysis reuses the same diff.
   function loadDiff(group){
     if(!group?.path||!tools.loadDiff)return Promise.resolve('');
@@ -65,9 +84,19 @@ export function approvalView(store,tools={}){
         entry.key=contentKey(group,entry.text);
         // Accepted in an earlier round and unchanged since then.
         if(!marks.has(group.file)&&acceptedFiles[group.file]===entry.key){marks.set(group.file,'accepted');remembered.add(group.file);}
+        // A warning that you accepted on its own does not come back while it is the same.
+        else if(!marks.has(group.file)&&!flags.has(group.file)){
+          const known=inside(group).filter(item=>acceptedWarnings.includes(item.key));
+          if(known.length){flags.set(group.file,new Map(known.map(item=>[item.key,{kind:'accepted'}])));settle(group);}
+        }
         return entry.text;
       },
-      error=>{Object.assign(entry,{loading:false,error:clean(error.message)});return '';}
+      error=>{
+        Object.assign(entry,{loading:false,error:clean(error.message)});
+        // Without the diff nobody can tell which lines those decisions were about.
+        if(flags.delete(group.file))marks.delete(group.file);
+        return '';
+      }
     ).finally(paint);
     diffs.set(group.file,entry);
     return entry.promise;
@@ -131,7 +160,7 @@ export function approvalView(store,tools={}){
   // Marks the file and moves to the next undecided one. The same key clears it.
   function mark(kind){
     const {file}=current();
-    remembered.delete(file);notice='';
+    remembered.delete(file);flags.delete(file);notice='';
     if(marks.get(file)===kind)marks.delete(file);
     else{
       marks.set(file,kind);
@@ -139,18 +168,51 @@ export function approvalView(store,tools={}){
       if(next===undefined)notice='Every file is decided. Press s to submit.';
       else if(next!==index){index=next;scroll=0;}
     }
-    saveDraft({marks:Object.fromEntries(marks)});
+    draft();
   }
+  function openWarnings(){
+    if(diffs.get(current().file)?.loading)return note('Diff is still loading.');
+    // A decision about the whole file is the start of the one about each warning.
+    const group=current(),kind=marks.get(group.file);
+    if(kind&&!flags.has(group.file))flags.set(group.file,new Map(inside(group).map(item=>[item.key,{kind}])));
+    mode='warnings';scroll=0;column=0;notice='';
+    at=Math.max(0,inside(group).findIndex(item=>!flagsOf(group).has(item.key)));
+  }
+  function flag(kind,reason=''){
+    const group=current(),list=inside(group),{key}=list[at],own=flagsOf(group);
+    remembered.delete(group.file);flags.set(group.file,own);notice='';
+    if(own.get(key)?.kind===kind&&!reason)own.delete(key);
+    else{
+      own.set(key,{kind,...(reason?{why:reason}:{})});
+      const next=[...list.keys()].map(i=>(at+1+i)%list.length).find(i=>!own.has(list[i].key));
+      if(next===undefined)notice='Every warning of this file is decided. Esc returns to the files.';
+      else if(next!==at){at=next;scroll=0;}
+    }
+    settle(group);draft();
+  }
+  // Accepts what is still open in a file. What you rejected stays rejected.
+  function acceptOpen(group){
+    if(!flags.has(group.file))return void marks.set(group.file,'accepted');
+    for(const item of inside(group))if(!flagsOf(group).has(item.key))flagsOf(group).set(item.key,{kind:'accepted'});
+    settle(group);
+  }
+  const describe=(group,item)=>[group.file+(item.from?', '+place(item):''),item.text,item.detail&&item.detail!==item.text?item.detail.slice(0,160):'',flagsOf(group).get(item.key).why?'Owner: '+flagsOf(group).get(item.key).why:''].filter(Boolean).join(' · ')+'.';
   const instructions=()=>{
     const names=kind=>marked(kind).map(group=>group.file).join(', ');
-    const files=[names('rejected')&&'Rejected files: '+names('rejected')+'.',names('rejected')&&names('accepted')&&'Accepted files, keep as they are: '+names('accepted')+'.']
+    const partly=marked('rejected').filter(group=>flaggedIn(group).length&&flaggedIn(group).length<inside(group).length).map(group=>group.file).join(', ');
+    const files=[names('rejected')&&'Rejected files: '+names('rejected')+'.',partly&&'Only the listed findings were rejected in: '+partly+'. Keep the rest of those files.',names('rejected')&&names('accepted')&&'Accepted files, keep as they are: '+names('accepted')+'.']
       .filter(Boolean).join(' ').slice(0,1000);
     return [files,message.trim()].filter(Boolean).join(' ').slice(0,2000);
   };
   // Saves the decision, and which file contents were accepted.
   function save(allowed,text){
     const open=security&&allowed.size<p.items.length?groups.filter(group=>marks.get(group.file)!=='accepted'):[];
-    decide(store,p.id,allowed,text,open.length<groups.length?open.flatMap(group=>group.findings.map(f=>p.items[f.index])):undefined);
+    // First what you rejected on its own, with its line and your reason.
+    const own=open.flatMap(group=>flaggedIn(group).map(item=>describe(group,item)));
+    const whole=open.filter(group=>!flaggedIn(group).length||!marks.has(group.file)).flatMap(group=>group.findings.map(f=>p.items[f.index]));
+    const kept=groups.flatMap(group=>inside(group).filter(item=>flagsOf(group).get(item.key)?.kind==='accepted').map(item=>item.key));
+    decide(store,p.id,allowed,text,own.length||open.length<groups.length?[...own,...whole]:undefined);
+    if(kept.length){const state=store.read();state.acceptedWarnings=[...new Set([...(state.acceptedWarnings||[]),...kept])].slice(-1000);store.save(state);}
     const keys=marked('accepted').map(group=>[group.file,diffs.get(group.file)?.key]).filter(([,key])=>key);
     if(!keys.length)return;
     const state=store.read();
@@ -164,12 +226,16 @@ export function approvalView(store,tools={}){
     askConfirm('approve');
   }
   function acceptRest(){
-    for(const group of undecided())marks.set(group.file,'accepted');
-    saveDraft({marks:Object.fromEntries(marks)});
+    for(const group of undecided())acceptOpen(group);
+    draft();
     submit();
   }
   // Every file needs a decision. One rejected file sends the change back.
   function submit(){
+    if(groups.some(group=>flags.has(group.file)&&group.path&&tools.loadDiff&&!diffs.get(group.file)?.text)){
+      for(const group of groups)if(flags.has(group.file))loadDiff(group);
+      return note('Diff is still loading. Press s again in a moment.');
+    }
     const open=undecided();
     if(open.length){
       index=groups.indexOf(open[0]);scroll=0;
@@ -199,6 +265,17 @@ export function approvalView(store,tools={}){
       }},
       {shortcut:'Esc',label:'Back',action:()=>{mode='list';column=0;notice='';}}
     ];
+    if(mode==='why')return [];
+    if(mode==='warnings'){
+      const kind=flagsOf(current()).get(inside(current())[at].key)?.kind;
+      return [
+        {shortcut:'a',label:kind==='accepted'?'Clear accept':'Accept warning',action:()=>flag('accepted')},
+        {shortcut:'x',label:kind==='rejected'?'Clear reject':'Reject warning',action:()=>{if(kind==='rejected')flag('rejected');else{mode='why';why='';notice='';}}},
+        {shortcut:'A',label:'Accept rest of the file',action:()=>{flags.set(current().file,flagsOf(current()));acceptOpen(current());draft();mode='list';scroll=0;column=0;}},
+        ...sublimeButton(current()),
+        {shortcut:'Esc',label:'Back to files',action:()=>{mode='list';scroll=0;column=0;notice='';}}
+      ];
+    }
     if(mode==='viewer')return [
       ...sublimeButton(current()),
       {shortcut:'Esc',label:'Back',action:()=>{mode='list';scroll=0;column=0;}}
@@ -220,6 +297,7 @@ export function approvalView(store,tools={}){
       {shortcut:'v',label:'View diff',action:()=>{mode='viewer';scroll=0;column=0;}},
       {shortcut:'a',label:decided==='accepted'?'Clear accept':'Accept file',action:()=>mark('accepted')},
       {shortcut:'x',label:decided==='rejected'?'Clear reject':'Reject file',action:()=>mark('rejected')},
+      ...(inside(file).length>1?[{shortcut:'w',label:'Decide '+inside(file).length+' warnings',action:openWarnings}]:[]),
       {shortcut:'s',label:'Submit',action:submit},
       {shortcut:'A',label:undecided().length===groups.length?'Accept all':'Accept rest',action:acceptRest},
       {shortcut:'\t',key:'Tab',label:reading?'Choose file':'Read diff',action:()=>{reading=!reading;}},
@@ -252,7 +330,22 @@ export function approvalView(store,tools={}){
     const group=current(),out=[];
     const diff=diffs.get(group.file),opinion=run?.files?.[group.file];
     out.push(color('Why it was flagged','1;36'));
-    for(const reason of group.reasons)out.push(...literalLines('• '+reason.text+(reason.count>1?' · '+count(reason.count,'time'):''),cells));
+    if(mode==='warnings'||mode==='why'){
+      const item=inside(group)[at],reason=flagsOf(group).get(item.key)?.why;
+      out.push(...literalLines('• '+item.text+(item.from?' · '+place(item):''),cells));
+      if(item.detail)out.push(...literalLines('  '+item.detail,cells).map(line=>color(line,'90')));
+      if(reason)out.push(...literalLines('Your reason: '+reason,cells).map(line=>color(line,'31')));
+      if(!group.path||!item.from||!diff?.text)return out;
+      const focus=item.removed?undefined:{line:item.from,rows:Math.max(6,item.to-item.from+3),mark:Boolean(item.detail)};
+      return [...out,'',...prettyDiff(diff.text,cells,{header:false,flagged:group.flagged,focus}).lines];
+    }
+    // Each reason once, with the places where it applies.
+    const facts=group.reasons.filter(reason=>!inside(group).some(item=>item.text===reason.text)&&!reason.text.startsWith('Changed line'));
+    for(const reason of facts)out.push(...literalLines('• '+reason.text,cells));
+    for(const text of new Set(inside(group).map(item=>item.text))){
+      const places=inside(group).filter(item=>item.text===text&&item.from);
+      if(!facts.some(reason=>reason.text===text))out.push(...literalLines('• '+text+(places.length?' · '+places.slice(0,8).map(place).join(', ')+(places.length>8?' and '+(places.length-8)+' more':''):''),cells));
+    }
     // The diff marks the matching lines. Without a diff, list them here.
     for(const finding of group.findings)if(finding.reason.show||!group.path||diff?.error)out.push(...literalLines('  '+finding.detail,cells).map(line=>color(line,'90')));
     if(remembered.has(group.file))out.push(color('You accepted this file earlier and it has not changed.','32'));
@@ -273,14 +366,16 @@ export function approvalView(store,tools={}){
     const items=buttons();
     column=Math.min(column,items.length-1);
     const rendered=items.map((item,i)=>menuButton({shortcut:item.key||item.shortcut,label:item.label},i===column));
-    const hint=mode==='note'?(security?'Optional: ':'')+'Type instructions for '+provider+' · Enter continue · Esc cancel':
+    const hint=mode==='why'?'Type what is wrong, for '+provider+' · Enter reject · Esc cancel':
+      mode==='warnings'?'↑↓ warning   Wheel or PgUp/PgDn scroll   ←→ move   Enter select   Esc files':
+      mode==='note'?(security?'Optional: ':'')+'Type instructions for '+provider+' · Enter continue · Esc cancel':
       mode==='confirm'?'y confirm · Esc back':
       mode==='viewer'||reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Esc '+(mode==='viewer'?'back':'choose file'):
       '↑↓ '+(security?'file   Tab read diff':'package')+'   Wheel scroll   ←→ move   Enter select   PgUp/PgDn details   Esc decide later';
-    const status=mode==='note'?'Instructions › '+message.slice(-Math.max(1,cells-20))+'█':
-      notice||(mode==='confirm'?(confirm==='approve'?'Accept '+(security?'all findings':'all packages')+' for '+p.sha.slice(0,10)+'.':
-        'Send back to '+provider+' · '+instructions().slice(0,cells-20)):security?marked('accepted').length+' accepted · '+marked('rejected').length+' rejected · '+undecided().length+' to decide':selected.size+' of '+p.items.length+' packages selected');
-    const path=[security?'Security review':'Package approval',...(menu==='analyze'?['Ask agent']:[]),...(mode==='viewer'?['Diff']:[])];
+    const status=mode==='why'?'Optional reason › '+why.slice(-Math.max(1,cells-22))+'█':mode==='note'?'Instructions › '+message.slice(-Math.max(1,cells-20))+'█':
+      notice||(mode==='confirm'?(confirm==='approve'?'Accept '+(security?'all findings':'all packages')+' for '+p.sha.slice(0,10)+'.'+(ci.length?' '+count(ci.length,'CI file')+' will run on GitHub after the push.':''):
+        'Send back to '+provider+' · '+instructions().slice(0,cells-20)):mode==='warnings'?decidedIn(current())+' of '+inside(current()).length+' decided · '+flaggedIn(current()).length+' rejected':security?marked('accepted').length+' accepted · '+marked('rejected').length+' rejected · '+undecided().length+' to decide':selected.size+' of '+p.items.length+' packages selected');
+    const path=[security?'Security review':'Package approval',...(menu==='analyze'?['Ask agent']:[]),...(mode==='viewer'?['Diff']:[]),...(['warnings','why'].includes(mode)?['Warnings']:[])];
     // Wrap buttons onto extra rows so every decision stays visible.
     const rowsOfButtons=wrapButtons(rendered,cells,stringWidth);
     return [menuDivider(cells,path),...rowsOfButtons,hint,status]
@@ -300,41 +395,47 @@ export function approvalView(store,tools={}){
   function fileColumns(cells){
     const agent=tools.analyze&&cells>=80?15:0;
     const file=Math.max(10,Math.min(Math.floor(cells*0.36),Math.max(...groups.map(group=>stringWidth(group.file)))));
-    return {file,agent,reason:Math.max(8,cells-14-file-2-agent)};
+    return {file,agent,reason:Math.max(8,cells-15-file-2-agent)};
   }
   const fileRow=(cells,[state,file,reason,agent])=>{
     const size=fileColumns(cells);
-    return pad(state,12)+pad(tail(file,size.file),size.file+2)+pad(reason,size.reason-1)+' '+(size.agent?pad(agent,size.agent):'');
+    return pad(state,13)+pad(tail(file,size.file),size.file+2)+pad(reason,size.reason-1)+' '+(size.agent?pad(agent,size.agent):'');
   };
+  function warningText(cells,group,item){
+    const mark=flagsOf(group).get(item.key),state={accepted:'✓ accepted',rejected:'✗ rejected'}[mark?.kind]||'○ decide';
+    return pad(state,13)+pad(place(item)||'—',18)+pad(item.text+(mark?.why?' · '+mark.why:item.detail?' · '+item.detail:''),Math.max(8,cells-31));
+  }
   function fileText(cells,group){
-    const state={accepted:'✓ accepted',rejected:'✗ rejected'}[marks.get(group.file)]||'○ decide';
+    const state={accepted:'✓ accepted',rejected:'✗ rejected'}[marks.get(group.file)]||(decidedIn(group)?'◐ '+decidedIn(group)+' of '+inside(group).length:'○ decide'+(inside(group).length>1?' '+inside(group).length:''));
     const opinion=run?.files?.[group.file],own=analyses.get(group.file);
     const reason=opinion?.reason||group.reasons[0].text+(group.reasons.length>1?' · +'+(group.reasons.length-1)+' more':'');
     return fileRow(cells,[state,group.file,reason,run?.running||own?.running?loadingFrame():opinion?.verdict||(own?.text?'analyzed':'—')]);
   }
 
+  for(const group of groups)if(flags.has(group.file))loadDiff(group);
   return {
     provider,
     running:()=>Boolean(run?.running)||[...analyses.values()].some(a=>a.running)||[...diffs.values()].some(d=>d.loading),
     render(cells,height){
       cells=Math.max(10,cells);height=Math.max(6,height);
       if(security){loadDiff(current());if(!run)startReview();}
-      const title=security?'Security review · '+target+' · '+p.sha.slice(0,10)+' · '+count(p.items.length,'finding')+' in '+count(groups.length,'file'):
+      const title=security?'Security review · '+target+' · '+p.sha.slice(0,10)+' · '+count(groups.reduce((n,group)=>n+inside(group).length,0),'warning')+' in '+count(groups.length,'file'):
         'Package approval · '+target+' · '+p.sha.slice(0,10)+' · '+count(p.items.length,'request');
       const out=[color(fit(title,cells),'1;36')];
       if(p.comparison)out.push(color(fit('Compared with base '+String(p.base||'').slice(0,10)+' · '+clean(p.comparison).replace(/\s+/g,' '),cells),'90'));
+      const own=['warnings','why'].includes(mode),table=own?inside(current()):rows,chosen=own?at:index;
       if(security&&mode!=='viewer')out.push(...reviewLines(cells,height));
       const bottom=footer(cells);
       const space=height-out.length-bottom.length;
-      const listHeight=mode==='viewer'?0:Math.max(1,Math.min(rows.length,Math.floor((space-(security?3:2))/(security?3:2))));
+      const listHeight=mode==='viewer'?0:Math.max(1,Math.min(table.length,Math.floor((space-(security?3:2))/(security?3:2))));
       if(listHeight){
         out.push(color('─'.repeat(cells),'90'));
-        if(security)out.push(color(fit('  '+fileRow(cells-2,['DECISION','FILE','REASON','AGENT']),cells),'1;36'));
-        const first=Math.max(0,Math.min(index-Math.floor(listHeight/2),rows.length-listHeight));
-        rows.slice(first,first+listHeight).forEach((row,i)=>{
-          const at=first+i,active=at===index;
-          const text=security?fileText(cells-2,row):(selected.has(at)?'[x] ':'[ ] ')+row.name+'@'+row.version+(row.dev?' (dev)':' (runtime)');
-          const line=pad((active?'> ':'  ')+text,cells),decided=security&&marks.get(row.file);
+        if(security)out.push(color(fit('  '+(own?pad('DECISION',13)+pad('WHERE',18)+'WARNING':fileRow(cells-2,['DECISION','FILE','REASON','AGENT'])),cells),'1;36'));
+        const first=Math.max(0,Math.min(chosen-Math.floor(listHeight/2),table.length-listHeight));
+        table.slice(first,first+listHeight).forEach((row,i)=>{
+          const number=first+i,active=number===chosen;
+          const text=own?warningText(cells-2,current(),row):security?fileText(cells-2,row):(selected.has(number)?'[x] ':'[ ] ')+row.name+'@'+row.version+(row.dev?' (dev)':' (runtime)');
+          const line=pad((active?'> ':'  ')+text,cells),decided=own?flagsOf(current()).get(row.key)?.kind:security&&marks.get(row.file);
           out.push(active?color(line,reading?'1;36':'30;103'):decided?color(line,decided==='accepted'?'32':'31'):line);
         });
       }
@@ -362,12 +463,20 @@ export function approvalView(store,tools={}){
         if(!/[\x00-\x1f]/.test(k))message=(message+clean(k)).slice(0,2000);
         return;
       }
+      if(mode==='why'){
+        if(k==='\x1b'){mode='warnings';return;}
+        if(k==='\r'){mode='warnings';flag('rejected',why.trim());return;}
+        if(k==='\x7f'||k==='\b'){why=why.slice(0,-1);return;}
+        if(!/[\x00-\x1f]/.test(k))why=(why+clean(k)).slice(0,300);
+        return;
+      }
       if(k==='\x1b[5~'||k==='\x1b[6~'||(k===' '&&security)){scroll=Math.max(0,scroll+(k==='\x1b[5~'?-page:page));return;}
       if(k==='\x1b[H'||k==='\x1b[F'){scroll=k==='\x1b[H'?0:Infinity;return;}
       if(k==='\x1b'&&reading&&mode==='list'&&menu==='main'){reading=false;return;}
       if(k==='\x1b[A'||k==='k'||k==='\x1b[B'||k==='j'){
         const up=k==='\x1b[A'||k==='k';
         if(mode==='viewer'||(reading&&mode==='list'))scroll=Math.max(0,scroll+(up?-1:1));
+        else if(mode==='warnings'){at=Math.max(0,Math.min(inside(current()).length-1,at+(up?-1:1)));scroll=0;notice='';}
         else if(mode==='list')select(up?-1:1);
         return;
       }

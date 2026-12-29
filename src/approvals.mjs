@@ -37,6 +37,21 @@ export function validateChange(before,after){
 }
 
 const COMMAND=/child_process|\b(?:exec(?:File)?|spawn|fork)(?:Sync)?\s*\(|\b(?:eval|Function)\s*\(|shell\s*:\s*true|os\.(system|popen)|subprocess\.|Deno\.Command|Bun\.\$|\b(?:curl|wget|powershell|bash|sh)\s+|core\.hooksPath|\b(?:preinstall|postinstall)\b/i;
+// A regular expression has an exec() of its own, which runs nothing. It only counts as
+// one when the pattern is right there, or in the single declaration of a constant.
+const PATTERN=String.raw`\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+\/[dgimsuvy]*`;
+const LITERAL=new RegExp(String.raw`((?:[=(,:;!&|?{}\[>]|\breturn)\s*)`+PATTERN+String.raw`\.exec\s*\(`,'g');
+const CONSTANT=new RegExp(String.raw`(?:^|[;\s])const\s+([\w$]+)\s*=\s*`+PATTERN+String.raw`\s*(?:;|$|\/\/)`,'g');
+export function patternNames(lines){
+  const text=lines.join('\n'),names=new Set(lines.flatMap(line=>[...line.matchAll(CONSTANT)].map(match=>match[1])));
+  // A name that is declared, received or assigned anywhere else could be something else there.
+  return new Set([...names].filter(name=>{
+    const word=name.replaceAll('$','\\$');
+    return [...text.matchAll(new RegExp(String.raw`(?<![\w$.])`+word+String.raw`(?![\w$])(?!\s*\.(?!exec\s*=))`,'g'))].length===1;
+  }));
+}
+export const withoutPatterns=(line,names=new Set())=>line.replace(LITERAL,'$1 ')
+  .replace(/(?<![\w$.])([\w$]+)\.exec\s*\(/g,(all,name)=>names.has(name)?' ':all);
 // The diff has every file as text, also images and models, where random bytes can look
 // like a short command. In such a line only a longer run of text counts.
 const readableParts=line=>/[\0\ufffd]/.test(line)?line.match(/[^\x00-\x08\x0e-\x1f\x7f\ufffd]{8,}/g)||[]:[line];
@@ -47,20 +62,23 @@ export function alerts(diff,before,after){
   for(const name of new Set([...Object.keys(old),...Object.keys(next)])){
     if(old[name]!==next[name])found.add('npm script '+name+'  '+(old[name]??'(absent)')+' → '+(next[name]??'(removed)'));
   }
-  let path='',sensitive=false;
-  for(const line of diff.split('\n')){
+  let path='',sensitive=false,names=new Set();
+  const lines=diff.split('\n');
+  for(const [at,line] of lines.entries()){
     if(line.startsWith('diff --git ')){
       path=line.slice(11);
+      const next=lines.findIndex((other,i)=>i>at&&other.startsWith('diff --git '));
+      names=patternNames(lines.slice(at+1,next<0?undefined:next).filter(other=>other.startsWith('+')).map(other=>other.slice(1)));
       sensitive=/(?:\/)(?:\.git\/hooks|\.githooks|\.husky|\.github\/workflows|\.github\/actions|scripts|hooks)\/|(?:\/)(?:Dockerfile|Makefile|\.npmrc|\.gitmodules|\.gitattributes|\.gitconfig|\.envrc|\.yarnrc|binding\.gyp|(?:vite|webpack|rollup|eslint|jest|vitest)\.config\.)|\.(?:sh|bash|ps1|cmd|bat|zsh)\b/i.test(path);
       if(sensitive)found.add('Execution-sensitive file  '+path);
     }else if(/^(?:new file mode|new mode) (100755|120000)/.test(line))found.add('Executable or symlink  '+path);
     else if(sensitive&&/^[+-]/.test(line)&&!/^([+]{3}|---) /.test(line)&&readableParts(line).length)found.add(path+'  '+line);
-    else if(line.startsWith('+')&&readableParts(line).some(part=>COMMAND.test(part)))
+    else if(line.startsWith('+')&&readableParts(line).some(part=>COMMAND.test(withoutPatterns(part,names))))
       found.add(path+'  '+line.slice(1).trim());
   }
-  const lines=[...found].map(x=>clean(x).replace(/\s+/g,' '));
-  if(lines.join('\n').length>60000)throw Error('Security findings exceed the display limit. Inspect and split this change.');
-  return lines;
+  const texts=[...found].map(x=>clean(x).replace(/\s+/g,' '));
+  if(texts.join('\n').length>60000)throw Error('Security findings exceed the display limit. Inspect and split this change.');
+  return texts;
 }
 
 // Privacy findings, and the keys and credentials of the Security step. Both are

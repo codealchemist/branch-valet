@@ -256,3 +256,26 @@ echo ours > a.txt; git add .; git $ID commit -qm work; echo done > .git/dispatch
   assert.match(JSON.stringify(v.store.read()),/without a reason/);
   assert.equal(await v.published(),'');
 });
+
+test('a workflow of finished work is reviewed and confirmed at once, for its exact content',async t=>{
+  const w=await setup(t);
+  writeFileSync(join(w.root,'agent.sh'),`case "$5" in *"changes declined"*) echo 'on: push # fixed' > .github/workflows/ci.yml;;
+  *) mkdir -p .github/workflows; echo 'on: push' > .github/workflows/ci.yml;; esac
+git add .; git $ID commit -qm work; echo done > .git/dispatcher-ready
+`);
+  await assert.rejects(w.run(),/Security review required/);
+  const first=w.store.read().pending;
+  assert.ok(first.items.some(item=>item.startsWith('CI file a/.github/workflows/ci.yml'))&&first.items.some(item=>item.includes('+on: push')));
+  // A rejection confirms nothing: the new content is asked again, also as a CI file.
+  decide(w.store,first.id,new Set(),'Rejected files.',['.github/workflows/ci.yml, line 1 · Owner: Say why.']);
+  await assert.rejects(w.run(),/Security review required/);
+  assert.match(w.prompts().at(-1),/line 1 · Owner: Say why\./);
+  const second=w.store.read();
+  assert.equal(second.acceptedCi,undefined);
+  assert.notEqual(second.pending.ci,first.ci);
+  assert.ok(second.pending.items.some(item=>item.startsWith('CI file ')));
+  w.accept();await w.run();
+  assert.equal(w.store.read().stage,'Published');
+  assert.equal(w.store.read().acceptedCi,second.pending.ci);
+  assert.equal(await w.published(),await w.git('rev-parse','HEAD'));
+});
