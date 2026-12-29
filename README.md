@@ -150,7 +150,14 @@ Start in the **Claude Duet** app: chat with Claude about what you want, and Clau
 When the Claude or Codex account reaches its limit, the work is kept and the issue shows **Usage limit** with the reset time. What happens next depends on Auto Send:
 
 - **Off or paused:** nothing starts by itself. Resume with **w** after the reset.
-- **On:** the console resumes the issue with the same agent about five minutes after the reset, on its next poll. It does so once for each limit reached. Until then it starts no other work or review with that agent, and the other agent goes on.
+- **On:** the console resumes the issue with the same agent about five minutes after the reset, on its next poll. It does so once for each limit reached. Until then it starts no other work or review with that agent.
+
+**The other agent takes what was not begun**, with Auto Send on, once its own issues have their slots:
+
+- **Issues that never ran.** The `agent:` label changes, and **Agent Routing** in the flow (**f**) says why. An issue that depends on unfinished work of the first agent waits with it.
+- **Corrections of a PR**, after a review or your test. The other agent becomes the author in the labels of the PR and its issue, and the first one reviews the new commits after its reset.
+
+Work that was begun stays with its agent, which has its commits and its conversation. If the other agent is at its limit too, or needs its container or a sign-in from you, everything waits. Work that you start with **w** goes to the agent of the label, and **W** picks another one. Releases have [their own rules](docs/releases.md#when-an-agent-reaches-its-usage-limit).
 
 **It needs the console open and the computer awake** at that time. BranchValet [keeps the Mac awake](#keep-the-mac-awake) for resets within six hours. Otherwise it resumes when both are back. If the agent did not say when the limit resets, or needs more credits, the work waits for you. As with all work of Auto Send, resumed work uses your quota and pushes when its checks pass.
 

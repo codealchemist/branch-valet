@@ -63,8 +63,8 @@ test('the queue is what Auto Send would start, and discussions do not count as w
   assert.deepEqual(ids(),['choose 48 agent:claude','work 45 agent:claude','review 46 agent:claude']);
   const resetsAt=Date.now()+3600000;
   workflow('o/r',49).save({stage:'Awaiting user review',held:true,provider:'claude',reason:'x',updated:Date.now(),history:[],failures:0,events:[],limit:{provider:'claude',resetsAt}});
-  assert.deepEqual(ids(),['choose 48 agent:claude','work 45 agent:claude','work 49 agent:claude','review 46 agent:claude']);
-  assert.ok(queuedWork().every(item=>item.until>=resetsAt));
+  assert.deepEqual(ids(),['choose 48 agent:claude','work 45 agent:codex','work 49 agent:claude','review 46 agent:claude'],'another agent takes what was not begun');
+  assert.ok(queuedWork().every(item=>item.id==='work 45 agent:codex'?!item.until:item.until>=resetsAt));
   s.paused=true;assert.deepEqual(ids(),[]);s.paused=false;s.autoDispatch=false;assert.deepEqual(ids(),[]);
 
   assert.equal(agentsWorking(),false);

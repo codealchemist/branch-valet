@@ -47,6 +47,7 @@ test('a queued issue says what keeps Claude or Codex from starting',()=>{
   assert.equal(why({signedIn:null}),null,'not known yet');
   assert.deepEqual([why({signedIn:false}).short,why({container:{...up,outdated:true}}).short,why({container:{agent:'unknown'}}).short,why({container:{...up,other:'a/b'},held:true}).short],['Sign in','Outdated','No Docker','Container']);
   const limit=why({limitedUntil:Date.now()+60000,auto:true});
+  assert.match(why({limitedUntil:Date.now()+60000,auto:true,other:'Codex'}).text,/Auto Send gives it to Codex/);
   assert.equal(limit.short,'Usage limit');assert.match(limit.text,/Auto Send starts it then · W picks another agent$/);
   assert.match(why({name:'Claude',key:'c',signedIn:false,routing:true}).text,/^! Agent Routing needs Claude, but Claude is not signed in · c, then 6$/);
 });

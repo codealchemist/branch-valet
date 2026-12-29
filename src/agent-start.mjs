@@ -75,13 +75,13 @@ export function startLog(start){
 // Why Claude or Codex cannot start a queued issue now. agent is the one that has to act:
 // the one of the issue, or Claude when Agent Routing comes first. Returns null when nothing
 // is in the way. Stopped containers are not: they start with the work.
-export function localBlock({name,key,container,signedIn,limitedUntil=0,held=false,auto=false,routing=false}){
+export function localBlock({name,key,container,signedIn,limitedUntil=0,held=false,auto=false,routing=false,other=''}){
   const need=(short,text)=>({short,text:'! '+(routing?'Agent Routing needs '+name+', but '+text:text[0].toUpperCase()+text.slice(1)),tone:'31'});
   if(container?.operation)return null;
   if(container?.agent==='unknown')return need('No Docker','Docker does not answer · start Docker, then press r');
   if(container?.other&&held)return need('Container','the '+name+' container has unsaved work of '+container.other+' · '+key+', then 1 to decide');
   if(container?.outdated&&container.agent==='running'&&!container.other)return need('Outdated','the '+name+' container has an old image · '+key+', then r restarts it');
   if(container?.agent==='running'&&signedIn===false)return need('Sign in',name+' is not signed in · '+key+', then 6');
-  if(limitedUntil&&!routing)return {short:'Usage limit',text:'! '+name+' reached its usage limit · it can go on at '+clock(limitedUntil)+(auto?' · Auto Send starts it then':'')+' · W picks another agent',tone:'33'};
+  if(limitedUntil&&!routing)return {short:'Usage limit',text:'! '+name+' reached its usage limit · it can go on at '+clock(limitedUntil)+(auto?other?' · Auto Send gives it to '+other:' · Auto Send starts it then':'')+' · W picks another agent',tone:'33'};
   return null;
 }

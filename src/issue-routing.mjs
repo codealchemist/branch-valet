@@ -127,6 +127,8 @@ export function routingStep({labels,record,ran,ready,choosing,failed,waits,off})
   if(choosing)return choosing.since?{...step('running','Opus reads the issue to choose'),started:choosing.since}:step('pending',choosing.next?'starts now':'waits while Opus reads another issue');
   if(routes.length>1)return step('pending','needs one agent label');
   if(agent&&!local.includes(agent))return step('skipped',providerName(agent)+' works outside BranchValet');
+  const moved=record?.insteadOf&&record.agent===agent&&providerName(agent)+' took it over, because '+record.why+'.';
+  if(moved)return step('passed',turnName(agent,level),moved,record.reason);
   if(record?.agent&&record.agent===agent&&record.level===level){
     const [first]=record.raised||[],yours=record.yours||[];
     return step('passed',turnName(agent,level),
@@ -146,7 +148,8 @@ export function routingStep({labels,record,ran,ready,choosing,failed,waits,off})
   return step('pending','runs before the work starts');
 }
 
-// {number: {agent, level, reason, why, yours, files, dependsOn, at, cost, starts, ends, reviews, raised}}
+// insteadOf: the agent that had the issue, when another one took it over at its usage limit.
+// {number: {agent, level, reason, why, insteadOf, yours, files, dependsOn, at, cost, starts, ends, reviews, raised}}
 export function routingRecords(repo,root=stateRoot()){
   const dir=join(root,'routing'),file=join(dir,createHash('sha256').update(repo).digest('hex')+'.json');
   const read=()=>{try{return JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {};throw e;}};

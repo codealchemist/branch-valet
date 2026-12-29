@@ -38,6 +38,8 @@ function setup(t,issues){
 
 test('Auto Send resumes the work once, five minutes after the reset, and holds the rest of that agent',async t=>{
   const {store,round}=setup(t,[[42,claude,going],[43,claude,'status:ready','model:standard'],[44,codex,'status:ready','model:standard']]);
+  // It ran before, so it stays with its agent.
+  store(43).save({stage:'Published',provider:'claude',failures:0,events:[],history:[]});
   store(42).save(stopped(30));
   assert.deepEqual(await round(),[[44,codex,'work']],'the other agent goes on');
   store(44).save({...stopped(undefined,{},'codex'),limit:undefined});

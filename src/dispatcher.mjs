@@ -665,6 +665,53 @@ function chooseNext(){
 }
 const autoReady=(q,agent)=>!barred(q)&&!waitsForChoice(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
  (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
+// At its usage limit, another agent takes what an agent has not begun. Nothing else counts:
+// a full slot is short, and a container or a sign-in needs you.
+function standIn(agent,limit=limitedUntil){
+ return limit(agent)?localAgents().find(other=>{const provider=runtimeProvider(other);return other!==agent&&!limit(other)&&!localBlock({name:provider,key:"",container:s.containerStates[other],signedIn:s[provider+"AuthReady"],held:s.resetHeld.has(other)});}):undefined;
+}
+// Work that ran stays with its agent, which has its commits and its conversation. So does an
+// issue that needs such work.
+function issueStandIn(q,agent,limit){
+ const other=find(q,"status:")==="status:ready"&&standIn(agent,limit);
+ if(!other||workflow(s.repo,q.number).read().stage||linkedPrs().of(q.number).length)return;
+ let before=[];try{before=records().read()[q.number]?.dependsOn||[];}catch{}
+ return before.some(number=>s.issues.some(x=>x.number===number&&labels(x).includes(agent)&&find(x,"status:")==="status:in-progress"))?undefined:other;
+}
+// The same for a correction. The labels of the PR and of its issues name its author, so all
+// of them have to be known.
+const notGiven=new Set();
+function correctionStandIn(pr,state,agent){
+ const refs=(pr.closingIssuesReferences||[]).map(ref=>ref.number);
+ if(state.held||testRecord(s.repo,pr.number).read().fix||notGiven.has(pr.number+" "+pr.headRefOid)||refs.some(number=>!s.issues.some(q=>q.number===number)))return;
+ return standIn(agent);
+}
+// The other agent becomes the author, so that the one before it reviews the new commits.
+// Returns the PR with its labels, or nothing when GitHub refused them.
+async function giveCorrection(pr,agent,other,git){
+ const from=runtimeProvider(agent),to=runtimeProvider(other),moved=[],own=route(pr,"agent").length,reviewer=route(pr,"reviewer").join()===to;
+ try{
+  for(const number of issuesOf(pr)){
+   const q=s.issues.find(q=>q.number===number&&labels(q).includes(agent));if(!q)continue;
+   if(!await changeReviewLabels(q,[other],[agent]))throw Error("GitHub refused the label of issue #"+number+".");
+   moved.push(q);
+  }
+  if(own)await git.assign(pr,"agent",to);
+  if(reviewer)await git.assign(pr,"reviewer",from);
+  const now=await git.view(pr.number);
+  if(now.owners.join()!==to||now.headRefOid!==pr.headRefOid)throw Error("The PR changed meanwhile.");
+  for(const q of moved)tookOver(q.number,other,agent);
+  return now;
+ }catch(e){
+  notGiven.add(pr.number+" "+pr.headRefOid);
+  for(const q of moved)await changeReviewLabels(q,[agent],[other]);
+  try{const now=await git.view(pr.number);if(own)await git.assign(now,"agent",from);if(reviewer)await git.assign(now,"reviewer",to);}catch{}
+  msg("PR #"+pr.number+" stays with "+providerName(from)+": "+clip(e.stderr||e.message,90),15000);
+ }
+}
+function tookOver(number,other,agent){
+ try{records().update(number,record=>({agent:runtimeProvider(other),insteadOf:runtimeProvider(agent),why:atLimit(runtimeProvider(agent),limitedUntil(agent)),yours:(record.yours||[]).filter(name=>name!=="agent")}));choices=null;}catch(e){s.error="Routing record: "+clip(e.message,70);}
+}
 // The agent that takes the problems of your test, or the changes that a review asks for,
 // by itself, with Auto Send on. After an
 // attempt without new commits it waits for you, except when a usage limit stopped it.
@@ -714,9 +761,9 @@ function queuedWork(){
  return [
   // Without an agent label, the choice also waits for the usage limit of Claude.
   ...s.issues.filter(q=>waitsForChoice(q)||needsChoice(q)&&!routesOf(q).length).map(q=>item("choose "+q.number,analyst)),
-  ...s.issues.flatMap(q=>agents.filter(agent=>limitReady(q,agent,Infinity)||autoReady(q,agent)).map(agent=>item("work "+q.number,agent))),
+  ...s.issues.flatMap(q=>agents.filter(agent=>limitReady(q,agent,Infinity)||autoReady(q,agent)).map(agent=>item("work "+q.number,autoReady(q,agent)&&issueStandIn(q,agent)||agent))),
   ...s.issues.flatMap(q=>{const agent=reviewerWaiting(q);return agent?[item("review "+q.number,agent)]:[];}),
-  ...linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?[item("fix "+pr.number,"agent:"+agent)]:[];}),
+  ...linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?[item("fix "+pr.number,correctionStandIn(pr,state,"agent:"+agent)||"agent:"+agent)]:[];}),
   ...linkedPrs().details().flatMap(({pr,state})=>{const agent=labeledReviewer(pr,state);return agent?[item("review PR "+pr.number,"agent:"+agent)]:[];})
  ];
 }
@@ -735,8 +782,8 @@ const silentReports=new Set();
 async function sendTestedBack(on){
  const git=github(s.repo);
  for(const {pr:listed,state} of linkedPrs().details()){
-  const provider=testAgent(listed,state),agent="agent:"+provider;
-  if(!provider||!freeFor(agent,"development")||issueBusy(listed)||limitedUntil(agent)||s.containerOps.has(agent))continue;
+  const owner=testAgent(listed,state),first="agent:"+owner,other=owner&&correctionStandIn(listed,state,first),agent=other||first,provider=runtimeProvider(agent);
+  if(!owner||!freeFor(agent,"development")||issueBusy(listed)||limitedUntil(agent)||s.containerOps.has(agent))continue;
   // The list can be a minute old, and another console may have taken it.
   let pr,report;
   try{pr=await git.view(listed.number);report=testAgent(pr,state)&&pr.headRefOid===listed.headRefOid&&(testResult(pr)==="changes-needed"&&await hasReport(pr,git)||requested(pr)&&await hasRequest(s.repo,pr,git));}
@@ -750,11 +797,12 @@ async function sendTestedBack(on){
   if(!await ensureRuntime(agent)||!await checkAuth(agent))continue;
   if(!on())return;
   if(!freeFor(agent,"development")||issueBusy(pr))continue;
+  if(other){pr=await giveCorrection(pr,first,other,git);if(!pr)continue;}
   const store=workflow(s.repo,pr.number,true),held=store.read();
   if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
   // It takes minutes, and other work goes on meanwhile.
   pullsView().app.sendTested(pr,provider).catch(e=>msg("PR #"+pr.number+": "+e.message));
-  msg("PR #"+pr.number+" goes back to "+provider+", because "+(requested(pr)?"a review asks for changes.":"your test found problems."));
+  msg("PR #"+pr.number+" goes "+(other?"":"back ")+"to "+provider+", because "+(requested(pr)?"a review asks for changes":"your test found problems")+(other?" and "+atLimit(owner,limitedUntil(first)):"")+".");
  }
 }
 async function reviewLabeledPrs(on){
@@ -788,7 +836,7 @@ async function reviewLabeledPrs(on){
 }
 function autoQuestion(){
  const agents=Object.keys(cfg.agentCommands||{}),list=items=>items.slice(0,4).join(", ")+(items.length>4?" and "+(items.length-4)+" more":"");
- const work=s.issues.flatMap(q=>agents.filter(agent=>!limitedUntil(agent)&&(limitReady(q,agent)||autoReady(q,agent))).map(agent=>"#"+q.number+" "+runtimeProvider(agent)));
+ const work=s.issues.flatMap(q=>agents.filter(agent=>limitReady(q,agent)||autoReady(q,agent)).map(agent=>limitedUntil(agent)?autoReady(q,agent)&&issueStandIn(q,agent):agent).filter(Boolean).map(agent=>"#"+q.number+" "+runtimeProvider(agent)));
  const reviews=s.issues.filter(q=>find(q,"status:")==="status:in-review"&&!pausedIssue(q.number)&&!labels(q).includes("review:complete")&&agents.some(agent=>labels(q).includes(agent))).map(q=>"#"+q.number);
  const marked=linkedPrs().details().flatMap(({pr,state})=>{const agent=testAgent(pr,state);return agent?["PR #"+pr.number+" "+agent]:[];});
  const asked=linkedPrs().details().flatMap(({pr,state})=>{const agent=labeledReviewer(pr,state);return agent?["PR #"+pr.number+" "+agent]:[];});
@@ -878,8 +926,8 @@ function blockedStart(q){
  const work=workState(labels(q),localAgents());
  if(!["queued","unassigned"].includes(work.state)||barred(q)||pausedIssue(q.number))return null;
  const why=(agent,routing)=>{
-  const provider=runtimeProvider(agent);
-  return localBlock({name:providerName(provider),key:provider==="claude"?"c":"C",container:s.containerStates[agent],signedIn:s[provider+"AuthReady"],held:s.resetHeld.has(agent),limitedUntil:frameLimit(agent),auto:autoOn(),routing});
+  const provider=runtimeProvider(agent),other=!routing&&frameLimit(agent)?issueStandIn(q,agent,frameLimit):"";
+  return localBlock({name:providerName(provider),key:provider==="claude"?"c":"C",container:s.containerStates[agent],signedIn:s[provider+"AuthReady"],held:s.resetHeld.has(agent),limitedUntil:frameLimit(agent),auto:autoOn(),routing,other:other&&providerName(runtimeProvider(other))});
  };
  return work.agent&&why(work.agent,false)||(autoOn()&&needsChoice(q)&&analystOut?why(analyst,true):null);
 }
@@ -1647,11 +1695,11 @@ function pickAgent(why){
  s.menuMode="work-agent";s.menuIndexes=[0,0,0];s.menuRow=0;
  msg((why?why+" ":"")+"Choose a local provider for this issue.",why?15000:undefined);
 }
-function launchWorkCore(agent,issueNumber=currentIssue()?.number,resume=false,manual=false,submitted=false){
+function launchWorkCore(agent,issueNumber=currentIssue()?.number,resume=false,manual=false,submitted=false,insteadOf){
  if(issueNumber===undefined)return msg("Select an issue first.");
- return claimed(issueNumber,()=>startWork(agent,issueNumber,resume,manual,submitted));
+ return claimed(issueNumber,()=>startWork(agent,issueNumber,resume,manual,submitted,insteadOf));
 }
-async function startWork(agent,issueNumber,resume,manual,submitted){
+async function startWork(agent,issueNumber,resume,manual,submitted,insteadOf){
  const q=s.issues.find(x=>x.number===issueNumber);if(!q)return msg("Select an issue first.");
  if(s.paused)return msg("Dispatch is paused.");
  if(agentFull(agent,"development"))return msg(agentFull(agent,"development"));
@@ -1684,6 +1732,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
  if(!resume){try{await exec("gh",["issue","edit",String(q.number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")],{cwd:project,timeout:20000});}
  catch(e){msg("Could not assign or claim issue: "+clip(e.stderr||e.message,70));return;}
  setLabels(q,[...labels(q).filter(x=>x!=="status:ready"&&!oldAgents.includes(x)&&!remove.includes(x)),agent,"status:in-progress"]);syncIssueDetails(q);}
+ if(insteadOf)tookOver(q.number,agent,insteadOf);
  const prompt=makePrompt(q,d,agent,"work")+(resume?" Resume this issue's existing session and continue from its current worktree and conversation.":""),v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,model:highestLevel(labels(q))||"standard"};
  // Before the agent process, which saves the same record.
  const held=store.read();
@@ -1691,7 +1740,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted){
  const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"work",agent);
  const job=startJob({repo:s.repo,on:"issue",number:q.number,kind:"work",provider:runtimeProvider(agent),agent,logfile,keepLog:true,resume},{command:runtimeCommand(agent),args:runtimeArgs},{cwd:project,env:{...levelEnv(level),DISPATCH_MANUAL:manual?"1":"0",DISPATCH_SUBMITTED:submitted?"1":"0"}});
  followJob(job,id);noted(q.number,"starts",{agent:runtimeProvider(agent),level,...(resume?{resume:true}:{...(manual?{manual:true}:{}),...(why?{why}:{})})});
- s.recoveryIssues.delete(q.number);mainMenu();msg((resume?"Resumed ":"Started ")+agent+" on issue #"+q.number+" · "+level+" level · e for output");
+ s.recoveryIssues.delete(q.number);mainMenu();msg((resume?"Resumed ":"Started ")+agent+" on issue #"+q.number+" · "+level+" level"+(insteadOf?" · "+atLimit(runtimeProvider(insteadOf),limitedUntil(insteadOf)):"")+" · e for output");
 }
 // How work went is only a record, so a problem with it never stops the work.
 function noted(number,list,entry){try{records().note(number,list,entry);choices=null;}catch(e){s.error="Routing record: "+clip(e.message,70);}}
@@ -1774,6 +1823,13 @@ function maybeAutoDispatch(){
     if(stopped.includes(q)){await launchWorkCore(agent,q.number,true,true);continue;}
     const resume=find(q,"status:")==="status:in-progress";s.recoveryIssues.delete(q.number);await launchWorkCore(agent,q.number,resume);
    }
+  }
+  // Last, so that each agent takes its own issues first.
+  for(const agent of agents)for(const q of s.issues.filter(q=>autoReady(q,agent))){
+   const other=issueStandIn(q,agent);
+   if(!other||!freeFor(other,"development")||s.containerOps.has(other))continue;
+   if(!on())return;
+   await launchWorkCore(other,q.number,false,false,false,agent);
   }
  })().catch(e=>{s.error=clip(e.stderr||e.message,90);draw();}).finally(()=>{s.launching=false;s.autoScheduling=false;chooseNext();});
 }

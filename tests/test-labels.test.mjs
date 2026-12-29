@@ -161,7 +161,7 @@ if(/^api -X DELETE/.test(all)){const name=decodeURIComponent(args[3].split('/').
 else if(/labels -X POST/.test(all)){pr.labels.push({name:all.split('labels[]=')[1]});save();}
 else if(/^issue list/.test(all))out([read('issue')]);
 else if(/^label list/.test(all))out([]);
-else if(/^pr edit/.test(all)){pr.labels.push({name:args[args.indexOf('--add-label')+1]});save();}
+else if(/^(pr|issue) edit/.test(all)){const item=args[0]==='pr'?pr:read('issue'),of=flag=>args.flatMap((x,i)=>x===flag?args[i+1].split(','):[]),add=of('--add-label');item.labels=[...item.labels.filter(x=>![...add,...of('--remove-label')].includes(x.name)),...add.map(name=>({name}))];fs.writeFileSync(dir+args[0],JSON.stringify(item));}
 else if(/^issue view/.test(all))out(read('issue'));
 else if(/^pr list/.test(all))out(/merged/.test(all)?[]:[pr]);
 else if(/^pr view/.test(all))out(pr);
@@ -355,6 +355,22 @@ test('a release is reviewed with its label once for each text, and no agent edit
   store.save({text:'t3',rounds:{pr:64,count:2},rewritten:{pr:64,text:'t3'}});assert.equal(await reviews(),0,'the last round waits for you');
   write('pr',{...read('pr'),labels:[label('agent:claude'),label(REQUEST)],reviews:[review('Make it shorter',4)]});
   const before=agents().length;await round();assert.equal(agents().length,before);
+});
+
+// Before the next one, whose limit of Codex stays in memory.
+test('at a usage limit the other agent corrects the PR, and the author reviews it later',async t=>{
+  const {round,agents,names,read,write}=setup(t,{labels:['agent:claude','reviewer:codex',TEST.changes]});
+  write('issue',{...read('issue'),labels:['status:in-review','agent:claude'].map(label)});
+  const limited=provider=>workflow(repo,64,true).save({provider,held:false,limit:undefined}),limit=provider=>({provider,held:true,limit:{provider,resetsAt:Date.now()+3600000}});
+  // A correction that the limit stopped goes on with its agent.
+  workflow(repo,64,true).save(limit('claude'));
+  assert.equal(await round(),0);assert.ok(names().includes('agent:claude'));
+  // Another issue shows the limit now.
+  limited('claude');workflow(repo,40).save(limit('claude'));
+  assert.equal(await round(),1);
+  assert.match(agents()[0],/pr-work codex o\/r 64/);
+  assert.deepEqual(names().sort(),['agent:codex','reviewer:claude']);
+  assert.deepEqual(read('issue').labels.map(item=>item.name).sort(),['agent:codex','status:in-review']);
 });
 
 test('a usage limit lets the labeled review start again after the reset',async t=>{

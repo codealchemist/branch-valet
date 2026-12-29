@@ -64,7 +64,7 @@ The level of an issue applies to its implementation, discussions, reviews and se
 The console then decides the rest without a model, in this order:
 
 1. An issue that depends on another one, or that changes the same files, goes to the same agent.
-2. If the agent has reached its usage limit, the other one takes the issue.
+2. If the agent has reached its usage limit, the other one takes the issue. Before it runs, an issue that already has an agent label [can move too](../README.md#after-a-usage-limit).
 3. If both agents fit, the one with more free development slots takes it, then the one with fewer waiting issues.
 
 The choice becomes labels. **Agent Routing** is the first step of the issue's flow (**f**). It says when Opus reads the issue, and then who works on it: agent, level, model and effort, with the reason below. If there was no analysis, it says why and what runs instead.

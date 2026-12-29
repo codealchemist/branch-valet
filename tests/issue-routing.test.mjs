@@ -14,6 +14,7 @@ import {flowLines} from '../src/flow.mjs';
 import {report} from '../src/routing-report.mjs';
 import {providerArgs} from '../src/pr-workers.mjs';
 import {github} from '../src/pr-github.mjs';
+import {workflow} from '../src/workflow.mjs';
 import {turnWatch} from '../src/turn-watch.mjs';
 import {chooseAgent,choiceLine,choosing,dashboard as s,duetActions,key,linkedPrs,menuRows,poll,rowStatus,statusFor,useAnalysis} from '../src/dispatcher.mjs';
 
@@ -342,4 +343,25 @@ test('an outdated container of Claude is not an attempt: Auto Send waits, and w 
   assert.equal(asked,0);assert.equal(run.started().length,0,'it waits instead of starting without the analysis');
   await press(run,7);
   assert.equal(asked,0);assert.deepEqual(levels(run),['standard']);assert.match(run.records()[7].starts[0].why,/container was outdated/);
+});
+
+test('at a usage limit the other agent takes what was not begun, and says why',async t=>{
+  const run=setup(t,[[7,ready,claude,'model:light'],[8,ready,claude,'model:light'],[9,ready,claude,'model:light'],[20,'status:in-progress',claude]],async()=>found);
+  workflow('o/r',20).save({provider:'claude',stage:'Working',held:true,limit:{provider:'claude',resetsAt:Date.now()+3600000}});
+  workflow('o/r',8).save({provider:'claude',stage:'Published'});
+  routingRecords('o/r',run.dir).update(9,()=>({agent:'claude',level:'light',dependsOn:[20]}));
+  s.autoDispatch=false;await run.round();assert.deepEqual(run.started(),[],'only with Auto Send on');
+  assert.deepEqual(run.labels(7),[ready,claude,'model:light']);
+  s.autoDispatch=true;await run.round();
+  assert.deepEqual(run.started().map(line=>line.split(' ')[0]),['7'],'work that ran, and what needs it, stay');
+  assert.ok(run.labels(7).includes(codex)&&!run.labels(7).includes(claude));
+  assert.ok([8,9,20].every(number=>run.labels(number).includes(claude)));
+  const record=run.records()[7];assert.deepEqual([record.agent,record.insteadOf,record.starts[0].agent],['codex','claude','codex']);assert.match(record.why,/^Claude is at its usage limit until/);
+  assert.match(routingStep({labels:run.labels(7),record,ran:true}).notes[0],/^Codex took it over, because Claude is at its usage limit/);
+});
+
+test('without another agent the work waits for the reset',async t=>{
+  const run=setup(t,[[7,ready,claude,'model:light'],[20,'status:in-progress',claude],[21,'status:in-progress',codex]],async()=>found);
+  for(const [number,provider] of [[20,'claude'],[21,'codex']])workflow('o/r',number).save({provider,stage:'Working',held:true,limit:{provider,resetsAt:Date.now()+3600000}});
+  await run.round();assert.deepEqual([run.started(),run.labels(7)],[[],[ready,claude,'model:light']]);
 });
