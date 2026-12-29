@@ -29,6 +29,7 @@ const LINE_RULES=[
   [/\b(powershell|bash|sh)\s+/i,m=>'Contains a shell command or script name ('+m[1]+')']
 ];
 const FILE_RULES=[
+  [/(^|\/)(_bmad|\.(claude|agents|codex)\/skills)\//,'Skills and scripts of the agents: later work follows and runs them'],
   [/(^|\/)\.github\/(workflows|actions)\//i,'GitHub workflow: runs in CI with repository access'],
   [/(^|\/)(\.git\/hooks|\.githooks|\.husky|hooks)\//i,'Git hook: can run on commit or push'],
   [/(^|\/)(Dockerfile|Makefile|binding\.gyp)/i,'Build file: runs commands during a build'],

@@ -120,9 +120,9 @@ test('open issues move to the labels of BMAD, new one first',async()=>{
 
 test('the console starts nothing on epics, for a person, or before its turn',async t=>{
   const dir=fs.mkdtempSync(join(tmpdir(),'bmad-console-')),{PATH,DISPATCH_STATE_DIR:state}=process.env,codex='agent:codex';
-  const list=[[20,'epic','in-progress'],[21,codex,'status:ready','backlog','model:light'],[22,codex,'status:ready','backlog','model:light'],[23,codex,'status:ready','hitl','model:light'],[24,codex,'review']].map(([number,...names])=>({number,title:'T'+number,url:'u',updatedAt:'1',assignees:[],labels:names.map(name=>({name}))}));
+  const list=[[20,'epic','in-progress'],[21,codex,'status:ready','backlog','model:light','story'],[22,codex,'status:ready','backlog','model:light'],[23,codex,'status:ready','hitl','model:light'],[24,codex,'review']].map(([number,...names])=>({number,title:'T'+number,url:'u',updatedAt:'1',assignees:[],labels:names.map(name=>({name}))}));
   fs.writeFileSync(join(dir,'list.json'),JSON.stringify(list));
-  fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\ncase "$*" in "issue list"*) cat "'+dir+'/list.json";; *issues/22/dependencies*) echo \'[{"number":21,"state":"open"}]\';; *) echo "[]";; esac\n',{mode:0o755});
+  fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\ncase "$*" in "issue list"*) cat "'+dir+'/list.json";; *issues/22/dependencies*) echo \'[{"number":21,"state":"open"}]\';; "api repos/o/r/issues/"*" --jq "*) echo \'{"number":20,"author_association":"OWNER","user":{"login":"me","type":"User"}}\';; *) echo "[]";; esac\n',{mode:0o755});
   fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});
   process.env.PATH=dir+':'+PATH;process.env.DISPATCH_STATE_DIR=dir;
   t.after(()=>{process.env.PATH=PATH;if(state===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=state;Object.assign(s,{issues:[],autoDispatch:false});fs.rmSync(dir,{recursive:true,force:true});});
@@ -135,5 +135,6 @@ test('the console starts nothing on epics, for a person, or before its turn',asy
   assert.match(statusFor(q(24),codex).reason,/In review/);
   s.autoDispatch=true;assert.deepEqual(queuedWork().map(item=>item.id).filter(id=>/^(work|choose) /.test(id)),['work 21 '+codex]);s.autoDispatch=false;
   assert.match(duetActions().find(item=>item.action==='start'&&item.number===23).blocked,/for a person/);
+  const copilot=duetActions().find(item=>item.number===21&&/agent:copilot/.test(item.line));await copilot.run();assert.match(s.msg,/comes from BMAD, and GitHub Copilot does not work with it/);
   s.sel=3;key('w');assert.equal(s.menuMode,'confirm');assert.match(s.confirm.title,/marked #23 for a person/);key('\x1b');
 });

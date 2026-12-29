@@ -72,7 +72,8 @@ export function alerts(diff,before,after){
       const next=lines.findIndex((other,i)=>i>at&&other.startsWith('diff --git '));
       names=patternNames(lines.slice(at+1,next<0?undefined:next).filter(other=>other.startsWith('+')).map(other=>other.slice(1)));
       sensitive=/(?:\/)(?:\.git\/hooks|\.githooks|\.husky|\.github\/workflows|\.github\/actions|scripts|hooks)\/|(?:\/)(?:Dockerfile|Makefile|\.npmrc|\.gitmodules|\.gitattributes|\.gitconfig|\.envrc|\.yarnrc|binding\.gyp|(?:vite|webpack|rollup|eslint|jest|vitest)\.config\.)|\.(?:sh|bash|ps1|cmd|bat|zsh)\b/i.test(path);
-      if(sensitive)found.add('Execution-sensitive file  '+path);
+      // What later agents read as instructions, or run without asking.
+      if(sensitive||/\/(?:_bmad|\.(?:claude|agents|codex)\/skills)\//.test(path))found.add('Execution-sensitive file  '+path);
     }else if(/^(?:new file mode|new mode) (100755|120000)/.test(line))found.add('Executable or symlink  '+path);
     else if(sensitive&&/^[+-]/.test(line)&&!/^([+]{3}|---) /.test(line)&&readableParts(line).length)found.add(path+'  '+line);
     else if(line.startsWith('+')&&readableParts(line).some(part=>COMMAND.test(withoutPatterns(part,names))))

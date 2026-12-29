@@ -72,6 +72,28 @@ A repository counts as BMAD 7 when its default branch has the developer agent (`
 
 **Only one of the two creates the issues.** BranchValet does when BMAD keeps its tickets as files, which is the default (`store = "repo"`). If `_bmad/custom/ticketing-store-config.toml` says `github`, Sofia does, and the Stories view only shows the issues that the files name in `tracker_id`. With another store, such as Jira, the stories have no issue here.
 
+## Amelia builds the issues
+
+In a BMAD 7 project, the agent that BranchValet starts on an issue works as Amelia (`bmad-agent-dev`), BMAD's developer agent. Claude and Codex both do. The records of the work then stay in BMAD's format, where its other agents look for them.
+
+1. BranchValet finds the story of the issue on the default branch. It must be approved there (`refined: true`). If it is missing, changed its number or is not approved, the work stops and says so. It never builds from the issue alone instead.
+2. Amelia builds from the file of the story. The text and the comments of the issue are only context.
+3. Amelia reviews the change, writes `<story>-result.md` beside the story and commits it with the code. The file has the proof for each requirement, the review and the number of the issue, as `issue: 12`. It has no number of a pull request.
+4. BranchValet checks that file. If something is missing, Amelia gets one more turn, and after that the work stops.
+5. Privacy, Security, the tests, the pull request and the review by the other agent follow as always.
+
+- **The status in the file stays `built`.** Merging does not change it to `done`, because Amelia refuses to correct a story that is done. The Stories view shows a story as done once it is built and its issue is closed.
+- **If Amelia stops as blocked**, nothing is published, the work is kept, and the issue shows the reason.
+- **Corrections** after a review or a failed test update the same file.
+- **An issue without a story** also goes through Amelia, who works from its text and writes `issue-<number>-result.md` in BMAD's output folder.
+- **BranchValet's rules win:** new packages wait for your approval, the changelog and the version are left alone, and Amelia never pushes.
+- **Amelia's own review is `low`**, because another agent reviews the pull request too. To change it, set `review` under `[workflow]` in `_bmad/custom/bmad-agent-dev.toml`.
+- **GitHub Copilot** does not work with Amelia, so the console does not give it the issue of a story.
+
+BMAD's scripts only run inside the agent container, never on your computer. A change to `_bmad` or to the skills of the agents always goes to the Security review, because later work follows them.
+
+To keep BMAD in the repository but build without Amelia and with BranchValet's own labels, set `"method": "none"` as below.
+
 ## Say where the plan is
 
 The commands above look for the files by themselves. The view needs this setting. `branch-valet stories` prints the one for your project when it finds the files. Add it to `.branch-valet/config.json`, next to the other [shared settings](settings.md#shared-settings), and open the console again:

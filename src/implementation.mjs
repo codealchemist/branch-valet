@@ -25,6 +25,8 @@ import {pullContext} from './issue-context.mjs';
 import {testRecord} from './test-labels.mjs';
 import {settings} from './settings.mjs';
 import {statuses} from './status-labels.mjs';
+import {bmad} from './bmad-repo.mjs';
+import {CLOSING,ameliaGuide,ameliaStopped,ameliaWork,resultProblem,resultRequest} from './amelia.mjs';
 import {REQUEST,TEST,names,privacyPassed} from './pr-model.mjs';
 import {workflow,verifyLoop} from './workflow.mjs';
 import {conflictPrompt,mergeBase} from './base-merge.mjs';
@@ -476,7 +478,17 @@ async function findImages(sha){
 }
 // Turns of this run to make images smaller. They are no failed verification.
 const IMAGE_TURNS=2;
-async function implement(repair,stage,state,{asked=false,turns=0,told=false}={}){
+// What Amelia builds in a repository with BMAD 7, or null. Read once, from the base branch.
+let amelia;
+async function findAmelia(){
+  const number=pr?/^agent\/issue-(\d+)$/.exec(branch)?.[1]:n;
+  if(!bmad||edit||!number)return null;
+  const paths=(await trusted('ls-tree','-r','--name-only','-z',base)).split('\0').filter(Boolean);
+  return ameliaWork({issue:JSON.parse(await api('issues/'+number)),bmad,paths,planning:settings.planning,
+    read:list=>Promise.all(list.map(async path=>({path,text:await trusted('cat-file','blob',base+':'+path)})))});
+}
+async function implement(repair,stage,state,done={}){
+  const {asked=false,turns=0,told=false,noted=false}=done;
   if(!prepared||state.recovery){
     for(let attempt=1;;attempt++){
       try{const ready=await prepare(state,stage);delete state.recovery;if(ready)return ready;break;}
@@ -488,17 +500,21 @@ async function implement(repair,stage,state,{asked=false,turns=0,told=false}={})
       }
     }
   }
-  const phase=told?'Implementation · restoring the version and changelog':asked||turns?'Implementation · changing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
-  const message=(edit?prompt:repair||prompt+feedback)+
+  if(amelia===undefined){
+    amelia=await findAmelia();
+    if(amelia)console.log('Amelia (BMAD) builds '+(amelia.story?'story '+amelia.story+' from '+amelia.path:'issue #'+amelia.number+', which has no story')+'.');
+  }
+  const phase=noted?'Implementation · completing the BMAD record':told?'Implementation · restoring the version and changelog':asked||turns?'Implementation · changing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
+  const message=(amelia?ameliaGuide(amelia,{review:bmad.review,again:Boolean(repair)}):'')+(edit?prompt:repair||prompt+feedback)+
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
     'Never commit or publish a screenshot, also when the task asks for one. '+
     'Never change CHANGELOG.md or the version of the project in package.json and package-lock.json, also when the task asks for it. Only a release changes them. '+
-    (versionNote?versionNote+' ':'')+(edit||repair?'':finishingPass)+reasonsGuide+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
+    (versionNote?versionNote+' ':'')+(edit||repair||amelia?'':finishingPass)+reasonsGuide+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
       '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. '+commentGuide+' If blocked, omit that file. Never push.')+
     (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
-  await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json','.git/'+REASONS]);
+  await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json','.git/'+REASONS,'.git/'+CLOSING]);
   instructions='';
   // You are in a discussion, so its duration says nothing.
   const measured=edit?(job,run)=>run():(job,run)=>watched(job,{type:pr?'fix':'development',agent:provider,dir,ai},run);
@@ -548,6 +564,9 @@ async function implement(repair,stage,state,{asked=false,turns=0,told=false}={})
     if(remote!==expected)throw Error('PR head moved to '+remote+' outside this session. Refresh before continuing.');
     if(!raw&&!ready&&local===expected)return null;
   }
+  // Before the checkout is looked at: work that stopped halfway can have files left.
+  const stopped=amelia&&!raw&&ameliaStopped(await run('docker',[...docker,'sh','-ec','if test -f .git/'+CLOSING+'; then head -c 20000 .git/'+CLOSING+'; fi']));
+  if(stopped)throw Error('Amelia stopped: '+stopped);
   if(await git('branch','--show-current')!==branch||await git('status','--porcelain'))throw Error('Expected a clean committed task branch.');
   const sha=await git('rev-parse','HEAD');
   if(raw)await inspect(sha,state,stage,{packages:requests(JSON.parse(raw))});
@@ -571,12 +590,19 @@ async function implement(repair,stage,state,{asked=false,turns=0,told=false}={})
   }
   // Asked once. If it is still there, the check before the push stops the work.
   const problems=branch.startsWith(RELEASE_BRANCH)?[]:await releaseChanges(sha);
-  if(problems.length&&!told)return implement(versionRequest(sha,problems,await git('merge-base',base,'HEAD')),stage,state,{asked,turns,told:true});
+  if(problems.length&&!told)return implement(versionRequest(sha,problems,await git('merge-base',base,'HEAD')),stage,state,{...done,told:true});
+  if(amelia){
+    const changed=(await trusted('diff','--name-only','-z',await trusted('merge-base',base,sha),sha)).split('\0').filter(Boolean);
+    const problem=await resultProblem(amelia,{changed,read:path=>trusted('cat-file','blob',sha+':'+path).catch(()=>null)});
+    // Asked once, like the changes to the version.
+    if(problem&&!noted)return implement(resultRequest(sha,problem),stage,state,{...done,noted:true});
+    if(problem)throw Error('Amelia finished without a correct record. '+problem);
+  }
   const {added,heavy}=await findImages(sha),keep=async()=>await remoteHead()||await git('merge-base',base,'HEAD');
   // Asked once, because only the agent knows which of them are screenshots.
-  if(added.length&&!asked&&!turns)return implement(screenshotRequest(sha,added,await keep()),stage,state,{asked:true,told});
+  if(added.length&&!asked&&!turns)return implement(screenshotRequest(sha,added,await keep()),stage,state,{...done,asked:true});
   if(heavy.length){
-    if(turns<IMAGE_TURNS)return implement(imageRequest(sha,heavy,await keep()),stage,state,{asked,told,turns:turns+1});
+    if(turns<IMAGE_TURNS)return implement(imageRequest(sha,heavy,await keep()),stage,state,{...done,turns:turns+1});
     console.error('These documentation images are still heavy: '+imageList(heavy));
     stage('Implementation · '+heavy.length+' heavy image'+(heavy.length===1?'':'s')+' left');
   }

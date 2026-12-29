@@ -14,9 +14,9 @@ import {api} from './release.mjs';
 import {statuses} from './status-labels.mjs';
 import {readPlan} from './stories.mjs';
 import {storyLabels} from './story-labels.mjs';
+import {MARK} from './story-mark.mjs';
 import {hasRole} from './trust.mjs';
 
-const MARK=/^<!-- branch-valet:story v1 story=(\d+\.\d+[a-z]?) path=(\S+) commit=([0-9a-f]{7,64}) -->\r?\n/;
 const names=item=>(item.labels||[]).map(label=>label.name||label);
 const status=(item,by=statuses)=>by.read(names(item)).filter(name=>name.startsWith('status:')).map(name=>name.slice(7)).join(', ');
 const same=text=>String(text||'').replace(/\r\n?/g,'\n').trim();

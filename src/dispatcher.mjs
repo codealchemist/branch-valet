@@ -2104,6 +2104,9 @@ function showLabels(number,add,remove){
 }
 // Returns false when GitHub refused it.
 async function changeLabels(number,add,remove,sent=()=>{}){
+ // Only the agents of this computer work with BMAD's developer agent, see amelia.mjs.
+ const q=s.issues.find(x=>x.number===number);
+ if(add.includes(COPILOT)&&q&&["story","bug","spike"].some(kind=>labeled(q,statuses.names?.types[kind])))return msg("Issue #"+number+" comes from BMAD, and GitHub Copilot does not work with it. Choose Claude or Codex.",15000),false;
  try{
   await editLabels(number,add,remove);sent();await poll();showLabels(number,add,remove);
   msg("#"+number+": "+[...(add.length?["added "+add.join(", ")]:[]),...(remove.length?["removed "+remove.join(", ")]:[])].join(" · ")+".");

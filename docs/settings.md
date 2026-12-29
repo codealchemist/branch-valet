@@ -30,7 +30,7 @@ Commit this file as `.branch-valet/config.json`, next to [`release.json`](releas
 | `labels` | More labels to create, or another color or description for the [usual ones](labels.md). The console creates the missing ones when it opens, in a repository that you accepted, and `branch-valet setup` also corrects them |
 | `models` | The model and effort of an agent for the levels `light`, `standard` and `deep` |
 | `agents` | How many development and review turns each agent runs at once, from 1 to 10, on each person's computer |
-| `planning` | Whether the project [plans with BMAD](bmad.md#say-where-the-plan-is), and where. With `bmad`, the console has a Stories view |
+| `planning` | Whether the project [plans with BMAD](bmad.md#say-where-the-plan-is), and where. With `bmad`, the console has a Stories view. With `none`, BranchValet ignores a BMAD that is installed, also its [labels and developer agent](bmad.md#amelia-builds-the-issues) |
 
 **BranchValet reads this file from the default branch on GitHub**, never from your folder or from a pull request. A change counts after its merge. If GitHub does not answer, the last copy is used.
 
