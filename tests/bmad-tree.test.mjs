@@ -22,11 +22,12 @@ test('tickets.toml is read, and what it cannot be is an error with its line',()=
   assert.deepEqual(frontmatter('No start'),{data:{},body:'No start'});
 });
 
-test('an epic alone is epic 1, and its stories wait for the one before',()=>{
-  const files={[E+'/epic-pay.md']:spec,[T+'tickets.toml']:entries(1,2,3,4),[T+'story-a.md']:story(1),[T+'story-a-result.md']:result(1,'done'),[T+'story-b.md']:story(2),[T+'story-c.md']:story(3),[T+'story-d.md']:story(4,{refined:false})};
+test('an epic alone is epic 1, and its stories wait only for what they name',()=>{
+  const files={[E+'/epic-pay.md']:spec,[T+'tickets.toml']:entries(1,2,3,4),[T+'story-a.md']:story(1),[T+'story-a-result.md']:result(1,'done'),[T+'story-b.md']:story(2),[T+'story-c.md']:story(3,{more:'after: [1, 2]\n'}),[T+'story-d.md']:story(4,{refined:false})};
   const found=tree(files);
   assert.deepEqual([found.kind,found.epics[0].epic,found.epics[0].title,found.problems],['epic','1','Payments',[]]);
-  assert.deepEqual(states(found),{'1.1':'done','1.2':'ready','1.3':'waiting 1.2','1.4':'detail 1.3'});
+  assert.deepEqual(states(found),{'1.1':'done','1.2':'ready','1.3':'waiting 1.2','1.4':'detail'});
+  assert.deepEqual(found.epics[0].stories.map(item=>item.blockers),[[],[],['1.1','1.2'],[]]);
   assert.deepEqual(states(tree({...files,[T+'story-b-result.md']:result('story-b','in-progress')}))['1.2'],'progress');
   assert.equal(states(tree({...files,[T+'story-b-result.md']:result(2,'in-review')}))['1.3'],'ready','BMAD goes on after the review starts');
   assert.equal(states(tree({...files,[T+'story-b-result.md']:result(2,'dropped')}))['1.2'],undefined);
@@ -35,10 +36,12 @@ test('an epic alone is epic 1, and its stories wait for the one before',()=>{
 test('what a person has to look at is never ready',()=>{
   const one=(options,more={})=>{const item=tree({[E+'/epic-pay.md']:spec,[T+'tickets.toml']:entries(1),[T+'story-a.md']:story(1,options),...more}).epics[0].stories[0];return [item.state,item.problem];};
   assert.deepEqual(one({}),['ready','']);
-  for(const [options,more,reason] of [[{more:'hitl: true\n'},{},/for a person/],[{body:'Text\n- Unknown: which bank?'},{},/open question: which bank/],[{},{[T+'story-a-result.md']:result(1,'blocked','blocked_reason: no key\n')},/blocked: no key/],
+  for(const [options,more,reason] of [[{body:'Text\n- Unknown: which bank?'},{},/open question: which bank/],[{},{[T+'story-a-result.md']:result(1,'blocked','blocked_reason: no key\n')},/blocked: no key/],
     [{},{[T+'story-a-result.md']:result(1,'odd')},/does not know its status "odd"/],[{},{[T+'story-z.md']:story(1)},/several files/],[{more:'after: [9]\n'},{},/not in the plan/],[{body:''},{},/no text/]]){
     const [state,problem]=one(options,more);assert.equal(state,'check');assert.match(problem,reason);
   }
+  const {hitl,state}=tree({[E+'/epic-pay.md']:spec,[T+'tickets.toml']:entries(1),[T+'story-a.md']:story(1,{more:'hitl: true\n'})}).epics[0].stories[0];
+  assert.deepEqual([hitl,state],[true,'ready'],'the labels of the issue say it, see storyRows()');
   const broken=tree({[E+'/epic-pay.md']:spec,[T+'tickets.toml']:'[[entry]\n',[T+'story-a.md']:story(1)});
   assert.match(broken.problems[0],/tickets\.toml cannot be read: line 1/);
 });
@@ -50,6 +53,8 @@ test('an initiative has its epics, and an epic can wait for another one',()=>{
     [I+'/tickets/epic-pay/epic-pay.md']:spec.replace('refined','after: [epic-cart]\nrefined'),[I+'/tickets/epic-pay/tickets/tickets.toml']:entries(1),[I+'/tickets/epic-pay/tickets/story-b.md']:story(1)};
   assert.deepEqual(states(tree(files)),{'1.1':'ready','2.1':'waiting 1.1'});
   assert.deepEqual(states(tree({...files,[I+'/tickets/epic-cart/tickets/story-a-result.md']:result(1,'done')})),{'1.1':'done','2.1':'ready'});
+  const noted={...files,[I+'/tickets/epic-pay/epic-pay.md']:spec,[I+'/tickets/tickets.toml']:files[I+'/tickets/tickets.toml']+'after = [{ epic = 1, needs = "the cart" }]\n'};
+  assert.deepEqual(tree(noted).epics[1].stories[0].blockers,['epic 1'],'the list of epics says it too');
   assert.deepEqual(tree({[I+'/initiative-shop.md']:files[I+'/initiative-shop.md']}).epics,[],'nobody divided it yet');
 });
 

@@ -187,7 +187,7 @@ In a project that [plans with BMAD](bmad.md), the state of each story is in `sto
 
 | Story is | Requests |
 | --- | --- |
-| `ready`, `waiting` (for an earlier story of its epic) | `publish`, as in `Do publish on story 2.1 of owner/name, seen ready.` If its `type` is `none`, the story does not say its type of change, and only `publish-feature`, `publish-fix`, `publish-refactor`, `publish-docs` or `publish-chore` work |
+| `ready`, `waiting` (for a story that comes first) | `publish`, as in `Do publish on story 2.1 of owner/name, seen ready.` If its `type` is `none`, the story does not say its type of change, and only `publish-feature`, `publish-fix`, `publish-refactor`, `publish-docs` or `publish-chore` work |
 | `detail` (needs its own file), `published`, `progress`, `review`, `done`, `check` | Nothing |
 
 `publish-stories` creates the issues of the next ready story of every epic, as in `Do publish-stories on owner/name.` It needs the type of each of them in the story. Both need the button, which lists the titles and labels. **Ask Duet to use these requests, not to write the issues itself:** BranchValet copies the text without a model, and only finds the issues that it created.

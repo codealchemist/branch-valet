@@ -7,7 +7,7 @@ A project can plan its work with [BMAD](https://github.com/bmad-code-org/BMAD-ME
 3. [Create the issues](#create-the-issues) of the ready ones, in the console or from Duet.
 4. The agents work on them like on any other issue.
 
-**For now, what follows is by hand.** BranchValet does not change an issue after it creates it. When a story is done, update its status in the repository and add `status:ready` to the issue of the next one.
+**In BMAD 6, what follows is by hand.** BranchValet does not change an issue after it creates it. When a story is done, update its status in the repository and add `status:ready` to the issue of the next one. In [BMAD 7](#issues-of-a-bmad-7-project), GitHub knows the order.
 
 ## See the stories
 
@@ -24,10 +24,10 @@ The stories come from GitHub: the default branch, or the pull request that you n
 | State | Meaning |
 | --- | --- |
 | needs detail | The story has no file of its own, or in BMAD 7 the file is not approved. Create it with `gds-create-story` or `bmad-create-story`, or in BMAD 7 with `bmad-agent-po` |
-| ready | It has its own file with `Status: ready-for-dev`, or `refined: true` in BMAD 7, and the earlier stories of its epic are done |
-| ready, waits for story 2.1 | An earlier story of the same epic is not done yet, or one that BMAD 7 names under `after` |
+| ready | It has its own file with `Status: ready-for-dev`, or `refined: true` in BMAD 7, and what comes before it is done |
+| ready, waits for story 2.1 | In BMAD 6, an earlier story of the same epic is not done yet. In BMAD 7, only what the story or its epic names under `after` counts |
 | in progress, in review, done | What the story's file, its result file in BMAD 7 or `sprint-status.yaml` says |
-| check it | Something does not fit, such as two files for one story, or a different status in each place. In BMAD 7 also a story that is blocked, has an open question or is marked for a person |
+| check it | Something does not fit, such as two files for one story, or a different status in each place. In BMAD 7 also a story that is blocked or has an open question |
 
 ## Create the issues
 
@@ -41,7 +41,7 @@ The project has to [say that it plans with BMAD](#say-where-the-plan-is). The Is
 | **U** | Decides on private data that held back an issue |
 
 - **Only stories with their own approved file can be published**: `Status: ready-for-dev`, or `refined: true` in BMAD 7.
-- **Only the next story of each epic gets `status:ready`.** The others only have their type, and their text ends with "Depends on #" and the issue before them. With [Auto Send](../README.md) on, an agent starts on what has `status:ready`.
+- **Only the next story of each epic gets `status:ready`**, except [in BMAD 7](#issues-of-a-bmad-7-project). The others only have their type, and their text ends with "Depends on #" and the issue before them. With [Auto Send](../README.md) on, an agent starts on what has `status:ready`.
 - **No agent label.** Agent Routing chooses the agent and the level.
 - **In order.** A story cannot be published before the one that comes first in its epic.
 - **Private data is checked first**, as in every issue that BranchValet creates. If you reject a finding, no issue is created: correct the story in its file.
@@ -51,6 +51,26 @@ The project has to [say that it plans with BMAD](#say-where-the-plan-is). The Is
 From Duet, ask it to publish the ready stories. It needs [the session](duet-connection.md#turn-on-the-session), an open Issues console and [the button](duet-connection.md#the-confirmation-button).
 
 A story whose text changed after its issue was created shows "Issue differs from the story", and so does an issue that somebody edited.
+
+## Issues of a BMAD 7 project
+
+A repository counts as BMAD 7 when its default branch has the developer agent (`bmad-agent-dev`) and the scripts that it uses. BranchValet then creates the same issues as Sofia (`bmad-agent-po`) does with BMAD's own GitHub tracker:
+
+| In BMAD | On GitHub |
+| --- | --- |
+| Epic | An issue with `epic`. BranchValet creates it with the first of its stories. **No agent ever starts on it**, and you close it when all of it is done |
+| Story, bug or spike | A sub-issue of its epic, with `story`, `bug` or `spike` |
+| Initiative | A milestone on the epic and its stories |
+| `after` | "Blocked by" on the issue |
+| `hitl: true` | `hitl`. It gets no `status:ready`, so no agent starts. If you add that label and press **w**, the console asks you once more |
+| `risk` | `risk:low`, `risk:medium` or `risk:high`. Agent Routing reads it |
+| Status | `backlog`, `in-progress` and `review`. A closed issue is done, and one closed as not planned is dropped. See [the labels](labels.md#labels-of-a-bmad-7-project) |
+
+- **The order is on GitHub.** Every approved story that is not `hitl` gets `status:ready`, also one that waits. No agent starts on it until all the issues that block it are closed. While GitHub does not say which ones do, nothing starts by itself.
+- **After an epic** means after its issue is closed, so close it to let the next epic start.
+- **The status comes last.** If the connection fails halfway, the issue has no status, so nothing starts on it. The story shows "Issue not finished", and **p** completes it.
+
+**Only one of the two creates the issues.** BranchValet does when BMAD keeps its tickets as files, which is the default (`store = "repo"`). If `_bmad/custom/ticketing-store-config.toml` says `github`, Sofia does, and the Stories view only shows the issues that the files name in `tracker_id`. With another store, such as Jira, the stories have no issue here.
 
 ## Say where the plan is
 

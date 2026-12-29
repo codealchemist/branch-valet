@@ -11,6 +11,7 @@ export const COMMANDS=[
   {name:'release-check',project:true,script:'install-check.mjs',about:'Add the release check to this project on GitHub'},
   {name:'plan',project:'optional',script:'plan-guide.mjs',about:'Plan a new project with BMAD, step by step'},
   {name:'stories',project:true,script:'stories.mjs',usage:'stories [number] [--pr N]',about:'Show the BMAD stories, and the GitHub issue of one'},
+  {name:'labels',project:true,script:'label-switch.mjs',about:'Move the open issues to the labels of BMAD 7, after you confirm'},
   {name:'logs',project:true,script:'pr-logs.mjs',usage:'logs <PR>',about:'Read the log of a pull request'},
   {name:'routing',project:true,script:'routing-report.mjs',about:'Show how the choice of agent and model worked out'},
   {name:'usage',project:false,script:'usage-report.mjs',usage:'usage [days] [--text]',about:'Show the usage of the agents'},

@@ -21,7 +21,7 @@ import {stateRoot} from './state-root.mjs';
 export const ANALYZER='claude';
 const line=(value,limit)=>clean(value).replace(/\s+/g,' ').trim().slice(0,limit);
 
-export function routingPrompt({repo,number,title,body}){
+export function routingPrompt({repo,number,title,body,risk}){
   return [
     'Decide which coding agent and which model level should implement issue #'+number+' of '+repo+'. Do not implement it and do not plan it in detail.',
     'The repository is checked out here, read only. Look only at what you need to judge the size and the difficulty: usually a few searches and at most 8 files.',
@@ -39,7 +39,7 @@ export function routingPrompt({repo,number,title,body}){
     'Your last message must be one JSON object and nothing else: {"agent":"claude|codex|either","level":"light|standard|deep","type":"feature|fix|refactor|docs|chore","reason":"...","files":["..."]}',
     'reason: one sentence of at most 200 characters, for the owner, about what makes the work small or hard.',
     'files: the existing files that the work will most likely change, as paths from the repository root, at most 10.',
-    untrusted('issue_data','Title: '+line(title,300)+'\nBody:\n'+(body||'(empty)'),20000)
+    untrusted('issue_data','Title: '+line(title,300)+(risk?'\nRisk in the plan: '+risk:'')+'\nBody:\n'+(body||'(empty)'),20000)
   ].join('\n');
 }
 

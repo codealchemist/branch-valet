@@ -23,6 +23,23 @@ The [Issues console](../README.md) creates missing standard issue labels at star
 
 Exactly one `agent:` label may be used on a locally dispatched issue. Auto Send skips issues with no configured route or multiple `agent:` labels. The legacy labels `claude`, `codex`, and `copilot` are not routing labels.
 
+### Labels of a BMAD 7 project
+
+In a repository [with BMAD 7](bmad.md#issues-of-a-bmad-7-project), three status labels have the names of BMAD, so its agents and BranchValet read the same ones:
+
+| Elsewhere | With BMAD 7 |
+| --- | --- |
+| No label for it | `backlog`, until the work starts |
+| `status:in-progress` | `in-progress` |
+| `status:in-review` | `review` |
+| `status:done` | None: the issue is closed |
+
+**`status:ready` stays**, because BMAD has no label that says that an agent may start. These are new: `epic`, `story`, `bug`, `spike`, `hitl` and `risk:low`, `risk:medium` and `risk:high`. All the others stay as they are, and a `priority:` is never converted to or from BMAD's P0 to P3.
+
+If the project gives them other names under `[tickets.types]` and `[tickets.status]` in `_bmad/custom/ticketing-store-config.toml`, BranchValet uses those. If two names are the same, or one already means something else here, it says so and keeps its own labels.
+
+**To move the open issues of before**, run `branch-valet labels`. It shows each change and asks before it writes. Closed issues and the old labels stay. You do not have to: BranchValet reads both, and an issue gets the new names with its next change of status.
+
 ### Types of change
 
 The [changelog](releases.md#how-the-version-is-chosen) groups what was merged by its type. The type is decided when the work is created, not when the release is prepared.

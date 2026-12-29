@@ -64,6 +64,8 @@ import {CHANGE_TYPES,typeLabel,typeOf} from "./change-types.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mjs";
 import {readIssueLabels,statuses} from "./status-labels.mjs";
+import {blockers} from "./bmad-links.mjs";
+import {api} from "./release.mjs";
 import {analyzer,highestLevel,levelEnv,levelsOf} from "./agent-models.mjs";
 import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,routingStep,settle} from "./issue-routing.mjs";
 import os from "node:os";
@@ -335,8 +337,8 @@ function storyOffers(){
  const app=storyApp(),blocked=app.s.busy?"Issues are being created":"",next=app.next();
  const untold=rows=>rows.filter(row=>!row.type),noType=rows=>"Story "+rows.map(row=>row.number).join(", ")+(rows.length===1?" does":" do")+" not say the type of change. Ask the owner which one it is, then send publish-feature, publish-fix, publish-refactor, publish-docs or publish-chore for "+(rows.length===1?"it":"each one");
  const offer=(rows,item,why="")=>({...item,state:rows.map(row=>row.mark),blocked:blocked||why.replace(/\.$/,""),
-  details:["Create on GitHub, in "+s.repo+", with the text of each story as it is:","",...rows.map(row=>"Story "+row.number+": "+masked(row.title)+" ("+[...storyLabels(row,item.type),...(row.state==="ready"?[]:["without status:ready, because story "+row.after+" comes first"])].join(", ")+")"),"",
-   ...(rows.some(row=>row.state==="ready")?[autoOn()?"Auto Send is on, so agents start on what has status:ready.":"Auto Send is off, so nothing starts by itself."]:[]),"Private data is checked first, and a finding holds back that issue."].join("\n"),
+  details:["Create on GitHub, in "+s.repo+", with the text of each story as it is:","",...rows.map(row=>"Story "+row.number+": "+masked(row.title)+" ("+[...storyLabels(row,item.type),...(row.state==="ready"||statuses.bmad?[]:["without status:ready, because story "+row.after+" comes first"])].join(", ")+")"),...app.also(rows).map(text=>"+ "+masked(text)),"",
+   ...(rows.some(row=>row.state==="ready"&&!row.hitl)?[autoOn()?"Auto Send is on, so agents start on what has status:ready.":"Auto Send is off, so nothing starts by itself."]:[]),"Private data is checked first, and a finding holds back that issue."].join("\n"),
   run:async()=>msg(app.said(await app.publish(rows.map(row=>row.number),Object.fromEntries(rows.map(row=>[row.number,row.mark])),Object.fromEntries(rows.map(row=>[row.number,item.type])))),15000)});
  return [...(next.length?[offer(next,{action:"publish-stories",stories:next.length},untold(next).length?noType(untold(next)):"")]:[]),
   ...app.rows().filter(row=>row.can&&!app.held.has(row.number)).flatMap(row=>{
@@ -530,7 +532,7 @@ function limitedUntil(agent,now=Date.now()){
 // Work that a usage limit stopped, once the limit has reset.
 function limitReady(q,agent,now=Date.now()){
  const state=workflow(s.repo,q.number).read(),routes=labels(q).filter(x=>x.startsWith("agent:"));
- return !barred(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&resumesItself(state,true)&&resumeAt(state.limit)<=now&&"agent:"+state.provider===agent&&routes.length===1&&routes[0]===agent&&find(q,"status:")==="status:in-progress"&&!prWork(q.number)&&!linkedPrs().unpushed(q.number);
+ return !barred(q)&&!forPerson(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&resumesItself(state,true)&&resumeAt(state.limit)<=now&&"agent:"+state.provider===agent&&routes.length===1&&routes[0]===agent&&find(q,"status:")==="status:in-progress"&&!prWork(q.number)&&!linkedPrs().unpushed(q.number);
 }
 // The analysis that chooses who takes a ready issue, see issue-routing.mjs. choosing has
 // the issues that it reads or that wait for their turn, tried how often it failed for a
@@ -559,7 +561,7 @@ function choiceBlocked(q){
 // New work is analyzed before it starts. Work that has run keeps its agent.
 const newWork=q=>!choiceBlocked(q)&&!workflow(s.repo,q.number).read().stage&&!linkedPrs().unpushed(q.number);
 const triesOf=q=>tried.get(triedKey(q))||0;
-const needsChoice=q=>newWork(q)&&triesOf(q)<2;
+const needsChoice=q=>newWork(q)&&triesOf(q)<2&&byItself(q);
 const waitsForChoice=q=>choosing.has(q.number)||needsChoice(q)&&!limitedUntil(analyst);
 // The same when you start it. One failure is enough here, so that you never wait long.
 const choosesFirst=q=>choosing.has(q.number)||newWork(q)&&!triesOf(q)&&!limitedUntil(analyst);
@@ -602,7 +604,7 @@ async function readAndChoose(q,turn){
   if(!await claimIssue(q)){if(!q.other)analystOut={at:Date.now(),why:"The owner of the issue could not be read."};return;}
   analystOut=null;asked=true;turn.since=Date.now();
   msg("Agent Routing: Opus reads issue #"+number+" to choose its agent and model level."+(starting.has(number)?" The work starts after it.":""));
-  const found=await analysis(s.repo,{number,title:d.title,body:d.body});
+  const found=await analysis(s.repo,{number,title:d.title,body:d.body,risk:statuses.bmad?labels(d).find(name=>/^risk:(low|medium|high)$/.test(name))?.slice(5):undefined});
   // You may have changed the issue meanwhile.
   const now=s.issues.find(x=>x.number===number),fresh=now&&await readIssue(now);
   if(!fresh||fresh.state!=="OPEN"||find(fresh,"status:")!=="status:ready"||issueAgent(number)||pausedIssue(number)||routesOf(fresh).length>1)return void msg("Issue #"+number+" changed during the analysis. Nothing was set.");
@@ -664,7 +666,7 @@ function chooseNext(){
  const q=s.issues.find(q=>needsChoice(q)&&(!waits||mine(q)));
  if(q)void chooseAgent(q).finally(()=>maybeAutoDispatch());
 }
-const autoReady=(q,agent)=>!barred(q)&&!waitsForChoice(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
+const autoReady=(q,agent)=>!barred(q)&&byItself(q)&&!waitsForChoice(q)&&!issueAgent(q.number)&&!pausedIssue(q.number)&&!prWork(q.number)&&!linkedPrs().unpushed(q.number)&&!workflow(s.repo,q.number).read().held&&labels(q).filter(x=>x.startsWith("agent:")).length===1&&labels(q).includes(agent)&&
  (labels(q).includes("status:ready")||(find(q,"status:")==="status:in-progress"&&(s.recoveryIssues.has(q.number)||!s.recovered&&s.sessionIssues.has(q.number))));
 // At its usage limit, another agent takes what an agent has not begun. Nothing else counts:
 // a full slot is short, and a container or a sign-in needs you.
@@ -861,6 +863,7 @@ function statusFor(q, requested) {
   return {...work,state:runner.status,reason:"This issue already has an active agent."};
  if(barred(q))return {...work,reason:barred(q)};
  if(work.reason)return work;
+ if(!work.resume&&waitsFor(q)?.length)return {...work,reason:waitsText(q.number,waitsFor(q))};
  if(prWork(q.number))return {...work,reason:prWork(q.number)};
  const agent=work.agent,state=s.containerStates[agent];
  if(s.paused)work.reason="Dispatch paused. Press A in the main menu to resume.";
@@ -926,6 +929,9 @@ async function giveAway(number,agent){
 function blockedStart(q){
  const work=workState(labels(q),localAgents());
  if(!["queued","unassigned"].includes(work.state)||barred(q)||pausedIssue(q.number))return null;
+ const first=waitsFor(q);
+ if(first?.length)return {short:"Waits for #"+first[0],text:"Waits for "+numbered(first)+", which "+(first.length===1?"comes":"come")+" first · it can start once that is closed",tone:"90"};
+ if(forPerson(q))return {short:"For a person",text:"BMAD marked it for a person · nothing starts by itself, w asks you first",tone:"35"};
  const why=(agent,routing)=>{
   const provider=runtimeProvider(agent),other=!routing&&frameLimit(agent)?issueStandIn(q,agent,frameLimit):"";
   return localBlock({name:providerName(provider),key:provider==="claude"?"c":"C",container:s.containerStates[agent],signedIn:s[provider+"AuthReady"],held:s.resetHeld.has(agent),limitedUntil:frameLimit(agent),auto:autoOn(),routing,other:other&&providerName(runtimeProvider(other))});
@@ -954,6 +960,7 @@ function rowStatus(q,state,work=statusFor(q)){
 const CHOOSING={short:"Routing",text:"Agent Routing: Opus is choosing the agent and the model level",tone:"33"};
 function shownStatus(q,state,work=statusFor(q)){
  if(choosing.has(q.number))return CHOOSING;
+ if(isEpic(q))return {short:"Epic",text:"An epic · agents work on the issues of its stories. Close it when all of it is done",tone:"90"};
  if(pausedIssue(q.number)&&!undecided(state))return {short:"Paused",text:"Paused · Space resumes it",tone:"35"};
  const link=linkedPrs().summary(q.number,find(q,"status:")),runner=latestRunner(q.number);
  const status=issueStatus({labels:labels(q),state,work,start:linkedPrs().of(q.number).length?undefined:copilotStart(q),others:takers(q),blocked:blockedStart(q),outside:q.outside,other:q.other,auto:autoFor(q.number),cause:causeLine(state),pr:linkedPrs().of(q.number)[0],next:link?.next,prsRead:prsReadAt,reviewFailed:runner?.kind==="review"&&runner.status==="failed"});
@@ -1363,7 +1370,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  }
  const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){await adoptWork();void loadPrs();void readCopilot();if(!storiesOpen())void s.review?.app.refresh();if(planned()&&(interactive||storiesOpen()))void storiesView().app.refresh(STORIES_EVERY);if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();maybeAutoDispatch();}}
+ if(!s.error){await adoptWork();void loadPrs();void readCopilot();if(!storiesOpen())void s.review?.app.refresh();if(planned()&&(interactive||storiesOpen()))void storiesView().app.refresh(STORIES_EVERY);if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();await readBlockers();maybeAutoDispatch();}}
 // Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
 function readUsage(){if(interactive)for(const reading of [...["claude","codex"].filter(agent=>usesAgent(agent)).map(agent=>refresh(agent)),...(usesAgent("copilot")?[refreshCopilot()]:[])])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
@@ -1376,7 +1383,26 @@ const outsideText=q=>"Issue #"+q.number+" was opened by @"+terminalSafe(q.outsid
 // An issue of another person, see owners.mjs. Their computer has its agent and its commits.
 const otherText=q=>"Issue #"+q.number+" belongs to @"+terminalSafe(q.other)+". To take it over, change its assignee on GitHub."+(linkedPrs().unpushed(q.number)||!["","Published",undefined].includes(workflow(s.repo,q.number).read().stage)?" This computer has work on it that may not be on GitHub.":"");
 // Why no agent of this computer works on an issue, or "".
-const barred=q=>q.outside?outsideText(q):q.other?otherText(q):"";
+const barred=q=>q.outside?outsideText(q):q.other?otherText(q):isEpic(q)?"Issue #"+q.number+" is an epic. Agents work on the issues of its stories.":"";
+// What BMAD 7 says on GitHub, see bmad-links.mjs. Without BMAD 7 none of it applies.
+const labeled=(q,name)=>statuses.bmad&&Boolean(name)&&labels(q).some(label=>label.toLowerCase()===name.toLowerCase());
+const isEpic=q=>labeled(q,statuses.names?.types.epic);
+const forPerson=q=>labeled(q,"hitl");
+let ahead;
+const before=()=>ahead||=blockers({repo:s.repo,ask:api});
+// The open issues that come first, or null while GitHub has not said it.
+const waitsFor=q=>statuses.bmad?before().of(q.number):[];
+const numbered=list=>list.map(number=>"#"+number).join(", ");
+const waitsText=(number,list)=>"Issue #"+number+" waits for "+numbered(list)+". It can start once "+(list.length===1?"that one is":"they are")+" closed.";
+// Whether work on it may start without you. It never does while the answer is not known.
+const byItself=q=>!statuses.bmad||!forPerson(q)&&(find(q,"status:")!=="status:ready"||waitsFor(q)?.length===0);
+const BLOCKERS_EVERY=120000;
+async function readBlockers(){
+ if(!statuses.bmad)return;
+ const problem=await before().refresh(s.issues.filter(q=>find(q,"status:")==="status:ready"&&!barred(q)).map(q=>q.number),BLOCKERS_EVERY);
+ if(problem)s.error="What comes first: "+clip(problem,70);
+ draw();
+}
 const gh=async args=>(await exec("gh",args,{cwd:project,timeout:20000,maxBuffer:5e6})).stdout;
 // Who else works here changes rarely, so it is read once an hour.
 async function refreshPeople(){
@@ -1672,10 +1698,12 @@ async function cleanMergedSessions(){
 }
 // submitted: the agent committed the work in a discussion, so only the checks and
 // the push are left.
-async function launchWork(agent,issueNumber,submitted=false){
+async function launchWork(agent,issueNumber,submitted=false,agreed=false){
  const selected=issueNumber===undefined?currentIssue():s.issues.find(q=>q.number===issueNumber);
  const work=statusFor(selected,agent);
  if(work.reason)return msg(work.reason);
+ if(forPerson(selected)&&!work.resume&&!submitted&&!agreed)return confirmFirst({title:"BMAD marked #"+selected.number+" for a person. Let "+providerName(runtimeProvider(agent))+" build it?",label:"Start work",items:[
+  {label:"Start work",shortcut:"y",action:()=>{mainMenu();return launchWork(agent,selected.number,false,true);}}]});
  if(leftByCopilot(selected))return giveAway(selected.number,agent);
  if(!submitted&&!work.resume&&choosesFirst(selected))return chooseAndStart(selected,agent);
  return launchNow(agent,issueNumber,work.resume,submitted);
@@ -1720,6 +1748,11 @@ async function startWork(agent,issueNumber,resume,manual,submitted,insteadOf){
  }
  const d=await readIssue(q);if(!d)return;
  if(barred(q))return msg(barred(q));
+ // Somebody can have changed the order on GitHub since the last reading.
+ if(statuses.bmad&&!resume&&!submitted){
+  let first;try{first=await before().read(q.number);}catch(e){return msg("Could not read what comes before issue #"+q.number+": "+clip(e.message,70));}
+  if(first.length)return msg(waitsText(q.number,first));
+ }
  const live=workState(labels(d),Object.keys(cfg.agentCommands),agent);
  if(d.state!=="OPEN"||live.reason||live.resume!==resume||find(d,"agent:")!==find(q,"agent:"))return msg("Issue changed. Refresh first.");
  if(!await claimIssue(q))return;
@@ -1733,7 +1766,8 @@ async function startWork(agent,issueNumber,resume,manual,submitted,insteadOf){
  const add=["status:in-progress",agent],remove=["status:ready","review:pending","review:complete",...oldAgents];
  if(!resume){try{await editIssue(["issue","edit",String(q.number),"--repo",s.repo,"--add-label",add.join(","),"--remove-label",remove.join(",")],{cwd:project,timeout:20000});}
  catch(e){msg("Could not assign or claim issue: "+clip(e.stderr||e.message,70));return;}
- setLabels(q,[...labels(q).filter(x=>x!=="status:ready"&&!oldAgents.includes(x)&&!remove.includes(x)),agent,"status:in-progress"]);syncIssueDetails(q);}
+ setLabels(q,[...labels(q).filter(x=>x!=="status:ready"&&!oldAgents.includes(x)&&!remove.includes(x)),agent,"status:in-progress"]);syncIssueDetails(q);
+ if(planned())void storyApp().started(q.number).catch(e=>{s.error="Epic of #"+q.number+": "+clip(e.message,70);});}
  if(insteadOf)tookOver(q.number,agent,insteadOf);
  const prompt=makePrompt(q,d,agent,"work")+(resume?" Resume this issue's existing session and continue from its current worktree and conversation.":""),v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,model:highestLevel(labels(q))||"standard"};
  // Before the agent process, which saves the same record.
@@ -2328,7 +2362,7 @@ function duetActions(){
   for(const agent of assigned.length?assigned:Object.keys(cfg.agentCommands||{})){
    const work=statusFor(q,agent);
    if(!workState(labels(q),Object.keys(cfg.agentCommands||{}),agent).reason)list.push(give({...on,action:work.resume?"resume":"start",agent:runtimeProvider(agent),state:[state.updated,state.pending?.id],
-    routes:!work.resume&&choosesFirst(q),blocked:work.reason&&whyNot(work.reason),run:()=>launchWork(agent,number)}));
+    routes:!work.resume&&choosesFirst(q),blocked:work.reason?whyNot(work.reason):!work.resume&&forPerson(q)?"BMAD marked it for a person, so it starts only from the Issues console":"",run:()=>launchWork(agent,number)}));
   }
   if(!choiceBlocked(q))list.push(give({...on,action:"choose-agent",state:labels(q),run:()=>chooseAgent(q)}));
   const review=reviewButtonFor(q);

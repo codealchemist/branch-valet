@@ -168,6 +168,15 @@ export function storyIssue(story,{repo,commit,epic='',depends}){
   return {title:story.title,body,problem:body.length>BODY_LIMIT?'The text has '+body.length.toLocaleString('en-US')+' characters, and agents only get '+BODY_LIMIT.toLocaleString('en-US')+'. Split the story.':''};
 }
 
+// The issue of an epic in BMAD 7, the parent of the issues of its stories. No agent reads it.
+export function epicIssue(epic,{repo,commit}){
+  const url='https://github.com/'+repo+'/blob/'+commit+'/'+encode(epic.path);
+  const mark='<!-- branch-valet:epic v1 epic='+epic.epic+' path='+encode(epic.path)+' commit='+commit+' -->\n> Generated from [epic '+epic.epic+']('+url+') in `'+epic.path.replaceAll('`','')+'`.\n> Do not edit it here. Change the epic instead.';
+  const text=prose(epic.body||'',part=>quiet(links(part,{repo,commit,path:epic.path}))).replace(/\n{3,}/g,'\n\n').trim(),body=[mark,...(text?[text]:[])].join('\n\n')+'\n';
+  // GitHub takes 65,536 characters. The link above has the rest.
+  return {title:epic.title.slice(0,TITLE_LIMIT),body:body.length>60000?mark+'\n':body};
+}
+
 // Where the plan of a repository is, from the paths of all its files. The setting wins.
 const EPICS=/(?:^|\/)(?:[\w-]*epics?|epic-\d+)\.md$/i;
 export const apart=path=>/(?:^|\/)(?:node_modules|_bmad|archive[^/]*|\.[^/]+)\//.test(path);

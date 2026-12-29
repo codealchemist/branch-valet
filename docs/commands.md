@@ -14,6 +14,7 @@ Run `branch-valet` inside any folder of a repository. It finds the repository, a
 | `branch-valet release-check` | Adds the [release check](release-check.md) to the project | Yes |
 | `branch-valet plan` | Guides a new project [from an idea to its first stories](plan-guide.md) with BMAD | Optional |
 | `branch-valet stories [number] [--pr N]` | Shows the [BMAD stories](bmad.md), and the GitHub issue of one | Yes |
+| `branch-valet labels` | Moves the open issues to the [labels of BMAD 7](labels.md#labels-of-a-bmad-7-project), after you confirm | Yes |
 | `branch-valet logs <PR>` | Shows the [log of a pull request](pr-dispatcher.md) | Yes |
 | `branch-valet routing` | Shows how the [choice of agent and level](labels.md#who-chooses-the-agent-and-the-level) worked out | Yes |
 | `branch-valet usage [days] [--text]` | Shows the [usage of the agents](usage-page.md) | No |

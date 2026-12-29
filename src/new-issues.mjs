@@ -19,9 +19,9 @@ const exec=promisify(execFile);
 // Sends the text on stdin, so it never appears in the process list.
 export async function createIssue(repo,{title,body,labels}){
   if(labels.length){
-    const known=JSON.parse(await gh(['label','list','-R',repo,'--limit','1000','--json','name'])).map(label=>label.name);
+    const known=JSON.parse(await gh(['label','list','-R',repo,'--limit','1000','--json','name'])).map(label=>label.name.toLowerCase());
     for(const {name,color,description} of repositoryLabels(settings.labels,statuses.names))
-      if(labels.includes(name)&&!known.includes(name))await gh(['label','create',name,'-R',repo,'--color',color,'--description',description]);
+      if(labels.includes(name)&&!known.includes(name.toLowerCase()))await gh(['label','create',name,'-R',repo,'--color',color,'--description',description]);
   }
   const task=exec('gh',['issue','create','-R',repo,'--title='+title,'--body-file','-',...labels.flatMap(name=>['--label',name])],{timeout:45000});
   task.child.stdin.end(body);

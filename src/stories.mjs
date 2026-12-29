@@ -12,6 +12,7 @@ import {bareRepository} from './git-transport.mjs';
 import {requireMigrated} from './migrate.mjs';
 import {clean} from './pr-model.mjs';
 import {SHARED_FILE,settings} from './settings.mjs';
+import {storyLabels} from './story-labels.mjs';
 import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
@@ -64,7 +65,7 @@ export async function planOf({paths,read},planning){
   const tree=chooseTree(paths.filter(path=>!apart(path)),planning?.epics);
   if(tree.root||tree.problem){
     const found=tree.root?readTree(tree.root,await read(tree.files)):{epics:[],problems:[tree.problem]};
-    return {plan:{...plan,tree:true,root:tree.root,roots:tree.roots},kind:found.kind,refined:found.refined,epics:found.epics,problems:found.problems};
+    return {plan:{...plan,tree:true,root:tree.root,roots:tree.roots},kind:found.kind,title:found.title,refined:found.refined,epics:found.epics,problems:found.problems};
   }
   let epics=await read(plan.epics);
   if(!planning?.epics){
@@ -79,7 +80,7 @@ export async function planOf({paths,read},planning){
 
 const count=(n,one,many=one+'s')=>n+' '+(n===1?one:many);
 export function stateText(story){
-  return {detail:'needs detail: '+(story.tree?'without an approved file of its own':'only in the epics, without its own file'),ready:'ready',waiting:'ready, waits for story '+story.after,
+  return (story.hitl&&['ready','waiting'].includes(story.state)?'for a person, ':'')+{detail:'needs detail: '+(story.tree?'without an approved file of its own':'only in the epics, without its own file'),ready:'ready',waiting:'ready, waits for story '+story.after,
     progress:'in progress',review:'in review',done:'done',check:'check it: '+story.problem}[story.state];
 }
 const where=(commit,pull)=>pull?'pull request #'+pull+' (not merged)':'the default branch, commit '+commit.slice(0,7);
@@ -121,7 +122,7 @@ export function issueText({repo,commit,pull,epics},number){
   const epic=epics.find(item=>item.stories.some(story=>story.number===number)),story=epic?.stories.find(item=>item.number===number);
   if(!story)throw Error('There is no story '+number+' in '+where(commit,pull)+'.');
   const {title,body,problem}=storyIssue(story,{repo,commit,epic:epic.title});
-  const rule='-'.repeat(60),labels=[...(story.state==='ready'&&!problem?['status:ready']:[]),...(story.change?['type:'+story.change]:[]),...(story.release?['release:'+story.release]:[])].join(', ')||'none for now';
+  const rule='-'.repeat(60),labels=storyLabels({...story,type:story.change,...(problem?{state:'check'}:{})}).join(', ')||'none for now';
   return ['Story '+number+' from '+where(commit,pull)+': '+stateText(story),...(problem?['! '+problem]:[]),
     'Title:  '+title,'Labels: '+labels,'Length: '+body.length.toLocaleString('en-US')+' characters',
     ...(story.change?[]:['It does not say its type of change, so you choose it when you create the issue.']),

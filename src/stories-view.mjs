@@ -134,11 +134,12 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
   // The last line while there is nothing else to say, never empty.
   const hint=row=>s.choosing?'What type of change is story '+untold().number+'? It decides the section of the changelog.':s.asking?'Press y to create them on GitHub, or Esc to go back.':!row?app.s.rows?'There are no stories yet.':'Reading the stories.':
     row.issue?'Press o to open the issue of this story.':row.can?'Press p to create the issue, or Space to select more stories first.':whyNot(row);
-  const labels=(row,type)=>[...storyLabels(row,type),...(row.type||type?[]:['the type that you choose'])].join(', ')+(row.state==='ready'?'':'. No status:ready, because '+(row.after?'story '+row.after+' comes first':'it is not ready'));
+  const labels=(row,type)=>[...storyLabels(row,type),...(row.type||type?[]:['the type that you choose'])].join(', ')+(storyLabels(row,type).includes('status:ready')?row.state==='waiting'?'. It waits on GitHub until what comes first is closed':'':'. No status:ready, because '+(row.hitl?'it is for a person':row.after?'story '+row.after+' comes first':'it is not ready'));
   function question(width){
-    const typed=new Map(s.asking.map(({number,type})=>[number,type])),list=s.asking.map(({number})=>rows().find(row=>row.number===number)).filter(Boolean),start=list.filter(row=>row.state==='ready');
+    const typed=new Map(s.asking.map(({number,type})=>[number,type])),list=s.asking.map(({number})=>rows().find(row=>row.number===number)).filter(Boolean),start=list.filter(row=>row.state==='ready'&&!row.hitl);
     return [...wrap('The text is copied from the stories as it is. This creates on GitHub:',width),'',
       ...list.flatMap(row=>[...wrap(row.number+'  '+row.title,width),color(fitWidth('     Labels: '+labels(row,typed.get(row.number)),width),'90')]),'',
+      ...(app.also(list).length?[...app.also(list).flatMap(text=>wrap('+  '+text,width)),'']:[]),
       ...(start.length?wrap(auto()?'Auto Send is on, so an agent starts on '+(start.length===1?'story '+start[0].number:start.length+' stories')+' by itself.':'Auto Send is off, so nothing starts until you press w in Issues.',width):[]),
       ...wrap('Private data is checked first, and a finding holds back that issue.',width)];
   }

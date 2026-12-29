@@ -152,7 +152,7 @@ export function readTree(root,files){
   const listed=list(top.epic).filter(row=>typeof row.slug==='string');
   // Without epics inside, the plan itself holds the stories, and counts as epic 1.
   const folders=listed.length||inside.length?[
-    ...listed.map(row=>({number:id(row.id),slug:row.slug,title:oneLine(row.title),folder:root+'/tickets/'+row.slug})),
+    ...listed.map(row=>({number:id(row.id),slug:row.slug,title:oneLine(row.title),after:list(row.after).map(item=>item?.epic??item),folder:root+'/tickets/'+row.slug})),
     ...inside.filter(slug=>!listed.some(row=>row.slug===slug)).map(slug=>({number:'',slug,title:'',folder:root+'/tickets/'+slug}))
   ]:[{number:'1',slug:basename(root),title:out.title,folder:root}];
   for(const item of folders){
@@ -160,8 +160,8 @@ export function readTree(root,files){
     if(status==='dropped')continue;
     if(!/^\d+$/.test(item.number)){problems.push(item.slug+' has no number in '+root+'/tickets/tickets.toml, so its stories are left out.');continue;}
     if(out.epics.some(epic=>epic.epic===item.number)){problems.push('Two epics have the number '+item.number+'. Only the first one counts.');continue;}
-    const epic={epic:item.number,title:file?.data.title||item.title||heading(file?.body)||item.slug,slug:item.slug,path:item.folder+'/'+basename(item.folder)+'.md',
-      written:Boolean(file),refined:Boolean(file)&&file.data.refined!=='false',closed:status==='done',gates:list(file?.data.after),stories:[]};
+    const epic={epic:item.number,title:file?.data.title||item.title||heading(file?.body)||item.slug,slug:item.slug,body:file?.body.replace(/^\s*#[ \t]+[^\n]*\n?/,'').trim()||'',tracker:oneLine(file?.data.tracker_id),path:item.folder+'/'+basename(item.folder)+'.md',
+      written:Boolean(file),refined:Boolean(file)&&file.data.refined!=='false',closed:status==='done',gates:[...list(file?.data.after),...(item.after||[])],stories:[]};
     const data=item.folder===root?top:breakdown(item.folder);
     epic.broken=data.broken;
     epic.stories=stories(item,data,files,problems);
@@ -208,27 +208,29 @@ function stories({number:epic,folder},data,files,problems){
       :status==='blocked'?'BMAD marked it as blocked'+(result?.own.blocked_reason?': '+oneLine(result.own.blocked_reason):'.')
       :['in-progress','in-review','built','done','dropped'].includes(status)?''
       :said.wrong?said.wrong
-      :open?'It has an open question: '+open
-      :hitl?'BMAD marked it for a person, so it does not go to an agent.':'';
+      :open?'It has an open question: '+open:'';
     const context=list(leaf?.own.context).map(path=>path.replace(/^\{project-root\}\//,''));
     const body=leaf?[leaf.body.replace(/^\s*#[ \t]+[^\n]*\n?/,'').replaceAll('{project-root}/','').trim(),...(context.length?['## Context\n\n'+context.map(path=>'- `'+path.replaceAll('`','')+'`').join('\n')]:[])].join('\n\n').trim():oneLine(entry.description);
-    return {number:epic+'.'+own,epic,title:oneLine(leaf?.own.title)||oneLine(entry.title)||name||'Story '+epic+'.'+own,path:leaf?.path||at+'/tickets.toml',body,detailed,status,problem,change:said.change,release:said.release,
+    return {number:epic+'.'+own,epic,title:oneLine(leaf?.own.title)||oneLine(entry.title)||name||'Story '+epic+'.'+own,path:leaf?.path||at+'/tickets.toml',body,detailed,status,problem,change:said.change,release:said.release,hitl,
+      kind:LEAVES.includes(leaf?.own.type||entry.type)?leaf?.own.type||entry.type:'story',risk:['low','medium','high'].includes(leaf?.own.risk||entry.risk)?leaf?.own.risk||entry.risk:'',tracker:oneLine(leaf?.own.tracker_id),
       before:list(leaf&&'after' in leaf.own?leaf.own.after:entry.after)};
   });
 }
 
-// The state of each story, with the words of bmad-stories.mjs. The next one of an epic is the
-// first that is not finished. What BMAD says that comes before also counts, in any epic.
+// The state of each story, with the words of bmad-stories.mjs. As in BMAD, a story waits only
+// for what it names under after, or for what its whole epic waits for. blockers has all of
+// that, finished or not: numbers of stories, and epics such as "epic 2".
 function order(epics,scope){
   const all=epics.flatMap(epic=>epic.stories),dropped=new Set(all.filter(story=>story.status==='dropped').map(story=>story.number));
   for(const epic of epics)epic.stories=epic.stories.filter(story=>story.status!=='dropped');
   const plan=epics.flatMap(epic=>epic.stories),finished=(story,words=SATISFIED)=>words.includes(story.status);
-  for(const epic of epics)for(const [index,story] of epic.stories.entries()){
-    const waits=new Set(epic.stories.slice(0,index).filter(other=>!finished(other)));
+  for(const epic of epics)for(const story of epic.stories){
+    const waits=new Set(),blockers=new Set();
     let wrong='';
     const need=(value,sibling)=>{
-      const text=typeof value==='object'?String(value?.number??''):String(value),whole=epics.find(item=>item.slug===text);
+      const text=typeof value==='object'?String(value?.number??''):String(value),whole=epics.find(item=>item.slug===text||!sibling&&item.epic===text);
       if(whole){
+        blockers.add('epic '+whole.epic);
         if(whole.closed)return;
         const left=whole.stories.filter(other=>!finished(other,DONE));
         if(!whole.stories.length)wrong||='It comes after epic '+whole.epic+', which has no stories yet.';
@@ -239,7 +241,7 @@ function order(epics,scope){
       const other=plan.find(item=>item.number===number)||plan.find(item=>item.epic===epic.epic&&basename(item.path,'.md')===text.replace(/\.md$/,''));
       if(dropped.has(number))wrong||='It comes after story '+number+', which was dropped.';
       else if(!other||other===story)wrong||='It comes after "'+oneLine(text)+'", which is not in the plan.';
-      else if(!finished(other))waits.add(other);
+      else{blockers.add(other.number);if(!finished(other))waits.add(other);}
     };
     for(const value of story.before)need(value,true);
     for(const value of epic.gates)need(value,false);
@@ -247,7 +249,7 @@ function order(epics,scope){
     const last=plan.filter(other=>waits.has(other)).at(-1);
     if(last&&plan.indexOf(last)>plan.indexOf(story))wrong||='It comes after story '+last.number+', which is later in the plan.';
     const started={'in-progress':'progress','in-review':'review',built:'review',done:'done'}[story.status];
-    Object.assign(story,{tree:true,scope,after:last?.number||''});
+    Object.assign(story,{tree:true,scope,after:last?.number||'',blockers:[...blockers]});
     if(!started)story.problem||=!story.detailed?'':wrong||(!story.body?'It has no text.':story.title.length>256?'Its title is longer than 256 characters.':'');
     story.state=story.problem?'check':started||(!story.detailed?'detail':last?'waiting':'ready');
   }

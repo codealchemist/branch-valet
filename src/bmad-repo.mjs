@@ -49,11 +49,13 @@ export function describe(paths,files={}){
     if(!files[path]?.trim())return {};
     try{return parseToml(files[path]);}catch(error){problems.push(path+' cannot be read: '+error.message+'.');return null;}
   };
-  const store=read(STORE_FILE),tickets=store?.tickets||{},names=store?ticketNames(tickets):{problem:''};
+  const store=read(STORE_FILE),tickets=store?.tickets||{},kind=typeof tickets.store==='string'&&tickets.store||'repo';
+  // The names of another tracker, such as Jira, are not labels of GitHub.
+  const names=store?ticketNames(['repo','github'].includes(kind)?tickets:{}):{problem:''};
   if(names.problem)problems.push(STORE_FILE+': '+names.problem);
   if(names.problem!==undefined)problems.push('BranchValet keeps its own status labels until that is corrected.');
   const review=read(DEV_FILE)?.workflow?.review;
-  return {skill,store:typeof tickets.store==='string'&&tickets.store?tickets.store:'repo',names:names.status?names:null,
+  return {skill,store:kind,names:names.status?names:null,
     review:typeof review==='string'?review:'',problems};
 }
 
