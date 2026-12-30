@@ -10,6 +10,7 @@ import {COMMANDS,helpText,parse} from '../src/commands.mjs';
 import {githubProblem,locate} from '../src/project.mjs';
 import {readProject} from '../src/start.mjs';
 import {VERSION} from '../src/updates.mjs';
+import {agentIds} from '../src/agent-adapters.mjs';
 
 const cli=fileURLToPath(new URL('../src/cli.mjs',import.meta.url));
 function setup(t,gh){
@@ -115,7 +116,7 @@ test('the first time it asks, then it creates the labels and opens the menu, and
   await first.seen(/BranchValet v\d+\.\d+\.\d+ · o\/game[\s\S]*Issues console/);first.type('q');
   assert.equal(await first.exit,0);
   assert.match(readFileSync(join(dir,'home.labels'),'utf8'),/status:ready/);
-  assert.deepEqual(JSON.parse(readFileSync(join(dir,'state/config.json'),'utf8')).agents,['claude','codex','copilot']);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'state/config.json'),'utf8')).agents,agentIds,'this Docker says that every sign-in exists');
   const second=open();
   await second.seen(/BranchValet v\d+\.\d+\.\d+ · o\/game[\s\S]*Issues console/);assert.doesNotMatch(second.text(),/First time/);second.type('q');assert.equal(await second.exit,0);
 });

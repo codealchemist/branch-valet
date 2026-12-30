@@ -27,6 +27,10 @@ test('the limit and its reset are read from what each agent says',()=>{
   assert.deepEqual(limit('codex',events(CODEX+'Dec 27th, 2026 7:55 PM.')),['usage','2026-12-27T19:55:00.000Z']);
   assert.deepEqual(limit('codex',events('You’ve hit your usage limit. Try again later.')),['usage',undefined]);
   assert.deepEqual(limit('codex',events('Quota exceeded. Check your plan and billing details.')),[undefined,undefined]);
+  // The texts of Grok Build 1.0.121. It names no time.
+  for(const text of ['rate_limit: You’ve hit the rate limit for your plan. Upgrade your account or try again later.','You’ve reached your free Grok Build usage limit for now. Get SuperGrok for much higher limits','You ran out of credits'])
+    assert.deepEqual(limit('grok','Working on it\nError: '+text+'\n'),['usage',undefined]);
+  assert.equal(limit('grok','You ran out of credits'),undefined,'only a line of the tool itself');
   assert.equal(iso(resetTime('Jan 2, 4am','UTC',now)),'2027-01-02T04:00:00.000Z','next year');
   for(const text of ['soon','25:00pm','Foo 2, 4am'])assert.equal(resetTime(text,'UTC',now),undefined);
   assert.equal(resetTime('4am','Not/AZone',now),undefined);

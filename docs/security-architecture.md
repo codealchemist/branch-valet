@@ -75,6 +75,7 @@ Squid allows HTTPS CONNECT tunnels on port 443 to these destinations and denies 
 | --- | --- |
 | Claude only | `api.anthropic.com`, `claude.ai`, `platform.claude.com` |
 | Codex only | `api.openai.com`, `auth.openai.com`, `chatgpt.com` |
+| Grok only | `cli-chat-proxy.grok.com`, `auth.x.ai` |
 
 You can [add addresses](settings.md#network-of-the-agents) in your personal settings, for both agents. A repository cannot, and GitHub's own addresses are always refused. GitHub and the npm registry are outside this runtime allowlist. Image builds and temporary npm installers use separate network access. To change policy, review the launcher and Squid rules together, then rebuild and restart the affected provider through the dispatcher. Avoid granting the agent Docker access to fix a connection problem.
 

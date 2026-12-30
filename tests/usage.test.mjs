@@ -74,6 +74,14 @@ test('Codex without --json still prints only its last message, and its errors on
   const bad=turn(t,'codex',['exec','-'],[{type:'error',message:"You've hit your usage limit."}],{code:1});
   assert.equal(bad.stdout,'');assert.match(bad.stderr,/ERROR: You've hit your usage limit/);assert.equal(bad.status,1);
 });
+test('a Grok turn prints only its last message, and notes what it used',t=>{
+  const text=data=>({type:'text',data}),models={'grok-4.6':{inputTokens:160,outputTokens:20,cacheReadInputTokens:40,cacheCreationInputTokens:0,modelCalls:2}};
+  const good=turn(t,'grok',['--model','grok-4.6','-p','do it'],[{type:'available_commands',tools:[]},text('I will look first.'),{type:'tool_call',toolCallId:'c1'},{type:'tool_call_update',toolCallId:'c1'},text('All '),text('done'),{type:'end',modelUsage:models}]);
+  assert.equal(good.stdout,'All done\n');assert.deepEqual(good.args,['--output-format','streaming-json','--model','grok-4.6','-p','do it']);
+  assert.deepEqual(good.note.models,{'grok-4.6':{input:160,cacheRead:40,cacheWrite:0,output:20}});assert.equal(good.note.complete,true);
+  const bad=turn(t,'grok',['-p','-'],[{type:'error',message:'rate_limit: x'}],{code:1,before:'echo "Error: rate_limit: x" >&2'});
+  assert.equal(bad.stdout,'');assert.equal(bad.stderr,'Error: rate_limit: x\n');assert.equal(bad.status,1);assert.equal(bad.note.complete,false);
+});
 test('stopping agent-usage stops the tool',async t=>{
   const bin=temp(t),lease='stop-'+process.pid;t.after(()=>rmSync('/tmp/branch-valet-usage/'+lease+'.jsonl',{force:true}));
   writeFileSync(join(bin,'claude'),'#!/bin/sh\necho "{}"\nexec sleep 30\n');chmodSync(join(bin,'claude'),0o755);

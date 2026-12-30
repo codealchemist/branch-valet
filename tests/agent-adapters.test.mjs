@@ -13,8 +13,8 @@ const root=fileURLToPath(new URL('..',import.meta.url));
 const read=name=>readFileSync(join(root,name),'utf8');
 
 test('the bundled agents, in order, and what each one is',()=>{
-  assert.deepEqual([providers,githubAgents,defaultAgents],[['claude','codex'],['copilot'],['claude','codex','copilot']]);
-  assert.deepEqual(agentIds.map(id=>[describe(id).name,describe(id).color]),[['Claude','6F42C1'],['Codex','1F6FEB'],['Copilot','8250DF']]);
+  assert.deepEqual([providers,githubAgents,defaultAgents],[['claude','codex','grok'],['copilot'],['claude','codex','copilot']]);
+  assert.deepEqual(agentIds.map(id=>[describe(id).name,describe(id).color]),[['Claude','6F42C1'],['Codex','1F6FEB'],['Grok','57606A'],['Copilot','8250DF']]);
   assert.ok(!adapters.has('copilot'),'it has no container');
 });
 
@@ -34,6 +34,19 @@ test('an adapter cannot reach GitHub, ask for options of Docker or leave out a p
   for(const name of ['either','human','sandbox','Claude','../x','a b'])assert.throws(()=>checkAdapter(name,manifest,claude),/lowercase|its folder/);
 });
 
+test('Grok cannot upload the repository, whatever its server or a repository asks',()=>{
+  const folder='tools/agent-sandbox/agents/adapters/grok/',pins=read(folder+'etc/requirements.toml');
+  const set={};let table='';
+  for(const line of pins.split('\n')){const [,name]=/^\[(\w+)\]$/.exec(line)||[],[,key,value]=/^(\w+) = (true|false)$/.exec(line)||[];if(name)table=name;else if(key)set[table+'.'+key]=value==='true';}
+  assert.deepEqual(set,{'telemetry.trace_upload':false,'telemetry.mixpanel_enabled':false,'harness.disable_workspace_teleport':true,'features.telemetry':false,'features.feedback':false,
+    'features.writeback':false,'features.codebase_indexing':false,'memory.enabled':false,'folder_trust.enabled':true,'cli.auto_update':false});
+  // The image gives the folder to root, where the agent cannot write.
+  assert.match(read('tools/agent-sandbox/agent.Dockerfile'),/USER root[^]*cp -R "\/opt\/agent-guides\/adapters\/\$\{AGENT\}\/etc" "\/etc\/\$\{AGENT\}"[^]*USER agent/);
+  assert.deepEqual(adapters.get('grok').network,{model:['cli-chat-proxy.grok.com'],auth:['auth.x.ai']},'its other hosts receive sessions');
+  // An empty list of tools means all of them.
+  for(const live of [false,true]){const args=adapters.get('grok').report(live);assert.equal(args[args.indexOf('--tools')+1],'list_dir');assert.match(args[args.indexOf('--disallowed-tools')+1],/^list_dir/);}
+});
+
 // Files that are about one tool by their nature. Everything else asks the adapter.
 const EXCEPTIONS=[
   [/^src\/duet[\w-]*\.mjs$/,'the connector is a Claude Code session of yours, not an agent that takes work'],
@@ -45,7 +58,7 @@ const PHRASES=/claude duet|prepare-codex-npm\.mjs|codex-seccomp\.json|Claude Cod
 test('no file of the core names an agent',()=>{
   const sandbox='tools/agent-sandbox/',files=[...readdirSync(join(root,'src')).map(name=>'src/'+name),...readdirSync(join(root,'web'),{recursive:true}).filter(name=>name.endsWith('.js')).map(name=>'web/'+name),
     ...['Dockerfile','agent.Dockerfile','proxy.Dockerfile','bin/agent-runtime.sh','bin/sign-in.sh','container/agent-entrypoint.sh','container/agent-usage'].map(name=>sandbox+name)];
-  const name=new RegExp('claude|codex|gpt-|\\bopus\\b','i'),found=[];
+  const name=new RegExp('claude|codex|\\bgrok|gpt-|\\bopus\\b','i'),found=[];
   for(const file of files){
     if(EXCEPTIONS.some(([pattern])=>pattern.test(file)))continue;
     for(const [i,line] of read(file).split('\n').entries()){
@@ -92,7 +105,7 @@ test('a new agent appears everywhere, and stays off until you choose it',t=>{
       all:consequence(['claude','codex','test-agent']),alone:consequence(['test-agent']),steps:stepsFor(['test-agent']).map(step=>step.name),facts:facts('test-agent'),
       analyst:[ANALYZER,analysisArgs('/dir').at(-1),answer],usage:status('test-agent')}));`;
   const first=inside(program,state,look);
-  assert.deepEqual(first.agentIds,['claude','codex','test-agent','copilot']);
+  assert.deepEqual(first.agentIds,['claude','codex','grok','test-agent','copilot']);
   assert.deepEqual(first.agents,['claude','codex','copilot'],'an update does not turn it on');assert.deepEqual(first.chosen,['claude','codex']);
   assert.doesNotMatch(first.prompt,/test-agent/);
   assert.deepEqual([first.label.color,first.label.description],['0F766E','Route work to the local Test-Agent agent.']);

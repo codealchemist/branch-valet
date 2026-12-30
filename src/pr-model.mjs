@@ -1,4 +1,4 @@
-import {agentIds,agentName} from './agent-adapters.mjs';
+import {agentIds,agentName,defaultAgents} from './agent-adapters.mjs';
 import {usesAgent,PROVIDERS} from './settings.mjs';
 import {hasRole} from './trust.mjs';
 export const local = PROVIDERS;
@@ -7,6 +7,9 @@ export const chosen = local.filter(agent=>usesAgent(agent));
 export const providerName = agentName;
 export const reviewers = agentIds;
 export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human'],test:['changes-needed','passed'],review:['changes-requested']};
+// What the menus show: not the agents that came later and that you did not choose.
+const shown = agent => defaultAgents.includes(agent)||usesAgent(agent);
+export const offered = {...assignments,reviewer:reviewers.filter(shown),tester:local.filter(shown),agent:[...reviewers.filter(shown),'human']};
 // Your own test of a PR: see test-labels.mjs.
 export const TEST = {changes:'test:changes-needed',passed:'test:passed'};
 export const testResult = pr => assignments.test.find(value=>names(pr).includes('test:'+value));

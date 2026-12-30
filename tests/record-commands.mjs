@@ -30,7 +30,7 @@ function inContainer(agent){
   writeFileSync(join(bin,agent),`#!/usr/bin/env node
 const fs=require('node:fs'),args=process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+'\\n');
-if(args.includes('--session-id')){const dir=${JSON.stringify(join(home,'.claude/projects/x'))};fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/'+args[args.indexOf('--session-id')+1]+'.jsonl','{}');}
+if(args.includes('--session-id')){const dir=${JSON.stringify(join(home,'.claude/projects/x'))};fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/'+args[args.indexOf('--session-id')+1]+'.jsonl','{}');fs.mkdirSync(${JSON.stringify(join(home,'.grok/sessions/x'))}+'/'+args[args.indexOf('--session-id')+1],{recursive:true});}
 if(args.includes('--json'))console.log('{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}');
 `,{mode:0o755});
   const script=local(readFileSync(join(sandbox,'container/agent-entrypoint.sh'),'utf8'));
@@ -53,7 +53,7 @@ if(args.includes('--json'))console.log('{"type":"thread.started","thread_id":"00
 }
 
 const found={};
-for(const agent of ['claude','codex']){
+for(const agent of ['claude','codex','grok']){
   const levels=make=>Object.fromEntries(['light','standard','deep'].map(level=>[level,make(level)]));
   const discussion=async mode=>{
     const calls=[];

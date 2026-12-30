@@ -2,9 +2,10 @@ import {agentName} from './agent-adapters.mjs';
 import {resources} from './resource-scheduler.mjs';
 import os from 'node:os';
 import {container} from './pr-runtime.mjs';
-import {local,providerName} from './pr-model.mjs';
+import {offered,providerName} from './pr-model.mjs';
 import {bucketOf,defaults} from './resource-policy.mjs';
 
+const local=offered.tester;
 const gib=n=>(n/2**30).toFixed(1);
 function ticks(){
   let idle=0,total=0;

@@ -1,0 +1,31 @@
+# Grok Build reads this file from /etc/grok. Nothing can change these values: not the
+# account, a message of xAI's server, a variable or a repository. The agent cannot write here.
+# Checked with 1.0.121, against a simulated server that asked for every upload.
+
+[telemetry]
+# Sessions, with the files that a turn changed.
+trace_upload = false
+mixpanel_enabled = false
+
+[harness]
+# Copies of the repository after each turn.
+disable_workspace_teleport = true
+
+[features]
+telemetry = false
+feedback = false
+# Keeps the sessions in the container.
+writeback = false
+codebase_indexing = false
+
+[memory]
+# Nothing goes from one issue to another.
+enabled = false
+
+[folder_trust]
+# A repository cannot start its own hooks or MCP servers.
+enabled = true
+
+[cli]
+# The version is the one of package-lock.json.
+auto_update = false

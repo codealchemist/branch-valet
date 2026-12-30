@@ -11,5 +11,7 @@ RUN npm ci --prefix /opt/agent-clis --no-audit --no-fund \
     && chmod -R a+rX /opt/agent-clis
 COPY agents/adapters/${AGENT}/ /opt/agent-guides/adapters/${AGENT}/
 # COPY keeps the host's modes, and the agent runs as another user than the owner.
-RUN chmod -R a+rX /opt/agent-guides
+# Settings that the agent cannot change belong to root, in the folder of the tool in /etc.
+RUN chmod -R a+rX /opt/agent-guides \
+    && if [ -d "/opt/agent-guides/adapters/${AGENT}/etc" ]; then cp -R "/opt/agent-guides/adapters/${AGENT}/etc" "/etc/${AGENT}"; fi
 USER agent

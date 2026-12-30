@@ -1,0 +1,20 @@
+{
+  "name": "Grok",
+  "tool": "Grok Build",
+  "color": "57606A",
+  "about": "works on issues and reviews, in Docker",
+  "guide": "implementation, debugging and integration work across components.",
+  "bin": ["grok"],
+  "skills": [".grok"],
+  "network": {"model": ["cli-chat-proxy.grok.com"], "auth": ["auth.x.ai"]},
+  "signIn": {
+    "command": ["grok", "login", "--device-auth"],
+    "check": ["sh", "/opt/agent-guides/adapters/grok/signed-in.sh"],
+    "volume": {"path": "/home/agent/.grok", "env": "GROK_AUTH_VOLUME"}
+  },
+  "models": {
+    "light": {"model": "grok-4.6", "effort": "low"},
+    "standard": {"model": "grok-4.6", "effort": "medium"},
+    "deep": {"model": "grok-4.6", "effort": "high"}
+  }
+}

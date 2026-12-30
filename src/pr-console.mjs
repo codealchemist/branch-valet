@@ -19,7 +19,7 @@ import {loadingFrame,agentMenu,containerLabel,color,fillWidth,fitWidth,actionLin
 import {githubAgents} from './agent-adapters.mjs';
 import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from './agents-view.mjs';
 import {usesAgent} from './settings.mjs';
-import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
+import {chosen as local,providerName,copilotRequested,login,offered as assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport,testRecord} from './test-labels.mjs';
 import {resetRounds} from './review-rounds.mjs';

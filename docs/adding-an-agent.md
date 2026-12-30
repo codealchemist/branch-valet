@@ -15,7 +15,7 @@ Check these with the real tool. Without them, the agent does not fit:
 - You know the exact hosts that it needs. GitHub is not possible.
 - Its sign-in works in a container, for example with a code, and a command tells whether you are signed in.
 
-Also read what the tool sends to its provider. The proxy allows hosts, and does not see what goes to them.
+Also read what the tool sends to its provider. The proxy allows hosts, and does not see what goes to them. If the tool can send more than its work needs, turn that off in `etc/`, as [Grok](../tools/agent-sandbox/agents/adapters/grok/etc/requirements.toml) does, and check it against a simulated server.
 
 ## The folder
 
@@ -29,6 +29,7 @@ Start from the [smallest complete adapter](../tests/fixtures/test-agent), which 
 | `forget.sh` | How to delete the session `$session_id` |
 | `package.json`, `package-lock.json` | The tool, with its exact version |
 | `usage.py` | Optional: reads the tokens of a turn |
+| `etc/` | Optional: settings that the agent must not change. The image copies them to `/etc/<id>`, which belongs to root |
 | `check-session.sh`, `cleanup-work.sh` | Optional: check that a saved session still exists, and delete more data of an issue |
 
 BranchValet checks every folder when it starts, and says what is wrong.

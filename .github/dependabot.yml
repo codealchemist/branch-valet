@@ -9,6 +9,7 @@ updates:
       - /tools/agent-sandbox
       - /tools/agent-sandbox/agents/adapters/claude
       - /tools/agent-sandbox/agents/adapters/codex
+      - /tools/agent-sandbox/agents/adapters/grok
       - /tools/agent-sandbox/browser
     schedule:
       interval: weekly
