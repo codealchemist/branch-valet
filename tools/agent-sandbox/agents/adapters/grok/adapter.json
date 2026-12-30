@@ -13,8 +13,8 @@
     "volume": {"path": "/home/agent/.grok", "env": "GROK_AUTH_VOLUME"}
   },
   "models": {
-    "light": {"model": "grok-4.6", "effort": "low"},
-    "standard": {"model": "grok-4.6", "effort": "medium"},
-    "deep": {"model": "grok-4.6", "effort": "high"}
+    "light": {"model": "grok-4.7", "effort": "low"},
+    "standard": {"model": "grok-4.7", "effort": "medium"},
+    "deep": {"model": "grok-4.7", "effort": "high"}
   }
 }

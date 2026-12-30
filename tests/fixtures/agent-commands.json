@@ -853,15 +853,15 @@
  "grok": {
   "models": {
    "light": {
-    "model": "grok-4.6",
+    "model": "grok-4.7",
     "effort": "low"
    },
    "standard": {
-    "model": "grok-4.6",
+    "model": "grok-4.7",
     "effort": "medium"
    },
    "deep": {
-    "model": "grok-4.6",
+    "model": "grok-4.7",
     "effort": "high"
    }
   },
@@ -907,7 +907,7 @@
     "pr-session",
     "grok",
     "--model",
-    "grok-4.6",
+    "grok-4.7",
     "--effort",
     "low",
     "--tools",
@@ -931,7 +931,7 @@
     "pr-session",
     "grok",
     "--model",
-    "grok-4.6",
+    "grok-4.7",
     "--effort",
     "medium",
     "--tools",
@@ -955,7 +955,7 @@
     "pr-session",
     "grok",
     "--model",
-    "grok-4.6",
+    "grok-4.7",
     "--effort",
     "high",
     "--tools",
@@ -980,7 +980,7 @@
    "pr-session",
    "grok",
    "--model",
-   "grok-4.6",
+   "grok-4.7",
    "--effort",
    "medium",
    "--agent",
@@ -1011,7 +1011,7 @@
    "measured",
    "grok",
    "--model",
-   "grok-4.6",
+   "grok-4.7",
    "--effort",
    "medium",
    "--tools",
@@ -1041,7 +1041,7 @@
    "measured",
    "grok",
    "--model",
-   "grok-4.6",
+   "grok-4.7",
    "--effort",
    "medium",
    "--tools",
@@ -1058,7 +1058,7 @@
   "withModel": [
    "grok",
    "--model",
-   "grok-4.6",
+   "grok-4.7",
    "--effort",
    "high",
    "ARGS"
@@ -1076,7 +1076,7 @@
      "branch-valet-agent-grok",
      "grok",
      "--model",
-     "grok-4.6",
+     "grok-4.7",
      "--effort",
      "medium",
      "--tools",

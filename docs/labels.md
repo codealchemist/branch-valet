@@ -68,9 +68,9 @@ Every agent turn names its model and effort, so an update of Claude Code or Code
 
 | Level | Claude | Codex | Grok |
 | --- | --- | --- | --- |
-| Light | Sonnet 5.6, medium effort | GPT-6.2 Sol, medium effort | Grok 4.6, low effort |
-| Standard | Opus 5.6, medium effort | GPT-6.3 Astra, low effort | Grok 4.6, medium effort |
-| Deep | Opus 5.6, high effort | GPT-6.3 Astra, high effort | Grok 4.6, high effort |
+| Light | Sonnet 5.6, medium effort | GPT-6.2 Sol, medium effort | Grok 4.7, low effort |
+| Standard | Opus 5.6, medium effort | GPT-6.3 Astra, low effort | Grok 4.7, medium effort |
+| Deep | Opus 5.6, high effort | GPT-6.3 Astra, high effort | Grok 4.7, high effort |
 
 The level of an issue applies to its implementation, discussions, reviews and send-backs. If an issue has several model labels, the highest one counts. Conflict fixes, edits of a PR in a discussion, drafts, test analysis and second opinions always use the standard level. Your account must offer the models that are set there.
 
