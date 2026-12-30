@@ -10,6 +10,7 @@
   "signIn": {
     "command": ["codex", "login", "--device-auth"],
     "check": ["codex", "login", "status"],
+    "signOut": ["codex", "logout"],
     "volume": {"path": "/home/agent/.codex", "env": "CODEX_AUTH_VOLUME"}
   },
   "nestedSandbox": true,

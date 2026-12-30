@@ -20,7 +20,7 @@ import {githubAgents} from './agent-adapters.mjs';
 import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from './agents-view.mjs';
 import {usesAgent} from './settings.mjs';
 import {listsModels} from './account-models.mjs';
-import {modelLines,modelNames} from './agent-models.mjs';
+import {modelLines} from './agent-models.mjs';
 import {chosen as local,providerName,copilotRequested,login,offered as assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport,testRecord} from './test-labels.mjs';
@@ -298,8 +298,8 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const end=begin(provider,{role:action});
     show(provider+' · '+action+'…');
     try{
-      await manage(provider,action);
-      show(action==='models'?providerName(provider)+' works with '+modelNames(provider)+'.':provider+' · '+action+' finished');
+      const said=await manage(provider,action);
+      show(action==='account'?said:provider+' · '+action+' finished');
     }catch(error){
       // Only leftover processes are in the way, not a task.
       // Or the container of another repository has work that is nowhere else.
@@ -321,7 +321,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const before=s.menus.findIndex(menu=>menu.agent);
     if(before>=0)s.menus.length=before;
     push(title,[],{parent:title,agent:provider,rows:()=>agentMenu(name,agentFacts(provider),action=>
-      ['stop','restart'].includes(action)?ask(powerQuestion(name,action),providerName(action)+' containers',()=>{back();return operate(provider,action);}):operate(provider,action))});
+      ['stop','restart','signout'].includes(action)?ask(powerQuestion(name,action),action==='signout'?'Sign out':providerName(action)+' containers',()=>{back();return operate(provider,action);}):operate(provider,action))});
     return check(provider);
   }
   let seq=0;

@@ -4,6 +4,7 @@ import {createInterface} from 'node:readline';
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
+import {signOut} from './account.mjs';
 import {connectBlender} from './blender.mjs';
 import {local,REQUEST,TEST} from './pr-model.mjs';
 import {noAnswer,signedIn} from './sign-in.mjs';
@@ -52,6 +53,7 @@ export async function login(provider){
 export async function control(provider,action){
   const name=container(provider);
   if(action==='setup')return login(provider);
+  if(action==='signout')return signOut(provider);
   if(action==='shell')return interactive('docker',['exec','-it',name,'/bin/bash']);
   if(action==='activity'){
     return (await exec('docker',['exec',name,'ps','-eo','pid,etime,state,comm'],{timeout:10000})).stdout;

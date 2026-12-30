@@ -57,5 +57,5 @@ test('without an answer, nothing asks for a new sign-in',async t=>{
   assert.equal(authNeeded('agent:claude'),'Complete Claude sign-in from the container menu first.');
   assert.equal(button(),'Sign in required');assert.deepEqual(progress().signIn,['claude']);
   docker('exit 0');
-  assert.equal(await checkAuth('agent:claude'),true);assert.equal(button(),'Signed in');
+  assert.equal(await checkAuth('agent:claude'),true);assert.equal(button(),'Sign in again');
 });

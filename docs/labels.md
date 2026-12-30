@@ -74,7 +74,7 @@ Every agent turn names its model and effort, so an update of Claude Code or Code
 
 The level of an issue applies to its implementation, discussions, reviews and send-backs. If an issue has several model labels, the highest one counts. Conflict fixes, edits of a PR in a discussion, drafts, test analysis and second opinions always use the standard level.
 
-**BranchValet asks each agent which models and efforts your account offers.** This calls no model, so it uses nothing. It happens after the sign-in in `branch-valet setup`, once a day while the console is open, and when you press **a**, open the agent and press **7 Update models**, for example after you change your plan. The list of the agents (**a**) shows what each level runs and everything that your account offers. Then:
+**BranchValet asks each agent which models and efforts your account offers.** This calls no model, so it uses nothing. It happens after the sign-in in `branch-valet setup`, once a day while the console is open, and when you press **a**, open the agent and press **7 Update account**, for example after you change your plan. The list of the agents (**a**) shows what each level runs and everything that your account offers. Then:
 
 - **A model from the table that your account does not offer** gives way to the usual model of your account.
 - **A model that you or the repository set** always stays. If the account does not list it, the list of the agents warns you, because its work can fail.

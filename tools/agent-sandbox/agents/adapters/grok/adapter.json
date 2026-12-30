@@ -10,6 +10,7 @@
   "signIn": {
     "command": ["grok", "login", "--device-auth"],
     "check": ["sh", "/opt/agent-guides/adapters/grok/signed-in.sh"],
+    "signOut": ["grok", "logout"],
     "volume": {"path": "/home/agent/.grok", "env": "GROK_AUTH_VOLUME"}
   },
   "models": {

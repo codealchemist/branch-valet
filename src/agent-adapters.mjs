@@ -47,7 +47,7 @@ export function checkAdapter(id,manifest,commands={},has=()=>true){
     if(!isDomain(host))fail('"'+host+'" is not the exact name of a host');
     if(isGithub(host))fail('agents cannot reach '+host);
   }
-  if(!words(signIn?.command)||signIn.command.length<2||!words(signIn.check)||Object.keys(signIn).some(name=>!['command','check','volume'].includes(name)))fail('"signIn" needs "command" and "check"');
+  if(!words(signIn?.command)||signIn.command.length<2||!words(signIn.check)||!words(signIn.signOut)||Object.keys(signIn).some(name=>!['command','check','signOut','volume'].includes(name)))fail('"signIn" needs "command", "check" and "signOut"');
   if(signIn.volume&&(!/^\/home\/agent\/\.[\w-]+$/.test(signIn.volume.path||'')||!/^[A-Z_]+_AUTH_VOLUME$/.test(signIn.volume.env||'')||Object.keys(signIn.volume).length!==2))fail('"signIn.volume" has "path", a folder in /home/agent, and "env"');
   for(const level of LEVELS)if(!/^[\w.:[\]-]+$/.test(models?.[level]?.model||'')||!EFFORTS.includes(models[level].effort))fail('"models.'+level+'" needs "model" and "effort"');
   for(const name of TURNS)if(typeof commands[name]!=='function')fail('commands.mjs has no '+name+'()');

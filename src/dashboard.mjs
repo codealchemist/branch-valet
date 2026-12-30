@@ -109,18 +109,21 @@ export const scrollHelp=close=>'↑↓ scroll   Space/PgDn PgUp page   Home/End 
 // What the menu of an agent offers, in two rows and the same in every view. name is the
 // agent as people read it, state its containers, auth true, false or null while nobody knows,
 // changing: they are starting or stopping, working: it has work, output: there is something to
-// read. run(action) does it: start, stop, restart, details, shell, activity or setup.
+// read. run(action) does it: start, stop, restart, details, shell, activity,
+// setup, account or signout.
 export function agentMenu(name,{state,auth=null,changing=false,working=false,output=false},run){
   const up=state?.agent==='running',some=up||state?.proxy==='running',all=up&&state.proxy==='running';
   const moves=name+"'s containers are changing.",off='The containers of '+name+' are not running.';
+  const busy=working?name+' is working. Stop its work or wait until it ends.':'',out=auth===false?name+' is not signed in.':'';
   const item=(shortcut,label,action,reason='')=>({shortcut,label,disabled:Boolean(reason),reason,action:()=>run(action)});
-  const stops=changing?moves:!some?off:working?name+' is working. Stop its work or wait until it ends.':'';
+  const stops=changing?moves:!some?off:busy;
   return [
     [item('1','Start containers','start',changing?moves:all?'The containers of '+name+' are already running.':''),
       item('2','Stop containers','stop',stops),item('r','Restart containers','restart',stops),item('3','Details','details')],
     [item('4','Open shell','shell',up?'':off),item('5','Agent activity','activity',output?'':name+' has no output to show yet.'),
-      item('6',!up||auth===null||auth===undefined?'Sign in':auth?'Signed in':'Sign in required','setup',changing?moves:!up?off:auth?name+' is already signed in.':''),
-      item('7','Update models','models',changing?moves:!up?off:auth===false?name+' is not signed in.':'')]
+      item('6',!up||auth===null||auth===undefined?'Sign in':auth?'Sign in again':'Sign in required','setup',changing?moves:!up?off:busy),
+      item('7','Update account','account',changing?moves:!up?off:out),
+      item('8','Sign out','signout',changing?moves:!up?off:out||busy)]
   ];
 }
 // The first button of the next row, or of the previous one, for menus with one index over all rows.
@@ -129,8 +132,8 @@ export function nextRow(rows,index,step){
   for(const row of rows){starts.push(from);from+=row.length;}
   return starts[(starts.findLastIndex(start=>start<=index)+step+rows.length)%rows.length];
 }
-// The question before the containers of an agent stop.
-export const powerQuestion=(name,action)=>action[0].toUpperCase()+action.slice(1)+' the containers of '+name+'? All projects on this computer share them.';
+// The question before the containers of an agent stop, or its account signs out.
+export const powerQuestion=(name,action)=>action==='signout'?'Sign out '+name+'? It cannot work in any project until you sign in again.':action[0].toUpperCase()+action.slice(1)+' the containers of '+name+'? All projects on this computer share them.';
 
 // Restore the footer palette after each individually styled button.
 export function footerRow(line,width,bottom=false){

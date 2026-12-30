@@ -44,7 +44,7 @@ BranchValet checks every folder when it starts, and says what is wrong.
 | `color` | The color of its label |
 | `bin` | The programs to install. One has the name of the folder |
 | `network` | Lists of exact hosts: `model`, `auth` and `service` |
-| `signIn` | `command` signs in and `check` ends with 0 when you are signed in. `volume` keeps the sign-in in its own volume: `path` in `/home/agent` and `env`, a variable that can name another volume |
+| `signIn` | `command` signs in and `check` ends with 0 when you are signed in and `signOut` signs out. `volume` keeps the sign-in in its own volume: `path` in `/home/agent` and `env`, a variable that can name another volume |
 | `models` | `model` and `effort` for `light`, `standard` and `deep` |
 | `skills` | Folders of a repository that the tool reads as instructions. Changes in them are shown before a push |
 | `nestedSandbox` | `true` when the tool makes its own sandbox and needs [more system calls](updates.md#pinned-versions) |

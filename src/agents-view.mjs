@@ -85,6 +85,7 @@ export function agentsLines(agents,at,width,now=Date.now()){
   if(mark.help)lines.push(tint(mark.help,mark.urgent||mark.symbol==='◔'?mark.tone:''));
   for(const task of agent.tasks||[])lines.push('Works on '+task);
   const windows=windowsLeft(agent.usage,now);
+  if(agent.usage?.plan)lines.push('Plan    '+agent.usage.plan);
   for(const item of windows)lines.push(windowName(item.period||item.minutes).replace(/ hours$/,' h').padEnd(8)+(percent(item.availablePercent)+' left').padEnd(11)+'until '+clock(Date.parse(item.resetsAt),now));
   if(windows.length)lines.push(color('Read at '+clock(Date.parse(agent.usage.readAt),now),GRAY));
   else lines.push(color(agent.usage?'Its usage started again and was not read yet.':'It did not report its usage.',GRAY));

@@ -343,7 +343,7 @@ test('the menus of the three views follow the same rules',async t=>{
   press('\r');assert.deepEqual(shown(frame().join('\n')),agentMenus[view],'Enter goes back in '+view);
   press(esc);press(esc);
  }
- const wanted=['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','7 Update models','Esc Back'];
+ const wanted=['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','7 Update account','8 Sign out','Esc Back'];
  assert.deepEqual(agentMenus,{pulls:wanted,releases:wanted,issues:wanted});
  assert.deepEqual(questions,{pulls:['Esc Back','y Stop containers'],releases:['Esc Back','y Stop containers'],issues:['Esc Back','y Stop containers']});
  const keys=Object.values(help).map(line=>line.replace(/^↑↓ \S+/,''));

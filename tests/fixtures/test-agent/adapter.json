@@ -5,7 +5,7 @@
   "guide": "small demos.",
   "bin": ["test-agent"],
   "network": {"model": ["api.example.com"]},
-  "signIn": {"command": ["test-agent", "login"], "check": ["test-agent", "status"]},
+  "signIn": {"command": ["test-agent", "login"], "check": ["test-agent", "status"], "signOut": ["test-agent", "logout"]},
   "models": {
     "light": {"model": "test-small", "effort": "low"},
     "standard": {"model": "test-small", "effort": "medium"},

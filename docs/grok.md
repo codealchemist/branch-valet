@@ -10,6 +10,10 @@ Grok works on issues and reviews in its own container, like Claude and Codex. It
 
 The sign-in stays in the Docker volume `branch-valet-grok-auth`. All your repositories use it, so another project needs only the first step, without the sign-in.
 
+## After you change your plan
+
+Grok's tool does not say which plan it uses. If it still names the free limit after you subscribed, check on grok.com that the plan is on the same account. Then press **a**, open Grok and press **6** to sign in again.
+
 ## What it sends to xAI
 
 Grok sends to xAI the files that it reads for its work, as every agent does with its provider. In July 2026 its tool was also [found to upload whole repositories](https://thehackernews.com/2026/07/grok-build-uploads-entire-git.html), with their history. xAI turned that off in its server, and the code is still in the tool.

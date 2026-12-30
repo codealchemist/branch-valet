@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {agentsWorking,choosing,dashboard as s,linkedPrs,pullWork,queuedWork} from '../src/dispatcher.mjs';
+import {agentsWorking,choosing,dashboard as s,linkedPrs,pullWork,limitsOver,queuedWork} from '../src/dispatcher.mjs';
 import {headerLines} from '../src/running-work.mjs';
 import {GRACE,LONGEST,queueHold,stayAwake} from '../src/stay-awake.mjs';
 import {workflow} from '../src/workflow.mjs';
@@ -65,6 +65,11 @@ test('the queue is what Auto Send would start, and discussions do not count as w
   workflow('o/r',49).save({stage:'Awaiting user review',held:true,provider:'claude',reason:'x',updated:Date.now(),history:[],failures:0,events:[],limit:{provider:'claude',resetsAt}});
   assert.deepEqual(ids(),['choose 48 agent:claude','work 45 agent:codex','work 49 agent:claude','review 46 agent:claude'],'another agent takes what was not begun');
   assert.ok(queuedWork().every(item=>item.id==='work 45 agent:codex'?!item.until:item.until>=resetsAt));
+  limitsOver('agent:codex');assert.equal(workflow('o/r',49).read().limit.resetsAt,resetsAt,'the limit of another agent stays');
+  // After a new sign-in, which can be another plan, nothing waits for the old limit.
+  limitsOver('agent:claude');
+  assert.ok(queuedWork().every(item=>!item.until),'the old limit holds nothing');
+  assert.deepEqual(ids(),['choose 48 agent:claude','work 45 agent:claude','work 49 agent:claude','review 46 agent:claude'],'the work it stopped goes on');
   s.paused=true;assert.deepEqual(ids(),[]);s.paused=false;s.autoDispatch=false;assert.deepEqual(ids(),[]);
 
   assert.equal(agentsWorking(),false);

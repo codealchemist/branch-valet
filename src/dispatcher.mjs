@@ -2,7 +2,7 @@
 import {canCollapse,issueFlowLines,issueNow} from './issue-flow.mjs';
 import {issueStatus} from './issue-status.mjs';
 import {COPILOT,COPILOT_BOT,didNotStart,localBlock,readTimeline,startLog,startOf} from './agent-start.mjs';
-import {agentEnd,limitBehind,resetText,resumeAt,resumesItself} from './agent-end.mjs';
+import {RESUME_AFTER,agentEnd,limitBehind,resetText,resumeAt,resumesItself} from './agent-end.mjs';
 import {causeLine} from './failure.mjs';
 import {systemLine} from './system-failure.mjs';
 import {requireMigrated} from "./migrate.mjs";
@@ -65,9 +65,10 @@ import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mjs";
 import {readIssueLabels,statuses} from "./status-labels.mjs";
 import {blockers} from "./bmad-links.mjs";
-import {api} from "./release.mjs";
+import {api,releaseStore} from "./release.mjs";
 import {agentKey,githubAgents} from "./agent-adapters.mjs";
 import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from "./agents-view.mjs";
+import {readAccount,signOut} from "./account.mjs";
 import {listsModels,modelsAreOld,readModels} from "./account-models.mjs";
 import {analystName,analyzer,highestLevel,levelEnv,levelsOf,modelLines,modelNames} from "./agent-models.mjs";
 import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,routingStep,settle} from "./issue-routing.mjs";
@@ -493,10 +494,10 @@ async function managePr(provider,action){
  if(action==="details")return containerText(agent);
  if(action==="activity"){const runner=latestRunnerForAgent(agent);return runner?lastSaid(runner):"";}
  if(action==="shell")return inTerminal(()=>control(provider,action));
- if(action==="models")return readModels(provider);
+ if(action==="account")return readAccount(provider);
  if(s.containerOps.has(agent))throw Error(agent+" is "+(s.containerStates[agent]?.operation||"busy")+".");
- if(["stop","force-stop","restart","force-restart"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
- const afterSignIn=async()=>{await checkAuth(agent);if(action==="setup")void keepModels(agent,true);await loadRuntimeSessions();maybeAutoDispatch();};
+ if(["stop","force-stop","restart","force-restart","setup","signout"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
+ const afterSignIn=async()=>{await checkAuth(agent);if(action==="setup")signedInAgain(agent);await loadRuntimeSessions();maybeAutoDispatch();};
  // Replacing the container of another repository takes long, so it shows its steps.
  if(["start","force-start"].includes(action)&&s.containerStates[agent]?.other){
   s.resetHeld.delete(agent);
@@ -507,7 +508,7 @@ async function managePr(provider,action){
  try{return await (action==="setup"?inTerminal(()=>control(provider,action)):control(provider,action));}
  finally{
   s.containerOps.delete(agent);await refreshContainerStatus(agent);
-  if(["start","force-start","setup","restart","force-restart"].includes(action)&&s.containerStates[agent]?.agent==="running")await afterSignIn();
+  if(["start","force-start","setup","signout","restart","force-restart"].includes(action)&&s.containerStates[agent]?.agent==="running")await afterSignIn();
  }
 }
 // Fixes pushed from the review go back to review instead of to the agent.
@@ -1043,16 +1044,32 @@ function openAgents(){
 // What the menu of an agent offers, in the issues and in the releases.
 function agentActions(agent){
  const {busy,working}=powerState(agent),run={start:()=>setContainerPower(agent,"start"),stop:()=>askPower(agent,"stop"),restart:()=>askPower(agent,"restart"),
-  details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:()=>runAgentSetup(agent),models:()=>updateModels(agent)};
+  details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:()=>runAgentSetup(agent),account:()=>updateAccount(agent),signout:()=>askPower(agent,"signout")};
  return agentMenu(providerName(runtimeProvider(agent)),{state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)},action=>run[action]());
 }
-// Reads again which models and efforts the account offers. It calls no model.
 const modelsText=id=>providerName(id)+" works with "+modelNames(id)+".";
-async function updateModels(agent){
- const id=runtimeProvider(agent);msg("Asking "+providerName(id)+" for its models…",40000);
- try{const {models}=await readModels(id);msg(modelsText(id)+" Your account offers "+models.length+(models.length===1?" model.":" models."),15000);}
- catch(e){msg("The models of "+providerName(id)+" were not read: "+clip(e.message,90),15000);}
+async function updateAccount(agent){
+ const id=runtimeProvider(agent);msg("Asking "+providerName(id)+" for its account…",40000);
+ try{msg(await readAccount(id),15000);}catch(e){msg(clip(e.message,120),15000);}
 }
+async function leaveAccount(agent){
+ const id=runtimeProvider(agent);s.containerOps.add(agent);
+ try{await signOut(id);await checkAuth(agent);msg(providerName(id)+" is signed out. 6 signs in again.",15000);}
+ catch(e){msg(providerName(id)+" was not signed out: "+clip(e.stderr||e.message,90),15000);}
+ finally{s.containerOps.delete(agent);draw();}
+}
+// A new sign-in can be another account or plan, so a limit from before it holds nothing.
+// Work that it stopped counts as reset: Auto Send resumes it once, or w does.
+function limitsOver(agent,now=Date.now()){
+ const id=runtimeProvider(agent),release=releaseStore(s.repo),{[id]:old,...limits}=release.read().limits||{};
+ reviewLimits.delete(agent);if(old){release.save({limits});releasing?.reload();}
+ for(const store of [...s.issues.map(q=>workflow(s.repo,q.number)),...linkedPrs().details().map(({pr})=>workflow(s.repo,pr.number,true))]){
+  const state=store.read();
+  if(state.held&&state.limit?.provider===id&&!(resumeAt(state.limit)<=now))store.save({...state,limit:{...state.limit,resetsAt:now-RESUME_AFTER}});
+ }
+}
+// After a sign-in that worked.
+function signedInAgain(agent){if(s[runtimeProvider(agent)+"AuthReady"]!==true)return;limitsOver(agent);void keepModels(agent,true);}
 // By itself once a day, and after a sign-in. It only speaks when the work changes.
 async function keepModels(agent,now=false){
  const id=runtimeProvider(agent);
@@ -1068,8 +1085,8 @@ function askContainers(agent,question){
  s.forceStop=question;s.menuIndexes=[0,0,0];s.menuRow=0;s.msgUntil=0;draw();return true;
 }
 function askPower(agent,action){
- const label=providerName(action)+" containers";
- askContainers(agent,{label,text:powerQuestion(providerName(runtimeProvider(agent)),action),run:()=>setContainerPower(agent,action)});
+ const out=action==="signout",label=out?"Sign out":providerName(action)+" containers";
+ askContainers(agent,{label,text:powerQuestion(providerName(runtimeProvider(agent)),action),run:()=>out?leaveAccount(agent):setContainerPower(agent,action)});
 }
 function menuRows(){
  if(s.labelPicker)return [[
@@ -2193,7 +2210,7 @@ function runAgentSetup(agent){
   await new Promise(resolve=>process.stdin.once("data",resolve));
   process.stdin.setRawMode(false);process.stdin.pause();
   s.agentSetupRunning=false;
-  await refreshContainerStatus(agent);await checkAuth(agent);void keepModels(agent,true);await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
+  await refreshContainerStatus(agent);await checkAuth(agent);signedInAgain(agent);await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
   resumeTerminal();s.menuRow=0;
   msg(s[id+"AuthReady"]?name+" sign-in verified.":name+" sign-in is not verified. Review setup output and try again if needed.");
  };
@@ -2406,7 +2423,7 @@ function duetActions(){
 export const useAnalysis=run=>{analysis=run;analystOut=null;for(const saved of [tried,missed,starting,reviewLimits])saved.clear();};
 export const useTypes=asking=>{askTypes=asking;typing=null;};
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
+export {limitsOver,authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 requireSettings();

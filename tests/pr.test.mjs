@@ -179,7 +179,7 @@ test('standalone container controls work without PRs and require stop confirmati
  const buttons=()=>[...stripVTControlCharacters(app.render(400,25)).matchAll(/\[(Esc|.)\] (.+?)(?= {2}|$)/gm)].map(([,k,label])=>k+' '+label.replace(/ ›$/,''));
  assert.deepEqual(buttons().slice(0,2),['Esc Back','y Stop containers']);
  await app.key('\r');assert.equal(calls.length,1);
- assert.deepEqual(buttons(),['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','7 Update models','Esc Back']);
+ assert.deepEqual(buttons(),['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','7 Update account','8 Sign out','Esc Back']);
  assert.match(stripVTControlCharacters(app.render(400,25)),/‹ \[1\] Start containers ›[\s\S]*already running\.\s*$/,'the first option is chosen, and the last line says why it is off');
  await app.key('2');
  await app.key('y');
