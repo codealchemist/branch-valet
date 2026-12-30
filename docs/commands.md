@@ -37,3 +37,13 @@ BranchValet stops with the reason when there is no repository on GitHub, when yo
 ## Data that every copy shares
 
 BranchValet keeps its data in `~/.branch-valet` and in Docker, not in the program's folder. A copy installed with npm and a [checkout](development.md) of the same version share settings, sign-ins, images and unfinished work. Do not run two different versions at the same time: each one rebuilds the agent images for itself.
+
+## Give unfinished work to the other agent
+
+Each agent keeps its work in a volume of its own, so changing the label of an issue makes the other agent start from zero. In a checkout of BranchValet, with both agent containers running and the work stopped, run:
+
+```sh
+node tools/hand-over.mjs owner/name 6 codex claude
+```
+
+It copies the commits of `agent/issue-6` and puts unsaved work in one more commit, then changes the label. The work of the first agent stays as it is. It stops without changes when a decision waits for you or the other agent already has work of its own on the issue.
