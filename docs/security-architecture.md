@@ -57,9 +57,10 @@ The [test pipeline](../src/pr-workers.mjs) downloads manifests from the selected
 
 ### New projects
 
-- **A repository without `package.json`** counts as a project without packages. The first issue creates it, and it may write any field except `workspaces`, `overrides` and `bundleDependencies`. The first pull request needs both `package.json` and `package-lock.json`, with a `check` or a `test` script.
+- **A repository without `package.json`** counts as a project without packages. The first issue creates it, and it may write any field except `workspaces` and `bundleDependencies`. The first pull request needs both `package.json` and `package-lock.json`, with a `check` or a `test` script.
 - **Every package still needs your approval**, also the first ones. When npm says that approved versions do not fit together, none is installed. The agent gets the reason and asks again with other versions. This also counts for projects that already have packages.
 - **The checks have no browser and no network.** The agent keeps tests that need a browser in another script.
+- **`overrides` need your approval too**, in every project. They replace a version that another package brings, for example to fix a vulnerability. Each one is an entry of its own in the package request, with an exact version from the npm registry. An alias (`npm:`), a range, an address or a file is refused, and the agent gets the reason once to correct it. The security check reads the lockfile that results from them.
 - **The scripts of the new `package.json`** appear in the Security review.
 
 ## Who controls the policy?

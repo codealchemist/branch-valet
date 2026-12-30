@@ -29,7 +29,9 @@ export function npmAdvisories(report,lock){
         const severity=via.severity||v.severity;
         issues.push({name:identity(path,entry),version:entry.version,ids,
           severity:severity==='moderate'?'medium':severity,score:via.cvss?.score||'',
-          summary:via.title,source:'npm audit',fixes:v.fixAvailable?.name===name?[v.fixAvailable.version]:[]});
+          summary:via.title,source:'npm audit',fixes:v.fixAvailable?.name===name?[v.fixAvailable.version]:[],
+          // Another package that brings this one, in a version that npm suggests.
+          ...(v.fixAvailable?.name&&v.fixAvailable.name!==name?{through:[v.fixAvailable.name+'@'+v.fixAvailable.version]}:{})});
       }
     }
   }
@@ -90,10 +92,11 @@ export function combine(pair,issues){
         score>=9?4:score>=7?3:0)];
     const sources=unique(group.flatMap(v=>v.sources||[v.source||'OSV']));
     const fixes=unique(group.flatMap(v=>v.fixes||[]));
+    const through=unique(group.flatMap(v=>v.through||[]));
     const summary=group.find(v=>v.summary&&v.source!=='npm audit')?.summary||item.summary||'';
     const integrity=fingerprint(unique(details.integrities));
     merged.push({name,version,ids:aliases,severity,score,sources,fixes,summary:clean(summary).slice(0,300),
-      parents:unique(details.parents),direct:details.direct,dev:details.dev,integrity});
+      parents:unique(details.parents),direct:details.direct,dev:details.dev,integrity,...(through.length?{through}:{})});
   }
   return merged.sort((a,b)=>rank.indexOf(b.severity)-rank.indexOf(a.severity)||
     (a.name+a.version+a.ids[0]).localeCompare(b.name+b.version+b.ids[0]));
@@ -132,6 +135,7 @@ export function describeFinding(v){
     v.prior?'Base '+v.prior:'',v.ids.join(', '),v.summary,scope,
     v.parents.length?'Required by '+v.parents.slice(0,6).join(', ')+(v.parents.length>6?' and '+(v.parents.length-6)+' more':''):'',
     v.fixes.length?'Reported fixes for '+v.name+' · '+v.fixes.join(', '):'No fix version reported',
+    v.through?.length?'npm suggests '+v.through.join(', '):'',
     'Detected by '+v.sources.join(' + ')
   ].filter(Boolean).join('\n'));
 }

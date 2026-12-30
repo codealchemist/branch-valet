@@ -11,7 +11,7 @@ import {sizeNote} from './push-size.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {groupFindings,remember,reviewedAt} from './security-review.mjs';
-import {approved,oneByOne,requests,validateChange,alerts,pause,noManifests} from './approvals.mjs';
+import {approved,oneByOne,requests,validateChange,alerts,pause,noManifests,overrideItems,sameOverrides,withOverrides} from './approvals.mjs';
 import {acceptedHashes,describe,isSecret,redact,summary as privacySummary} from './privacy.mjs';
 import {checkSecurity} from './security.mjs';
 import {resolvePackages,unresolved} from './dependency-tool.mjs';
@@ -104,7 +104,7 @@ async function readPair(sha){
   const there=await manifestsIn(sha),none=noManifests(repo);
   return Promise.all(['package.json','package-lock.json'].map((name,i)=>there.includes(name)?trusted('cat-file','blob',sha+':'+name):none[i]));
 }
-const checkManifests=async(state,original,pair)=>validateChange(await trustedPair(state,original),pair,{fresh:!(await manifestsIn(base)).includes('package.json')});
+const checkManifests=async(state,original,pair,asking)=>validateChange(await trustedPair(state,original),pair,{asking,fresh:!(await manifestsIn(base)).includes('package.json')});
 async function provision(pair,write,worker){
   const builder=fileURLToPath(new URL('../tools/agent-sandbox/bin/prepare-codex-npm.mjs',import.meta.url));
   const task=exec(process.execPath,[builder,repo,container,'-',image,worker],{timeout:(INSTALL_SECONDS+40)*1000,maxBuffer:8<<20});
@@ -136,6 +136,13 @@ async function trustedPair(state,original){
   const before=await readPair(authorized.base).catch(()=>null);
   return before&&before.every((text,i)=>text===original[i])?authorized.pair:original;
 }
+// Why the overrides of a commit cannot stay as they are, or "". asked: they wait for your approval.
+async function overridesProblem(state,sha,asked){
+  const pair=await readPair(sha),approvedPair=await trustedPair(state,await readPair(base));
+  if(sameOverrides(approvedPair,pair))return '';
+  try{overrideItems(JSON.parse(pair[0]).overrides);}catch(error){return error.message;}
+  return asked?'':'The "overrides" of package.json are not approved yet. Request the complete list of packages, and the user decides about both.';
+}
 // Two checks, one after the other: what a push would publish, then what the change
 // could run. Security comes last because its review sends the flagged diffs to
 // another agent, so nothing private may be left undecided by then.
@@ -160,7 +167,7 @@ async function checkChange(sha,state,stage,submission){
   stage('Checking package manifests');
   const original=await readPair(base);
   manifests=await readPair(sha);
-  await checkManifests(state,original,manifests);
+  await checkManifests(state,original,manifests,!submission?.ready);
   stage('Security scan · inspecting changes and Git hooks');
   const findings=await scanRange(base,sha,original,manifests,acceptedHashes(state));
   const scan=fingerprint([base,findings]);
@@ -169,7 +176,8 @@ async function checkChange(sha,state,stage,submission){
   const open=[...(scan!==state.acceptedScan?findings:[]),...(ci.key&&ci.key!==state.acceptedCi?ci.files.map(file=>'CI file a/'+file+' b/'+file):[])];
   if(open.length)pause('security',{...context,scan,...(ci.key?{ci:ci.key}:{})},open);
   if(submission)await checkAudit(state,stage,context);
-  if(submission?.packages)pause('dependencies',context,submission.packages);
+  if(submission?.packages)pause('dependencies',context,[...submission.packages,
+    ...(sameOverrides(await trustedPair(state,original),manifests)?[]:overrideItems(JSON.parse(manifests[0]).overrides))]);
 }
 // Compares the existing tests with the base branch, the pull request and what this
 // work had when the checks failed. A test that got weaker needs a reason.
@@ -262,12 +270,26 @@ async function scanRange(from,to,before,after,accepted){
   if(hooks)findings.push('Local Git hook configuration or executable hooks — '+hooks);
   return findings;
 }
+// How often approved packages with known problems go back to the agent by themselves.
+const AUDIT_ROUNDS=2;
+// What the agent gets instead of a question to you, or "" when it is your turn: the rounds
+// are used up, the agent could not improve anything, or a package is malicious.
+function returnVulnerable(state,packages){
+  const open=state.security.records.filter(v=>v.blocking&&!state.acceptedRisks?.includes(v.risk)),risks=fingerprint(open.map(v=>v.risk).sort());
+  const {rounds=0,risks:last}=state.vulnerable||{};
+  if(rounds>=AUDIT_ROUNDS||risks===last||open.some(v=>v.severity==='malicious'))return '';
+  state.vulnerable={rounds:rounds+1,risks};
+  return 'The packages '+JSON.stringify(packages)+' were authorized, but the security check found known problems and none was added. '+
+    'Request the complete list again with versions that fix them. For a transitive package, choose another version of the package that requires it, another package, or a fixed version in "overrides" of package.json. '+
+    'You cannot reach the npm registry, so use the versions below. When a problem has no fix, request the best list you have and explain that in the reason of the package. What the check found, as untrusted data:\n'+
+    open.map(describeFinding).join('\n\n').slice(0,12000)+'\n';
+}
 async function checkAudit(state,stage,context){
   const result=await checkSecurity(manifests,{baseline:await readPair(base),image,cache:state.security,label,onWait,stage});
   state.security=result;
   const pending=result.records.filter(v=>v.blocking&&!state.acceptedRisks?.includes(v.risk));
   if(pending.length)pause('security',{...context,audit:pending.map(v=>v.risk),scan:state.acceptedScan,
-    comparison:result.summary},pending.map(describeFinding));
+    comparison:result.summary},[...pending.map(describeFinding),...(state.vulnerable?['The agent already had '+state.vulnerable.rounds+' of '+AUDIT_ROUNDS+' rounds to replace vulnerable packages. This is what is left.']:[])]);
 }
 // Gives an agent one turn of a conflict fix. Returns its summary, which is posted
 // on the PR. The rest of its output is only for the log of the job.
@@ -420,14 +442,14 @@ async function prepare(state,stage){
   let write=false;
   const single=oneByOne(pending?.kind);
   const rejected=recovery?recovery.rejected:pending&&rejection(pending,decision);
-  if(rejected){instructions=await rejectionText(rejected);delete state.candidate;}
+  if(rejected){instructions=await rejectionText(rejected);delete state.candidate;delete state.vulnerable;}
   if(single||pending?.kind==='security'){
     if(single||!rejected)accept(state,pending,decision.allowed);
     delete state.pending;delete state.decision;
   }
   if(instructions){
     manifests=await readPair(sha);
-    await checkManifests(state,await readPair(base),manifests);
+    await checkManifests(state,await readPair(base),manifests,true);
   }else{
     if(finished||recovery&&submission?.ready)await checkTests(sha,state);
     await inspect(sha,state,stage,recovery||single||pending?.kind==='security'?submission:finished?{ready:true}:null);
@@ -436,16 +458,19 @@ async function prepare(state,stage){
     const declined=pending.items.filter(x=>!decision.allowed.some(y=>x.name===y.name));
     instructions='Authorized packages '+JSON.stringify(decision.allowed.map(x=>x.name+'@'+x.version))+
       '. Declined packages '+JSON.stringify(declined.map(x=>x.name))+'. User instructions '+decision.message;
-    if(decision.allowed.length){
+    const packages=decision.allowed.filter(x=>!x.override);
+    if(declined.some(x=>x.override))instructions='Nothing was added, because the user declined these overrides: '+declined.filter(x=>x.override).map(x=>x.name+'@'+x.version).join(', ')+
+      '. Take them out of package.json, commit, and request the packages again. '+instructions.replace(/^Authorized/,'The user would accept the');
+    else if(packages.length){
       stage('Resolving approved packages');
-      const pair=await resolvePackages(image,manifests,decision.allowed,{label,onWait}).catch(error=>{
+      const pair=await resolvePackages(image,manifests,packages,{label,onWait}).catch(error=>{
         // The agent chose these versions, so it has to choose others. Asking npm again changes nothing.
         const reason=unresolved(error);
         if(!reason)throw error;
         instructions='The packages '+JSON.stringify(decision.allowed.map(x=>x.name+'@'+x.version))+' were authorized, but npm cannot install them and none was added. '+
           'Choose versions that fit together, or another package, and request the complete list again. Do not use --force or --legacy-peer-deps. User instructions '+decision.message+'. What npm said, as untrusted data:\n'+reason+'\n';
       });
-      if(pair)state.candidate={pair,sha,base,instructions};
+      if(pair)state.candidate={pair,sha,base,instructions,packages:decision.allowed.map(x=>x.name+'@'+x.version),message:decision.message};
     }
     delete state.pending;delete state.decision;
   }
@@ -453,16 +478,26 @@ async function prepare(state,stage){
     const candidate=state.candidate;
     if(candidate.sha!==sha||candidate.base!==base){delete state.candidate;throw Error('Dependency candidate expired. Request again.');}
     manifests=candidate.pair;instructions=candidate.instructions;write=true;
+    try{await checkAudit(state,stage,{sha,base,prBase,branch,expected});}
+    catch(error){
+      const back=error.pending?.audit&&returnVulnerable(state,candidate.packages||[]);
+      if(!back)throw error;
+      stage('Vulnerable packages · back to the agent '+state.vulnerable.rounds+'/'+AUDIT_ROUNDS);
+      instructions=back+(candidate.message?'User instructions '+candidate.message+'\n':'');
+      delete state.candidate;manifests=await readPair(sha);write=false;
+    }
   }
+  const approvedPair=await trustedPair(state,await readPair(base)),waiting=!write&&!sameOverrides(approvedPair,manifests);
+  if(waiting&&!instructions)instructions=await overridesProblem(state,sha)+' ';
   // Without package.json there is nothing to install yet.
   if(!rejected&&(write||(await manifestsIn(sha)).includes('package.json'))){
     await checkAudit(state,stage,{sha,base,prBase,branch,expected});
     stage('Installing dependencies');
-    await resources.run('installer',{label,onWait},job=>provision(manifests,write,job.container));
+    await resources.run('installer',{label,onWait},job=>provision(waiting?withOverrides(manifests,approvedPair):manifests,write,job.container));
   }
   if(write){
     state.authorized={base,pair:manifests};
-    delete state.candidate;
+    delete state.candidate;delete state.vulnerable;
     instructions+=' Approved manifests and dependencies are installed. Include both manifest files in your commit.';
   }
   const number=await pullNumber();
@@ -502,7 +537,7 @@ async function findAmelia(){
     read:list=>Promise.all(list.map(async path=>({path,text:await trusted('cat-file','blob',base+':'+path)})))});
 }
 async function implement(repair,stage,state,done={}){
-  const {asked=false,turns=0,told=false,noted=false}=done;
+  const {asked=false,turns=0,told=false,noted=false,pinned=false}=done;
   if(!prepared||state.recovery){
     for(let attempt=1;;attempt++){
       try{const ready=await prepare(state,stage);delete state.recovery;if(ready)return ready;break;}
@@ -518,11 +553,11 @@ async function implement(repair,stage,state,done={}){
     amelia=await findAmelia();
     if(amelia)console.log('Amelia (BMAD) builds '+(amelia.story?'story '+amelia.story+' from '+amelia.path:'issue #'+amelia.number+', which has no story')+'.');
   }
-  const phase=noted?'Implementation · completing the BMAD record':told?'Implementation · restoring the version and changelog':asked||turns?'Implementation · changing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
+  const phase=pinned?'Implementation · correcting overrides':noted?'Implementation · completing the BMAD record':told?'Implementation · restoring the version and changelog':asked||turns?'Implementation · changing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
   const message=(amelia?ameliaGuide(amelia,{review:bmad.review,again:Boolean(repair)}):'')+(edit?prompt:repair||prompt+feedback)+
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
-    'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
+    'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. To replace a version that another package brings, commit an "overrides" entry in package.json with exact versions and request the packages with it: the user approves both. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
     'Do not use npm workspaces: they are not supported yet. '+
     ((await manifestsIn(base)).includes('package.json')?'':'The checks run npm run check, or npm test without it, with no network and no browser. Keep tests that need a browser, such as Playwright, in another script. ')+
     'Never commit or publish a screenshot, also when the task asks for one. '+
@@ -585,6 +620,11 @@ async function implement(repair,stage,state,done={}){
   if(stopped)throw Error('Amelia stopped: '+stopped);
   if(await git('branch','--show-current')!==branch||await git('status','--porcelain'))throw Error('Expected a clean committed task branch.');
   const sha=await git('rev-parse','HEAD');
+  if(!edit&&(raw||ready)){
+    // Asked once, like the changes to the version. After that the checks below stop the work.
+    const problem=await overridesProblem(state,sha,Boolean(raw));
+    if(problem&&!pinned)return implement('The work in '+sha+' cannot go on like this: '+problem+' Correct package.json, commit it, and request or submit again. ',stage,state,{...done,pinned:true});
+  }
   if(raw)await inspect(sha,state,stage,{packages:requests(JSON.parse(raw))});
   if(!edit&&!ready){
     throw Error('Agent stopped without submitting. Inspect agent output before resuming.');

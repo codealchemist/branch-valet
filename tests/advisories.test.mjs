@@ -102,3 +102,10 @@ test('scan both revisions on one snapshot and invalidate cache when only the bas
   assert.equal(fixed.findings.length,0);
   assert.equal((await check(['{}','{"lockfileVersion":3,"packages":{"":{}}}'],{baseline:pair})).counts.resolved,1);
 });
+
+test('a problem that only another package can fix names that package',()=>{
+  const report={vulnerabilities:{child:{severity:'high',fixAvailable:{name:'parent',version:'2.9.4'},via:[{url:'https://github.com/advisories/GHSA-aaaa-bbbb-cccc',severity:'high',title:'Demo',nodes:['node_modules/child']}]}}};
+  const files=[{dependencies:{parent:'3.0.0'}},{lockfileVersion:3,packages:{'':{dependencies:{parent:'3.0.0'}},'node_modules/parent':{version:'3.0.0',integrity:'p',dependencies:{child:'1.0.0'}},'node_modules/child':{version:'1.0.0',integrity:'c'}}}].map(item=>JSON.stringify(item));
+  const [found]=compare([],combine(files,npmAdvisories(report,JSON.parse(files[1]))));
+  assert.match(describeFinding(found),/Required by parent@3\.0\.0\nNo fix version reported\nnpm suggests parent@2\.9\.4/);
+});

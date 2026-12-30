@@ -16,6 +16,32 @@ export function requests(value){
   });
 }
 
+// "overrides" of package.json replace versions that other packages bring. One entry for
+// each replaced version, for your approval: {name: 'parent > child', version, override}.
+export function overrideItems(value={}){
+  const items=[],wrong=()=>{throw Error('"overrides" in package.json needs package names with exact versions, such as {"parent":{"child":"1.2.3"}}, at most 30. Aliases, ranges, addresses and files are refused.');};
+  const walk=(entry,path)=>{
+    if(!entry||typeof entry!=='object'||Array.isArray(entry)||path.length>5)wrong();
+    for(const [key,to] of Object.entries(entry)){
+      const own=key==='.'&&path.length;
+      if(!own&&(key.length>214||!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[\w.^~<>=|* -]+)?$/.test(key)))wrong();
+      const at=own?path:[...path,key];
+      if(typeof to!=='string'){walk(to,at);continue;}
+      if(to.length>80||!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(to)||items.length===30)wrong();
+      items.push({name:at.join(' > '),version:to,dev:false,override:true,
+        reason:'Override in package.json. '+at.at(-1)+(at.length>1?' gets this version inside '+at.slice(0,-1).join(' > '):' gets this version everywhere')+', whatever its package asks for.'});
+    }
+  };
+  walk(value,[]);
+  return items;
+}
+export const sameOverrides=(a,b)=>same(JSON.parse(a[0]).overrides||{},JSON.parse(b[0]).overrides||{});
+// The pair with the overrides of another one.
+export function withOverrides(pair,from){
+  if(sameOverrides(pair,from))return pair;
+  const {overrides,...pkg}=JSON.parse(pair[0]),old=JSON.parse(from[0]).overrides;
+  return [JSON.stringify({...pkg,...(old?{overrides:old}:{})},null,2)+'\n',pair[1]];
+}
 // The manifests of a project that has none yet.
 export const noManifests=repo=>{
   const name=repo.split('/').at(-1).toLowerCase().replace(/[^a-z0-9._-]/g,'-').replace(/^[._-]+/,'')||'project';
@@ -25,9 +51,15 @@ export const noManifests=repo=>{
 // Scripts are reviewed separately and never used by the dependency installer.
 // The version of the project has a rule of its own, in release-guard.mjs.
 // fresh: the base has no package.json yet, so the agent writes its other fields.
-export function validateChange(before,after,{fresh=false}={}){
+// asking: the work is not finished, so its overrides can still wait for your approval.
+export function validateChange(before,after,{fresh=false,asking=false}={}){
+  if(!asking&&!sameOverrides(before,after)){
+    overrideItems(JSON.parse(after[0]).overrides);
+    throw Error('The "overrides" of package.json were not approved. Request them through the dispatcher, together with the packages.');
+  }
   const [pkg,lock]=before.map(JSON.parse),[next,newLock]=after.map(JSON.parse);
   for(const data of [pkg,next,lock,newLock,lock.packages[''],newLock.packages['']])delete data.version;
+  delete pkg.overrides;delete next.overrides;
   const subset=(old={},now={})=>Object.entries(now).every(([key,v])=>Object.hasOwn(old,key)&&same(old[key],v));
   function strip(old,now){
     for(const key of ['dependencies','devDependencies','optionalDependencies','peerDependencies']){
@@ -41,7 +73,7 @@ export function validateChange(before,after,{fresh=false}={}){
   if(fresh){
     // These would change what the approved packages bring along.
     if(next.workspaces)throw Error('BranchValet does not support projects with several packages (npm workspaces) yet.');
-    const bad=['overrides','bundleDependencies','bundledDependencies'].filter(key=>Object.hasOwn(next,key));
+    const bad=['bundleDependencies','bundledDependencies'].filter(key=>Object.hasOwn(next,key));
     if(bad.length)throw Error('A new package.json cannot have '+bad.join(' or ')+'.');
     for(const root of roots)for(const key of Object.keys(root))delete root[key];
     delete lock.name;delete newLock.name;
