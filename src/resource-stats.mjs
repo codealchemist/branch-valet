@@ -1,3 +1,4 @@
+import {agentName} from './agent-adapters.mjs';
 import {resources} from './resource-scheduler.mjs';
 import os from 'node:os';
 import {container} from './pr-runtime.mjs';
@@ -48,7 +49,7 @@ export function resourceStats(initial,usage,paint){
       rows.push('Machine  CPU '+cpu+'  RAM '+gib(total-os.freemem())+'/'+gib(total)+' GiB');
     }
     if(enabled.has('Agents'))for(const provider of local){
-      rows.push(provider[0].toUpperCase()+provider.slice(1)+' shared  '+metrics(container(provider)));
+      rows.push(agentName(provider)+' shared  '+metrics(container(provider)));
     }
     if(enabled.has('Containers')){
       if(!readings.size)rows.push(failed?'Docker stats unavailable':'No running dispatcher containers');

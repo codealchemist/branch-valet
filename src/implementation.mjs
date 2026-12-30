@@ -1,3 +1,4 @@
+import {adapters} from './agent-adapters.mjs';
 import {agentEnd,agentError,agentRun} from './agent-end.mjs';
 import {collectNote,handoffContext,prNoteSources,writerGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
@@ -574,10 +575,7 @@ async function implement(repair,stage,state,done={}){
     let args=entry(message);
     if(edit){
       if(repair)console.error('Previous verification failed. See the flow (f) for diagnostics.');
-      const cli=provider==='claude'?['claude','--dangerously-skip-permissions','--',message]:
-        ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c',
-          'sandbox_workspace_write.writable_roots='+JSON.stringify([dir+'/.git']),
-          '-c','sandbox_workspace_write.network_access=true',message];
+      const cli=adapters.get(provider).edit(message,dir);
       args=['exec','-it','-w',dir,container,...withModel(cli,provider,level)];
     }
     const finishBrowser=browserSession(container,dir,job.id,{captures});

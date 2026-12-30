@@ -1,0 +1,7 @@
+{
+  "type": "github",
+  "default": true,
+  "name": "Copilot",
+  "color": "8250DF",
+  "about": "reviews pull requests on GitHub, with your plan"
+}

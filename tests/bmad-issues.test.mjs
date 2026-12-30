@@ -125,7 +125,7 @@ test('the console starts nothing on epics, for a person, or before its turn',asy
   fs.writeFileSync(join(dir,'gh'),'#!/bin/sh\ncase "$*" in "issue list"*) cat "'+dir+'/list.json";; *issues/22/dependencies*) echo \'[{"number":21,"state":"open"}]\';; "api repos/o/r/issues/"*" --jq "*) echo \'{"number":20,"author_association":"OWNER","user":{"login":"me","type":"User"}}\';; *) echo "[]";; esac\n',{mode:0o755});
   fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\nexit 1\n',{mode:0o755});
   process.env.PATH=dir+':'+PATH;process.env.DISPATCH_STATE_DIR=dir;
-  t.after(()=>{process.env.PATH=PATH;if(state===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=state;Object.assign(s,{issues:[],autoDispatch:false});fs.rmSync(dir,{recursive:true,force:true});});
+  t.after(()=>{process.env.PATH=PATH;if(state===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=state;Object.assign(s,{issues:[],autoDispatch:false});fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});});
   Object.assign(s,{repo:'o/r',issues:[],sel:0,paused:false,launching:false,autoDispatch:false,containerStates:{}});linkedPrs().set([]);
   await poll();
   const q=number=>s.issues.find(item=>item.number===number);

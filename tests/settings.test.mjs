@@ -62,9 +62,9 @@ test('each repository keeps its own Auto Send, off at first',t=>{
 test('the images keep their mark in another folder, and change with the content',t=>{
   const root=mkdtempSync(join(tmpdir(),'fingerprint-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
   const text=readFileSync(new URL('../tools/agent-sandbox/bin/agent-runtime.sh',import.meta.url),'utf8').match(/^source_fingerprint\(\).*$/m)[0];
-  const mark=dir=>execFileSync('sh',['-c',text+'\nsource_fingerprint "$1" Dockerfile clis python container agents','sh',dir],{encoding:'utf8'});
+  const mark=dir=>execFileSync('sh',['-c',text+'\nsource_fingerprint "$1" Dockerfile python container agents','sh',dir],{encoding:'utf8'});
   const source=fileURLToPath(new URL('../tools/agent-sandbox',import.meta.url)),copy=join(root,'other place');
-  mkdirSync(copy);for(const name of ['Dockerfile','clis','python','container','agents'])cpSync(join(source,name),join(copy,name),{recursive:true});
+  mkdirSync(copy);for(const name of ['Dockerfile','python','container','agents'])cpSync(join(source,name),join(copy,name),{recursive:true});
   assert.equal(mark(copy),mark(source));
   writeFileSync(join(copy,'Dockerfile'),'FROM x\n');
   assert.notEqual(mark(copy),mark(source));

@@ -15,12 +15,12 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {memoryMiB} from './resource-policy.mjs';
 import {target} from './usage.mjs';
-import {settings} from './settings.mjs';
+import {settings,PROVIDERS} from './settings.mjs';
 import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
 const SECOND=1000,MINUTE=60*SECOND,HOUR=60*MINUTE,MiB=2**20,GB=1e9;
-const AGENTS=['branch-valet-agent-claude','branch-valet-agent-codex'];
+const AGENTS=PROVIDERS.map(id=>'branch-valet-agent-'+id);
 const HOSTS={GitHub:'https://api.github.com/',npm:'https://registry.npmjs.org/'};
 export const limits=settings.system;
 export const systemRoot=()=>join(stateRoot(),'system');
@@ -246,7 +246,7 @@ export async function noteFailure(error,{label='',work='',container,take=takeRea
     for(let item=error,i=0;item&&i<6;item=item.cause,i++)if(item.system?.at){error.system=item.system;return;}
     const kind=kindOf(error,work);
     if(!kind)return;
-    for(let item=error,i=0;item&&i<6;item=item.cause,i++)container=AGENTS.includes(container)?container:/\bbranch-valet-agent-(?:claude|codex)\b/.exec(item.cmd||'')?.[0];
+    for(let item=error,i=0;item&&i<6;item=item.cause,i++)container=AGENTS.includes(container)?container:/\bbranch-valet-agent-[a-z0-9-]+\b/.exec(item.cmd||'')?.[0];
     const saved=last(),at=now();
     // Several jobs often fail together, and reading again adds load to a slow computer.
     const shared=saved.failure&&at-saved.failure.at<30*SECOND?saved.failure:null;

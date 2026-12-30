@@ -66,9 +66,9 @@ async function open(t,{runtime,status='status:in-progress',before}){
   symlinkSync(join(process.cwd(),'node_modules'),join(app,'node_modules'));
   const script=(path,text)=>writeFileSync(path,text,{mode:0o755});
   script(join(bin,'gh'),gh(status));script(join(bin,'docker'),'#!/bin/sh\nexit 0\n');script(join(dir,'runtime'),runtime);
-  const config=JSON.parse(readFileSync('tools/agent-sandbox/dispatcher.config.json','utf8'));
-  config.agentCommands={'agent:codex':{...config.agentCommands['agent:codex'],command:join(dir,'runtime')}};
-  writeFileSync(join(tool,'dispatcher.config.json'),JSON.stringify(config));
+  script(join(tool,'bin/agent-runtime.sh'),runtime);
+  mkdirSync(join(dir,'state'),{recursive:true});
+  writeFileSync(join(dir,'state/config.json'),JSON.stringify({agents:['codex']}));
   workflow('o/r',7,false,join(dir,'state')).save({history:[],failures:0,held:true,stage:'Awaiting user review',reason:'Agent exited 1',provider:'codex',updated:Date.now()});
   const child=spawn('python3',['-c',terminal,process.execPath,join(app,'src/dispatcher.mjs'),dir],{stdio:['pipe','pipe','inherit'],
     env:{...process.env,PATH:bin+':'+process.env.PATH,HOME:join(dir,'home'),DISPATCH_STATE_DIR:join(dir,'state'),TERM:'xterm-256color'}});

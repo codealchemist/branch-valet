@@ -8,13 +8,15 @@ import {clean,providerName} from './pr-model.mjs';
 import {AGENTS,amount,estimate,load,windowName} from './usage-estimates.mjs';
 import {openPage} from './usage-page.mjs';
 import {serve} from './usage-server.mjs';
-import {lastReading} from './usage.mjs';
+import {providers} from './agent-adapters.mjs';
+import {usesAgent} from './settings.mjs';
+import {lastReading,reportsUsage} from './usage.mjs';
 
 const DAY=86400000;
 const when=(at,now=Date.now())=>new Date(at).toLocaleString('en-US',{weekday:'short',...(Math.abs(new Date(at)-now)<20*3600000?{}:{month:'short',day:'numeric'}),hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const count=value=>value.toLocaleString('en-US');
 export function status(agent,reading,now=Date.now()){
-  if(!reading)return providerName(agent)+': not read yet';
+  if(!reading)return providerName(agent)+(reportsUsage(agent)?': not read yet':': not reported');
   // After a reset the last reading says nothing about the new window.
   return providerName(agent)+(reading.plan?' ('+reading.plan+')':'')+', read '+when(reading.readAt,now)+'\n'+reading.windows.map(item=>'  '+windowName(item.period||item.minutes).padEnd(8)+
     (Date.parse(item.resetsAt)<=now?'was reset '+when(item.resetsAt,now)+', not read since':item.availablePercent+'% left'+(item.credits?' ('+count(item.credits.used)+' of '+count(item.credits.included)+' credits used)':'')+', resets '+when(item.resetsAt,now))).join('\n');
@@ -54,7 +56,7 @@ if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.ur
   requireMigrated();
   try{
     const since=Date.now()-days*DAY,{runs,readings,shares}=load(since);
-    console.log([...AGENTS.map(agent=>[agent,lastReading(agent)]).filter(([agent,reading])=>agent!=='copilot'||reading).map(([agent,reading])=>status(agent,reading)),'',runsReport(runs,readings,shares,since)].join('\n').split('\n').map(clean).join('\n'));
+    console.log([...AGENTS.map(agent=>[agent,lastReading(agent)]).filter(([agent,reading])=>usesAgent(agent)&&providers.includes(agent)||reading).map(([agent,reading])=>status(agent,reading)),'',runsReport(runs,readings,shares,since)].join('\n').split('\n').map(clean).join('\n'));
     // Without a terminal nobody could close it, for example in a pipe.
     if(!text&&process.stdin.isTTY&&process.stdout.isTTY)await showPage();
   }catch(error){console.error(clean(error.message));process.exitCode=1;}

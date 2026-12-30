@@ -14,6 +14,7 @@ import {archiveCommand} from './commit-archive.mjs';
 import {bareRepository,ciChanges,ciDiff,gitTransport,textPrivacy} from './git-transport.mjs';
 import {branchIssue} from './issue-prs.mjs';
 import {requireMigrated} from './migrate.mjs';
+import {providers} from './agent-adapters.mjs';
 import {REQUEST,clean,local,names,providerName,reviewsOf,route} from './pr-model.mjs';
 import {consult,runTests} from './pr-workers.mjs';
 import {docsLink} from './docs-link.mjs';
@@ -266,7 +267,7 @@ export function summaryPrompt(repo,rows,feedback='',before=''){
 const BATCH=9,PATCH=9000,HOUR=3600000;
 
 // deps are only replaced by the tests.
-export function release({repo,agent='claude',insteadOf,say=()=>{},deps={}}){
+export function release({repo,agent=providers[0],insteadOf,say=()=>{},deps={}}){
   const {ask=api,git=releaseGit({repo}),consulting=consult,tests=runTests,store=releaseStore(repo),texts=textPrivacy({repo}),bump=bumpFiles,
     reviewers=()=>local.filter(name=>usesAgent(name,repo)),today=()=>new Date().toLocaleDateString('en-CA'),links=async since=>new Map((await graph(['pr','list','-R',repo,'--state','merged','--limit','1000',...(since?['--search','merged:>='+since]:[]),'--json','number,closingIssuesReferences']))
       .map(pr=>[pr.number,(pr.closingIssuesReferences||[]).filter(ref=>!ref.url||ref.url.toLowerCase().includes('/'+repo.toLowerCase()+'/')).map(ref=>ref.number)]))}=deps;
@@ -441,7 +442,7 @@ export function release({repo,agent='claude',insteadOf,say=()=>{},deps={}}){
   // of the newest one. Comments on the pull request only count with the label for changes.
   async function feedbackOf(open){
     const get=async path=>(await ask('repos/'+repo+'/'+path+'?per_page=100')).filter(trusted),since=store.read().rewritten;
-    const verdict=item=>/^\*\*\w+ review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(item.body||'')?.[1]||({APPROVED:'APPROVE',CHANGES_REQUESTED:'REQUEST_CHANGES'})[item.state],time=item=>Date.parse(item.submitted_at||item.created_at)||0;
+    const verdict=item=>/^\*\*[\w-]+ review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(item.body||'')?.[1]||({APPROVED:'APPROVE',CHANGES_REQUESTED:'REQUEST_CHANGES'})[item.state],time=item=>Date.parse(item.submitted_at||item.created_at)||0;
     const [reviews,inline,comments]=await Promise.all([get('pulls/'+open.number+'/reviews'),get('pulls/'+open.number+'/comments'),names(open).includes(REQUEST)?get('issues/'+open.number+'/comments'):[]]);
     const shown=reviews.filter(item=>!['PENDING','DISMISSED'].includes(item.state)),approved=Math.max(0,...shown.filter(item=>verdict(item)==='APPROVE').map(time));
     const all=[...shown.filter(item=>verdict(item)!=='APPROVE'),...inline,...comments].filter(item=>String(item.body||'').trim()&&time(item)>approved).sort((a,b)=>time(a)-time(b));
@@ -451,7 +452,7 @@ export function release({repo,agent='claude',insteadOf,say=()=>{},deps={}}){
     // An inline comment is about a line of the changelog, which names its pull request.
     const about=item=>item.diff_hunk?'About this line: '+clean(item.diff_hunk).split('\n').at(-1)+'\n':'';
     // The first line of an agent's review has the commit, whose digits are no pull request.
-    return {text:wanted.map(item=>about(item)+clean(item.body.replace(/^\*\*\w+ review · [^\n]*\n*/,'')).trim()).filter(Boolean).join('\n\n'),upTo:Math.max(0,...wanted.map(time))};
+    return {text:wanted.map(item=>about(item)+clean(item.body.replace(/^\*\*[\w-]+ review · [^\n]*\n*/,'')).trim()).filter(Boolean).join('\n\n'),upTo:Math.max(0,...wanted.map(time))};
   }
   // The agent of this run goes on with the release, whoever wrote most of it.
   // Asks the other agent for a review through the labels of the pull request, see
@@ -711,12 +712,12 @@ const USAGE=`Usage: branch-valet release [option]
   --rewrite     with --prepare: write the texts again that a review of the open one asks to change
   --finish      tag and release a merged release pull request
   --anyway      with --finish: also when a merged pull request is not in its changelog
-  --agent NAME  claude (default) or codex
+  --agent NAME  ${providers.join(' or ')}, ${providers[0]} by default
   --install-check  open a pull request with the GitHub check of the version and the changelog
   --here        with --install-check: write its files into the project folder instead`;
 async function main(argv){
   const flags=argv.filter(item=>item.startsWith('--')),valued=['--agent','--version','--instead-of'],valueOf=name=>argv.includes(name)?argv[argv.indexOf(name)+1]||'':undefined;
-  const agent=valueOf('--agent')??'claude',version=valueOf('--version'),folder=argv.find((item,i)=>!item.startsWith('--')&&!valued.includes(argv[i-1]));
+  const agent=valueOf('--agent')??providers[0],version=valueOf('--version'),folder=argv.find((item,i)=>!item.startsWith('--')&&!valued.includes(argv[i-1]));
   if(!folder||!local.includes(agent)||flags.some(flag=>!['--prepare','--replace','--rewrite','--finish','--anyway','--install-check','--here',...valued].includes(flag))||version!==undefined&&(!version||!flags.includes('--prepare'))||flags.includes('--rewrite')&&!flags.includes('--prepare')||flags.includes('--here')&&!flags.includes('--install-check')||flags.includes('--install-check')&&flags.some(flag=>!['--install-check','--here'].includes(flag))){console.error(USAGE);process.exitCode=2;return;}
   requireMigrated();
   const cwd=resolve(folder.replace(/^~(?=$|\/)/,homedir()));

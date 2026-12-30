@@ -1,0 +1,14 @@
+{
+  "name": "Test-Agent",
+  "color": "0F766E",
+  "about": "works on nothing real, in the tests",
+  "guide": "small demos.",
+  "bin": ["test-agent"],
+  "network": {"model": ["api.example.com"]},
+  "signIn": {"command": ["test-agent", "login"], "check": ["test-agent", "status"]},
+  "models": {
+    "light": {"model": "test-small", "effort": "low"},
+    "standard": {"model": "test-small", "effort": "medium"},
+    "deep": {"model": "test-large", "effort": "high"}
+  }
+}

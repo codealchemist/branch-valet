@@ -1,6 +1,6 @@
-// Why Claude Code or Codex ended with an error, from the end of its output. The
-// texts were checked with Claude Code 2.1.358 and Codex 0.180.0. If a later version
-// words them in another way, the message itself is still shown.
+import {adapters,agentName} from './agent-adapters.mjs';
+// Why an agent ended with an error, from the end of its output. If a later version of the
+// tool words its limits in another way, the message itself is still shown.
 import {readable} from './task-output.mjs';
 
 const zoneTime=(at,zone)=>{
@@ -26,27 +26,15 @@ export function resetTime(text,zone='UTC',now=Date.now()){
   }catch{return undefined;}
 }
 
-const LIMITS=[
-  // Claude Code: "You've hit your 5-hour limit · resets 10:25pm (UTC)"
-  [/^You['’]ve hit your (.{0,40}?)\s?limit\b(?:.*?\bresets (.+?) \(([\w/+-]+)\))?/i,match=>({window:match[1],reset:match[2],zone:match[3]})],
-  [/^You['’]re out of (?:extra usage|usage credits)\b|^Credit balance is too low/i,()=>({})],
-  // Codex names no zone. It uses the one of its container, which is UTC.
-  [/^You['’]ve hit your usage limit\b(?:.*?\btry again at (.+?)\.?$)?/i,match=>({window:'usage',reset:match[1]})],
-  [/^Your workspace is out of credits|^You hit your spend cap|^Quota exceeded|has reached its spend limit/i,()=>({})]
-];
-// Codex reports its own errors as events. Claude Code prints one line at the end.
-// Only these count, so that a file or a test that the agent read cannot look like a limit.
-function ownMessage(provider,output){
-  const lines=String(output||'').split('\n').map(line=>line.trim()).filter(Boolean);
-  if(provider==='codex')return lines.flatMap(line=>{try{const event=JSON.parse(line);return ['error','turn.failed'].includes(event?.type)?[event.message||event.error?.message||'']:[];}catch{return [];}}).filter(Boolean).at(-1)||'';
-  return lines.slice(-3).findLast(line=>/^API Error|^(?:Invalid API key|Not logged in|Failed to authenticate|OAuth token)/i.test(line)||LIMITS.some(([pattern])=>pattern.test(line)))||'';
-}
-
 // {message, limit}. limit is {provider, window, resetsAt} when the account ran out.
+// The adapter knows which text is of the tool itself, and how it says that a limit is reached.
 export function agentEnd(provider,output,now=Date.now()){
-  const message=readable(ownMessage(provider,output)).replace(/\s+/g,' ').trim().slice(0,400);
-  // Both patterns can match Codex, and only the third one reads its time.
-  for(const [pattern,read] of provider==='codex'?LIMITS.slice(2):LIMITS.slice(0,2)){
+  const {errorMessage=()=>'',limits=[]}=adapters.get(provider)||{};
+  return limitIn(provider,errorMessage(String(output||'')),limits,now);
+}
+function limitIn(provider,text,limits,now=Date.now()){
+  const message=readable(text).replace(/\s+/g,' ').trim().slice(0,400);
+  for(const [pattern,read] of limits){
     const match=pattern.exec(message);
     if(!match)continue;
     const {window,reset,zone}=read(match),resetsAt=reset&&resetTime(reset,zone,now);
@@ -54,11 +42,10 @@ export function agentEnd(provider,output,now=Date.now()){
   }
   return {message};
 }
-// The limit behind an error of a turn that only reads. Codex prints its own error there as
-// "ERROR: …" at the end, not as an event.
+// The limit behind an error of a turn that only reads.
 export function limitBehind(provider,error){
-  const {stdout='',stderr=''}=error?.cause||error||{},last=String(stderr).trim().split('\n').slice(-3).flatMap(line=>/^ERROR: /.test(line)?[JSON.stringify({type:'error',message:line.slice(7)})]:[]);
-  return agentEnd(provider,[stdout,stderr,...last].join('\n')).limit;
+  const {stdout='',stderr=''}=error?.cause||error||{},{readOnlyError,limits=[]}=adapters.get(provider)||{},last=readOnlyError?.(String(stderr));
+  return last?limitIn(provider,last,limits).limit:agentEnd(provider,[stdout,stderr].join('\n')).limit;
 }
 export function agentError(provider,code,output){
   const {message,limit}=agentEnd(provider,output);
@@ -85,7 +72,7 @@ const RESUME_AFTER=5*60000;
 export const resumeAt=limit=>limit?.resetsAt?limit.resetsAt+RESUME_AFTER:undefined;
 export const resumesItself=(state,auto)=>Boolean(auto&&state.held&&!state.pending&&resumeAt(state.limit)&&!state.limit.used);
 
-const name=limit=>limit.provider.replace(/^./,c=>c.toUpperCase());
+const name=limit=>agentName(limit.provider);
 // "Claude reached its 5-hour limit"
 export const limitText=limit=>name(limit)+' reached its '+(limit.window?limit.window+' ':'usage ')+'limit';
 export function resetText(limit,now=Date.now()){

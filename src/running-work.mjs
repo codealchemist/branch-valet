@@ -1,5 +1,6 @@
 // What runs in this console: one line per job, where the jump key goes and why
 // the console cannot quit yet.
+import {providers} from './agent-adapters.mjs';
 import {duration} from './flow.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import stringWidth from 'string-width';
@@ -27,7 +28,7 @@ export function allWork(jobs,{repo,saved=[],release,live=alive}){
   for(const item of mine){
     const about=jobTarget(item);
     if(!['agent','draft'].includes(item.kind)||item.pid===release?.pid||about.number&&jobs.some(job=>job.on===about.on&&job.number===about.number))continue;
-    const provider=item.provider||/-(claude|codex)$/.exec(item.container)?.[1],id=provider+' '+item.label,old=others.get(id);
+    const provider=item.provider||providers.find(id=>item.container==='branch-valet-agent-'+id),id=provider+' '+item.label,old=others.get(id);
     others.set(id,{on:'other',agent:true,provider,phase:oneLine(item.label.slice(repo.length))+(item.running?'':' · waiting for '+(item.reason||'a free slot')),started:Math.min(item.created,old?.started??Infinity),container:place(item)});
   }
   return [...known,...(release?[{...release,agent:Boolean(release.provider),container:mine.filter(item=>item.pid===release.pid&&item.running).map(place).find(Boolean)}]:[]),...others.values()];

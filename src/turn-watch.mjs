@@ -129,7 +129,7 @@ export async function watched(job,{type,agent,dir,ai},run){
   let watch,timer;
   try{
     const publish=turn=>registry().update(state=>{const mine=state.jobs.find(item=>item.id===job.id);if(mine)mine.turn={...turn};});
-    const look=async({cause})=>JSON.parse((await exec('docker',['exec',job.container,'node','-e',probe,job.id,agent,dir,cause?'cause':''],
+    const look=async({cause})=>JSON.parse((await exec('docker',['exec',job.container,'node','-e',probe(agent),job.id,agent,dir,cause?'cause':''],
       {timeout:10000,maxBuffer:1<<20,signal:abort.signal})).stdout);
     watch=turnWatch({type,agent,ai},{look,publish});
     await publish(watch.turn);

@@ -1,0 +1,8 @@
+{
+  "name": "branch-valet-agent-codex",
+  "private": true,
+  "description": "The command line tool of this agent, with an exact version.",
+  "dependencies": {
+    "@openai/codex": "0.180.0"
+  }
+}

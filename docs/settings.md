@@ -56,6 +56,7 @@ When an agent changes anything in `.branch-valet/`, the work stops in the Securi
 | Setting | Meaning |
 | --- | --- |
 | `agents` | The agents that you use. `branch-valet setup` writes it |
+| `analyzer.agent` | The agent that reads new issues for [Agent Routing](labels.md#who-chooses-the-agent-and-the-level), `claude` unless you change it. It must be [able to do it](adding-an-agent.md#commandsmjs). Set `analyzer.model` with it |
 | `repositories` | Other agents for one repository |
 | `network.allow` | More addresses that agents may reach, [see below](#network-of-the-agents) |
 | `updates.checkHours` | How often to look for a [new version](updates.md#new-versions-of-branchvalet), from 1 to 720 hours. `0` turns it off |

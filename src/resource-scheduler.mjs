@@ -1,4 +1,4 @@
-import {background} from './runtime-idle.mjs';
+import {backgroundSource} from './runtime-idle.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
@@ -39,9 +39,9 @@ export async function measure(run=docker){
 
 // A disconnected docker exec client can leave its model process running.
 // Match only the dispatcher's random per-turn identifier inside the container.
-// A Codex background service keeps the identifier of the session that started it.
+// A background service keeps the identifier of the session that started it.
 const processCheck=`
-const fs=require('node:fs'),background=${background};
+const fs=require('node:fs'),background=${backgroundSource};
 const marker='DISPATCH_LEASE='+process.argv[1];
 for(const id of fs.readdirSync('/proc')){
   if(!/^\\d+$/.test(id))continue;

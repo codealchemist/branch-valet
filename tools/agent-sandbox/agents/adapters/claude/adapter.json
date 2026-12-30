@@ -1,0 +1,18 @@
+{
+  "default": true,
+  "name": "Claude",
+  "tool": "Claude Code",
+  "color": "6F42C1",
+  "key": "c",
+  "about": "works on issues and reviews, in Docker",
+  "guide": "changes across many files, refactors, architecture, bugs with an unclear cause, Blender models and geometry.",
+  "bin": ["claude"],
+  "skills": [".claude/skills"],
+  "network": {"model": ["api.anthropic.com"], "auth": ["claude.ai", "platform.claude.com"]},
+  "signIn": {"command": ["claude", "auth", "login"], "check": ["claude", "auth", "status"]},
+  "models": {
+    "light": {"model": "claude-sonnet-5-6", "effort": "medium"},
+    "standard": {"model": "claude-opus-5-6", "effort": "medium"},
+    "deep": {"model": "claude-opus-5-6", "effort": "high"}
+  }
+}

@@ -90,6 +90,9 @@ test('the turn of an issue review counts as a review of its PR, and a discussion
       if(action[0]==='discuss'){fs.writeFileSync(join(dir,'docker'),'#!/bin/sh\ncase "$1" in info) echo 17179869184;; stats) ;; *) exec sleep 5;; esac\n',{mode:0o755});}
       await until(()=>jobs().length);
       const {bucket,reviewTarget}=jobs()[0];assert.deepEqual({bucket,...(reviewTarget?{reviewTarget}:{})},expected);
-    }finally{child.kill('SIGKILL');}
+    }finally{
+      const stopped=new Promise(resolve=>child.once('close',resolve));
+      if(child.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');await stopped;}
+    }
   }
 });

@@ -1,0 +1,8 @@
+{
+  "name": "branch-valet-agent-claude",
+  "private": true,
+  "description": "The command line tool of this agent, with an exact version.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.358"
+  }
+}

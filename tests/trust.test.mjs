@@ -1,3 +1,4 @@
+import {sandboxAdapters} from './adapter-fixture.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
@@ -93,6 +94,7 @@ test('a session gets the operating guide once, and again after it changes',t=>{
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   for(const path of [bin,join(dir,'guides'),join(work,'key/issue-7-work/.git'),join(work,'key/issue-7-review/.git'),join(home,'.claude/projects'),join(home,'.branch-valet/key')])mkdirSync(path,{recursive:true});
   for(const tool of ['claude','codex'])writeFileSync(join(bin,tool),'#!/bin/sh\nprintf "%s\\n" "$@" > "'+dir+'/call"\necho \'{"type":"thread.started","thread_id":"t1"}\'\n',{mode:0o755});
+  sandboxAdapters(dir,home);
   const script=readFileSync(new URL('../tools/agent-sandbox/container/agent-entrypoint.sh',import.meta.url),'utf8')
     .replaceAll('/home/agent',home).replaceAll('/workspace',work).replaceAll('/exchange',join(dir,'exchange')).replaceAll('/opt/agent-guides',join(dir,'guides'));
   const run=(agent,action='work')=>{

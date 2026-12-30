@@ -54,7 +54,7 @@ export function taskRows(usage,{range,who,state,repo,text,sort,down},now){
       fresh:sum.input+sum.cacheWrite,
       cached:sum.cacheRead,
       output:sum.output,
-      window:(use.claude||0)+(use.codex||0)
+      window:Object.entries(use).reduce((sum,[agent,value])=>agent==='copilot'?sum:sum+value,0)
     };
   }).sort((a,b)=>(down?-1:1)*(a[sort]-b[sort]));
 }

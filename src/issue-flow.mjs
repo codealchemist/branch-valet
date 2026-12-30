@@ -2,12 +2,14 @@
 import {color} from './dashboard.mjs';
 import {flowLines,nowLine,workflowSteps} from './flow.mjs';
 import {textLines} from './markdown.mjs';
+import {agentName} from './agent-adapters.mjs';
+import {analystName} from './agent-models.mjs';
 import {resumesItself} from './agent-end.mjs';
 import {startStep} from './agent-start.mjs';
 import {graph} from './workflow.mjs';
 
 const WORK=['Prepare','Implementation','Privacy','Security','Verification','Publication'];
-const name=agent=>agent.replace(/^agent:/,'').replace(/^./,c=>c.toUpperCase());
+const name=agent=>agentName(agent.replace(/^agent:/,''));
 
 // What to do now, with the key that does it. Empty while an agent works.
 export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss,paused,choice,outside,start,others,blocked}){
@@ -30,7 +32,7 @@ export function nextStep({labels,work,state,running,auto,hasPr,prNext,canDiscuss
   if(auto&&choice==='next')return 'Auto Send runs Agent Routing first and then starts the work. To start it before others · w';
   if(auto&&work.agent)return 'Auto starts it on the next poll, or start it now · w';
   if(choice==='first')return 'Start '+(work.agent?name(work.agent):'the work')+' · w. Agent Routing runs first. To only choose · i';
-  return (state.stage?'Send it back to its agent':work.agent?'Start '+name(work.agent):'Choose an agent and start')+' · w'+(choice?', or let Opus choose · i':'');
+  return (state.stage?'Send it back to its agent':work.agent?'Start '+name(work.agent):'Choose an agent and start')+' · w'+(choice?', or let '+analystName()+' choose · i':'');
 }
 
 // Whether the steps up to the pull request can take one line.

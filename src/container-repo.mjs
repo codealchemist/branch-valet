@@ -14,6 +14,7 @@ import {mkdirSync,readFileSync,readdirSync,realpathSync,renameSync,writeFileSync
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
+import {adapters,authVolume,providers} from './agent-adapters.mjs';
 import {gitTransport} from './git-transport.mjs';
 import {isConsole} from './open-consoles.mjs';
 import {blocker} from './runtime-idle.mjs';
@@ -26,7 +27,6 @@ const root=()=>stateRoot();
 const same=(a,b)=>a?.toLowerCase()===b?.toLowerCase();
 const container=provider=>'branch-valet-agent-'+provider;
 const volume=(provider,name)=>container(provider)+'-'+name;
-const authVolume=provider=>provider==='codex'&&process.env.CODEX_AUTH_VOLUME||'branch-valet-'+provider+'-auth';
 
 // The repository a container works for. It is saved on this computer, where no agent can
 // change it.
@@ -113,8 +113,8 @@ export async function review(checkouts,dir=root()){
 export const lostText=(provider,name,lost)=>'The '+provider+' container has work of '+name+' that is not on this computer: '+
   lost.slice(0,4).map(item=>(item.pr?'PR #':'issue #')+item.number+' ('+item.why.join(', ')+')').join(', ')+(lost.length>4?' and '+(lost.length-4)+' more':'');
 
-// Only the sign-in leaves the old container. Claude Code keeps it next to its other
-// files, so it is copied. Codex has a volume of its own, where everything else goes.
+// Only the sign-in leaves the old container. An agent that keeps it next to its other files
+// gets a copy of it. One with a volume for it keeps that volume, without everything else.
 const reader=`const fs=require('node:fs'),c=fs.constants;
 function read(file){
   let fd;try{fd=fs.openSync(file,c.O_RDONLY|c.O_NOFOLLOW|c.O_NONBLOCK);}catch{return null;}
@@ -125,35 +125,25 @@ function read(file){
 }
 const write=(file,data)=>{fs.writeFileSync(file+'.new',JSON.stringify(data),{mode:0o600});fs.renameSync(file+'.new',file);};
 `;
-const keep={
-  claude:reader+`const login=read('/from/.claude/.credentials.json'),config=read('/from/.claude.json')||{};
-if(login?.claudeAiOauth){
-  write('/to/credentials.json',{claudeAiOauth:login.claudeAiOauth,...(login.organizationUuid?{organizationUuid:login.organizationUuid}:{})});
-  write('/to/config.json',Object.fromEntries(['oauthAccount','hasCompletedOnboarding','lastOnboardingVersion'].filter(name=>name in config).map(name=>[name,config[name]])));
-}`,
-  codex:reader+`const login=read('/to/auth.json');
-for(const name of fs.readdirSync('/to'))fs.rmSync('/to/'+name,{recursive:true,force:true});
-if(login)write('/to/auth.json',login);`
-};
-const signIn=reader+`const login=read('/from/credentials.json'),config=read('/from/config.json');
-if(login){const home='/home/agent/';fs.mkdirSync(home+'.claude',{recursive:true,mode:0o700});write(home+'.claude/.credentials.json',login);if(config)write(home+'.claude.json',config);}`;
 async function keepSignIn(provider,image,docker){
   const auth=authVolume(provider),home=volume(provider,'home');
-  if(provider==='codex'){
-    if(await exists(docker,'volume','inspect',auth))await docker(helper(image,mounted(auth,'/to'),'node','-e',keep.codex));
+  const adapter=adapters.get(provider);
+  if(adapter.cleanAuth){
+    if(await exists(docker,'volume','inspect',auth))await docker(helper(image,mounted(auth,'/to'),'node','-e',reader+adapter.cleanAuth));
     return;
   }
   // After an interrupted reset the home volume is gone, and the copy is already there.
   if(!await exists(docker,'volume','inspect',home))return;
   await docker(['volume','create',auth]);
   await docker(['run','--rm','--pull=never','--network','none','--user','0','--entrypoint','chown',...mounted(auth,'/to'),image,'10001:10001','/to']);
-  await docker(helper(image,[...mounted(home,'/from',true),...mounted(auth,'/to')],'node','-e',keep.claude));
+  await docker(helper(image,[...mounted(home,'/from',true),...mounted(auth,'/to')],'node','-e',reader+adapter.keepAuth));
 }
-// Puts the saved Claude sign-in into a new home volume. Docker fills the volume with the
+// Puts the saved sign-in into a new home volume. Docker fills the volume with the
 // folder of the image, and its owner, only if it is first mounted at that place.
 export async function restoreSignIn(provider,image,{docker=run}={}){
-  if(provider==='claude'&&await exists(docker,'volume','inspect',authVolume(provider)))
-    await docker(helper(image,[...mounted(authVolume(provider),'/from',true),...mounted(volume(provider,'home'),'/home/agent')],'node','-e',signIn));
+  const script=adapters.get(provider).restoreAuth;
+  if(script&&await exists(docker,'volume','inspect',authVolume(provider)))
+    await docker(helper(image,[...mounted(authVolume(provider),'/from',true),...mounted(volume(provider,'home'),'/home/agent')],'node','-e',reader+script));
 }
 
 async function openElsewhere(repo,name,dir,running){
@@ -210,7 +200,7 @@ export async function restore({provider,repo,dir=root(),say=()=>{},transport=git
   const refs=(await Promise.all([repoKey(repo),repoKey(repo)+'-pr'].map(key=>git(bare,'for-each-ref','--format=%(refname)',savedSpace(provider,key))))).join('\n').split('\n').filter(Boolean);
   let restored=0;
   for(const ref of refs){
-    const [,key,folder,branch]=/^refs\/saved\/\w+\/([a-f0-9]{20}(?:-pr)?)\/(issue-\d+-work)\/heads\/(.+)$/.exec(ref)||[];
+    const [,key,folder,branch]=/^refs\/saved\/[\w-]+\/([a-f0-9]{20}(?:-pr)?)\/(issue-\d+-work)\/heads\/(.+)$/.exec(ref)||[];
     if(!branch)continue;
     say('Restoring unpublished work, '+(restored+failed.length+1)+' of '+refs.length);
     try{await transport({repo,container:container(provider),dir:'/workspace/'+key+'/'+folder,root:dir}).restore(ref,branch);await git(bare,'update-ref','-d',ref);restored++;}
@@ -222,7 +212,7 @@ export async function restore({provider,repo,dir=root(),say=()=>{},transport=git
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
   const [action,provider,repo,image,confirmed]=process.argv.slice(2),say=text=>console.error('::stage '+text);
   try{
-    if(!['claude','codex'].includes(provider)||!/^[-\w.]+\/[-\w.]+$/.test(repo))throw Error('Invalid agent or repository.');
+    if(!providers.includes(provider)||!/^[-\w.]+\/[-\w.]+$/.test(repo))throw Error('Invalid agent or repository.');
     if(action==='other')process.stdout.write(await otherRepo(provider,repo));
     else if(action==='prepare')process.stdout.write(await prepare({provider,repo,image,confirmed:confirmed==='confirmed',say})?'reset':'');
     else if(action==='sign-in')await restoreSignIn(provider,image);

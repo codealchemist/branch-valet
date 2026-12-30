@@ -1,3 +1,4 @@
+import {adapters} from './agent-adapters.mjs';
 import {reviewEvidenceGuide} from './handoff.mjs';
 import {browserSession} from './browser-session.mjs';
 import {finish,hold} from './docker-cleanup.mjs';
@@ -19,14 +20,7 @@ const limits=['--rm','--pull=never','--read-only','--cap-drop','ALL','--security
 const volume=name=>'type=volume,source='+name+',target=/home/agent';
 
 export function providerArgs(provider,live=false,level) {
-  const cmd=provider==='claude'?['claude','-p','--tools','','--no-session-persistence'] :
-    ['codex','exec','--ephemeral','--skip-git-repo-check','--sandbox','read-only','-'];
-  if(live){
-    if(provider==='claude')cmd.push('--mcp-config',JSON.stringify({mcpServers:{live:{command:'/usr/local/bin/browser-mcp'}}}),'--allowedTools','mcp__live__browser','mcp__live__blender_check');
-    else cmd.splice(1,0,'-c','mcp_servers.live.command="/usr/local/bin/browser-mcp"','-c','mcp_servers.live.env_vars=["DISPATCH_LEASE"]',
-      // codex exec cannot ask, and cancels every call to a tool that waits for approval.
-      '-c','mcp_servers.live.default_tools_approval_mode="approve"','-c','mcp_servers.live.tool_timeout_sec=330');
-  }
+  const cmd=adapters.get(provider).report(live);
   const session=`
 set -eu
 dir=$(mktemp -d /tmp/pr-session.XXXXXXXX)
@@ -56,8 +50,7 @@ export async function discuss(provider,pr,context,mode='read-only',run=docker,la
     'If review.json contains a halt entry, the dispatcher stopped at that step: start by explaining the problem and how you would fix it.',
     'Start with a short summary of the review findings, distinguish outdated feedback, then ask what I want to explore.'
   ].join(' ');
-  const cmd=provider==='claude'?['claude','--tools','Read','--',prompt]:
-    ['codex','--sandbox','read-only','--ask-for-approval','never',prompt];
+  const cmd=adapters.get(provider).discussion(prompt);
   const {diff,...feedback}=context;
   const snapshot={repo:pr.repo,number:pr.number,title:pr.title,description:pr.body,head:pr.headRefOid,
     base:pr.baseRefOid,reviews:pr.reviews,decision:pr.reviewDecision,...feedback};

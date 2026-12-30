@@ -20,7 +20,7 @@ async function prepare(){
     `node -e "$1"; ${npmCi} >&2; mkdir -p node_modules; tar -czf - package.json package-lock.json node_modules`,'sh',install],
     {stdio:['pipe','pipe','inherit']});
   const receiver=spawn('docker',['exec','-i',container,'sh','-ec',
-    'dir=$(mktemp -d); if tar -xzf - --no-same-owner -C "$dir"; then echo "$dir"; else rm -rf -- "$dir"; exit 1; fi'],
+    'dir=$(mktemp -d /tmp/tmp.XXXXXXXXXX); if tar -xzf - --no-same-owner -C "$dir"; then echo "$dir"; else rm -rf -- "$dir"; exit 1; fi'],
     {stdio:['pipe','pipe','inherit']});
   let dir='';
   receiver.stdout.on('data',data=>{dir+=data;});

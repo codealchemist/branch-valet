@@ -16,23 +16,25 @@ import {applyLabels} from './labels.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {readRepository,updateRepository} from './repositories.mjs';
 import {readShared} from './shared-settings.mjs';
+import {defaultAgents,describe,githubAgents,providers} from './agent-adapters.mjs';
+import {analyzer} from './agent-models.mjs';
 import {AGENTS,personal,saveAgents} from './settings.mjs';
 import {stateRoot} from './state-root.mjs';
 import {short} from './project.mjs';
 import {TITLE} from './updates.mjs';
-import {PROGRAMS,checks,completePath,runtime,savedSignIn,signIn,stepsFor,which} from './setup-checks.mjs';
+import {PROGRAMS,checks,completePath,runtime,savedSignIn,signInScript,stepsFor,which} from './setup-checks.mjs';
 
 const exec=promisify(execFile);
-const ABOUT={claude:'works on issues and reviews, in Docker',codex:'works on issues and reviews, in Docker',copilot:'reviews pull requests on GitHub, with your plan'};
 const MARK={ok:'✓',warning:'!',missing:'✗',failed:'✗',blocked:'✗',waits:'○',checking:'⋯',later:'○'};
 const TONE={ok:'32',warning:'33',missing:'31',failed:'31',blocked:'31'};
 export const consequence=agents=>{
-  const local=agents.filter(agent=>agent!=='copilot'),copilot=agents.includes('copilot');
+  const local=agents.filter(agent=>providers.includes(agent)),[onGithub]=agents.filter(agent=>githubAgents.includes(agent));
   if(!agents.length)return 'Choose at least one.';
   if(local.length===2)return 'Everything works: each agent reviews the work of the other.';
-  if(!local.length)return 'Copilot reviews pull requests. Nobody works on issues from BranchValet.';
-  return providerName(local[0])+' works on issues. Its work is reviewed by '+(copilot?'Copilot or you.':'you, because an agent does not review its own work.')+
-    (local[0]==='codex'?' You choose the level of each issue, which Claude does otherwise.':'');
+  if(local.length>2)return 'Everything works: the agents review the work of each other.';
+  if(!local.length)return providerName(onGithub)+' reviews pull requests. Nobody works on issues from BranchValet.';
+  return providerName(local[0])+' works on issues. Its work is reviewed by '+(onGithub?providerName(onGithub)+' or you.':'you, because an agent does not review its own work.')+
+    (local[0]!==analyzer.agent?' You choose the level of each issue, which '+providerName(analyzer.agent)+' does otherwise.':'');
 };
 const elapsed=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
 const PASSWORD=/sudo: (?:a terminal is required|a password is required|no tty present)/;
@@ -141,7 +143,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
   }
   const cancel={label:'Cancel',run:()=>go('overview')};
   const later=(id,label='Leave it for later')=>({label,run:()=>{s.later.add(id);next();}});
-  const local=()=>s.agents.filter(agent=>agent!=='copilot');
+  const local=()=>s.agents.filter(agent=>providers.includes(agent));
   // What the current step can do. command is what the first option runs, word by word.
   function choices(id=s.step){
     const found=result(id),program=PROGRAMS[id],retry={label:'Try again',run:()=>task(again(id))};
@@ -156,14 +158,14 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
         options:[...(file?[{label:(found.old?'Update':'Install')+' with Homebrew',run:()=>starts(id,[{file,args,shown}],(found.old?'Updating ':'Installing ')+program.name)}]:[]),hand,...skip,cancel]};
     }
     if(id==='images'){
-      const names=local().length?local():['claude'];
+      const names=local().length?local():providers.slice(0,1);
       return {command:names.map(agent=>'agent-runtime.sh build '+agent).join(', '),text:'Builds the images in which the agents, the checks and the tests run. The first time it downloads several hundred megabytes and takes some minutes.',
         options:[{label:'Build the images',run:()=>starts(id,names.map(agent=>({file:runtime,args:['build',agent],shown:'agent-runtime.sh build '+agent})),'Building the Docker images')},later(id),cancel]};
     }
     if(id==='security')return {command:'branch-valet security-setup',text:'Downloads the scanners for passwords and vulnerable packages, and the npm database. Nothing is pushed without them.',
       options:[{label:'Download them',run:()=>starts(id,[{file:process.execPath,args:[fileURLToPath(new URL('update-osv.mjs',import.meta.url)),'--setup'],shown:'branch-valet security-setup'}],'Downloading the security tools')},later(id),cancel]};
-    if(id==='claude'||id==='codex')return {text:'Starts the container of '+providerName(id)+' and opens its sign-in in this terminal and the browser. The sign-in stays in a Docker volume on this computer. A '+{claude:'Claude Code',codex:'Codex'}[id]+' that is already installed here is not used.',
-      options:[{label:'Sign in to '+providerName(id),run:()=>lends(id,[{file:signIn(id),args:[],shown:'setup-'+id+'-auth.sh'},...(id==='codex'?[{file:runtime,args:['start','codex'],shown:'agent-runtime.sh start codex'}]:[])],providerName(id)+' sign-in')},later(id),cancel]};
+    if(providers.includes(id))return {text:'Starts the container of '+providerName(id)+' and opens its sign-in in this terminal and the browser. The sign-in stays in a Docker volume on this computer. A '+(describe(id).tool||providerName(id))+' that is already installed here is not used.',
+      options:[{label:'Sign in to '+providerName(id),run:()=>lends(id,[{file:signInScript,args:[id],shown:'sign-in.sh '+id}],providerName(id)+' sign-in')},later(id),cancel]};
     if(id==='labels'){
       if(found.state==='blocked')return {text:'Ask the owner of '+s.project.repo+' for write access, or sign in to GitHub with another account.',options:[retry,{label:'Close',run:()=>end(null)}]};
       return {text:'Changes '+s.project.repo+' on GitHub: '+found.detail+'.',options:[{label:s.error?'Try again':'Create the labels',run:()=>{s.agreed=s.project.repo;task(labels());}},cancel]};
@@ -225,7 +227,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
     if(s.stage==='output')return [color(fitWidth('BranchValet · '+(s.title||'Output'),width),'1;36'),'',...outputLines(s.output).slice(-Math.max(3,height-4)).map(line=>fitWidth(line,width)),'',fitWidth('Esc back'+(s.back==='running'?', it goes on':''),width)];
     if(s.stage==='agents'){
       out.push('  Which agents do you want to use?','');
-      AGENTS.forEach((name,i)=>out.push(pick('['+(s.marks.has(name)?'x':' ')+'] '+providerName(name).padEnd(9)+ABOUT[name],i===s.at)));
+      AGENTS.forEach((name,i)=>out.push(pick('['+(s.marks.has(name)?'x':' ')+'] '+providerName(name).padEnd(9)+describe(name).about,i===s.at)));
       out.push('',...wrap(consequence(AGENTS.filter(name=>s.marks.has(name)))),...wrap(s.scope?'Only for '+s.scope+'.':repo?'For all your repositories. r changes it only for '+repo+'.':''),...(s.error?wrap(s.error).map(line=>color(line,'31')):[]),'',
         fitWidth('↑/↓ move   Space mark   Enter continue   q quit   m more',width));
       return [...banner(width,height-out.length),...out];
@@ -270,9 +272,9 @@ export async function setup(project,{read,always=false}){
   const saved=personal.repositories[project.repo?.toLowerCase()]?.agents||personal.agents;
   let marked=saved;
   if(!marked){
-    // Sign-ins from before this screen existed. Without any, the two agents that do the work.
-    const before=(await Promise.all(['claude','codex'].map(async agent=>which('docker')&&await savedSignIn(agent)&&agent))).filter(Boolean);
-    marked=before.length?[...before,'copilot']:['claude','codex'];
+    // Sign-ins from before this screen existed. Without any, the agents that everyone has.
+    const before=(await Promise.all(providers.map(async agent=>which('docker')&&await savedSignIn(agent)&&agent))).filter(Boolean);
+    marked=before.length?[...before,...defaultAgents.filter(id=>githubAgents.includes(id))]:defaultAgents.filter(id=>providers.includes(id));
   }
   let app,timer;
   const draw=()=>{if(app&&!lent)stdout.write('\x1b[H'+app.lines(stdout.columns||80,stdout.rows||24).map(line=>line+'\x1b[K').join('\n')+'\x1b[J');};

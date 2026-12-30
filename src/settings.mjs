@@ -8,15 +8,26 @@
 // See docs/settings.md.
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {EFFORTS,adapters,agentIds,defaultAgents,isDomain,isGithub,providers} from './agent-adapters.mjs';
 import {METHODS} from './bmad-stories.mjs';
 import {stateRoot} from './state-root.mjs';
 
 export const SHARED_FILE='.branch-valet/config.json';
 export const personalFile=()=>join(stateRoot(),'config.json');
-export const PROVIDERS=['claude','codex'],AGENTS=[...PROVIDERS,'copilot'];
+export const PROVIDERS=providers,AGENTS=agentIds;
 export const DEFAULTS=JSON.parse(readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8'));
 
-const LEVELS=['light','standard','deep'],EFFORTS=['low','medium','high','xhigh','max'];
+DEFAULTS.models={light:{},standard:{},deep:{}};
+DEFAULTS.agentCommands={};
+// The adapters say which model each level uses.
+for(const [id,adapter] of adapters){
+  for(const level of Object.keys(DEFAULTS.models))DEFAULTS.models[level][id]=adapter.models[level];
+  const args=['{repo}','{issue}','{prompt}'];
+  DEFAULTS.agentCommands['agent:'+id]={command:'{tooling}/tools/agent-sandbox/bin/agent-runtime.sh',
+    args:['work',id,...args],discussionArgs:['discuss',id,...args],reviewArgs:['review',id,...args,'{pr}']};
+}
+
+const LEVELS=['light','standard','deep'];
 // A path of the repository, never one that leaves it.
 const inside=path=>typeof path==='string'&&path.length<=300&&/^[^/\\\x00-\x1f\x7f:][^\\\x00-\x1f\x7f:]*$/.test(path)&&!path.split('/').includes('..');
 const isObject=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
@@ -24,11 +35,8 @@ const whole=(value,least)=>Number.isSafeInteger(value)&&value>=least;
 // Only the program chooses the commands that it runs.
 const FIXED=['agentCommands'];
 // Objects whose keys are names that you choose.
-const OPEN=['usage.codexCredits'];
+const OPEN=providers.map(id=>'usage.'+id+'Credits');
 const REPO=/^[-\w.]+\/[-\w.]+$/;
-const DOMAIN=/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
-// Agents never reach GitHub by themselves: this computer checks what they made, then pushes it.
-const GITHUB=/(?:^|\.)(?:github\.com|github\.io|githubusercontent\.com|githubassets\.com|ghcr\.io|github\.dev)$/;
 
 function parse(text,file){
   let data;
@@ -114,8 +122,8 @@ export function parsePersonal(text,file=personalFile()){
     if(!isObject(network)||Object.keys(network).some(name=>name!=='allow')||!Array.isArray(network.allow))throw Error(file+': "network" takes "allow", a list of domains.');
     own.network.allow=[...new Set(network.allow.map(name=>String(name).trim().toLowerCase()))].sort();
     for(const name of own.network.allow){
-      if(!DOMAIN.test(name))throw Error(file+': "'+name+'" is not a domain name such as api.example.com.');
-      if(GITHUB.test(name))throw Error(file+': agents cannot reach '+name+'. BranchValet checks their work and pushes it for them.');
+      if(!isDomain(name))throw Error(file+': "'+name+'" is not a domain name such as api.example.com.');
+      if(isGithub(name))throw Error(file+': agents cannot reach '+name+'. BranchValet checks their work and pushes it for them.');
     }
   }
   if(updates!==undefined){
@@ -125,6 +133,8 @@ export function parsePersonal(text,file=personalFile()){
   if(settings.reviewRounds!==undefined&&(!whole(settings.reviewRounds,0)||settings.reviewRounds>10))throw Error(file+': "reviewRounds" must be a whole number from 0, which turns it off, to 10.');
   for(const name of FIXED)if(Object.hasOwn(settings,name))throw Error(file+': "'+name+'" cannot be changed.');
   merge(DEFAULTS,settings,file);
+  const analyst=settings.analyzer?.agent;
+  if(analyst!==undefined&&!adapters.get(analyst)?.analysis)throw Error(file+': "analyzer.agent" must be an agent that can do the analysis: '+providers.filter(id=>adapters.get(id).analysis).join(', ')+'.');
   own.settings=settings;
   return own;
 }
@@ -159,8 +169,9 @@ export function requireSettings(){
   console.error(settingsError);process.exit(2);
 }
 
-// The agents that you chose, for one repository or for all. Without a choice, all of them.
-export const agentsFor=(repo,own=personal)=>own.repositories[String(repo||'').toLowerCase()]?.agents||own.agents||AGENTS;
+// The agents that you chose, for one repository or for all. Without a choice, those that
+// everyone has: a new agent never turns itself on.
+export const agentsFor=(repo,own=personal)=>own.repositories[String(repo||'').toLowerCase()]?.agents||own.agents||defaultAgents;
 export const usesAgent=(agent,repo=process.env.BRANCH_VALET_REPO)=>agentsFor(repo).includes(agent);
 // Writes your choice into the personal file and keeps the rest of it. Without a repository
 // it counts for all of them.

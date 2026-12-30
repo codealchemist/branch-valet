@@ -53,13 +53,13 @@ test('a missing program is installed after a yes to its exact command, and the r
   m.app.key('\r');await settle(()=>m.app.s.step==='claude'&&m.app.s.stage==='step');
   m.app.key('\r');await settle(()=>m.app.s.step==='codex'&&m.app.s.stage==='step');
   m.app.key('\x1b[B');m.app.key('\r');await settle(m.ended);
-  assert.deepEqual(m.log,['brew install --cask docker-desktop','agent-runtime.sh build claude','agent-runtime.sh build codex','branch-valet security-setup','terminal setup-claude-auth.sh','labels o/game','accept o/game']);
+  assert.deepEqual(m.log,['brew install --cask docker-desktop','agent-runtime.sh build claude','agent-runtime.sh build codex','branch-valet security-setup','terminal sign-in.sh claude','labels o/game','accept o/game']);
 });
 
 test('without Homebrew it only offers the official page, and Docker can wait',async()=>{
   const m=machine({brew:false,have:{docker:false}});
   await m.app.begin();m.app.key('\r');await m.stage('step');
-  assert.doesNotMatch(m.text(),/Install with Homebrew/);assert.match(m.text(),/Claude\s+and Codex cannot work and nothing can be pushed/);
+  assert.doesNotMatch(m.text(),/Install with Homebrew/);assert.match(m.text(),/Without Docker, the\s+agents cannot work and nothing can be pushed/);
   m.app.key('\x1b[B');m.app.key('\r');await settle(m.ended);
   assert.deepEqual(m.log,['labels o/game','accept o/game']);
   const hand=machine({brew:false,have:{git:false}});

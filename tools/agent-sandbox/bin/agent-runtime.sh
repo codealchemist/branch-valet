@@ -2,10 +2,16 @@
 set -eu
 
 tool_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-image=${AGENT_SANDBOX_IMAGE:-branch-valet-agent-sandbox:local}
+# The base has everything but the tools of the agents. Each agent adds a layer with its own,
+# so a new version of one does not restart the others.
+base_image=${AGENT_SANDBOX_IMAGE:-branch-valet-agent-sandbox:local}
 action=${1:?Usage: agent-runtime.sh status|build|start|force-start|stop|force-stop|restart|force-restart|work|pr-work|discuss|review|cleanup|list AGENT ...}
-agent=${2:?Agent must be claude or codex}
-case "$agent" in claude|codex) ;; *) echo "Agent must be claude or codex" >&2; exit 2 ;; esac
+agent=${2:?Agent is required}
+case "$agent" in *[!a-z0-9-]*|'') exit 2 ;; esac
+# What the adapter of this agent says, already checked: hosts, sign-in and filter.
+facts=$(node "$tool_dir/../../src/agent-facts.mjs" "$agent") || exit 2
+eval "$facts"
+image="branch-valet-agent-$agent:local"
 
 container="branch-valet-agent-$agent"
 proxy="branch-valet-proxy-$agent"
@@ -20,17 +26,19 @@ repo_key_for() { node -e 'process.stdout.write(require("node:crypto").createHash
 # The same files give the same mark wherever BranchValet is installed.
 source_fingerprint() { node -e 'const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),files=[];function walk(p){const st=fs.statSync(p);if(st.isDirectory())for(const n of fs.readdirSync(p))walk(path.join(p,n));else files.push(p)}const root=process.argv[1];for(const p of process.argv.slice(2))walk(path.join(root,p));files.sort();const h=crypto.createHash("sha256");for(const f of files){h.update(path.relative(root,f));h.update(fs.readFileSync(f));}process.stdout.write(h.digest("hex"))' "$@"; }
 
-if [ "$agent" = claude ]; then
-  model_domain=api.anthropic.com; auth_domain="claude.ai platform.claude.com"; service_domain=invalid.invalid
-else
-  model_domain=api.openai.com; auth_domain=auth.openai.com; service_domain=chatgpt.com
-fi
+base_fingerprint() { source_fingerprint "$tool_dir" Dockerfile python container agents/GUIDE.md; }
+agent_fingerprint() { printf '%s-%s' "$(base_fingerprint)" "$(source_fingerprint "$tool_dir" agent.Dockerfile "agents/adapters/$agent")"; }
+image_mark() { docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$1" 2>/dev/null || true; }
 
 build_images() {
-  agent_fingerprint=$(source_fingerprint "$tool_dir" Dockerfile clis python container agents)
-  agent_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$image" 2>/dev/null || true)
-  if [ "$agent_fingerprint" != "$agent_image_fingerprint" ]; then
-    docker build --label "io.branch-valet.agent-source=$agent_fingerprint" --tag "$image" --file "$tool_dir/Dockerfile" "$tool_dir"
+  base_mark=$(base_fingerprint)
+  if [ "$base_mark" != "$(image_mark "$base_image")" ]; then
+    docker build --label "io.branch-valet.agent-source=$base_mark" --tag "$base_image" --file "$tool_dir/Dockerfile" "$tool_dir"
+  fi
+  agent_mark=$(agent_fingerprint)
+  if [ "$agent_mark" != "$(image_mark "$image")" ]; then
+    docker build --build-arg "BASE=$base_image" --build-arg "AGENT=$agent" --build-arg "PROGRAMS=$programs" \
+      --label "io.branch-valet.agent-source=$agent_mark" --tag "$image" --file "$tool_dir/agent.Dockerfile" "$tool_dir"
   fi
   # Other addresses that you allowed in your personal settings.
   extra_domains=$(node "$tool_dir/../../src/network.mjs")
@@ -52,12 +60,12 @@ if [ "$action" = force-start ]; then action=start; confirmed=confirmed; fi
 case "$action" in work|pr-work|discuss|review) repository=${3:-} ;; esac
 container_repo() { node "$tool_dir/../../src/container-repo.mjs" "$@"; }
 
-# Codex runs each command in a sandbox of its own, which Docker's default system call
-# filter refuses. Its container gets the same filter with the few calls that this needs.
+# Some tools run each command in a sandbox of their own, which Docker's default system call
+# filter refuses. Their container gets the same filter with the few calls that this needs.
 # The label tells a container that was made with another filter, or with none.
-seccomp_profile="$tool_dir/codex-seccomp.json"
+seccomp_profile="$tool_dir/$seccomp_file"
 seccomp_label=io.branch-valet.seccomp
-expected_seccomp() { if [ "$agent" = codex ]; then source_fingerprint "$tool_dir" codex-seccomp.json; fi; }
+expected_seccomp() { if [ -n "$seccomp_file" ]; then source_fingerprint "$tool_dir" "$seccomp_file"; fi; }
 container_seccomp() { docker container inspect --format "{{with index .Config.Labels \"$seccomp_label\"}}{{.}}{{end}}" "$container" 2>/dev/null || true; }
 
 ensure_networks() {
@@ -94,10 +102,10 @@ ensure_instance() {
   if [ "$(docker container inspect --format '{{.State.Status}}' "$container" 2>/dev/null || true)" = running ]; then container_was_running=true; fi
   auth_mount=
   auth_volume=
-  if [ "$agent" = codex ]; then
-    auth_volume=${CODEX_AUTH_VOLUME:-branch-valet-codex-auth}
+  if [ -n "$auth_target" ]; then
+    auth_volume=$account_volume
     if docker volume inspect "$auth_volume" >/dev/null 2>&1; then
-      auth_mount="--mount type=volume,source=$auth_volume,target=/home/agent/.codex"
+      auth_mount="--mount type=volume,source=$auth_volume,target=$auth_target"
     else
       auth_volume=
     fi
@@ -123,7 +131,10 @@ ensure_instance() {
   fi
   current_image=$(docker image inspect --format '{{.Id}}' "$image")
   old_container_image=$(docker container inspect --format '{{.Image}}' "$container" 2>/dev/null || true)
-  old_auth_volume=$(docker container inspect --format '{{range .Mounts}}{{if eq .Destination "/home/agent/.codex"}}{{.Name}}{{end}}{{end}}' "$container" 2>/dev/null || true)
+  old_auth_volume=
+  if [ -n "$auth_target" ]; then
+    old_auth_volume=$(docker container inspect --format "{{range .Mounts}}{{if eq .Destination \"$auth_target\"}}{{.Name}}{{end}}{{end}}" "$container" 2>/dev/null || true)
+  fi
   # Only an explicit start replaces a container for its filter, never the start of a job.
   old_filter=false
   if [ "$action" = start ] && [ "$(container_seccomp)" != "$(expected_seccomp)" ]; then old_filter=true; fi
@@ -148,7 +159,7 @@ ensure_instance() {
     docker update --pids-limit 512 "$container" >/dev/null 2>&1 || true
   else
     set --
-    if [ "$agent" = codex ]; then set -- --security-opt "seccomp=$seccomp_profile" --label "$seccomp_label=$(expected_seccomp)"; fi
+    if [ -n "$seccomp_file" ]; then set -- --security-opt "seccomp=$seccomp_profile" --label "$seccomp_label=$(expected_seccomp)"; fi
     # auth_mount expands to zero or one already-quoted Docker option.
     # shellcheck disable=SC2086
     docker run --detach --restart unless-stopped --name "$container" --network "$internal_network" \
@@ -158,7 +169,7 @@ ensure_instance() {
       --mount "type=volume,source=$exchange_volume,target=/exchange" \
       --cap-drop ALL --security-opt no-new-privileges:true "$@" \
       --pids-limit 512 --memory 6g --cpus 4 \
-      --env HOME=/home/agent --env CODEX_HOME=/home/agent/.codex \
+      --env HOME=/home/agent \
       --env "HTTPS_PROXY=$proxy_url" --env "HTTP_PROXY=$proxy_url" --env "ALL_PROXY=$proxy_url" \
       --env "https_proxy=$proxy_url" --env "http_proxy=$proxy_url" --env "all_proxy=$proxy_url" \
       --env NO_PROXY=localhost,127.0.0.1 --env no_proxy=localhost,127.0.0.1 \
@@ -173,8 +184,8 @@ if [ "$action" = status ]; then
   actual=$(docker container inspect --format '{{.Image}}' "$container" 2>/dev/null || true)
   if [ -n "$actual" ]; then
     expected=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
-    built=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.agent-source"}}' "$actual" 2>/dev/null || true)
-    source=$(source_fingerprint "$tool_dir" Dockerfile clis python container agents)
+    built=$(image_mark "$actual")
+    source=$(agent_fingerprint)
     if [ "$actual" != "$expected" ] || [ "$built" != "$source" ] || [ "$(container_seccomp)" != "$(expected_seccomp)" ]; then outdated=true; fi
   fi
   other=
@@ -263,16 +274,14 @@ case "$action" in
     pr=${6:-}
     case "$repo" in */*) ;; *) echo "Repository must be OWNER/REPO" >&2; exit 2 ;; esac
     case "$repo" in *[!A-Za-z0-9_./-]*|'') echo "Invalid repository name" >&2; exit 2 ;; esac
-    if [ "$agent" = codex ] && ! docker exec "$container" codex login status >/dev/null 2>&1; then
-      echo "Codex is not signed in. Complete the Codex setup action first." >&2; exit 2
-    fi
-    if [ "$agent" = claude ] && ! docker exec "$container" claude auth status >/dev/null 2>&1; then
-      echo "Claude Code is not signed in. Complete the Claude setup action first." >&2; exit 2
+    # shellcheck disable=SC2086
+    if ! docker exec "$container" $sign_in_check >/dev/null 2>&1; then
+      echo "$agent is not signed in. Complete its setup action first." >&2; exit 2
     fi
     repo_key=$(repo_key_for "$repo")
     if [ "$action" = pr-work ]; then repo_key="$repo_key-pr"; fi
     if [ "$action" = work ] || [ "$action" = pr-work ]; then
-      exec node "$tool_dir/../../src/implementation.mjs" "$container" "$image" "$repo_key" "$@"
+      exec node "$tool_dir/../../src/implementation.mjs" "$container" "$base_image" "$repo_key" "$@"
     fi
     if [ "$action" = discuss ]; then tty_args=-it; else tty_args=-i; fi
     if [ "$action" = review ]; then

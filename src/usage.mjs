@@ -2,26 +2,27 @@
 // tokens of each run. It only records. Nothing here starts, stops or holds back work,
 // and a problem with it never reaches a run. Everything stays on this computer, in
 // ~/.branch-valet/usage:
-//   claude.json, codex.json   the last reading of each account, and copilot.json, which
-//                             copilot-usage.mjs fills
+//   claude.json, codex.json   the last reading of each account, one file per agent. The one
+//                             of Copilot comes from copilot-usage.mjs
 //   readings-2026-12.jsonl    every reading, for the use over time
 //   runs-2026-12.jsonl        one line per run
 import {spawn,execFile} from 'node:child_process';
 import {appendFileSync,readdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {adapters,providers} from './agent-adapters.mjs';
 import {locked} from './resource-registry.mjs';
 import {settings} from './settings.mjs';
 import {stateRoot} from './state-root.mjs';
 
-const MINUTE=60000,AGENTS=['claude','codex'],MONTHS=13;
+const MINUTE=60000,MONTHS=13;
 const config=settings.usage;
 // Several runs that start together share one reading.
 const SHARED=5*MINUTE,AFTER_RUN=MINUTE;
 export const IDLE=config.readingMinutes*MINUTE;
 export const usageRoot=()=>join(stateRoot(),'usage');
 const month=at=>new Date(at).toISOString().slice(0,7);
-const agentOf=container=>AGENTS.find(agent=>container==='branch-valet-agent-'+agent);
+const agentOf=container=>providers.find(agent=>container==='branch-valet-agent-'+agent);
 // A window is known by its length, or by its period when that is a calendar month.
 export const windowKey=({minutes,period})=>period||minutes;
 const positive=value=>Number.isFinite(value)&&value>=0;
@@ -31,27 +32,9 @@ const windowsOf=list=>(Array.isArray(list)?list:[]).filter(item=>(positive(item?
   .map(({minutes,period,usedPercent,resetsAt,credits})=>({...(period?{period}:{minutes}),usedPercent:Math.round(usedPercent*10)/10,resetsAt,
     ...(positive(credits?.included)&&positive(credits.used)?{credits:{included:credits.included,used:credits.used}}:{})}));
 
-const QUESTIONS={
-  claude:{command:['claude','-p','--input-format','stream-json','--output-format','stream-json','--verbose','--no-session-persistence','--tools',''],
-    ask:[{type:'control_request',request_id:'usage',request:{subtype:'get_usage',skip_behaviors:true}}],
-    read(event){
-      if(event.type!=='control_response'||event.response?.request_id!=='usage')return;
-      const {subscription_type:plan,rate_limits:limits}=event.response.response||{};
-      return {plan,windows:windowsOf([['five_hour',300],['seven_day',10080]].map(([name,minutes])=>limits?.[name]&&
-        {minutes,usedPercent:limits[name].utilization_precise??limits[name].utilization,resetsAt:Date.parse(limits[name].resets_at)}))};
-    }},
-  codex:{command:['codex','app-server'],
-    ask:[{id:0,method:'initialize',params:{clientInfo:{name:'branch_valet',title:'BranchValet',version:'1'}}},{method:'initialized'},
-      {id:1,method:'account/rateLimits/read',params:{excludeResetCreditDetails:true}}],
-    read(event){
-      if(event.id!==1)return;
-      const {planType:plan,primary,secondary}=event.result?.rateLimits||{};
-      return {plan,windows:windowsOf([primary,secondary].map(item=>item&&{minutes:item.windowDurationMins,usedPercent:item.usedPercent,resetsAt:item.resetsAt*1000}))};
-    }}
-};
 // Asks the tool in its container. It does not call a model, so it uses nothing.
 export function askLimits(agent,start=spawn){
-  const {command,ask,read}=QUESTIONS[agent];
+  const {command,ask,read}=adapters.get(agent).usage;
   return new Promise((resolve,reject)=>{
     const child=start('docker',['exec','-i','-w','/tmp','branch-valet-agent-'+agent,'timeout','-k','2','30',...command],{stdio:['pipe','pipe','ignore']});
     let rest='',found;
@@ -62,7 +45,7 @@ export function askLimits(agent,start=spawn){
     child.stdin.write(ask.map(item=>JSON.stringify(item)+'\n').join(''));
     child.stdout.setEncoding('utf8').on('data',text=>{
       const lines=(rest+text).split('\n');rest=lines.pop();
-      for(const line of lines)try{found||=read(JSON.parse(line));}catch{}
+      for(const line of lines)try{const answer=found?undefined:read(JSON.parse(line));if(answer)found={...answer,windows:windowsOf(answer.windows)};}catch{}
       if(found)child.stdin.end();
     });
     child.once('error',reject);
@@ -95,6 +78,8 @@ export function saveReadings(agent,list,{source,plan,root=usageRoot()}){
     renameSync(temp,join(root,agent+'.json'));
   },BUSY);
 }
+// Whether the tool of an agent can say how much of its account is left.
+export const reportsUsage=agent=>Boolean(adapters.get(agent)?.usage);
 // Reads an account unless something read it, or tried to, less than maxAge ago.
 export async function refresh(agent,maxAge=IDLE,{ask=askLimits,root=usageRoot(),now=Date.now}={}){
   const mine=await locked(root,temp=>{
@@ -111,15 +96,12 @@ export async function refresh(agent,maxAge=IDLE,{ask=askLimits,root=usageRoot(),
 
 const KEYS=['input','cacheRead','cacheWrite','output'];
 // Cached tokens cost far less than written ones, so tokens are weighed before they are
-// compared: Claude Code gives its list price, and Codex has a rate card in the config.
+// compared: with the price that the tool reports, or with what its adapter knows.
 export function weigh(agent,models){
-  let total=0;
-  for(const [model,use] of Object.entries(models)){
-    if(agent==='claude'){if(!positive(use.usd))return undefined;total+=use.usd;continue;}
-    const [input,cached,output]=config.codexCredits[model]||config.codexCredits.default;
-    total+=((use.input+use.cacheWrite)*input+use.cacheRead*cached+use.output*output)/1e6;
-  }
-  return total;
+  const own=adapters.get(agent)?.weigh;
+  if(own)return own(models,config);
+  const prices=Object.values(models).map(use=>use.usd);
+  return prices.every(positive)?prices.reduce((total,usd)=>total+usd,0):undefined;
 }
 // Which work a job is about, from its label.
 export function target(label){
@@ -153,14 +135,15 @@ export function begin(job,{notes=collect,root=usageRoot(),read=refresh,now=Date.
   const agent=agentOf(job.container);
   if(!agent||!['agent','draft'].includes(job.kind))return async()=>{};
   const started=now(),quiet=promise=>promise.catch(()=>{});
-  void quiet(read(agent,SHARED));
+  const reads=reportsUsage(agent);
+  if(reads)void quiet(read(agent,SHARED));
   return async ok=>{
     const ended=now();
     try{
       const found=await notes(job).catch(()=>[]),readings=found.flatMap(note=>note.readings||[]);
       await saveRun(runRecord(job,{started,ended,ok},found),root);
       if(readings.length)await saveReadings(agent,readings,{source:'run',root});
-      else void quiet(read(agent,AFTER_RUN));
+      else if(reads)void quiet(read(agent,AFTER_RUN));
     }catch{}
   };
 }

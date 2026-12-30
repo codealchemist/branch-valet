@@ -144,7 +144,7 @@ test('both lists say Long, and the details explain it',async t=>{
 
 // The probe is the program that runs inside the container.
 function look(home,agent,dir,lease='none'){
-  const {stdout,stderr}=spawnSync(process.execPath,['-e',probe,lease,agent,dir,'cause'],{encoding:'utf8',env:{...process.env,HOME:home}});
+  const {stdout,stderr}=spawnSync(process.execPath,['-e',probe(agent),lease,agent,dir,'cause'],{encoding:'utf8',env:{...process.env,HOME:home}});
   assert.equal(stderr,'');return JSON.parse(stdout);
 }
 const write=(file,lines)=>{fs.mkdirSync(dirname(file),{recursive:true});fs.writeFileSync(file,lines.map(line=>JSON.stringify(line)).join('\n')+'\n');};

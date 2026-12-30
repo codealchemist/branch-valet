@@ -16,6 +16,7 @@ import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
 import {loadingFrame,agentLabel,agentMenu,agentRow,containerLabel,color,fillWidth,fitWidth,actionLines,listHelp,powerQuestion,scrollHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
+import {describe} from './agent-adapters.mjs';
 import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport,testRecord} from './test-labels.mjs';
@@ -264,7 +265,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const role=activeJobs().find(([owner,job])=>owner===provider&&changes[job.role])?.[1].role,state=embed?.agent?.(provider).state||states[provider];
     return role&&!state?.operation?{...state,operation:changes[role]}:state;
   }
-  const agentItems=()=>manage?local.map(provider=>({shortcut:provider==='claude'?'c':'C',label:agentLabel(provider,stateOf(provider),agentFacts(provider).auth),
+  const agentItems=()=>manage?local.map(provider=>({shortcut:describe(provider).key||'',label:agentLabel(provider,stateOf(provider),agentFacts(provider).auth),
     ready:containerLabel(stateOf(provider))==='RUNNING',action:()=>controls(provider)})):[];
   async function operate(provider,action){
     if(action==='details'||action==='activity'){
@@ -1280,7 +1281,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       const pr=selected(),assigned=route(pr,'reviewer');
       return show(assigned.length>1?'Resolve duplicate reviewer labels with Labels first.':
         locked(pr,'review')?'Review already running or requested. Press a for activity.':
-        block(pr,'review',assigned[0]||'claude')||'Reviewer unavailable.');
+        block(pr,'review',assigned[0]||local[0])||'Reviewer unavailable.');
     }
     if(k==='\t'||k==='\x1b[Z'){s.row=(s.row+(k==='\t'?1:rows.length-1))%rows.length;s.column=0;paint();return;}
     if(/^[1234]$/.test(k)&&embed?.move&&!covered()&&!s.menus.length)return embed.move(k);

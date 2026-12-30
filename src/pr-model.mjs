@@ -1,10 +1,11 @@
-import {usesAgent} from './settings.mjs';
+import {agentIds,agentName} from './agent-adapters.mjs';
+import {usesAgent,PROVIDERS} from './settings.mjs';
 import {hasRole} from './trust.mjs';
-export const local = ['claude','codex'];
+export const local = PROVIDERS;
 // Of those, the ones that you chose for this repository.
 export const chosen = local.filter(agent=>usesAgent(agent));
-export const providerName = name => name.charAt(0).toUpperCase()+name.slice(1);
-export const reviewers = [...local,'copilot'];
+export const providerName = agentName;
+export const reviewers = agentIds;
 export const assignments = {reviewer:reviewers,tester:local,agent:[...reviewers,'human'],test:['changes-needed','passed'],review:['changes-requested']};
 // Your own test of a PR: see test-labels.mjs.
 export const TEST = {changes:'test:changes-needed',passed:'test:passed'};
@@ -73,10 +74,13 @@ export function ci(pr) {
 }
 
 // What the first line of an agent's review recommends.
-const advises=review=>/^\*\*(?:Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(review.body||'')?.[1];
+const providerPattern=local.map(providerName).join('|');
+const reviewHeader=new RegExp(String.raw`^\*\*(${providerPattern}) review · (APPROVE|REQUEST_CHANGES)\*\*`);
+const testHeader=new RegExp(String.raw`^\*\*(?:${providerPattern}) test\*\*`);
+export const advises=review=>reviewHeader.exec(review.body||'')?.[2];
 // Someone wrote a review without a decision, so only a person can tell what it asks for.
 // The test reports of agents are no reviews.
-const undecided=review=>hasRole(review)&&review.state==='COMMENTED'&&Boolean(review.body?.trim())&&!/^\*\*(Claude|Codex) test\*\*/.test(review.body);
+const undecided=review=>hasRole(review)&&review.state==='COMMENTED'&&Boolean(review.body?.trim())&&!testHeader.test(review.body);
 const onHead=pr=>(pr.reviews||[]).filter(x=>x.commit?.oid===pr.headRefOid && !['DISMISSED','PENDING'].includes(x.state));
 // The review that decides on the newest version. Only people with a role in the repository decide.
 const deciding=reviews=>reviews.filter(hasRole).findLast(x=>['APPROVED','CHANGES_REQUESTED'].includes(x.state) ||
@@ -106,7 +110,7 @@ export function reviewState(pr) {
 // Claude and Codex post under your account, so the first line of a review says who wrote it.
 export function writer(review) {
   const name=login(review.author);
-  return /^\*\*(Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(review.body||'')?.[1].toLowerCase()||
+  return reviewHeader.exec(review.body||'')?.[1].toLowerCase()||
     (['copilot','copilot-pull-request-reviewer'].includes(name)?'copilot':
       name&&['APPROVED','CHANGES_REQUESTED'].includes(review.state)?'@'+name:'');
 }

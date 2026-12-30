@@ -10,7 +10,7 @@ import {activeJobs} from './background.mjs';
 import {routingRecords} from './issue-routing.mjs';
 import {outcome} from './issue-status.mjs';
 import {gh} from './pr-github.mjs';
-import {linkedHere,local,login,names} from './pr-model.mjs';
+import {advises,linkedHere,local,login,names} from './pr-model.mjs';
 import {alive,locked,registry} from './resource-registry.mjs';
 import {jobLogs,repoKey} from './task-output.mjs';
 import {statuses} from './status-labels.mjs';
@@ -143,7 +143,7 @@ export function saveRuns(repo,options={}){
 
 const ISSUE='number,title,state,createdAt,closedAt,labels';
 const PULL='number,state,isDraft,isCrossRepository,headRefName,author,createdAt,mergedAt,closedAt,additions,deletions,changedFiles,closingIssuesReferences,reviews';
-const verdict=review=>/^\*\*(?:Claude|Codex) review · (APPROVE|REQUEST_CHANGES)\*\*/.exec(review.body||'')?.[1]||
+const verdict=review=>advises(review)||
   {APPROVED:'APPROVE',CHANGES_REQUESTED:'REQUEST_CHANGES'}[review.state]||(login(review.author)==='copilot-pull-request-reviewer'?'COMMENT':'');
 const issueFacts=({number,title,state,createdAt,closedAt,...item})=>({number,title,state,createdAt,closedAt:closedAt||null,labels:statuses.read(names(item)).filter(name=>/^(agent|status):/.test(name))});
 const pullFacts=(repo,pr)=>{

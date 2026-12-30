@@ -10,13 +10,13 @@ Authenticate the host with `gh auth login` or provide `GH_TOKEN`/`GITHUB_TOKEN`;
 
 `branch-valet setup` builds the images and opens the sign-ins. To do it by hand in a checkout, sign in to Claude from an interactive terminal with this command.
 
-    tools/agent-sandbox/bin/setup-claude-auth.sh
+    tools/agent-sandbox/bin/sign-in.sh claude
 
 This starts the reusable Claude container, runs `claude auth login`, and stores the account credentials in its home volume. When the container changes repository, only the sign-in is copied, to the volume `branch-valet-claude-auth` and from there to the new home volume. The browser sign-in can be completed on the host; if the browser does not return automatically, follow Claude Code's prompt to paste the login code into the terminal.
 
 For Codex, start the headless ChatGPT sign-in from an interactive terminal.
 
-    tools/agent-sandbox/bin/setup-codex-auth.sh
+    tools/agent-sandbox/bin/sign-in.sh codex
 
 The script runs `codex login --device-auth` inside a container. Open the displayed URL, sign in with the same ChatGPT account, and enter the one-time code. Device code sign-in may need to be enabled in your ChatGPT security settings. The credentials stay in Docker's named volume `branch-valet-codex-auth` (or the volume named by `CODEX_AUTH_VOLUME`); they are never mounted from the host filesystem. Keep that volume private. To remove the saved sign-in, remove that volume with `docker volume rm branch-valet-codex-auth` after stopping agent runs.
 
@@ -28,7 +28,7 @@ The following direct launcher examples use the host's GitHub CLI token. They sta
 
     tools/agent-sandbox/bin/agent-runtime.sh work codex OWNER/REPO 123 "Implement issue 123"
 
-The agent containers are named `branch-valet-agent-claude` and `branch-valet-agent-codex`; issue workspaces and home/session state use matching named Docker volumes. The CONTAINERS row shows each provider's agent and proxy status. Select a provider to start, stop or restart its containers, view details and agent output, or open an interactive shell inside the agent container. Containers stay running after the dispatcher exits; the dispatcher does not start either provider just to open the UI. The Issues console can start a stopped provider on demand. PR Dispatcher requires a running, signed-in provider for local jobs. Image source fingerprints avoid rebuilding unchanged images. The base images and agent tools have [exact versions](../../docs/updates.md). The dispatcher deletes an issue's workspace and CLI session data after its PR is merged when the provider container is available; cleanup waits until a stopped provider is next started.
+The agent containers are named `branch-valet-agent-claude` and `branch-valet-agent-codex`; issue workspaces and home/session state use matching named Docker volumes. The CONTAINERS row shows each provider's agent and proxy status. Select a provider to start, stop or restart its containers, view details and agent output, or open an interactive shell inside the agent container. Containers stay running after the dispatcher exits; the dispatcher does not start either provider just to open the UI. The Issues console can start a stopped provider on demand. PR Dispatcher requires a running, signed-in provider for local jobs. All agents share one base image, and each has a thin layer with its own tool, so a new version of one tool does not rebuild the others. Image source fingerprints avoid rebuilding unchanged images. The base images and agent tools have [exact versions](../../docs/updates.md). The dispatcher deletes an issue's workspace and CLI session data after its PR is merged when the provider container is available; cleanup waits until a stopped provider is next started.
 
 The runtime has a read-only root filesystem and persistent named writable volumes for `/workspace` and `/home/agent`, plus a temporary `/tmp`. No host directory is mounted. The runtime has no extra Linux capabilities, `no-new-privileges`, and process, memory, and CPU limits. Codex ChatGPT credentials use the configured auth volume mounted under the Codex home.
 

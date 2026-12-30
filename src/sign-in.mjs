@@ -1,7 +1,8 @@
 // Whether an agent is signed in inside its container.
+import {adapters} from './agent-adapters.mjs';
 import {patient} from './resource-scheduler.mjs';
 
-export const signInCommand=agent=>agent==='claude'?['claude','auth','status']:['codex','login','status'];
+export const signInCommand=agent=>adapters.get(agent).signIn.check;
 // The text for work that has to wait because there was no answer.
 export const noAnswer=name=>'Docker did not answer, so the '+name+' sign-in could not be checked. Try again in a moment.';
 

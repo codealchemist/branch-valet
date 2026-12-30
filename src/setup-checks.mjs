@@ -13,19 +13,20 @@ import {canWrite} from './project.mjs';
 import {gitWarning} from './push-size.mjs';
 import {toolImages} from './tool-images.mjs';
 import {NAME,installed} from './updates.mjs';
+import {adapters,agentName,authVolume,providers} from './agent-adapters.mjs';
 import {signedIn} from './sign-in.mjs';
 
 const exec=promisify(execFile);
 const quiet=async(file,args,timeout=15000)=>(await exec(file,args,{timeout,maxBuffer:16<<20})).stdout.trim();
 export const runtime=fileURLToPath(new URL('../tools/agent-sandbox/bin/agent-runtime.sh',import.meta.url));
-export const signIn=agent=>fileURLToPath(new URL('../tools/agent-sandbox/bin/setup-'+agent+'-auth.sh',import.meta.url));
+export const signInScript=fileURLToPath(new URL('../tools/agent-sandbox/bin/sign-in.sh',import.meta.url));
 
 // brew: what Homebrew installs. page: the official instructions to do it by hand.
 export const PROGRAMS={
   git:{name:'Git',why:'reads and pushes the work',brew:['install','git'],upgrade:['upgrade','git'],page:'https://git-scm.com/downloads/mac'},
   gh:{name:'GitHub CLI',why:'talks to GitHub with your account',brew:['install','gh'],upgrade:['upgrade','gh'],page:'https://cli.github.com'},
   docker:{name:'Docker Desktop',why:'runs the agents, the checks and the tests',brew:['install','--cask','docker-desktop'],upgrade:['upgrade','--cask','docker-desktop'],page:'https://docs.docker.com/desktop/setup/install/mac-install/',
-    note:'Free for personal use and small companies, paid for larger ones. You accept its terms in the app.',optional:'Without Docker, Claude and Codex cannot work and nothing can be pushed. The console still shows issues and pull requests.'},
+    note:'Free for personal use and small companies, paid for larger ones. You accept its terms in the app.',optional:'Without Docker, the agents cannot work and nothing can be pushed. The console still shows issues and pull requests.'},
   python:{name:'Python 3',why:'opens discussions with agents',brew:['install','python'],page:'https://www.python.org/downloads/macos/',optional:'Without Python, discussions with agents do not open. Everything else works.'}
 };
 const DOCKER_APP='/Applications/Docker.app';
@@ -93,8 +94,8 @@ export function checks({project={},agents=[],run=quiet,find=which,platform=proce
       return await present('python3',tools)?ok((await run('python3',['--version'])).replace(/^Python /,'')):missing('not installed');
     },
     async images(){
-      const image=process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local',local=agents.filter(agent=>agent!=='copilot');
-      const all=await Promise.all([image,...local.map(agent=>'branch-valet-egress-proxy:'+agent)].map(name=>exist('image','inspect',name)));
+      const image=process.env.AGENT_SANDBOX_IMAGE||'branch-valet-agent-sandbox:local',local=agents.filter(agent=>providers.includes(agent));
+      const all=await Promise.all([image,...local.flatMap(agent=>['branch-valet-agent-'+agent+':local','branch-valet-egress-proxy:'+agent])].map(name=>exist('image','inspect',name)));
       // An older one is rebuilt when its agent starts from the console.
       return all.every(Boolean)?ok('built'):missing('not built yet');
     },
@@ -102,8 +103,7 @@ export function checks({project={},agents=[],run=quiet,find=which,platform=proce
       const images=await Promise.all(toolImages.map(name=>exist('image','inspect',name)));
       return images.every(Boolean)&&await database()?ok('downloaded'):missing('not downloaded yet');
     },
-    claude:()=>account('claude'),
-    codex:()=>account('codex'),
+    ...Object.fromEntries(providers.map(id=>[id,()=>account(id)])),
     async labels(){
       if(!canWrite(project.permission))return {state:'blocked',detail:'your GitHub account cannot write in this repository'};
       const {create,edit}=await labelPlan(project.repo,args=>run('gh',args),...await shared());
@@ -122,16 +122,16 @@ export function checks({project={},agents=[],run=quiet,find=which,platform=proce
   return id=>all[id]().catch(error=>({state:'failed',detail:firstLine(error)}));
 }
 export async function savedSignIn(agent,run=quiet){
-  const names=agent==='codex'?[process.env.CODEX_AUTH_VOLUME||'branch-valet-codex-auth']:['branch-valet-claude-auth','branch-valet-agent-claude-home'];
+  const names=[authVolume(agent),...(adapters.get(agent).signIn.volume?[]:['branch-valet-agent-'+agent+'-home'])];
   return (await Promise.all(names.map(name=>run('docker',['volume','inspect',name]).then(()=>true,()=>false)))).some(Boolean);
 }
 // The steps for a choice of agents, in the order in which they are done.
 export function stepsFor(agents,repo){
-  const local=agents.filter(agent=>agent!=='copilot');
+  const local=agents.filter(agent=>providers.includes(agent));
   return [
     {id:'node',name:'Node.js'},{id:'git',name:'Git'},{id:'gh',name:'GitHub CLI'},{id:'docker',name:'Docker Desktop'},{id:'python',name:'Python 3'},
     {id:'images',name:'Docker images',needs:'docker'},{id:'security',name:'Security tools',needs:'images'},
-    ...local.map(agent=>({id:agent,name:{claude:'Claude',codex:'Codex'}[agent]+' sign-in',needs:'images'})),
+    ...local.map(agent=>({id:agent,name:agentName(agent)+' sign-in',needs:'images'})),
     ...(repo?[{id:'labels',name:'Labels on GitHub',needs:'gh'}]:[])
   ];
 }

@@ -1,3 +1,4 @@
+import {providers} from './agent-adapters.mjs';
 import {resources} from './resource-scheduler.mjs';
 import {execFile, spawn} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -78,7 +79,7 @@ const connections = new Map();
 
 // Called by the existing container status poll. Reconnect after agent restarts.
 export function connectBlender(provider) {
-  if (!['claude', 'codex'].includes(provider) || connections.has(provider)) return;
+  if (!providers.includes(provider) || connections.has(provider)) return;
   const relay = spawn('docker', ['exec', '-i', 'branch-valet-agent-' + provider,
     '/usr/bin/python3', '-I', '/opt/dispatcher/blender-relay.py'], {stdio: ['pipe','pipe','ignore']});
   connections.set(provider, relay);

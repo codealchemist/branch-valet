@@ -17,6 +17,7 @@ import {login,status,ready,control,usage,rework} from './pr-runtime.mjs';
 import {analyze,runTests,discuss} from './pr-workers.mjs';
 import {loadingAnimation,screen} from './dashboard.mjs';
 import {withWheel} from './wheel.mjs';
+import {providers} from './agent-adapters.mjs';
 import {clean} from './pr-model.mjs';
 import {readPeople} from './owners.mjs';
 import {settleTests} from './test-labels.mjs';
@@ -28,7 +29,7 @@ const LEAVING='npm run prs is going away. Use the Issues console of branch-valet
 async function main(){
   const [folder,command,provider]=process.argv.slice(2);
   if(!folder||folder==='--help'){
-    console.log('npm run prs -- <project-folder> [login claude|codex|logs PR]\n'+LEAVING);
+    console.log('npm run prs -- <project-folder> [login '+providers.join('|')+'|logs PR]\n'+LEAVING);
     return;
   }
   if(command!=='logs'&&(!process.stdin.isTTY||!process.stdout.isTTY))throw Error('Interactive terminal required.');

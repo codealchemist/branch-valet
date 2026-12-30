@@ -18,7 +18,7 @@ Everything that ends up around an agent has an exact version, so a build gives t
 
 | What | Where |
 | --- | --- |
-| Claude Code and Codex | [`tools/agent-sandbox/clis`](../tools/agent-sandbox/clis/package.json), with a lockfile |
+| The tool of each agent, such as Claude Code | `package.json` in its folder of [`agents/adapters`](../tools/agent-sandbox/agents/adapters), with a lockfile |
 | Browser driver of the live tests | [`tools/agent-sandbox/browser`](../tools/agent-sandbox/browser/package.json), with a lockfile |
 | uv and the Python packages for the scripts of [BMAD 7](bmad.md) | [`tools/agent-sandbox/python/wheels.txt`](../tools/agent-sandbox/python/wheels.txt), with their digests |
 | Base images | The digest in each `FROM` of [`tools/agent-sandbox`](../tools/agent-sandbox) |

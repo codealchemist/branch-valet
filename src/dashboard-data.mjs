@@ -11,10 +11,12 @@ import {exportFile} from './export.mjs';
 import {STEPS,SYNC} from './push-pipeline.mjs';
 import {alive,registry} from './resource-registry.mjs';
 import {diagnose,failures,lastReadings,takeReadings} from './system-failure.mjs';
+import {githubAgents,providers} from './agent-adapters.mjs';
+import {usesAgent} from './settings.mjs';
 import {lastReading} from './usage.mjs';
 import {workflow} from './workflow.mjs';
 
-const DAY=86400000,AGENTS=['claude','codex'];
+const DAY=86400000;
 const same=(a,b)=>a.repo===b.repo&&a.on===b.on&&a.number===b.number;
 const time=value=>{const at=Date.parse(value);return Number.isFinite(at)?at:undefined;};
 const byNumber=(a,b)=>a.number-b.number;
@@ -138,8 +140,8 @@ export function gather({computer,now=Date.now()}={}){
     running:part('jobs',()=>runningWork(status,now),[]),
     pulls:part('status',()=>pullRequests(list),undefined),
     system:part('system',()=>system(computer,now),undefined),
-    // Copilot runs on GitHub, so it has a row only once its allowance was read.
-    usage:[...AGENTS,...(lastReading('copilot')?['copilot']:[])].map(agent=>({agent,...part('usage',()=>lastReading(agent),undefined),
+    // An agent on GitHub has a row only once its allowance was read.
+    usage:[...providers.filter(id=>usesAgent(id)||lastReading(id)),...githubAgents.filter(id=>lastReading(id))].map(agent=>({agent,...part('usage',()=>lastReading(agent),undefined),
       // The limit that a run hit, which can be newer than the reading.
       limitUntil:time(status.consoles.filter(item=>live(item,now)).flatMap(item=>item.capacity?.agents||[]).find(item=>item.agent===agent)?.usageLimitUntil)})),
     today:part('export',()=>today(projects,now),undefined)};

@@ -9,11 +9,14 @@ import {join} from 'node:path';
 import {choose,decide,oneByOne} from './approvals.mjs';
 import {CHANGE_TYPES} from './change-types.mjs';
 import {repositoryLabels} from './labels.mjs';
+import {agentIds as AGENTS} from './agent-adapters.mjs';
+import {analystName,analyzer} from './agent-models.mjs';
 import {settings} from './settings.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {TYPES,detect,redact} from './privacy.mjs';
 import {SLOTS} from './agent-capacity.mjs';
 
+const READER=providerName(analyzer.agent)+' '+analystName();
 const DETAILS=6000,FINDING=300,EACH=20;
 const count=(n,word)=>n+' '+word+(n===1?'':'s');
 const PUSHES=' If the checks pass, it pushes and opens or updates the pull request.';
@@ -33,9 +36,9 @@ const ACTIONS={
   'containers-start':{say:({agent})=>'Start the containers of '+providerName(agent)},
   'containers-stop':{say:({agent})=>'Stop the containers of '+providerName(agent)},
   'containers-restart':{say:({agent})=>'Restart the containers of '+providerName(agent)},
-  start:{say:item=>'Start '+providerName(item.agent)+' on '+on(item)+'.'+(item.routes?' Claude Opus reads it first to choose its model level.':'')+PUSHES},
+  start:{say:item=>'Start '+providerName(item.agent)+' on '+on(item)+'.'+(item.routes?' '+READER+' reads it first to choose its model level.':'')+PUSHES},
   resume:{say:item=>'Resume '+providerName(item.agent)+' on '+on(item)+'.'+PUSHES},
-  'choose-agent':{say:item=>'Have Claude Opus read '+on(item)+' and set its agent and model level. With Auto Send on, that agent then starts'},
+  'choose-agent':{say:item=>'Have '+READER+' read '+on(item)+' and set its agent and model level. With Auto Send on, that agent then starts'},
   'choose-type':{say:item=>'Have an agent read '+on(item)+' and set its type for the changelog. It changes nothing else'},
   'choose-types':{say:({repo,issues})=>'Have an agent read '+count(issues,'issue')+' of '+repo+' without a type and set the type of each for the changelog. It changes nothing else'},
   review:{say:item=>'Have '+providerName(item.agent)+' review '+on(item)+' and post the review on GitHub'},
@@ -58,9 +61,10 @@ const ACTIONS={
 // A request names the action, where, and the state that Duet last saw:
 //   Do resume on issue 12 of owner/name, seen failed.
 //   Do publish on story 2.1 of owner/name, seen ready.
-const REQUEST=/^Do ((?:add |remove )?[a-z][a-z:-]*)(?: with (claude|codex|copilot))? on (?:(?:(issue|PR) (\d+)|(story) (\d+\.\d+[a-z]?)) of )?([\w.-]+\/[\w.-]*[\w-])(?:, seen ([a-z-]+))?\.?$/;
+const REQUEST=/^Do ((?:add |remove )?[a-z][a-z:-]*)(?: with ([a-z][a-z0-9-]*))? on (?:(?:(issue|PR) (\d+)|(story) (\d+\.\d+[a-z]?)) of )?([\w.-]+\/[\w.-]*[\w-])(?:, seen ([a-z-]+))?\.?$/;
 export function parseRequest(line){
   const [,name,agent,kind,number,story,part,repo,seen]=REQUEST.exec(line)||[];
+  if(agent&&!AGENTS.includes(agent))return;
   return name&&{name,agent,on:story||kind?.toLowerCase(),number:part||number&&Number(number),repo,seen};
 }
 export const requestLine=({name,agent,on:kind,number,repo},state)=>'Do '+name+(agent?' with '+agent:'')+' on '+(number?on({on:kind,number,repo})+', seen '+state:repo)+'.';
@@ -90,7 +94,7 @@ Do ACTION on issue NUMBER of OWNER/REPO, seen STATE.
 Do ACTION on PR NUMBER of OWNER/REPO, seen STATE.
 Do ACTION on story NUMBER of OWNER/REPO, seen STATE.
 Do ACTION on OWNER/REPO.
-Add "with claude", "with codex" or "with copilot" after ACTION when more than one agent could do it. Example: Do resume with codex on issue 12 of owner/name, seen failed.
+Add ${AGENTS.map(id=>'"with '+id+'"').join(' or ')} after ACTION when more than one agent could do it. Example: Do resume with ${AGENTS[1]} on issue 12 of owner/name, seen failed.
 STATE is the "state" that get_status shows. If it is another one now, nothing runs, and the answer has the current state and the requests that fit.
 
 For the repository: ${FITS.repo.join(', ')}.

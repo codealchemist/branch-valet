@@ -3,6 +3,7 @@
 // ids and GitHub links. Titles, branch and file names, findings, error messages
 // and agent output never enter.
 import {createHash} from 'node:crypto';
+import {agentIds as AGENTS,agentName} from './agent-adapters.mjs';
 import {ci,requested,reviewState,testResult} from './pr-model.mjs';
 import {detect} from './privacy.mjs';
 import {workflowSteps} from './flow.mjs';
@@ -41,7 +42,6 @@ export const KINDS={
   'sign-in':{type:'blocked',say:on=>'sign in to '+on,resolve:'c or C, then 6'}
 };
 const PENDING=['privacy','security','secrets','dependencies','diverged'];
-const AGENTS=['claude','codex','copilot'];
 const STEPS=['Prepare','Implementation','Verification','Publication','Privacy','Security','Tests','Push','Review','Changes requested','Merge'];
 const STATUS=['pending','running','passed','failed','held','skipped'];
 // How the last work on an issue in progress ended. The cause stays on this computer.
@@ -189,7 +189,7 @@ export function allWaiting(parts,now=Date.now()){
 // the Duet session.
 export function describeWaiting(item,{many=false}={}){
   if(item.withheld)return 'look at an item in the '+CONSOLES[item.console]+' that was withheld for privacy';
-  const rule=KINDS[item.kind],subject=item.on==='agent'?item.agent.replace(/^./,c=>c.toUpperCase()):({pr:'PR ',story:'story '}[item.on]||'issue ')+item.number+(many?' of '+item.repo:'');
+  const rule=KINDS[item.kind],subject=item.on==='agent'?agentName(item.agent):({pr:'PR ',story:'story '}[item.on]||'issue ')+item.number+(many?' of '+item.repo:'');
   // A console with newer code can report a kind that this process does not know.
   if(!rule)return 'look at '+subject+' in the '+CONSOLES[item.console];
   const place=rule.where||CONSOLES[item.console];

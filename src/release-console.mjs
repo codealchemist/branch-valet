@@ -4,6 +4,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {api,releaseRunning,releaseStore} from './release.mjs';
 import {RELEASE_LEVELS} from './release-plan.mjs';
+import {agentName,providers} from './agent-adapters.mjs';
 import {chosen as local,providerName,route} from './pr-model.mjs';
 import {CHANGE_TYPES,labelledType,typeChange} from './change-types.mjs';
 import {atLimit,rewriteDue} from './release-review.mjs';
@@ -35,7 +36,7 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
   const working=()=>Boolean(child||step);
   // The agent of the agent: label on the open release, so that you can give it to the other
   // one there. Then the choice for the last release of this project, then Claude.
-  const chosen=(labelled=review().agent)=>{const names=agents().map(item=>item.name),{agent:last}=store.read();return [labelled,last].find(name=>names.includes(name))||names[0]||'claude';};
+  const chosen=(labelled=review().agent)=>{const names=agents().map(item=>item.name),{agent:last}=store.read();return [labelled,last].find(name=>names.includes(name))||names[0]||providers[0];};
   // Work does not wait for a usage limit while another agent can do it. A full slot or a
   // stopped container changes nothing: the first is short, and the second needs you.
   const standIn=name=>{const list=agents(),item=list.find(item=>item.name===name);return item?.until&&list.find(other=>other.name!==name&&!other.reason)?.name||name;};
@@ -116,7 +117,7 @@ export function releaseConsole({repo,folder,agents=()=>local.map(name=>({name,re
   function job(){
     if(!working())return null;
     const {job:now,run:steps,version,held}=saved(),on=Object.values(steps?.steps||{}).find(item=>item.status==='running');
-    return {on:'release',version:held?.version||version,provider:on?.agent,phase:step.replace(/^(Claude|Codex) · /,''),started:now?.started,pid:now?.pid};
+    return {on:'release',version:held?.version||version,provider:on?.agent,phase:step.replace(new RegExp('^(?:'+providers.map(agentName).join('|')+') · '),''),started:now?.started,pid:now?.pid};
   }
   // Every two seconds: the step of a running release, and how it ended.
   let last='';

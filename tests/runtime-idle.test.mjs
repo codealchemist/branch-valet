@@ -93,8 +93,8 @@ test('restart builds first, then stops and starts both containers',t=>{
   const run=action=>spawnSync('sh',['tools/agent-sandbox/bin/agent-runtime.sh',action,'codex'],{encoding:'utf8',env:{...process.env,PATH:docker.path,DISPATCH_STATE_DIR:docker.dir}});
   const done=run('restart'),log=docker.log();
   assert.equal(done.status,0,done.stderr);
-  assert.deepEqual(log.slice(0,4),['build','build',...stopped]);
-  assert.ok(log.lastIndexOf('start branch-valet-agent-codex')>3);assert.ok(log.lastIndexOf('start branch-valet-proxy-codex')>3);
+  assert.deepEqual(log.slice(0,5),['build','build','build',...stopped]);
+  assert.ok(log.lastIndexOf('start branch-valet-agent-codex')>4);assert.ok(log.lastIndexOf('start branch-valet-proxy-codex')>4);
 
   docker.set('broken');
   assert.notEqual(run('restart').status,0);
@@ -103,7 +103,7 @@ test('restart builds first, then stops and starts both containers',t=>{
 
   docker.set('shell-opens');
   assert.equal(run('restart').status,3,'something started during the build');
-  assert.deepEqual(docker.log(),['build','build']);
+  assert.deepEqual(docker.log(),['build','build','build']);
   docker.unset('shell-opens');
 
   assert.equal(run('restart').status,3);
@@ -113,7 +113,7 @@ test('restart builds first, then stops and starts both containers',t=>{
 
   docker.unset('leftover');docker.set('stuck');
   assert.notEqual(run('restart').status,0,'a container that does not stop is not reported as restarted');
-  assert.deepEqual(docker.log(),['build','build',stopped[0]]);
+  assert.deepEqual(docker.log(),['build','build','build',stopped[0]]);
 });
 test('Restart containers asks about leftover processes and refuses during work',async t=>{
   const docker=fakeDocker(t),agent='agent:codex',before={path:process.env.PATH,state:process.env.DISPATCH_STATE_DIR};
@@ -141,6 +141,8 @@ test('Restart containers asks about leftover processes and refuses during work',
   key('y');await settle();
   assert.equal(s.forceStop,null);assert.ok(docker.log().includes(stopped[0]));
   assert.deepEqual([s.containerStates[agent].agent,s.containerStates[agent].proxy],['running','running']);
+  // It reads the state once more before it says so.
+  for(let i=0;!/restarted/.test(s.msg)&&i<200;i++)await wait(25);
   assert.match(s.msg,/codex containers restarted/);
 });
 test('the PR console confirms a restart and offers to force it',async()=>{

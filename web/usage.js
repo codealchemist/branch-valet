@@ -2,7 +2,6 @@
 // src/usage.mjs: here it is only added up.
 import {HOUR} from './format.js';
 
-const AGENTS=['claude','codex','copilot'];
 // What a run was for. The order gives the colors, and keeps two that look alike apart.
 export const KINDS=[
   {key:'development',text:'Development',about:'Work on issues',color:'var(--s1)',works:['development','work']},
@@ -53,7 +52,7 @@ export function lookup(data){
   };
   return {
     tasks,accounts,runs,windowOf,
-    agents:AGENTS.filter(agent=>windows[agent]?.length||data.runs.some(run=>run.agent===agent)),
+    agents:Object.keys(windows).filter(agent=>windows[agent]?.length||data.runs.some(run=>run.agent===agent)),
     repos:[...new Set(Object.values(tasks).map(task=>task.repo))].sort(),
     label(key){
       const task=tasks[key];

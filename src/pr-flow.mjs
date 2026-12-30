@@ -279,7 +279,7 @@ export function prTimeline({pr,state={},issues=[],log=[]}){
   for(const run of [state,...issues])for(const event of run.events||[])
     events.push({time:event.time,who:(run.provider||'agent')+(run.number?' issue #'+run.number:' workflow'),text:event.name});
   for(const review of pr.reviews||[]){
-    const decision=/^\*\*(\w+) review · (\w+)\*\*/.exec(review.body||'');
+    const decision=/^\*\*([\w-]+) review · (\w+)\*\*/.exec(review.body||'');
     events.push({time:Date.parse(review.submittedAt),who:decision?decision[1].toLowerCase()+' review':'@'+(review.author?.login||'?'),
       text:'GitHub review · '+(decision?.[2]||review.state)+' · '+short(review.commit?.oid)});
   }

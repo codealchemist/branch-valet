@@ -2,6 +2,7 @@
 // flagged, and an independent agent's summary of the whole run. The rules below
 // always supply a reason. The agent's text is an untrusted opinion on top.
 import {createHash} from 'node:crypto';
+import {instructions} from './agent-adapters.mjs';
 import {patternNames,withoutPatterns} from './approvals.mjs';
 import {parseDiff} from './diff-view.mjs';
 import {clean} from './pr-model.mjs';
@@ -29,7 +30,7 @@ const LINE_RULES=[
   [/\b(powershell|bash|sh)\s+/i,m=>'Contains a shell command or script name ('+m[1]+')']
 ];
 const FILE_RULES=[
-  [/(^|\/)(_bmad|\.(claude|agents|codex)\/skills)\//,'Skills and scripts of the agents: later work follows and runs them'],
+  [instructions,'Skills and scripts of the agents: later work follows and runs them'],
   [/(^|\/)\.github\/(workflows|actions)\//i,'GitHub workflow: runs in CI with repository access'],
   [/(^|\/)(\.git\/hooks|\.githooks|\.husky|hooks)\//i,'Git hook: can run on commit or push'],
   [/(^|\/)(Dockerfile|Makefile|binding\.gyp)/i,'Build file: runs commands during a build'],

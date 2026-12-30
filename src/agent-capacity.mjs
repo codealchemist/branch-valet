@@ -2,14 +2,13 @@
 // reviews and for development, so neither waits for the other. For Claude Duet it
 // also says who is busy with what and which turns wait in line, only in fixed words,
 // numbers, agents and repository names.
-import {providerName} from './pr-model.mjs';
+import {providerName,local as AGENTS} from './pr-model.mjs';
 import {bucketOf as turnBucket,defaults} from './resource-policy.mjs';
 import {registry} from './resource-registry.mjs';
 import {jobTarget,turnFigures} from './turn-view.mjs';
 
 const {review,development}=defaults.workers.agent;
 export const SLOTS={review,development};
-const AGENTS=['claude','codex'];
 const WORK={work:'work',review:'review',test:'test',discussion:'discussion',fix:'send-back',pipeline:'update',proposal:'update'};
 const number=value=>Number.isSafeInteger(value)&&value>0;
 

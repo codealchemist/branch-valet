@@ -52,33 +52,5 @@
       "default": [200, 10, 1000]
     }
   },
-  "models": {
-    "light": {
-      "claude": {"model": "claude-sonnet-5-6", "effort": "medium"},
-      "codex":  {"model": "gpt-6.2-sol", "effort": "medium"}
-    },
-    "standard": {
-      "claude": {"model": "claude-opus-5-6", "effort": "medium"},
-      "codex":  {"model": "gpt-6.3-astra", "effort": "low"}
-    },
-    "deep": {
-      "claude": {"model": "claude-opus-5-6", "effort": "high"},
-      "codex":  {"model": "gpt-6.3-astra", "effort": "high"}
-    }
-  },
-  "analyzer": {"enabled": true, "model": "claude-opus-5-6", "effort": "medium", "maxMinutes": 5, "maxBudgetUsd": 0.5},
-  "agentCommands": {
-    "agent:claude": {
-      "command": "{tooling}/tools/agent-sandbox/bin/agent-runtime.sh",
-      "args": ["work", "claude", "{repo}", "{issue}", "{prompt}"],
-      "discussionArgs": ["discuss", "claude", "{repo}", "{issue}", "{prompt}"],
-      "reviewArgs": ["review", "claude", "{repo}", "{issue}", "{prompt}", "{pr}"]
-    },
-    "agent:codex": {
-      "command": "{tooling}/tools/agent-sandbox/bin/agent-runtime.sh",
-      "args": ["work", "codex", "{repo}", "{issue}", "{prompt}"],
-      "discussionArgs": ["discuss", "codex", "{repo}", "{issue}", "{prompt}"],
-      "reviewArgs": ["review", "codex", "{repo}", "{issue}", "{prompt}", "{pr}"]
-    }
-  }
+  "analyzer": {"enabled": true, "agent": "claude", "model": "claude-opus-5-6", "effort": "medium", "maxMinutes": 5, "maxBudgetUsd": 0.5}
 }

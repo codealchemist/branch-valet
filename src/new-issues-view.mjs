@@ -5,6 +5,7 @@
 import stringWidth from 'string-width';
 import {color,fitWidth as fit,footerRow,loadingFrame,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
 import {markdown,textLines} from './markdown.mjs';
+import {providers} from './agent-adapters.mjs';
 import {clean,chosen as local,providerName} from './pr-model.mjs';
 import {decided,pendingDecision} from './outbox.mjs';
 import {describe} from './privacy.mjs';
@@ -23,7 +24,7 @@ const BACK='Issue list',PARALLEL=2;
 const ELSEWHERE='Issues created in Claude Duet or on GitHub are not checked for private data here. Whoever creates one checks its text first.';
 // deps: {repo, sources, files(query), inspect(path), agent, issues(), check({texts,cleared}), create({title,body,labels}), created(), editText(text), open(url), stop(), announce(text), paint()}
 export function createNewIssuesView({repo,sources,files,inspect,agent,issues,check,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
-  const s={items:[],entries:sources.read(),provider:local[0]||'claude',index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
+  const s={items:[],entries:sources.read(),provider:local[0]||providers[0],index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
   let page=8;
 
   const save=()=>sources.save();
@@ -327,7 +328,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
     if(s.mode==='how')return [{shortcut:'1',label:'One issue per bullet · '+s.file.open,action:addList},{shortcut:'2',label:'Let '+providerName(s.provider)+' find the issues',action:()=>extract()},{...back,action:()=>choose('file')}];
     const row=current();
     if(s.mode==='confirm')return [{shortcut:'y',explicit:true,label:'Create '+count(accepted().length,'issue')+' on GitHub',action:()=>void submit()},back];
-    if(s.mode==='route')return [['','No labels'],['claude','Claude, ready to start'],['codex','Codex, ready to start']].map(([route,label],i)=>
+    if(s.mode==='route')return [['','No labels'],...local.map(id=>[id,providerName(id)+', ready to start'])].map(([route,label],i)=>
       ({shortcut:String(i+1),label,action:()=>{update(row,{route:route||undefined});choose('list');}})).concat(back);
     if(s.mode==='type')return CHANGE_TYPES.map((type,i)=>({shortcut:String(i+1),label:typeName(type),active:entryType(row)===type,action:()=>{setType(row.id,type);choose('list');}})).concat(back);
     if(s.mode==='discuss')return local.map((name,i)=>({shortcut:String(i+1),label:providerName(name),action:()=>{choose('list');if(s.running.length>=PARALLEL)return note('Two agents are drafting already. Discuss when one of them is done.');void discuss(row,name);}})).concat(back);

@@ -35,7 +35,7 @@ export function testRecord(repo,number){
 const summary=/Dispatcher verification passed for [0-9a-f]{40}\.\s*$/,merged=/^Merged \S+ [0-9a-f]{8} into the PR/;
 const written=item=>Boolean(item.body?.trim())&&!summary.test(item.body),time=item=>Date.parse(item.date)||0;
 // Approvals and the test reports of agents ask for nothing.
-const quiet=review=>['APPROVED','PENDING','DISMISSED'].includes(review.state)||/^\*\*\w+ (review · APPROVE|test)\*\*/.test(review.body||'');
+const quiet=review=>['APPROVED','PENDING','DISMISSED'].includes(review.state)||/^\*\*[\w-]+ (review · APPROVE|test)\*\*/.test(review.body||'');
 const newest=items=>Math.max(0,...items.map(time));
 const anything=lists=>Object.values(lists).some(list=>list.length>0);
 // What a review and the comments with it ask for: everything since the last work that

@@ -1,11 +1,13 @@
 // The start menu of branch-valet: chooses what to open in this terminal. Nothing starts
 // before that, not even Auto Send. Each tool can also be opened directly, see commands.mjs.
 import wrapAnsi from 'wrap-ansi';
+import {agentName,providers} from './agent-adapters.mjs';
 import {banner} from './banner.mjs';
 import {folderStages,nextStage} from './bmad-stage.mjs';
 import {color,fitWidth} from './dashboard.mjs';
 import {docsLink,moreLine,openLink} from './docs-link.mjs';
 import {openFor} from './open-consoles.mjs';
+import {chosen} from './pr-model.mjs';
 import {isOpen} from './open-tools.mjs';
 import {TITLE,VERSION} from './updates.mjs';
 
@@ -14,7 +16,7 @@ import {TITLE,VERSION} from './updates.mjs';
 // that explains the rest, only for a tool that needs it.
 export const TOOLS=[
   {key:'i',name:'Issues console',about:'plan, assign, review and push',script:'dispatcher.mjs',project:true,detail:[
-    'The place to work on this repository: hand issues to Claude or Codex, follow their work, answer what waits for you and push what passed the checks.',
+    'The place to work on this repository: hand issues to '+(chosen.length?chosen:providers).map(agentName).join(' or ')+', follow their work, answer what waits for you and push what passed the checks.',
     'Navigate between its three views with the number keys:\n1 Issues: plan, assign and discuss the work.\n2 Pull requests: review them, test them and send them back for fixes.\n3 Releases: prepare the next version and see the earlier ones.',
     'Agents start by themselves only if you left Auto Send on in this repository.']},
   {key:'d',name:'Dashboard',about:'what is happening now, read-only',script:'live-dashboard.mjs',single:'dashboard',detail:[

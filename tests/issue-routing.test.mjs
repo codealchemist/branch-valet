@@ -1,3 +1,4 @@
+import {sandboxAdapters} from './adapter-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,7 +20,7 @@ import {turnWatch} from '../src/turn-watch.mjs';
 import {chooseAgent,choiceLine,choosing,dashboard as s,duetActions,key,linkedPrs,menuRows,poll,rowStatus,statusFor,useAnalysis} from '../src/dispatcher.mjs';
 
 const claude='agent:claude',codex='agent:codex',ready='status:ready';
-const config=JSON.parse(fs.readFileSync(new URL('../tools/agent-sandbox/dispatcher.config.json',import.meta.url),'utf8'));
+import {DEFAULTS as config} from '../src/settings.mjs';
 const found={agent:'codex',level:'light',reason:'A one-line fix.',files:['src/a.js','src/b.js'],cost:{usd:.1,input:100,output:10}};
 
 test('every turn names its model and effort, and an unknown level is standard',()=>{
@@ -38,6 +39,7 @@ test('the container starts the tools with the model of the turn, also for a save
   for(const path of [bin,home,join(work,'key/issue-7-work/.git'),join(work,'key/issue-7-review/.git'),join(home,'.claude/projects'),join(home,'.branch-valet/key'),join(dir,'guides')])fs.mkdirSync(path,{recursive:true});
   for(const name of ['GUIDE.md'])fs.writeFileSync(join(dir,'guides',name),'guide');
   for(const tool of ['claude','codex'])fs.writeFileSync(join(bin,tool),'#!/bin/sh\nprintf "%s|" '+tool+' "$@" | tr "\\n" " " >> "'+dir+'/calls"\necho >> "'+dir+'/calls"\necho \'{"type":"thread.started","thread_id":"t1"}\'\n',{mode:0o755});
+  sandboxAdapters(dir,home);
   const script=fs.readFileSync(new URL('../tools/agent-sandbox/container/agent-entrypoint.sh',import.meta.url),'utf8')
     .replaceAll('/home/agent',home).replaceAll('/workspace',work).replaceAll('/exchange',join(dir,'exchange')).replaceAll('/opt/agent-guides',join(dir,'guides'));
   const run=(agent,action,env={AGENT_MODEL:'m-1',AGENT_EFFORT:'high'})=>{
@@ -74,6 +76,7 @@ case " $* " in *" exec "*) echo '{"type":"thread.started","thread_id":"t1"}'; ex
 [ "$(cat "${home}/.branch-valet/active.pid")" = "$$" ] || { echo "no pid to stop"; exit 1; }
 echo "${tool} has the terminal"; exit 3
 `,{mode:0o755});
+  sandboxAdapters(dir,home);
   const file=join(dir,'entry.sh');
   fs.writeFileSync(file,fs.readFileSync(new URL('../tools/agent-sandbox/container/agent-entrypoint.sh',import.meta.url),'utf8')
     .replaceAll('/home/agent',home).replaceAll('/workspace',work).replaceAll('/exchange',join(dir,'exchange')).replaceAll('/opt/agent-guides',join(dir,'guides')));

@@ -1,0 +1,22 @@
+{
+  "default": true,
+  "name": "Codex",
+  "color": "1F6FEB",
+  "key": "C",
+  "about": "works on issues and reviews, in Docker",
+  "guide": "well-defined fixes, tests, small features, screens, layout and visual effects.",
+  "bin": ["codex"],
+  "skills": [".codex/skills"],
+  "network": {"model": ["api.openai.com"], "auth": ["auth.openai.com"], "service": ["chatgpt.com"]},
+  "signIn": {
+    "command": ["codex", "login", "--device-auth"],
+    "check": ["codex", "login", "status"],
+    "volume": {"path": "/home/agent/.codex", "env": "CODEX_AUTH_VOLUME"}
+  },
+  "nestedSandbox": true,
+  "models": {
+    "light": {"model": "gpt-6.2-sol", "effort": "medium"},
+    "standard": {"model": "gpt-6.3-astra", "effort": "low"},
+    "deep": {"model": "gpt-6.3-astra", "effort": "high"}
+  }
+}

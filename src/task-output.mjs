@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {adapters} from './agent-adapters.mjs';
 import {stateRoot} from './state-root.mjs';
 
 // Workspace folder key for a repository, matching the container scripts.
@@ -71,15 +72,7 @@ const plain=text=>maskTokens(text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*
 // ran, so only the message that ends its turn can become part of a comment.
 export const commentGuide='People read this text on GitHub. Say what was done or found and why, which checks ran and their result, and what is still open. Never paste command output, logs, stack traces, diffs or workspace paths. If one error line explains a problem, quote only that line.';
 export function finalMessage(provider,raw,limit=4000){
- let text=String(raw||'');
- // Codex prints one event per line. Claude Code prints only its last message.
- if(provider==='codex'){
-  text='';
-  for(const line of String(raw||'').split('\n'))try{
-   const {type,item}=JSON.parse(line);
-   if(type==='item.completed'&&item?.type==='agent_message')text=String(item.text||'');
-  }catch{}
- }
+ let text=adapters.get(provider)?.finalMessage(String(raw||''))??String(raw||'');
  text=plain(text).trim();
  if(text.length<=limit)return text;
  const start=text.slice(0,limit),end=start.lastIndexOf('\n');
@@ -120,7 +113,7 @@ export async function lastOutput(repo,issue,runner,dir=jobLogs()){
   if(name){
    file=path.join(dir,name);
    const parts=name.slice(prefix.length).split('-');
-   kind=parts[1];agent='agent:'+parts[2];
+   kind=parts[1];agent='agent:'+parts.slice(2,-5).join('-'); // The rest is a UUID.
   }else{
    // Older filenames had no repository identity. Require the sandbox workspace marker.
    const legacy=new RegExp('^branch-valet-(review-)?'+issue+'-([0-9]{13})[.]log$');

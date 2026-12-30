@@ -2,6 +2,7 @@
 // cause and what is needed to fix it. Everything comes from the saved workflow, so
 // it also explains work that stopped before this file existed.
 import {findingText,outbound} from './duet-actions.mjs';
+import {agentName} from './agent-adapters.mjs';
 import {limitText,resetText,resumesItself} from './agent-end.mjs';
 import {lastStep,outcome} from './issue-status.mjs';
 import {lastCheck,STEPS} from './pr-checks.mjs';
@@ -127,7 +128,7 @@ export function failureLines(state,head){
   return ['Stopped at  '+(why.step||'the start'),
     ...(why.system?[systemText(why.system),...(why.system.skipped?['  '+why.system.skipped+', so it does not count.']:[])]:[]),
     ...(open?[pendingText(pending)+' · press U.']:[]),
-    ...(why.limit?['Cause  '+limitText(why.limit)+' · '+resetText(why.limit),'  The account is shared with your other '+(why.limit.provider==='codex'?'Codex':'Claude')+' sessions. The work is kept.']:why.cause==='tests'&&checks?[]:all.slice(0,8).map(line=>'Cause  '+line).map((line,i)=>i?line.replace('Cause','     '):line)),
+    ...(why.limit?['Cause  '+limitText(why.limit)+' · '+resetText(why.limit),'  The account is shared with your other '+agentName(why.limit.provider)+' sessions. The work is kept.']:why.cause==='tests'&&checks?[]:all.slice(0,8).map(line=>'Cause  '+line).map((line,i)=>i?line.replace('Cause','     '):line)),
     ...(checks?[(why.cause==='tests'?'Cause  ':why.cause==='environment'?'Output  ':'Still to fix  ')+(why.cause==='environment'&&!checks.failed?'':testLine(checks)),...checks.tests.map(name=>'  ✗ '+name),...(checks.failed>checks.tests.length?['  … and '+(checks.failed-checks.tests.length)+' more']:[]),...checks.output.map(line=>'    '+line)]:[])].map(line=>diagnostic(line));
 }
 

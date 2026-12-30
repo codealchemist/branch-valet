@@ -66,7 +66,8 @@ import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mj
 import {readIssueLabels,statuses} from "./status-labels.mjs";
 import {blockers} from "./bmad-links.mjs";
 import {api} from "./release.mjs";
-import {analyzer,highestLevel,levelEnv,levelsOf} from "./agent-models.mjs";
+import {agentKey,describe as describeAgent} from "./agent-adapters.mjs";
+import {analystName,analyzer,highestLevel,levelEnv,levelsOf} from "./agent-models.mjs";
 import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,routingStep,settle} from "./issue-routing.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -76,7 +77,7 @@ import {promisify} from "node:util";
 import {gitWarning} from "./push-size.mjs";
 import {dockerProblem} from "./docker-version.mjs";
 import {openUsage,usageOpen} from "./usage-server.mjs";
-import {refresh} from "./usage.mjs";
+import {refresh,reportsUsage} from "./usage.mjs";
 import {followReviews,refreshCopilot} from "./copilot-usage.mjs";
 import {fileURLToPath} from "node:url";
 import {updateNotice} from "./updates.mjs";
@@ -92,7 +93,7 @@ if(!fs.existsSync(project)||!fs.statSync(project).isDirectory()){console.error("
 // Agents that you did not choose for this repository are left out everywhere.
 const cfg={...settings,agentCommands:Object.fromEntries(Object.entries(settings.agentCommands).filter(([agent])=>usesAgent(agent.slice(6))))};
 if(!Number.isFinite(cfg.pollIntervalSeconds)||cfg.pollIntervalSeconds<15){console.error("Poll interval minimum is 15 seconds.");process.exit(2);}
-const s={repo:"",issues:[],sel:0,paused:false,autoDispatch:false,launching:false,autoScheduling:false,recovered:false,polling:false,last:"starting",error:"",runners:new Map(),sessionIssues:new Set(),recoveryIssues:new Set(),containerStates:{},resetHeld:new Map(),containerOps:new Set(),containerTasks:new Map(),containerDetails:null,msg:"",msgUntil:0,menuIndexes:[0,0,0],menuRow:0,menuMode:"main",pendingAgent:"",labelPicker:null,errorViewer:null,errorLoading:false,issueDetails:null,detailsFor:null,detailsVersion:null,detailsLoading:false,detailScroll:0,detailRequest:0,detailCache:new Map(),discussion:false,codexAuthReady:null,codexSetupRunning:false,claudeAuthReady:null,claudeSetupRunning:false};
+const s={repo:"",issues:[],sel:0,paused:false,autoDispatch:false,launching:false,autoScheduling:false,recovered:false,polling:false,last:"starting",error:"",runners:new Map(),sessionIssues:new Set(),recoveryIssues:new Set(),containerStates:{},resetHeld:new Map(),containerOps:new Set(),containerTasks:new Map(),containerDetails:null,msg:"",msgUntil:0,menuIndexes:[0,0,0],menuRow:0,menuMode:"main",pendingAgent:"",labelPicker:null,errorViewer:null,errorLoading:false,issueDetails:null,detailsFor:null,detailsVersion:null,detailsLoading:false,detailScroll:0,detailRequest:0,detailCache:new Map(),discussion:false,...Object.fromEntries(local.map(id=>[id+"AuthReady",null])),agentSetupRunning:false};
 const stats=resourceStats(["Machine"],interactive?usage:null,draw);
 const sample=()=>stats.sample();
 // Open PRs linked to the listed issues. Read after each poll, without delaying it.
@@ -158,7 +159,7 @@ function wrapText(value,width){
 // New issues opens over the issue list. Its agents keep drafting while it is closed.
 let drafts=null;
 async function inTerminal(run){
- if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)throw Error("Terminal already in use.");
+ if(s.discussion||s.containerShellRunning||s.agentSetupRunning)throw Error("Terminal already in use.");
  s.discussion=true;suspendTerminal();
  try{return await run();}finally{s.discussion=false;resumeTerminal();draw();}
 }
@@ -540,7 +541,7 @@ function limitReady(q,agent,now=Date.now()){
 // version of an issue, and missed why. starting has the work that you started by hand and
 // that waits for the choice, with the agent that you picked.
 let analysis=analyzeIssue;
-const analyst="agent:"+ANALYZER,choosing=new Map(),tried=new Map(),missed=new Map(),starting=new Map();
+const analyst="agent:"+ANALYZER,analystLabel=providerName(ANALYZER),choosing=new Map(),tried=new Map(),missed=new Map(),starting=new Map();
 // A container or a sign-in that is not ready says nothing about the issue, so it is no
 // attempt. The next poll tries again.
 let analystOut=null,lastChoice=Promise.resolve();
@@ -549,7 +550,7 @@ const triedKey=q=>q.number+" "+q.updatedAt;
 const routesOf=q=>labels(q).filter(x=>x.startsWith("agent:"));
 // Why the agent and the level of an issue cannot be chosen, or nothing.
 function choiceBlocked(q){
- if(!analyzer.enabled||!Object.hasOwn(cfg.agentCommands||{},analyst))return analyzer.enabled?"The analysis uses Claude, which you did not choose.":"The analysis is turned off in the settings.";
+ if(!analyzer.enabled||!Object.hasOwn(cfg.agentCommands||{},analyst))return analyzer.enabled?"The analysis uses "+analystLabel+", which you did not choose.":"The analysis is turned off in the settings.";
  if(barred(q))return barred(q);
  const routes=routesOf(q);
  if(find(q,"status:")!=="status:ready")return "Only a ready issue is analyzed. Add status:ready first.";
@@ -573,11 +574,11 @@ function noChoice(q){
  if(workflow(s.repo,q.number).read().stage)return "The issue had run before, so it kept how it ran.";
  return missed.get(q.number)||(limitedUntil(analyst)?LIMITED:undefined);
 }
-const LIMITED="Claude had reached its usage limit.";
+const LIMITED=analystLabel+" had reached its usage limit.";
 async function analystProblem(){
  const ready=await ensureRuntime(analyst),state=s.containerStates[analyst];
- if(!ready)return state?.outdated&&state.agent==="running"?"The Claude container was outdated. Restart it from Containers.":"The Claude container was not running.";
- return await checkAuth(analyst)?"":s.claudeAuthReady===null?noAnswer("Claude"):"Claude was not signed in.";
+ if(!ready)return state?.outdated&&state.agent==="running"?"The "+analystLabel+" container was outdated. Restart it from Containers.":"The "+analystLabel+" container was not running.";
+ return await checkAuth(analyst)?"":s[ANALYZER+"AuthReady"]===null?noAnswer(analystLabel):analystLabel+" was not signed in.";
 }
 // One at a time, so that each choice knows the ones before it. The read-only copy of the
 // code is shared too.
@@ -604,7 +605,7 @@ async function readAndChoose(q,turn){
   if(barred(q))return void msg(barred(q));
   if(!await claimIssue(q)){if(!q.other)analystOut={at:Date.now(),why:"The owner of the issue could not be read."};return;}
   analystOut=null;asked=true;turn.since=Date.now();
-  msg("Agent Routing: Opus reads issue #"+number+" to choose its agent and model level."+(starting.has(number)?" The work starts after it.":""));
+  msg("Agent Routing: "+analystName()+" reads issue #"+number+" to choose its agent and model level."+(starting.has(number)?" The work starts after it.":""));
   const found=await analysis(s.repo,{number,title:d.title,body:d.body,risk:statuses.bmad?labels(d).find(name=>/^risk:(low|medium|high)$/.test(name))?.slice(5):undefined});
   // You may have changed the issue meanwhile.
   const now=s.issues.find(x=>x.number===number),fresh=now&&await readIssue(now);
@@ -631,7 +632,7 @@ async function readAndChoose(q,turn){
   else if(asked)tried.set(key,(tried.get(key)||0)+1);
   if(!asked)analystOut={at:Date.now(),why};
   // Auto Send tries again with each poll, and says the same problem once.
-  if(!known||starting.has(number))msg("Issue #"+number+" was not analyzed: "+why+(starting.has(number)?"":!asked&&autoOn()?" It waits until Claude is ready. w starts it now.":routesOf(q).length?" It can start at the standard level.":" Choose its agent with w or l."),15000);
+  if(!known||starting.has(number))msg("Issue #"+number+" was not analyzed: "+why+(starting.has(number)?"":!asked&&autoOn()?" It waits until "+analystLabel+" is ready. w starts it now.":routesOf(q).length?" It can start at the standard level.":" Choose its agent with w or l."),15000);
   return true;
  }
 }
@@ -755,7 +756,7 @@ function reviewerWaiting(q){
  // A review of a version that needs fixes would be out of date.
  if(linkedPrs().of(q.number).some(pr=>needsChanges(pr)||roundsOf(s.repo,pr).done))return;
  const agents=Object.keys(cfg.agentCommands||{}),route=labels(q).find(x=>x.startsWith("agent:")&&agents.includes(x));
- return route&&agents.find(x=>x!==route);
+ return route&&reviewerFor(q);
 }
 // What Auto Send will start by itself, now or once a usage limit resets.
 function queuedWork(){
@@ -935,7 +936,7 @@ function blockedStart(q){
  if(forPerson(q))return {short:"For a person",text:"BMAD marked it for a person · nothing starts by itself, w asks you first",tone:"35"};
  const why=(agent,routing)=>{
   const provider=runtimeProvider(agent),other=!routing&&frameLimit(agent)?issueStandIn(q,agent,frameLimit):"";
-  return localBlock({name:providerName(provider),key:provider==="claude"?"c":"C",container:s.containerStates[agent],signedIn:s[provider+"AuthReady"],held:s.resetHeld.has(agent),limitedUntil:frameLimit(agent),auto:autoOn(),routing,other:other&&providerName(runtimeProvider(other))});
+  return localBlock({name:providerName(provider),key:agentKey(provider),container:s.containerStates[agent],signedIn:s[provider+"AuthReady"],held:s.resetHeld.has(agent),limitedUntil:frameLimit(agent),auto:autoOn(),routing,other:other&&providerName(runtimeProvider(other))});
  };
  return work.agent&&why(work.agent,false)||(autoOn()&&needsChoice(q)&&analystOut?why(analyst,true):null);
 }
@@ -958,7 +959,7 @@ function rowStatus(q,state,work=statusFor(q)){
  }
  return shownStatus(q,state,work);
 }
-const CHOOSING={short:"Routing",text:"Agent Routing: Opus is choosing the agent and the model level",tone:"33"};
+const CHOOSING={short:"Routing",text:"Agent Routing: "+analystName()+" is choosing the agent and the model level",tone:"33"};
 function shownStatus(q,state,work=statusFor(q)){
  if(choosing.has(q.number))return CHOOSING;
  if(isEpic(q))return {short:"Epic",text:"An epic · agents work on the issues of its stories. Close it when all of it is done",tone:"90"};
@@ -1020,12 +1021,12 @@ const backButton={label:"Back",shortcut:"Esc",action:back};
 const authOf=agent=>s.containerStates[agent]?.agent==="running"?s[runtimeProvider(agent)+"AuthReady"]:null;
 function containerItems(open=openContainerMenu){
  const entries=Object.keys(cfg.agentCommands||{}),keys="1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ";
- return entries.map((agent,i)=>({label:agentLabel(agent.replace(/^agent:/,""),s.containerStates[agent],authOf(agent)),shortcut:agent==="agent:claude"?"c":agent==="agent:codex"?"C":keys[i]||"",ready:containerLabel(s.containerStates[agent])==="RUNNING",action:()=>open(agent)}));
+ return entries.map((agent,i)=>({label:agentLabel(agent.replace(/^agent:/,""),s.containerStates[agent],authOf(agent)),shortcut:describeAgent(runtimeProvider(agent))?.key||keys[i]||"",ready:containerLabel(s.containerStates[agent])==="RUNNING",action:()=>open(agent)}));
 }
 // What the menu of an agent offers, in the issues and in the releases.
 function agentActions(agent){
  const {busy,working}=powerState(agent),run={start:()=>setContainerPower(agent,"start"),stop:()=>askPower(agent,"stop"),restart:()=>askPower(agent,"restart"),
-  details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:agent==="agent:claude"?runClaudeSetup:runCodexSetup};
+  details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:()=>runAgentSetup(agent)};
  return agentMenu(providerName(runtimeProvider(agent)),{state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)},action=>run[action]());
 }
 // The question before the containers of an agent stop, with Enter on Back.
@@ -1133,7 +1134,7 @@ function openTypes(number){
 }
 function askAllTypes(numbers){confirmFirst({title:types().question(numbers),label:"Ask for "+numbers.length,run:()=>types().ask(numbers)});}
 // Only on an issue that lacks an agent or a level.
-const chooseButton=()=>{const q=currentIssue();return q&&(!choiceBlocked(q)||choosing.has(q.number))?[{label:"Let Opus choose",shortcut:"i",disabled:choosing.has(q.number),reason:choiceBlocked(q),action:()=>{mainMenu();return chooseAgent(q);}}]:[];};
+const chooseButton=()=>{const q=currentIssue();return q&&(!choiceBlocked(q)||choosing.has(q.number))?[{label:"Let "+analystName()+" choose",shortcut:"i",disabled:choosing.has(q.number),reason:choiceBlocked(q),action:()=>{mainMenu();return chooseAgent(q);}}]:[];};
 const flowButton=()=>({label:"Flow",shortcut:"f",active:Boolean(s.flow),disabled:!currentIssue(),reason:currentIssue()?"":"Select an issue first.",action:()=>key("f")});
 // Finished steps take one line while requested changes are addressed. E shows them all.
 const stepsButton=()=>{
@@ -1143,7 +1144,7 @@ const stepsButton=()=>{
 };
 // What happens now with an issue or its pull request, in one line, or null.
 function flowNow(q){
- if(choosing.get(q.number)?.since)return nowLine([{...routingOf(q),agent:"Claude"}]);
+ if(choosing.get(q.number)?.since)return nowLine([{...routingOf(q),agent:analystLabel}]);
  const r=latestRunner(q.number),prs=linkedPrs();
  if(r?.status==="stopping")return null;
  return (r?.status==="running"&&r.kind==="work"?issueNow({state:issueState(q.number),agent:r.agent,since:r.started,changes:prs.changes(q.number),number:q.number}):null)||prs.now(q.number);
@@ -1153,7 +1154,7 @@ function routingOf(q,state=workflow(s.repo,q.number).read()){
  return routingStep({labels:labels(q),record:saved(q.number),choosing:choosing.get(q.number),
   ran:Boolean(state.stage)||["status:in-progress","status:in-review","status:done"].some(name=>labels(q).includes(name)),ready:labels(q).includes("status:ready"),
   off:turnedOff?choiceBlocked(q):"",failed:tries&&(tries>1||!autoOn())?missed.get(q.number):"",
-  waits:until?"Claude reached its usage limit, "+resetText({resetsAt:until})+".":analystOut?.why});
+  waits:until?analystLabel+" reached its usage limit, "+resetText({resetsAt:until})+".":analystOut?.why});
 }
 function flowView(q,width){
  const state=workflow(s.repo,q.number).read(),runner=latestRunner(q.number),busy=["running","stopping","discussing","reviewing"].includes(runner?.status);
@@ -1167,7 +1168,7 @@ function flowView(q,width){
 // Independent review on request, also with Auto Send off.
 function reviewerFor(q){
  const agents=Object.keys(cfg.agentCommands||{}).filter(agent=>Array.isArray(cfg.agentCommands[agent].reviewArgs)&&!labels(q).includes(agent));
- return agents.find(agent=>freeFor(agent,"review"))||agents[0];
+ return agents.find(agent=>!limitedUntil(agent)&&freeFor(agent,"review"))||agents.find(agent=>!limitedUntil(agent))||agents[0];
 }
 const readReviewButton=()=>openPr()?.reviews.length?[{label:"Read review",shortcut:"V",action:openReview}]:[];
 // Screenshots of the change on this computer.
@@ -1205,7 +1206,7 @@ const saved=number=>(choices||=records().read())[number];
 // What Opus chose, while the labels still say the same.
 const choiceLine=q=>{
  const record=saved(q.number);
- return record?.agent&&labels(q).includes("agent:"+record.agent)&&labels(q).includes("model:"+record.level)?"Opus chose "+choiceText(record)+(record.raised?.length?" · raised after problems":""):"";
+ return record?.agent&&labels(q).includes("agent:"+record.agent)&&labels(q).includes("model:"+record.level)?analystName()+" chose "+choiceText(record)+(record.raised?.length?" · raised after problems":""):"";
 };
 const issueState=number=>{if(!frameStates.has(number))frameStates.set(number,workflow(s.repo,number).read());return frameStates.get(number);};
 // A held issue has its own discussion on the same key.
@@ -1219,7 +1220,7 @@ function haltButtons(){
  return [{label:"Fix in discussion",shortcut:"D",action:()=>fixInDiscussion(q.number)}];
 }
 function menuPath(){
- const name=agent=>agent.replace(/^agent:/,"").replace(/^./,c=>c.toUpperCase());
+ const name=agent=>providerName(agent.replace(/^agent:/,""));
  const parent=mode=>mode.menuMode==="auto"?["Turn Auto on"]:mode.menuMode==="confirm"?[mode.confirm.label]:mode.menuMode==="stats"?["Stats"]:mode.menuMode==="agent-mode"?["Agents"]:
   mode.menuMode==="work-agent"?[workButton().label]:mode.menuMode==="labels"?["Labels"]:[];
  if(s.labelPicker)return ["Labels"];
@@ -1248,7 +1249,7 @@ function draw(){
  if(s.approval?.over())s.approval=null;
  if(!interactive||!process.stdout.isTTY)return;
  const w=process.stdout.columns||120,h=process.stdout.rows||30;
- if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning){animate(false);return;}
+ if(s.discussion||s.containerShellRunning||s.agentSetupRunning){animate(false);return;}
  terminal.wheel(true);
  // Another program used the terminal, so the next frame starts from a clear screen.
  if(s.drafting){animate(drafts.running());terminal.paint(drafts.render(w,h),w,h);return;}
@@ -1373,7 +1374,7 @@ async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
  if(!s.error){await adoptWork();void loadPrs();void readCopilot();if(!storiesOpen())void s.review?.app.refresh();if(planned()&&(interactive||storiesOpen()))void storiesView().app.refresh(STORIES_EVERY);if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();await readBlockers();maybeAutoDispatch();}}
 // Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
-function readUsage(){if(interactive)for(const reading of [...["claude","codex"].filter(agent=>usesAgent(agent)).map(agent=>refresh(agent)),...(usesAgent("copilot")?[refreshCopilot()]:[])])void reading.catch(()=>{});}
+function readUsage(){if(interactive)for(const reading of [...local.filter(agent=>usesAgent(agent)&&reportsUsage(agent)).map(agent=>refresh(agent)),...(usesAgent("copilot")?[refreshCopilot()]:[])])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
 function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.agent===agent)&&["running","stopping","discussing","reviewing"].includes(x.status));}
 // Agents only work on issues of people with a role in the repository. Anyone can open
@@ -1559,9 +1560,10 @@ async function startRuntimeContainer(agent,action="start"){
    if(old)msg("The "+runtimeProvider(agent)+" container of "+old+" was destroyed. A clean one runs for "+s.repo+"."+(left.length?" "+left.join(". "):""),left.length?60000:15000);
    const state=await refreshContainerStatus(agent);if(state.agent!=="running"||state.proxy!=="running")throw new Error("agent or proxy did not reach running state");await loadRuntimeSessions();await cleanMergedSessions();return true;}
   catch(e){s.startError=e;if(!offerForce(agent,action,e))msg(e.code===4?withoutStages(e.stderr)+". Open its Containers menu and press 1 to decide.":"Could not "+(action.endsWith("restart")?"restart":"start")+" reusable "+agent+" container: "+clip(withoutStages(e.stderr)||e.message,e.code===1?200:90),e.code===4?30000:undefined);return false;}
-  finally{s.containerOps.delete(agent);await refreshContainerStatus(agent);}
+  // Its question may already be on screen, and the answer starts a new task.
+  finally{s.containerOps.delete(agent);s.containerTasks.delete(agent);await refreshContainerStatus(agent);}
  })();s.containerTasks.set(agent,task);
- try{return await task;}finally{s.containerTasks.delete(agent);}
+ try{return await task;}finally{if(s.containerTasks.get(agent)===task)s.containerTasks.delete(agent);}
 }
 async function showContainerDetails(agent){
  if(releasesOpen())return releaseScreen.app.showText(providerName(runtimeProvider(agent))+" details",()=>containerText(agent));
@@ -1896,7 +1898,7 @@ async function postReview(q,pr,agent,r,{head,base}){
  }
  const changes=verdict.decision==="REQUEST_CHANGES";
  // The PR console reads the decision from this first line.
- const body="**"+runtimeProvider(agent).replace(/^./,c=>c.toUpperCase())+" review · "+verdict.decision+"** · "+head+"\n\n"+verdict.body+
+ const body="**"+providerName(runtimeProvider(agent))+" review · "+verdict.decision+"** · "+head+"\n\n"+verdict.body+
   "\n\n_Advisory review posted by the dispatcher. The owner approves and merges._";
  return finishReview(q.number,()=>reviewPosts().send(q.number,{text:body,place:"Review",scope:"github:reviews",branch:base,pull:pr.number,
   provider:runtimeProvider(agent),target:"PR #"+pr.number+" review",post:async text=>{
@@ -2107,7 +2109,7 @@ function showLabels(number,add,remove){
 async function changeLabels(number,add,remove,sent=()=>{}){
  // Only the agents of this computer work with BMAD's developer agent, see amelia.mjs.
  const q=s.issues.find(x=>x.number===number);
- if(add.includes(COPILOT)&&q&&["story","bug","spike"].some(kind=>labeled(q,statuses.names?.types[kind])))return msg("Issue #"+number+" comes from BMAD, and GitHub Copilot does not work with it. Choose Claude or Codex.",15000),false;
+ if(add.includes(COPILOT)&&q&&["story","bug","spike"].some(kind=>labeled(q,statuses.names?.types[kind])))return msg("Issue #"+number+" comes from BMAD, and GitHub Copilot does not work with it. Choose "+localAgents().map(agent=>providerName(runtimeProvider(agent))).join(" or ")+".",15000),false;
  try{
   await editLabels(number,add,remove);sent();await poll();showLabels(number,add,remove);
   msg("#"+number+": "+[...(add.length?["added "+add.join(", ")]:[]),...(remove.length?["removed "+remove.join(", ")]:[])].join(" · ")+".");
@@ -2137,42 +2139,24 @@ async function checkAuth(agent){
 }
 // Why work cannot start after checkAuth did not say yes.
 const authNeeded=agent=>s[runtimeProvider(agent)+"AuthReady"]===null?noAnswer(providerName(runtimeProvider(agent))):"Complete "+providerName(runtimeProvider(agent))+" sign-in from the container menu first.";
-function runClaudeSetup(){
- if(s.claudeSetupRunning)return;
- s.claudeSetupRunning=true;suspendTerminal();
- const script=path.join(dispatcherRoot,"tools/agent-sandbox/bin/setup-claude-auth.sh");
- const child=spawn(script,[],{cwd:dispatcherRoot,stdio:"inherit",env:process.env});
+function runAgentSetup(agent){
+ const id=runtimeProvider(agent),name=providerName(id);
+ if(s.agentSetupRunning)return;
+ s.agentSetupRunning=true;suspendTerminal();
+ const script=path.join(dispatcherRoot,"tools/agent-sandbox/bin/sign-in.sh");
+ const child=spawn(script,[id],{cwd:dispatcherRoot,stdio:"inherit",env:process.env});
  let finished=false;
  const finish=async(code,problem)=>{
   if(finished)return;finished=true;
   process.stdin.setRawMode(false);process.stdin.pause();
-  process.stdout.write("\n"+(problem?"Claude setup could not start: "+problem:"Claude setup process finished with exit code "+code)+". Review the output above. Press any key to return to the dispatcher.");
+  process.stdout.write("\n"+(problem?name+" setup could not start: "+problem:name+" setup process finished with exit code "+code)+". Review the output above. Press any key to return to the dispatcher.");
   process.stdin.setRawMode(true);process.stdin.resume();
   await new Promise(resolve=>process.stdin.once("data",resolve));
   process.stdin.setRawMode(false);process.stdin.pause();
-  s.claudeSetupRunning=false;await refreshContainerStatus("agent:claude");await checkAuth("agent:claude");await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
+  s.agentSetupRunning=false;
+  await refreshContainerStatus(agent);await checkAuth(agent);await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
   resumeTerminal();s.menuRow=0;
-  msg(s.claudeAuthReady?"Claude sign-in verified.":"Claude sign-in is not verified. Review setup output and try again if needed.");
- };
- child.on("error",e=>finish(null,e.message));
- child.on("exit",code=>finish(code,null));
-}
-function runCodexSetup(){
- if(s.codexSetupRunning)return;
- s.codexSetupRunning=true;suspendTerminal();
- const script=path.join(dispatcherRoot,"tools/agent-sandbox/bin/setup-codex-auth.sh");
- const child=spawn(script,[],{cwd:dispatcherRoot,stdio:"inherit",env:process.env});
- let finished=false;
- const finish=async(code,problem)=>{
-  if(finished)return;finished=true;
-  process.stdin.setRawMode(false);process.stdin.pause();
-  process.stdout.write("\n"+(problem?"Codex setup could not start: "+problem:"Codex setup process finished with exit code "+code)+". Review the output above. Press any key to return to the dispatcher.");
-  process.stdin.setRawMode(true);process.stdin.resume();
-  await new Promise(resolve=>process.stdin.once("data",resolve));
-  process.stdin.setRawMode(false);process.stdin.pause();
-  s.codexSetupRunning=false;try{await exec(runtimeCommand("agent:codex"),["start","codex"],{cwd:project,timeout:300000});}catch{}await refreshContainerStatus("agent:codex");await checkAuth("agent:codex");await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
-  resumeTerminal();s.menuRow=0;
-  msg(s.codexAuthReady?"Codex ChatGPT sign-in verified.":"Codex sign-in is not verified. Review setup output and try again if needed.");
+  msg(s[id+"AuthReady"]?name+" sign-in verified.":name+" sign-in is not verified. Review setup output and try again if needed.");
  };
  child.on("error",e=>finish(null,e.message));
  child.on("exit",code=>finish(code,null));
@@ -2397,7 +2381,7 @@ if(notices.length)msg(notices.join(" · "),30000);
 gitWarning().then(text=>text&&msg(text,30000));
 dockerProblem().then(text=>text&&msg(text,30000));
 try{await ensureStandardLabels();}catch(e){console.error("Could not create or list standard issue labels. Ensure the GitHub credentials can write repository labels.\n"+(e.stderr||e.message));process.exit(1);}
-const handleShutdown=()=>{if(s.discussion||s.containerShellRunning||s.codexSetupRunning||s.claudeSetupRunning)return;cleanup();process.exit(0);};
+const handleShutdown=()=>{if(s.discussion||s.containerShellRunning||s.agentSetupRunning)return;cleanup();process.exit(0);};
 process.on("SIGINT",handleShutdown);process.on("SIGTERM",handleShutdown);
 process.stdin.setRawMode(true);process.stdin.resume();process.stdin.setEncoding("utf8");process.stdin.on("data",onInput);process.once("exit",()=>terminal.wheel(false));
 // Shows drafts saved earlier on the New issues button. Opening the view reports problems.

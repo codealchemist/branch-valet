@@ -306,6 +306,8 @@ In the issue label picker, toggle with **Space** or **Enter**, press **a** to ap
 
 ## Agent configuration
 
+Each agent has its own folder with everything that is particular to it. Claude, Codex and Copilot come with BranchValet, and `branch-valet setup` lets you choose which ones you use. An agent that arrives with an update stays off until you choose it. See [how to add an agent](docs/adding-an-agent.md).
+
 **Settings.** Nothing needs to be configured. A repository can [share labels, models and limits](docs/settings.md#shared-settings) with everyone who works on it, and your [personal settings](docs/settings.md#personal-settings) change the rest on this computer. `branch-valet setup` changes which agents you use.
 
 **Models.** Every turn runs with a fixed model and effort, in three levels: light, standard and deep. Before new work starts, Claude Opus reads the issue and chooses its agent and level, unless you set those labels. This is **Agent Routing**, the first step of the flow (**f**), which shows the agent, level, model and effort. See [model levels](docs/labels.md#model-levels). `branch-valet routing` shows what it chose and how the work went.

@@ -1,6 +1,7 @@
 // Agent work for new issues. Each agent sees a disposable copy of the
 // default branch, prepared by the host, and has no GitHub access.
 import {randomUUID} from 'node:crypto';
+import {adapters,agentKey} from './agent-adapters.mjs';
 import {gitTransport} from './git-transport.mjs';
 import {container,control,interactive,status} from './pr-runtime.mjs';
 import {consult,docker} from './pr-workers.mjs';
@@ -14,25 +15,10 @@ import {measured} from './usage.mjs';
 // One turn of a read-only session. session.resume continues an earlier turn.
 export function analysisArgs(provider,dir,{id,resume=false}){
   const start=['exec','-i','-w',dir,container(provider),'timeout','-k','5','900'];
-  if(provider==='claude')return [...start,...measured(withModel(['claude','-p','--tools','Read,Grep,Glob',resume?'--resume':'--session-id',id],provider))];
-  // Prints events. Only the session id, messages and errors leave the container.
-  return [...start,'bash','-c','set -o pipefail; $(command -v agent-usage) codex exec "$@" | grep -E \'"type":"(thread.started|agent_message|error|turn.failed)"\'','codex',
-    ...modelArgs(provider,turnModel(provider)),'--sandbox','read-only','-c','approval_policy="never"',...(resume?['resume','--json',id]:['--json']),'-'];
+  const adapter=adapters.get(provider);
+  const cmd=adapter.draft({id,resume,modelFlags:modelArgs(provider,turnModel(provider)),measure:measured});
+  return [...start,...cmd];
 }
-export function codexTurn(text){
-  let id,message='';
-  for(const line of String(text).split('\n')){
-    let event;
-    try{event=JSON.parse(line);}catch{continue;}
-    if(event?.type==='thread.started')id=event.thread_id;
-    if(event?.item?.type==='agent_message')message=event.item.text;
-  }
-  return {id,message};
-}
-const forget={
-  claude:'find /home/agent/.claude/projects -depth -name "$1*" -exec rm -rf {} +',
-  codex:'codex delete "$1" --force'
-};
 // Fixed reader: no links, no pipes, bounded size. The agent controls the file.
 const reader=`
 const fs=require('node:fs'),c=fs.constants;
@@ -55,7 +41,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
       await start(provider);now=await state(provider);
     }
     if(now.auth===null)throw Error(noAnswer(provider));
-    if(!now.auth)throw Error('Sign in to '+provider+' first: press Esc for the issue list, then '+(provider==='claude'?'c':'C')+' and 6.');
+    if(!now.auth)throw Error('Sign in to '+provider+' first: press Esc for the issue list, then '+agentKey(provider)+' and 6.');
   }
   return {
     // Lists the work in a file. The agent gets the text only, not the code.
@@ -71,7 +57,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
       let id=null;
       async function close(){
         const old=id;id=null;
-        if(old)await run(['exec',container(provider),'sh','-c',forget[provider],'forget',old],'',20000).catch(()=>{});
+        if(old)await run(['exec',container(provider),'sh','-c',adapters.get(provider).forget,'forget',old],'',20000).catch(()=>{});
       }
       return {
         close,
@@ -84,11 +70,12 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
           const next=Boolean(id);
           return schedule('draft',{container:container(provider),label:repo+' issue draft',work:'draft',signal,onWait:reason=>onStage('Waiting · '+reason)},async job=>{
             onStage(next?'Next item, same session':'Reading the code');
-            if(!next&&provider==='claude')id=randomUUID();
+            if(!next&&!adapters.get(provider).parseDraftTurn)id=randomUUID();
             try{
               const text=await run(agentExec(analysisArgs(provider,dir,{id,resume:next}),job.id),analysisPrompt({repo,...input,next}),920000);
-              if(provider==='claude')return parseDraft(text);
-              const turn=codexTurn(text);
+              const parse=adapters.get(provider).parseDraftTurn;
+              if(!parse)return parseDraft(text);
+              const turn=parse(text);
               id=turn.id||id;
               return parseDraft(turn.message);
             }catch(error){await close();throw error;} // The next item starts a new session.
@@ -109,8 +96,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
         const before=JSON.stringify({todo:item.text,...draft},null,2);
         await run(['exec','-i',name,'sh','-c','cat > "$1"','write',file],before,30000);
         const prompt=discussionPrompt({repo,item,dir});
-        const cli=provider==='claude'?['claude','--dangerously-skip-permissions','--',prompt]:
-          ['codex','--sandbox','workspace-write','--ask-for-approval','never','-c','sandbox_workspace_write.writable_roots='+JSON.stringify([dir]),prompt];
+        const adapter=adapters.get(provider),cli=(adapter.draftEdit||adapter.edit)(prompt,dir);
         await schedule('draft',{container:name,label:repo+' draft discussion',work:'discussion',onWait:reason=>say('Waiting for resources: '+reason)},
           job=>launch('docker',agentExec(['exec','-it','-w',code,name,...withModel(cli,provider)],job.id))).catch(error=>{failure=error;});
         // Ctrl+C can end the agent with an error. Agreed changes still count.

@@ -1,3 +1,4 @@
+import {agentKey} from './agent-adapters.mjs';
 import {levelEnv} from './agent-models.mjs';
 import {createInterface} from 'node:readline';
 import {execFile,spawn} from 'node:child_process';
@@ -29,7 +30,7 @@ export async function status(provider){
 }
 export async function ready(provider){
   const state=await status(provider);
-  const key=provider==='claude'?'c':'C';
+  const key=agentKey(provider);
   if(state.agent!=='running'||state.proxy!=='running')throw Error('Press '+key+' then 1 to start '+provider+' and its proxy.');
   if(state.other)throw Error('The '+provider+' container belongs to '+state.other+'. Press '+key+' then 1 to start a clean one.');
   if(state.outdated)throw Error('Restart the outdated '+provider+' container first.');
@@ -45,9 +46,7 @@ export function interactive(file,args,env=process.env){
 }
 export async function login(provider){
   container(provider);
-  await interactive(script('setup-'+provider+'-auth'),[]);
-  // Codex setup provisions a dedicated auth volume. Attach it on first use.
-  if(provider==='codex')await runtime('start',provider);
+  await interactive(script('sign-in'),[provider]);
   await ready(provider);
 }
 export async function control(provider,action){
@@ -82,7 +81,7 @@ export async function usage(targets, run=exec) {
   for(const line of stdout.split('\n')){
     const [name,cpu,memory]=line.split('|');
     if(targets===null){
-      if(!valid(name)&&!/^branch-valet-(proxy-(claude|codex)|blender)$/.test(name))continue;
+      if(!valid(name)&&name!=='branch-valet-blender'&&!local.some(id=>name==='branch-valet-proxy-'+id))continue;
     }else if(!names.includes(name))continue;
     const ram=memory?.split('/')[0].trim();
     if(!/^\d+(\.\d+)?%$/.test(cpu)||!/^\d+(\.\d+)?\s*[KMGT]?i?B$/i.test(ram))continue;

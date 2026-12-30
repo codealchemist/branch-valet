@@ -3,19 +3,19 @@
 import {execFileSync} from 'node:child_process';
 import {realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {adapters} from './agent-adapters.mjs';
 import {registry,alive} from './resource-registry.mjs';
 
-// Services that outlive their session and do no work on their own. Codex starts
-// a background server and its updater. A session using them has its own process.
-export function background(args){
-  const [file='',...rest]=args;
-  if(args.join('\0')==='/usr/bin/python3\0-I\0/opt/dispatcher/blender-relay.py')return true;
-  return /^\/home\/agent\/\.codex\/packages\/app-server-daemon\/releases\/[^/]+\/bin\/codex$/.test(file)&&rest[0]==='app-server'&&
-    (rest.includes('--managed-daemon')||(rest[1]==='daemon'&&rest[2]==='pid-update-loop'));
-}
+// Services that outlive their session and do no work on their own, such as the one of
+// Blender and those that an adapter names. A session using them has its own process.
+const services=[...adapters.values()].map(adapter=>adapter.background).filter(Boolean);
+const relay=(...args)=>args.join('\0')==='/usr/bin/python3\0-I\0/opt/dispatcher/blender-relay.py';
+export const background=args=>[relay,...services].some(service=>service(...args));
+// The same as a program text, for the container.
+export const backgroundSource='(args=>['+[relay,...services].map(service=>'('+service+')').join(',')+'].some(service=>service(...args)))';
 // Runs inside the container. Only program names leave it, never arguments.
 const scan=`
-const fs=require('node:fs'),background=${background};
+const fs=require('node:fs'),background=${backgroundSource};
 const uptime=Number(fs.readFileSync('/proc/uptime','utf8').split(' ')[0]),found=[];
 for(const pid of fs.readdirSync('/proc')){
   if(!/^\\d+$/.test(pid)||+pid===1||+pid===process.pid)continue;

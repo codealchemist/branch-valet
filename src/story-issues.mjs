@@ -8,6 +8,7 @@ import {epicIssue,storyIssue} from './bmad-stories.mjs';
 import {isType} from './change-types.mjs';
 import {textPrivacy} from './git-transport.mjs';
 import {createIssue} from './new-issues.mjs';
+import {providers} from './agent-adapters.mjs';
 import {pendingDecision} from './outbox.mjs';
 import {clean} from './pr-model.mjs';
 import {api} from './release.mjs';
@@ -173,7 +174,7 @@ export function storyConsole({repo,planning,ask=api,plan=()=>readPlan({repo,plan
         const parent=epic&&{post:epicIssue(epic,{repo,commit:found.commit}),known:epicFor([...epics,...found.issues],epic)},stone=links&&found.kind==='initiative'?found.title:'';
         const more=[...(parent&&!parent.known&&by.names.types.epic?[['Epic title',parent.post.title],['Epic text',parent.post.body]]:[]),...(stone&&by.names.milestones?[['Milestone title',stone]]:[])].map(([place,text])=>({place,scope:'github:issues',text}));
         const result=await check({cleared:cleared.get(number)||[],texts:[...more,{place:'Issue title',scope:'github:issues',text:row.post.title},{place:'Issue text',scope:'github:issues',text:row.post.body}]});
-        if(result.items.length){held.set(number,{mark:row.mark,type:types[number],title:row.title,problems:result.problems,store:pendingDecision(result.items,'claude')});stopped.push(number);continue;}
+        if(result.items.length){held.set(number,{mark:row.mark,type:types[number],title:row.title,problems:result.problems,store:pendingDecision(result.items,providers[0])});stopped.push(number);continue;}
         const all={...found,rows:rowsNow(found),issues:[...epics,...found.issues]},gone=links&&row.blockers.find(name=>unborn(name,all));
         if(gone)throw Error(said(gone));
         const before=links?row.blockers.map(name=>(/^epic /.test(name)?epicFor(all.issues,all.epics.find(item=>'epic '+item.epic===name)):all.rows.find(item=>item.number===name)?.issue)?.number).filter(Boolean):[];

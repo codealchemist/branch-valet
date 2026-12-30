@@ -5,6 +5,7 @@ import wrapAnsi from 'wrap-ansi';
 import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,actionLines,agentRow,containerLabel,listHelp,nextRow,scrollHelp} from './dashboard.mjs';
 import {duration,flowLines,nowLine} from './flow.mjs';
 import {markdown} from './markdown.mjs';
+import {providers} from './agent-adapters.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {RELEASE_STEPS,api} from './release.mjs';
 import {RELEASE_BRANCH,chosenIn,compareVersions,listedIn,plainVersion} from './release-plan.mjs';
@@ -297,7 +298,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     // Above the steps, because it is for you to decide and the steps fill a normal screen.
     for(const item of wanted)out.push(...wrap('PR #'+item.number+' needs the label type:'+typeOfPull(item)+' from you',width).map(line=>color(line,'1;35')),
       ...wrap('A review asks for it, but '+one(item.why)+' decides, and no agent changes that. T changes it to type:'+typeOfPull(item)+'. In the menu, type '+item.now+' leaves it as it is.',width),fitWidth(one(item.title),width),'');
-    if(none.length)out.push(color('No type: '+none.map(pr=>'#'+pr.number+' ('+typeOfPull(pr)+'?)').join(', '),'1;33'),...wrap('The changelog has '+(none.length===1?'it':'them')+' where '+providerName(state.writer||state.agent||'claude')+' proposes. T confirms or changes that.',width),
+    if(none.length)out.push(color('No type: '+none.map(pr=>'#'+pr.number+' ('+typeOfPull(pr)+'?)').join(', '),'1;33'),...wrap('The changelog has '+(none.length===1?'it':'them')+' where '+providerName(state.writer||state.agent||providers[0])+' proposes. T confirms or changes that.',width),
       ...none.map(pr=>fitWidth('#'+String(pr.number).padEnd(6)+typeOfPull(pr).padEnd(9)+[one(pr.title),one(pr.reason)].filter(Boolean).join(' · '),width)),'');
     out.push(...flowLines(steps,{width}));
     // Who took over, and why.

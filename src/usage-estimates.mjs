@@ -1,8 +1,9 @@
 // What each run used of the windows of its account, worked out from the saved records.
+import {agentIds} from './agent-adapters.mjs';
 import {records,share,windowKey} from './usage.mjs';
 
 const DAY=86400000,LATE=5*60000;
-export const AGENTS=['claude','codex','copilot'];
+export const AGENTS=agentIds;
 // window: its minutes, or month.
 export const windowName=window=>window==='month'?'month':window===300?'5 hours':window===10080?'week':window%1440?Math.round(window/60)+' hours':window/1440+' days';
 // "~2.5%", or "~120 credits" for Copilot.

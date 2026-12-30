@@ -15,7 +15,7 @@ export function reviewMarkdown(pr,comments){
   const reviews=(pr.reviews||[]).filter(review=>review.state!=='PENDING'&&(review.body?.trim()||review.state!=='COMMENTED'));
   for(const review of reviews.toReversed()){
     // Reviews from either console start with "**Claude review · APPROVE** · commit".
-    const own=/^\*\*(\w+) review · (\w+)\*\*[^\n]*\n*/.exec(review.body||'');
+    const own=/^\*\*([\w-]+) review · (\w+)\*\*[^\n]*\n*/.exec(review.body||'');
     out.push('## '+(own?own[1]:'@'+line(review.author?.login||'?'))+' · '+(verdicts[own?.[2]||review.state]||line(review.state)),
       at(review.commit?.oid)+when(review.submittedAt),
       clean(own?review.body.slice(own[0].length):review.body).trim());

@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Run Claude Code or Codex for one unattended turn and note what it used.
+"""Run the tool of an agent for one unattended turn and note what it used.
 
-agent-usage claude|codex ARGS... prints the same text as the tool alone. The tokens
-and the usage limits that the tool reports go to a file named after the turn, which
-BranchValet reads afterwards. A problem with the measuring never stops the turn.
-Checked with Claude Code 2.1.358 and Codex 0.180.0.
+agent-usage TOOL ARGS... prints the same text as the tool alone. The tokens and the
+usage limits that the tool reports go to a file named after the turn, which BranchValet
+reads afterwards. A problem with the measuring never stops the turn. usage.py in the
+adapter of the tool reads what it prints: command is the command to run, line(text) gets
+each line, and end() says whether the count is complete.
 """
-import json, os, re, signal, subprocess, sys, time
-from datetime import datetime
+import importlib.util, json, os, re, signal, subprocess, sys, time, types
 from pathlib import Path
 
 args = sys.argv[1:]
 tool = args[0]
 lease = os.environ.get('DISPATCH_LEASE', '')
-if not re.fullmatch(r'[\w-]+', lease): os.execvp(tool, args)
+# Nothing is written next to the adapters.
+sys.dont_write_bytecode = True
 
 now = lambda: int(time.time() * 1000)
 note = {'agent': tool, 'started': now(), 'models': {}, 'readings': []}
@@ -28,96 +29,20 @@ def add(model, **values):
     total = note['models'].setdefault(model, dict.fromkeys(KEYS, 0))
     for key, value in values.items(): total[key] = total.get(key, 0) + (value or 0)
 
-class Claude:
-    """Asks for events and prints the answer in the format that was asked for."""
-    def __init__(self):
-        at = args.index('--output-format') if '--output-format' in args else None
-        self.json = at is not None and args[at + 1] == 'json'
-        self.command = (args[:at] + args[at + 2:] if at is not None else args)[:]
-        self.command[1:1] = ['--output-format', 'stream-json', '--verbose']
-        self.steps, self.done = {}, False
-    def line(self, text):
-        event = json.loads(text)
-        kind = event.get('type')
-        if kind == 'result':
-            answer = text.strip() if self.json else event.get('result') or '\n'.join(map(str, event.get('errors') or []))
-            if answer: print(answer, flush=True)
-            self.used(event)
-        elif kind == 'assistant':
-            message = event['message']
-            self.steps[message['id']] = (message.get('model'), message.get('usage') or {})
-        elif kind == 'rate_limit_event':
-            windows = event['rate_limit_info'].get('unifiedWindows') or {}
-            reading(now(), [{'minutes': minutes, 'usedPercent': round(windows[name]['utilization'] * 100, 1), 'resetsAt': windows[name]['resetsAt'] * 1000}
-                for name, minutes in (('five_hour', 300), ('seven_day', 10080)) if name in windows])
-    def used(self, event):
-        # The totals of a resumed session include its earlier turns.
-        for model, use in (event.get('model_usage_since_last_result') or {}).items():
-            add(model, input=use.get('inputTokens'), cacheRead=use.get('cacheReadInputTokens'), cacheWrite=use.get('cacheCreationInputTokens'),
-                output=use.get('outputTokens'), usd=use.get('costUSD'))
-            self.done = True
-    def end(self):
-        if self.done: return True
-        # Without a result there is no count of what it wrote.
-        for model, use in self.steps.values():
-            if model != '<synthetic>':
-                add(model, input=use.get('input_tokens'), cacheRead=use.get('cache_read_input_tokens'), cacheWrite=use.get('cache_creation_input_tokens'))
-        return False
+def reader_of(name):
+    """The adapter of the tool says how to read it. Without one, the turn runs unmeasured."""
+    if not re.fullmatch(r'[a-z][a-z0-9-]*', name): return None
+    for folder in (Path('/opt/agent-guides/adapters'), Path(__file__).resolve().parent.parent / 'agents/adapters'):
+        file = folder / name / 'usage.py'
+        if file.is_file():
+            spec = importlib.util.spec_from_file_location('adapter_usage', file)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module.Reader(args, types.SimpleNamespace(now=now, note=note, reading=reading, add=add))
 
-class Codex:
-    """Codex counts the whole session. Its session file says where this turn began."""
-    def __init__(self):
-        self.raw, self.command = '--json' in args, args[:]
-        if not self.raw: self.command.insert(args.index('exec') + 1, '--json')
-        self.thread = self.total = None
-        self.answer, self.before, self.model = '', {}, ''
-        for i, value in enumerate(args):
-            if value.startswith('model='): self.model = value[6:].strip('"')
-    def line(self, text):
-        if self.raw: print(text, end='', flush=True)
-        try: event = json.loads(text)
-        except ValueError: return
-        kind = event.get('type')
-        if kind == 'thread.started':
-            self.thread = event['thread_id']
-            self.before, _ = self.counts()
-        elif kind == 'turn.completed': self.total = event.get('usage')
-        elif self.raw: return
-        elif kind == 'item.completed' and event['item'].get('type') == 'agent_message': self.answer = event['item']['text']
-        elif kind in ('error', 'turn.failed'):
-            print('ERROR: ' + str(event.get('message') or (event.get('error') or {}).get('message')), file=sys.stderr, flush=True)
-    def counts(self):
-        total, limits = {}, []
-        # A new session has its file only later, and an ephemeral one has none.
-        home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
-        path = self.thread and next((home / 'sessions').rglob('*' + self.thread + '.jsonl'), None)
-        if not path: return total, limits
-        with path.open(encoding='utf8') as file:
-            for text in file:
-                if '"token_count"' not in text: continue
-                try: item = json.loads(text)
-                except ValueError: continue
-                payload = item.get('payload') or {}
-                if payload.get('type') != 'token_count': continue
-                total = (payload.get('info') or {}).get('total_token_usage') or total
-                if payload.get('rate_limits'): limits.append((item['timestamp'], payload['rate_limits']))
-        return total, limits
-    def end(self):
-        if not self.raw and self.answer: print(self.answer, flush=True)
-        saved, limits = self.counts()
-        for stamp, limit in limits:
-            at = int(datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp() * 1000)
-            if at < note['started'] or limit.get('limit_id') not in (None, 'codex'): continue
-            reading(at, [{'minutes': window['window_minutes'], 'usedPercent': window['used_percent'], 'resetsAt': window['resets_at'] * 1000}
-                for window in (limit.get('primary'), limit.get('secondary')) if window and window.get('window_minutes') and window.get('resets_at')])
-        total = self.total or saved
-        if not total: return False
-        part = lambda key: total.get(key, 0) - (self.before.get(key, 0) if total.get('input_tokens', 0) >= self.before.get('input_tokens', 0) else 0)
-        cached, written = part('cached_input_tokens'), part('cache_write_input_tokens')
-        add(self.model or 'unknown', input=max(0, part('input_tokens') - cached - written), cacheRead=cached, cacheWrite=written, output=part('output_tokens'))
-        return bool(self.total)
-
-reader = Claude() if tool == 'claude' else Codex()
+try: reader = reader_of(tool) if re.fullmatch(r'[\w-]+', lease) else None
+except Exception: reader = None
+if reader is None: os.execvp(tool, args)
 child = subprocess.Popen(reader.command, stdout=subprocess.PIPE, text=True, encoding='utf8', errors='replace')
 for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP): signal.signal(name, lambda number, _: child.poll() is None and child.send_signal(number))
 for text in child.stdout:
