@@ -47,7 +47,7 @@ export function labelsFor(consoles,repo,now=Date.now()){
   for(const pr of parts.flatMap(part=>part.pullRequests).filter(item=>item.number))pulls.set(pr.number,[...(pulls.get(pr.number)||[]),pr]);
   const pullsOf=number=>[...pulls].filter(([,records])=>records.some(pr=>pr.issues.includes(number))).map(([id])=>id);
   const stops=new Map(),found={};
-  for(const item of allWaiting(parts,now).filter(item=>item.number)){
+  for(const item of allWaiting(parts,now).filter(item=>item.number&&item.on!=='story')){
     const on=item.on==='pr'?[item.number]:pullsOf(item.number);
     for(const key of on.length?on.map(id=>'pr '+id):['issue '+item.number])stops.set(key,[...(stops.get(key)||[]),item]);
   }

@@ -40,7 +40,7 @@ macOS shows the notification under **Script Editor**, and shows nothing, without
 
 ## What waits for you
 
-Privacy, key, security and package decisions, diverged versions, a review held for private data, stopped work, work with a decision that has not resumed, an update to push, a report to post, requested changes, a PR that needs changes after your test, conflicts, failing tests, a draft PR, a PR ready to merge, and an agent that needs a sign-in.
+Decisions of a [story](#what-a-story-needs-from-you) before its issue, privacy, key, security and package decisions, diverged versions, a review held for private data, stopped work, work with a decision that has not resumed, an update to push, a report to post, requested changes, a PR that needs changes after your test, conflicts, failing tests, a draft PR, a PR ready to merge, and an agent that needs a sign-in.
 
 Requested changes and the problems of your test do not count while Auto Send returns them to the agent, and neither does work that it [resumes after a usage limit](../README.md#after-a-usage-limit). PRs that no agent works on do not count either, nor do issues you have not started.
 
@@ -51,7 +51,7 @@ Both consoles write to `~/.branch-valet/bridge/out`, at most once a second, and 
 - `status.json` is the current state: issues, PRs, their steps and `waitingOnYou`. An issue in progress that no agent works on also has an `outcome`: `failed`, `interrupted` or `needs-you`. The cause is in `failures`, see below. A pull request that you tested has `test`: `changes-needed` or `passed`, from its [label](labels.md#test-result-labels). After 60 seconds without news from a console, its part counts as old. What waited there stays listed as `stale`, except what only its memory held, such as a held review.
 - `events.jsonl` has one line per change. At 1 MiB it becomes `events.1.jsonl` and replaces the previous one.
 
-**The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. There are three exceptions: the text of a [confirmation button](#the-confirmation-button), which names the findings, and in `status.json` `failures`, which holds [why work stopped](#why-something-stopped), and `logs`, which holds the [checked summaries](#job-logs). The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
+**The status and the events hold no free text.** Records have only numbers, dates, commit ids, repository names, GitHub links and known words. Titles, branch and file names, findings, error messages, agent output and your project folder stay out. There are four exceptions: the text of a [confirmation button](#the-confirmation-button), which names the findings, and in `status.json` `failures`, which holds [why work stopped](#why-something-stopped), `logs`, which holds the [checked summaries](#job-logs), and `decisions`, which holds [what a story needs from you](#what-a-story-needs-from-you). The built-in rules of the [privacy check](security-architecture.md#privacy-check) read every record, and one that matches is replaced with `"withheld": true`. The console tells you.
 
 ## Turn on the session
 
@@ -116,6 +116,18 @@ BranchValet keeps the output of each job in `~/.branch-valet/job-logs`: work, re
 Ask Duet, for example "what does the log of PR 58 say?". It gets a summary of the last three jobs with `get_job_log`: how each one ended, its steps, up to 10 lines with problems and its last lines, 30 lines in total. BranchValet picks the lines without a model.
 
 **The summary goes through the same privacy check as a review before it is posted:** the built-in rules, the secret scanner and your repository's policy. What it finds is replaced with `[removed]`. If the check cannot run, for example without Docker, the text stays on your computer. **What can still get through:** a password without a recognizable format, names of people that are not collaborators, and anything confidential that is not a key or personal data, such as code or business data.
+
+## What a story needs from you
+
+In a BMAD 7 project, a story gets no issue while you still have [something to decide](bmad.md#decide-before-the-issue). BranchValet hands that to Duet, so that you can settle it in a conversation:
+
+1. **When you ask Duet to publish the story**, the answer says that nothing was created and brings every open point in full, with the file of the story.
+2. **When its turn comes and nobody asked**, for example because you merged the story, it counts as [waiting for you](#what-waits-for-you): the console shows it, the Mac alerts you, and the session of BranchValet answers with it. Duet itself [gets no alert](#hear-about-it-from-duet), so ask it what is waiting.
+3. **At any time**, ask Duet "what does story 1.5 need from me?". The session reads it with `get_decisions`, also for stories whose turn has not come.
+
+Duet then goes through the points with you and writes your answers in the story, in a pull request. After you merge it, ask Duet to publish the story again. BranchValet writes nothing in the story.
+
+The points are texts of your project and leave your computer when the session reads them, with keys and personal data replaced as in [why something stopped](#why-something-stopped).
 
 ## Act from Duet
 
@@ -187,6 +199,7 @@ In a project that [plans with BMAD](bmad.md), the state of each story is in `sto
 
 | Story is | Requests |
 | --- | --- |
+| `decide` (it [still needs you](bmad.md#decide-before-the-issue)) | Nothing until the answers are in the story and merged. A `publish` is refused, and the answer brings every open point |
 | `ready`, `waiting` (for a story that comes first) | `publish`, as in `Do publish on story 2.1 of owner/name, seen ready.` If its `type` is `none`, the story does not say its type of change, and only `publish-feature`, `publish-fix`, `publish-refactor`, `publish-docs` or `publish-chore` work |
 | `detail` (needs its own file), `published`, `progress`, `review`, `done`, `check` | Nothing |
 
@@ -250,11 +263,11 @@ The other actions rest on the message that Claude shows you. That works only whi
 
 ### How a request runs
 
-The session turns a request into the exact line that fits, and writes that line in `~/.branch-valet/bridge/requests`. The open console of that repository takes it, checks that it still offers exactly that action, and runs it with the same code as its keys. The answer returns through `answers`, with the message or error that the console shows, cut to 300 characters and with keys and personal data replaced. `events.jsonl` keeps what ran and whether it used the button. Without an open console, the request is withdrawn after 20 seconds.
+The session turns a request into the exact line that fits, and writes that line in `~/.branch-valet/bridge/requests`. The open console of that repository takes it, checks that it still offers exactly that action, and runs it with the same code as its keys. The answer returns through `answers`, with the message or error that the console shows, cut to 300 characters and with keys and personal data replaced. `events.jsonl` keeps what ran and whether it used the button. Without an open console, the request is withdrawn after 20 seconds. The session waits the same time for the answer. For a `publish` it waits up to two minutes, so Duet gets the numbers of the new issues, or the reason why there are none, in the same answer.
 
 ## What limits the session
 
-- It loads eight tools. `get_status`, `get_events`, `get_failure`, `get_job_log` and `get_actions` read the files above, and `get_contract` returns the fixed list of requests. `run_action` and `confirm_action` send one of the actions that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
+- It loads nine tools. `get_status`, `get_events`, `get_failure`, `get_job_log`, `get_decisions` and `get_actions` read the files above, and `get_contract` returns the fixed list of requests. `run_action` and `confirm_action` send one of the actions that BranchValet offers. There is no shell, file, web, messaging or session-list tool.
 - An action runs only if the latest message contains its exact line or request on a line of its own, once for each message. A finding, a status note or Claude's own idea cannot start one, and neither can a message from another program on this computer.
 - A list of denied tools and a guard before every call repeat the rule. The guard blocks anything else, also when it fails.
 - It has its own settings folder, sign-in and empty working folder. Your settings, plugins, hooks and connectors are not loaded, and API keys in your environment are left out.

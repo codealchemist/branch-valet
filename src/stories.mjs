@@ -13,6 +13,8 @@ import {requireMigrated} from './migrate.mjs';
 import {clean} from './pr-model.mjs';
 import {SHARED_FILE,settings} from './settings.mjs';
 import {storyLabels} from './story-labels.mjs';
+import {personOpen,personSteps} from './story-person.mjs';
+import {statuses} from './status-labels.mjs';
 import {stateRoot} from './state-root.mjs';
 
 const exec=promisify(execFile);
@@ -79,7 +81,9 @@ export async function planOf({paths,read},planning){
 }
 
 const count=(n,one,many=one+'s')=>n+' '+(n===1?one:many);
+const undecided=story=>statuses.bmad&&['ready','waiting'].includes(story.state)?personOpen(personSteps(story),story.hitl):'';
 export function stateText(story){
+  if(undecided(story))return 'decide first';
   return (story.hitl&&['ready','waiting'].includes(story.state)?'for a person, ':'')+{detail:'needs detail: '+(story.tree?'without an approved file of its own':'only in the epics, without its own file'),ready:'ready',waiting:'ready, waits for story '+story.after,
     progress:'in progress',review:'in review',done:'done',check:'check it: '+story.problem}[story.state];
 }
@@ -88,6 +92,7 @@ const where=(commit,pull)=>pull?'pull request #'+pull+' (not merged)':'the defau
 function advice({plan,planning}){
   if(planning?.method==='none')return ['This project chose not to plan with BMAD, in '+SHARED_FILE+'.'];
   if(planning)return [];
+  if(plan.tree&&statuses.bmad)return [];
   if(plan.tree)return ['','To see the stories in the Issues console too, add this to '+SHARED_FILE+':',JSON.stringify({planning:{method:'bmad',...(plan.root?{epics:plan.root}:{})}})];
   const example={planning:{method:'bmad',...(plan.epics.length===1?{epics:plan.epics[0]}:{}),...(plan.stories?{stories:plan.stories}:{})}};
   return plan.epics.length||plan.files.length?['','The project does not say that it plans with BMAD, so these places were guessed. To set them, add this to '+SHARED_FILE+':',JSON.stringify(example)]:[];
@@ -123,7 +128,7 @@ export function issueText({repo,commit,pull,epics},number){
   if(!story)throw Error('There is no story '+number+' in '+where(commit,pull)+'.');
   const {title,body,problem}=storyIssue(story,{repo,commit,epic:epic.title});
   const rule='-'.repeat(60),labels=storyLabels({...story,type:story.change,...(problem?{state:'check'}:{})}).join(', ')||'none for now';
-  return ['Story '+number+' from '+where(commit,pull)+': '+stateText(story),...(problem?['! '+problem]:[]),
+  return ['Story '+number+' from '+where(commit,pull)+': '+stateText(story),...(problem?['! '+problem]:[]),...(undecided(story)?['! '+undecided(story)]:[]),
     'Title:  '+title,'Labels: '+labels,'Length: '+body.length.toLocaleString('en-US')+' characters',
     ...(story.change?[]:['It does not say its type of change, so you choose it when you create the issue.']),
     ...(story.after?['Once story '+story.after+' has an issue, the text ends with "Depends on #" and its number.']:[]),

@@ -24,6 +24,7 @@ The stories come from GitHub: the default branch, or the pull request that you n
 | State | Meaning |
 | --- | --- |
 | needs detail | The story has no file of its own, or in BMAD 7 the file is not approved. Create it with `gds-create-story` or `bmad-create-story`, or in BMAD 7 with `bmad-agent-po` |
+| decide first | Only in BMAD 7. The story [still needs you](#decide-before-the-issue) |
 | ready | It has its own file with `Status: ready-for-dev`, or `refined: true` in BMAD 7, and what comes before it is done |
 | ready, waits for story 2.1 | In BMAD 6, an earlier story of the same epic is not done yet. In BMAD 7, only what the story or its epic names under `after` counts |
 | in progress, in review, done | What the story's file, its result file in BMAD 7 or `sprint-status.yaml` says |
@@ -31,7 +32,7 @@ The stories come from GitHub: the default branch, or the pull request that you n
 
 ## Create the issues
 
-The project has to [say that it plans with BMAD](#say-where-the-plan-is). The Issues console then has a fourth view, **Stories**, on **4**. It lists the stories of the default branch by epic, with their state and their issue, and shows the exact text below. It reads GitHub again every 5 minutes, and with **r**.
+A BMAD 6 project has to [say that it plans with BMAD](#say-where-the-plan-is). With [BMAD 7](#issues-of-a-bmad-7-project) that is not necessary. The Issues console then has a fourth view, **Stories**, on **4**. It lists the stories of the default branch by epic, with their state and their issue, and shows the exact text below. It reads GitHub again every 5 minutes, and with **r**.
 
 | Key | What it does |
 | --- | --- |
@@ -62,7 +63,7 @@ A repository counts as BMAD 7 when its default branch has the developer agent (`
 | Story, bug or spike | A sub-issue of its epic, with `story`, `bug` or `spike` |
 | Initiative | A milestone on the epic and its stories |
 | `after` | "Blocked by" on the issue |
-| `hitl: true` | `hitl`. It gets no `status:ready`, so no agent starts. If you add that label and press **w**, the console asks you once more |
+| `hitl: true` | `hitl`. The story says [what the person does](#decide-before-the-issue). It gets no `status:ready`, so no agent starts. If you add that label and press **w**, the console asks you once more |
 | `risk` | `risk:low`, `risk:medium` or `risk:high`. Agent Routing reads it |
 | Status | `backlog`, `in-progress` and `review`. A closed issue is done, and one closed as not planned is dropped. See [the labels](labels.md#labels-of-a-bmad-7-project) |
 
@@ -71,6 +72,44 @@ A repository counts as BMAD 7 when its default branch has the developer agent (`
 - **The status comes last.** If the connection fails halfway, the issue has no status, so nothing starts on it. The story shows "Issue not finished", and **p** completes it.
 
 **Only one of the two creates the issues.** BranchValet does when BMAD keeps its tickets as files, which is the default (`store = "repo"`). If `_bmad/custom/ticketing-store-config.toml` says `github`, Sofia does, and the Stories view only shows the issues that the files name in `tracker_id`. With another store, such as Jira, the stories have no issue here.
+
+## Decide before the issue
+
+In a BMAD 7 project, a story gets its issue only when everything that you must decide, approve or do before the build is settled. After that nobody asks you for it. Until then it shows "Decide first", with the open point in full.
+
+BranchValet reads these lines in the story:
+
+| Line | Meaning |
+| --- | --- |
+| `Unknown: ...` | A question without an answer. BMAD does not start on it either, and the story shows "Check it" |
+| `Person's step (before): ...` | Something that you approve or do first, such as a list of assets or an account. No issue yet |
+| `Person's step (after): ...` | Something that is only possible with the finished work, such as reading its report. It does not hold the issue back. You see it before you create the issue, and again in the issue |
+| `Decision: 2026-12-30, ...` | Your answer. It replaces the line that was open |
+
+What you approve goes in the line itself or in a list below it, not only as the name of a file:
+
+```
+- **Person's step (before):** approve the assets of the welcome screen:
+  - Nature Kit, by Kenney, CC0: grass, rocks and bushes
+  - Nunito, SIL Open Font License: labels
+```
+
+- **The checkpoints of `tickets.toml` count too.** With `plan_checkpoint = true`, the story waits for a line such as `Decision: 2026-12-30, plan checkpoint approved`. `done_checkpoint = true` is for you after the build.
+- **You answer while you plan**, for example in Claude Duet with Sofia (`bmad-agent-po`), and the answers go into the pull request with the story. If something is still open later, [BranchValet hands each point to Duet](duet-connection.md#what-a-story-needs-from-you), to settle it with you there. BranchValet does not change the story.
+- **Nobody has to remember it.** Creating issues always goes through this check, from the console and from Duet. It is plain code that reads these lines and flags, without an agent.
+- **It is checked again when the work starts.** An agent does not start on a story with an open `before` step or question, also when its issue was created in another way.
+- **A story with `hitl: true` must say what for.** If nothing is left for you, set `hitl: false`, and it starts like any other.
+- **Other sentences only give a warning.** When the text says something like "approved before the build" without such a line, you see it before you create the issue. This looks for English words and can miss some, so the lines above are what counts.
+
+To have Sofia always ask, add this to `_bmad/custom/bmad-agent-po.toml`:
+
+```toml
+[agent]
+persistent_facts = [
+  "Before you set refined: true on a story, ask the user every decision, approval and personal step it needs, one by one, and show in the chat exactly what is approved: the full list, text or picture, never only a file name. Write each answer in Notes as a dated Decision: line, and correct any document that still says it waits for approval.",
+  "What the user has not settled stays in the story as 'Person's step (before): ...' with the full content to approve, or as 'Unknown: ...' for an open question. What is only possible with the finished work is 'Person's step (after): ...'. Never leave an approval only in other sentences. Set hitl: true only while the story has a Person's step. When the user approved the plan of an entry with plan_checkpoint, write 'Decision: <date>, plan checkpoint approved' in the story.",
+]
+```
 
 ## Amelia builds the issues
 
@@ -96,7 +135,7 @@ To keep BMAD in the repository but build without Amelia and with BranchValet's o
 
 ## Say where the plan is
 
-The commands above look for the files by themselves. The view needs this setting. `branch-valet stories` prints the one for your project when it finds the files. Add it to `.branch-valet/config.json`, next to the other [shared settings](settings.md#shared-settings), and open the console again:
+The commands above look for the files by themselves, and in a BMAD 7 project the view does too. It needs this setting for BMAD 6, and for a project with several plans. `branch-valet stories` prints the one for your project when it finds the files. Add it to `.branch-valet/config.json`, next to the other [shared settings](settings.md#shared-settings), and open the console again:
 
 ```json
 {

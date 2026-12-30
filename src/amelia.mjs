@@ -7,6 +7,7 @@ import {frontmatter} from './bmad-tree.mjs';
 import {clean} from './pr-model.mjs';
 import {MARK} from './story-mark.mjs';
 import {planOf} from './stories.mjs';
+import {personSteps} from './story-person.mjs';
 import {hasRole} from './trust.mjs';
 
 const line=(value,limit=400)=>clean(String(value??'')).replace(/\s+/g,' ').trim().slice(0,limit);
@@ -33,6 +34,9 @@ export async function ameliaWork({issue,bmad,paths,read,planning}){
   if(!story.detailed||story.path.endsWith('.toml'))throw Error('Story '+story.number+' is not approved on the default branch. Approve it with BMAD (refined: true) and merge that.');
   if(story.status==='done')throw Error('Story '+story.number+' is already done in BMAD. Close the issue, or open the story again there.');
   if(story.problem)throw Error('Story '+story.number+' cannot be built yet. '+story.problem);
+  // Also for issues that were created in another way.
+  const [step]=personSteps({body:story.body}).before;
+  if(step&&['','draft','ready-for-dev'].includes(story.status))throw Error('Story '+story.number+' still needs you before it is built: '+line(step)+' Write the answer in the story as a Decision: line and merge that.');
   return {...work,story:story.number,path:story.path,result:story.path.replace(/\.md$/,'-result.md')};
 }
 

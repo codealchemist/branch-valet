@@ -17,7 +17,7 @@ import {wheelRows} from './wheel.mjs';
 
 const one=text=>clean(text||'').replace(/\s+/g,' ').trim();
 const pad=(text,cells)=>{const line=fitWidth(text,Math.max(0,cells-1));return line+' '.repeat(Math.max(0,cells-stringWidth(line)));};
-const TONE={detail:'90',ready:'36',waiting:'90',published:'33',progress:'33',review:'33',done:'32',check:'31'};
+const TONE={detail:'90',decide:'35',ready:'36',waiting:'90',published:'33',progress:'33',review:'33',done:'32',check:'31'};
 const web=path=>path.split('/').map(encodeURIComponent).join('/');
 
 // app: see storyConsole(). header() gives what headerLines() needs. auto() says whether Auto
@@ -135,10 +135,11 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
   const hint=row=>s.choosing?'What type of change is story '+untold().number+'? It decides the section of the changelog.':s.asking?'Press y to create them on GitHub, or Esc to go back.':!row?app.s.rows?'There are no stories yet.':'Reading the stories.':
     row.issue?'Press o to open the issue of this story.':row.can?'Press p to create the issue, or Space to select more stories first.':whyNot(row);
   const labels=(row,type)=>[...storyLabels(row,type),...(row.type||type?[]:['the type that you choose'])].join(', ')+(storyLabels(row,type).includes('status:ready')?row.state==='waiting'?'. It waits on GitHub until what comes first is closed':'':'. No status:ready, because '+(row.hitl?'it is for a person':row.after?'story '+row.after+' comes first':'it is not ready'));
+  const later=row=>[...(row.later||[]).map(text=>'For you after the build: '+text),...(row.issue?[]:row.asks||[]).map(text=>'! This may still ask for you. If it is settled, go on: '+text)];
   function question(width){
     const typed=new Map(s.asking.map(({number,type})=>[number,type])),list=s.asking.map(({number})=>rows().find(row=>row.number===number)).filter(Boolean),start=list.filter(row=>row.state==='ready'&&!row.hitl);
     return [...wrap('The text is copied from the stories as it is. This creates on GitHub:',width),'',
-      ...list.flatMap(row=>[...wrap(row.number+'  '+row.title,width),color(fitWidth('     Labels: '+labels(row,typed.get(row.number)),width),'90')]),'',
+      ...list.flatMap(row=>[...wrap(row.number+'  '+row.title,width),color(fitWidth('     Labels: '+labels(row,typed.get(row.number)),width),'90'),...later(row).flatMap(text=>wrap('     '+text,width))]),'',
       ...(app.also(list).length?[...app.also(list).flatMap(text=>wrap('+  '+text,width)),'']:[]),
       ...(start.length?wrap(auto()?'Auto Send is on, so an agent starts on '+(start.length===1?'story '+start[0].number:start.length+' stories')+' by itself.':'Auto Send is off, so nothing starts until you press w in Issues.',width):[]),
       ...wrap('Private data is checked first, and a finding holds back that issue.',width)];
@@ -154,7 +155,8 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
       if(!app.s.rows)return wrap(app.s.error?'The stories could not be read. r tries again.':'Reading the stories from GitHub…',width);
       return wrap(app.s.plan?.tree&&app.s.problems.length?app.s.problems.join(' '):'The default branch has no written stories. Create them with BMAD and merge them. Then they appear here.',width);
     }
-    const notes=[row.path,row.why||'',row.changed?'The story and issue #'+row.issue.number+' have a different text. BranchValet does not change the issue.':'',
+    const notes=[row.path,row.why||'',row.open?'Decide it with BMAD (bmad-agent-po). The answer replaces that line in the story, as a line that starts with Decision:. Once that is merged, the issue can be created.':'',
+      ...later(row),row.changed?'The story and issue #'+row.issue.number+' have a different text. BranchValet does not change the issue.':'',
       row.next?'Its turn has come. Add status:ready to issue #'+row.issue.number+' with l in Issues.':'',
       app.held.has(row.number)?'Private data was found, so no issue was created. U decides.':'',
       row.can?'Labels: '+labels(row):''].filter(Boolean);

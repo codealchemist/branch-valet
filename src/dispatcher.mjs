@@ -317,7 +317,8 @@ function openReleases(){
  return releaseScreen.app.refresh();
 }
 // The stories of a project that plans with BMAD. The other projects never see them.
-const planned=()=>settings.planning?.method==="bmad";
+// BMAD 7 on the default branch says it by itself. BMAD 6 needs the setting.
+const planned=()=>settings.planning?settings.planning.method==="bmad":Boolean(statuses.bmad);
 let stories,storyScreen;
 // They change with a merge, and reading them takes a few requests.
 const STORIES_EVERY=300000;
@@ -337,7 +338,7 @@ function storyOffers(){
  const app=storyApp(),blocked=app.s.busy?"Issues are being created":"",next=app.next();
  const untold=rows=>rows.filter(row=>!row.type),noType=rows=>"Story "+rows.map(row=>row.number).join(", ")+(rows.length===1?" does":" do")+" not say the type of change. Ask the owner which one it is, then send publish-feature, publish-fix, publish-refactor, publish-docs or publish-chore for "+(rows.length===1?"it":"each one");
  const offer=(rows,item,why="")=>({...item,state:rows.map(row=>row.mark),blocked:blocked||why.replace(/\.$/,""),
-  details:["Create on GitHub, in "+s.repo+", with the text of each story as it is:","",...rows.map(row=>"Story "+row.number+": "+masked(row.title)+" ("+[...storyLabels(row,item.type),...(row.state==="ready"||statuses.bmad?[]:["without status:ready, because story "+row.after+" comes first"])].join(", ")+")"),...app.also(rows).map(text=>"+ "+masked(text)),"",
+  details:["Create on GitHub, in "+s.repo+", with the text of each story as it is:","",...rows.map(row=>"Story "+row.number+": "+masked(row.title)+" ("+[...storyLabels(row,item.type),...(row.state==="ready"||statuses.bmad?[]:["without status:ready, because story "+row.after+" comes first"])].join(", ")+")"),...rows.flatMap(row=>[...(row.later||[]).map(text=>"For the owner after the build of story "+row.number+": "+masked(text)),...(row.asks||[]).map(text=>"May still ask for the owner, in story "+row.number+": "+masked(text))]),...app.also(rows).map(text=>"+ "+masked(text)),...(item.stories?app.rows().filter(row=>row.due).map(row=>"Left out, because it still needs the owner: story "+row.number):[]),"",
    ...(rows.some(row=>row.state==="ready"&&!row.hitl)?[autoOn()?"Auto Send is on, so agents start on what has status:ready.":"Auto Send is off, so nothing starts by itself."]:[]),"Private data is checked first, and a finding holds back that issue."].join("\n"),
   run:async()=>msg(app.said(await app.publish(rows.map(row=>row.number),Object.fromEntries(rows.map(row=>[row.number,row.mark])),Object.fromEntries(rows.map(row=>[row.number,item.type])))),15000)});
  return [...(next.length?[offer(next,{action:"publish-stories",stories:next.length},untold(next).length?noType(untold(next)):"")]:[]),

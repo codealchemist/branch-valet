@@ -208,10 +208,12 @@ function stories({number:epic,folder},data,files,problems){
       :status==='blocked'?'BMAD marked it as blocked'+(result?.own.blocked_reason?': '+oneLine(result.own.blocked_reason):'.')
       :['in-progress','in-review','built','done','dropped'].includes(status)?''
       :said.wrong?said.wrong
-      :open?'It has an open question: '+open:'';
+      :open?'It has an open question: '+open:'',question=detailed&&open&&problem.endsWith(open)?open:'';
+    // Only the list has these two. A person approves the plan before the build, or the result after it.
+    const planCheck=flag(entry.plan_checkpoint),doneCheck=flag(entry.done_checkpoint);
     const context=list(leaf?.own.context).map(path=>path.replace(/^\{project-root\}\//,''));
     const body=leaf?[leaf.body.replace(/^\s*#[ \t]+[^\n]*\n?/,'').replaceAll('{project-root}/','').trim(),...(context.length?['## Context\n\n'+context.map(path=>'- `'+path.replaceAll('`','')+'`').join('\n')]:[])].join('\n\n').trim():oneLine(entry.description);
-    return {number:epic+'.'+own,epic,title:oneLine(leaf?.own.title)||oneLine(entry.title)||name||'Story '+epic+'.'+own,path:leaf?.path||at+'/tickets.toml',body,detailed,status,problem,change:said.change,release:said.release,hitl,
+    return {number:epic+'.'+own,epic,title:oneLine(leaf?.own.title)||oneLine(entry.title)||name||'Story '+epic+'.'+own,path:leaf?.path||at+'/tickets.toml',body,detailed,status,problem,change:said.change,release:said.release,hitl,planCheck,doneCheck,question,
       kind:LEAVES.includes(leaf?.own.type||entry.type)?leaf?.own.type||entry.type:'story',risk:['low','medium','high'].includes(leaf?.own.risk||entry.risk)?leaf?.own.risk||entry.risk:'',tracker:oneLine(leaf?.own.tracker_id),
       before:list(leaf&&'after' in leaf.own?leaf.own.after:entry.after)};
   });

@@ -5,11 +5,11 @@
 import {appendFileSync,mkdirSync,readFileSync,renameSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {locked} from './resource-registry.mjs';
-import {allWaiting,changes,consolePart,describeAll,live,screen,withheld} from './bridge-state.mjs';
+import {allWaiting,changes,consolePart,describeAll,live,screen,storyDecisions,withheld} from './bridge-state.mjs';
 import {failures} from './failure.mjs';
 import {alertYou} from './alerts.mjs';
 import {labelSync} from './github-labels.mjs';
-import {actionFiles,actionRunner,published} from './duet-actions.mjs';
+import {actionFiles,actionRunner,outbound,published} from './duet-actions.mjs';
 import {stateRoot} from './state-root.mjs';
 
 export const bridgeRoot=()=>join(stateRoot(),'bridge');
@@ -81,7 +81,7 @@ export function startBridge({read,say=()=>{},changed=()=>{},alert=alertYou,files
     try{
       const input=read();
       if(!input)return;
-      const offered=actions(),part={...consolePart(input),...(input.capacity?{capacity:screen(input.capacity)}:{}),actions:offered.filter(item=>!item.derived).map(item=>screen(published(item))),failures:failures(input).map(item=>screen(JSON.parse(JSON.stringify(item)))),
+      const offered=actions(),part={...consolePart(input),...(input.capacity?{capacity:screen(input.capacity)}:{}),actions:offered.filter(item=>!item.derived).map(item=>screen(published(item))),...(input.stories?{decisions:storyDecisions(input.stories,outbound).map(item=>screen(item))}:{}),failures:failures(input).map(item=>screen(JSON.parse(JSON.stringify(item)))),
         logs:logs([...(input.issues||[]).map(item=>({on:'issue',number:item.number,running:item.running})),...(input.pulls||[]).map(item=>({on:'pr',number:item.pr.number,running:item.running}))]).map(item=>screen(item))},text=JSON.stringify(part);
       if(text!==last||now()-written>=HEARTBEAT){
         const result=await files.publishStatus(part,{startedAt,now:now()});

@@ -79,7 +79,7 @@ export const FITS={
     conflicts:['conflicts-push','conflicts-hold','send-back','review','test'],failed:['send-back','review','test'],'update-ready':['push','check-privacy','check-security'],'report-ready':['post-test-report','send-back','review','test'],decided:['continue'],
     privacy:FINDINGS,security:FINDINGS,packages:FINDINGS,'held-review':FINDINGS,diverged:['merge','theirs','ours'],working:[]},
   // Only in a project that plans with BMAD.
-  story:{ready:PUBLISH,waiting:PUBLISH,detail:[],published:[],progress:[],review:[],done:[],check:[]}
+  story:{ready:PUBLISH,waiting:PUBLISH,decide:[],detail:[],published:[],progress:[],review:[],done:[],check:[]}
 };
 const LABELS='Any state: add or remove priority:NAME, model:light, model:standard or model:deep, and type:feature, type:fix, type:refactor, type:docs or type:chore, add agent:NAME, and choose-type if "type" is none.';
 // The agreement in words, for Duet. It holds nothing about your work.
@@ -102,7 +102,7 @@ ${rows(FITS.pr)}
 For a story, in a project that plans with BMAD ("stories" in get_status), by state:
 ${rows(FITS.story)}
 The type of an issue gives the section of the changelog. choose-types lets an agent set it on every open issue without one.
-publish-stories creates the issues of the next ready story of every epic, and publish the one of a single story. A story whose "type" is none does not say its type of change: ask the owner which one it is and send publish-feature, publish-fix, publish-refactor, publish-docs or publish-chore. Do not guess it. BranchValet copies the text of the story. Do not create these issues in another way, because then they could be created twice.
+publish-stories creates the issues of the next ready story of every epic, and publish the one of a single story. A story whose "type" is none does not say its type of change: ask the owner which one it is and send publish-feature, publish-fix, publish-refactor, publish-docs or publish-chore. Do not guess it. A story in decide still needs the owner before it can have an issue. get_decisions gives its open points, and so does the answer to a refused publish. Go through each one with the owner, showing in full what there is to approve, write the answers in the file of the story as Decision: lines, and publish it after that is merged. BranchValet copies the text of the story. Do not create these issues in another way, because then they could be created twice.
 
 How much runs at the same time:
 - Each agent takes up to ${SLOTS.development} development jobs and ${SLOTS.review} reviews at a time. The two limits are separate, so a review never holds up development. Issues and PRs count together.

@@ -24,7 +24,8 @@ test('an issue leads to its approved story on the default branch, or the work st
   assert.deepEqual(await work(issue({body:'Fix the footer'})),{skill:bmad.skill,number:7},'an issue without a story');
   assert.deepEqual(await work(issue({author_association:'NONE'})),{skill:bmad.skill,number:7},'anyone can copy the line');
   for(const [item,files,reason] of [[issue({body:mark(T+'story-old.md')}),BMAD,/not in the plan of the default branch/],[issue({body:mark(STORY,'1.2')}),BMAD,/not in the plan/],[issue(),{...BMAD,[STORY]:story('refined: false\n')},/1\.1 is not approved/],
-    [issue(),{...BMAD,[RESULT]:'---\nticket: 1\nstatus: done\n---\n'},/already done/],[issue(),{...BMAD,[STORY]:story('refined: true\n')+'\nUnknown: which bank?'},/cannot be built yet\. It has an open question/]])await assert.rejects(work(item,files),reason);
+    [issue(),{...BMAD,[RESULT]:'---\nticket: 1\nstatus: done\n---\n'},/already done/],[issue(),{...BMAD,[STORY]:story('refined: true\n')+'\nUnknown: which bank?'},/cannot be built yet\. It has an open question/],
+    [issue(),{...BMAD,[STORY]:story()+"\n- **Person's step (before):** open the account.\n"},/1\.1 still needs you before it is built: open the account\./]])await assert.rejects(work(item,files),reason);
   const sofia={...bmad,store:'github'},tracked={...BMAD,[STORY]:story('refined: true\ntracker_id: "7"\n')};
   assert.equal((await work(issue({body:'By Sofia'}),tracked,sofia)).path,STORY);
   await assert.rejects(work(issue({body:'By Sofia',labels:[{name:'story'}]}),BMAD,sofia),/The story of issue #7 is not in the plan/);

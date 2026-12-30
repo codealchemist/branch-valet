@@ -275,3 +275,16 @@ test('the pull request list offers what its keys do, and keeps the screen',async
   assert.deepEqual(kinds(),['accept'],'a rejection continues in a discussion');
   store.save({...store.read(),pending:{...store.read().pending,origin:'edit'}});assert.deepEqual(kinds(),[]);
 });
+
+test('the answer to a publish waits for the numbers of the new issues',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const root=folder(t),files=bridgeFiles(root),line='Do publish-stories on o/r.';mkdirSync(join(root,'session'));
+  let finish;const item=offer(repo,{action:'publish-stories',stories:1,details:'Story 1.2',run:()=>new Promise(done=>finish=done),said:()=>'Created #21 (story 1.2).'});
+  const bridge=startBridge({files,every:0,alert(){},actions:()=>[item],read:()=>({console:'issues',repo,issues:[]})});await bridge.tick();
+  hook('prompt',join(root,'session'),{prompt:line,prompt_id:'p1'});hook('button',join(root,'session'),{tool_name:'mcp__branchvalet__confirm_action',tool_input:{line:item.line,details:item.details}});
+  let said='';const asked=answer({id:1,method:'tools/call',params:{name:'confirm_action',arguments:{line:item.line}}},files,join(root,'session')).then(found=>said=found.result.content[0].text);
+  for(let i=0;i<50&&!finish;i++){await bridge.tick();await new Promise(done=>setTimeout(done,20));}
+  await new Promise(done=>setTimeout(done,300));t.mock.timers.tick(60000);await new Promise(done=>setTimeout(done,500));
+  assert.equal(said,'','a minute later it still waits');
+  finish();await asked;assert.match(said,/BranchValet did it\. The console says: "Created #21 \(story 1\.2\)\."/);
+});

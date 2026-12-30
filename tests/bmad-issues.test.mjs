@@ -19,7 +19,7 @@ const story=(id,more='')=>`---\nid: ${id}\ntype: story\ntitle: Story ${id}\nrefi
 const entries=(...ids)=>ids.map(id=>`[[entry]]\nid = ${id}\ntitle = "Story ${id}"\n`).join('');
 const FILES=()=>({[I+'/initiative-shop.md']:'---\ntype: initiative\ntitle: Shop\nrefined: true\n---\n',
   [I+'/tickets/tickets.toml']:'[[epic]]\nid = 1\nslug = "epic-cart"\n[[epic]]\nid = 2\nslug = "epic-pay"\n',
-  [C+'epic-cart.md']:spec('Cart'),[C+'tickets/tickets.toml']:entries(1,2,3),[C+'tickets/a.md']:story(1,'risk: high\n'),[C+'tickets/b.md']:story(2,'after: [1]\n'),[C+'tickets/c.md']:story(3,'hitl: true\n').replace('type: story','type: spike'),
+  [C+'epic-cart.md']:spec('Cart'),[C+'tickets/tickets.toml']:entries(1,2,3),[C+'tickets/a.md']:story(1,'risk: high\n'),[C+'tickets/b.md']:story(2,'after: [1]\n'),[C+'tickets/c.md']:story(3,'hitl: true\n').replace('type: story','type: spike')+"\n- **Person's step (after):** read the report\n",
   [P+'epic-pay.md']:spec('Pay','after: [epic-cart]\n'),[P+'tickets/tickets.toml']:entries(1),[P+'tickets/d.md']:story(1)});
 // The parts of GitHub that these relations use.
 function world({files=FILES(),names=found.names,store='repo',fail=()=>{}}={}){
@@ -137,4 +137,54 @@ test('the console starts nothing on epics, for a person, or before its turn',asy
   assert.match(duetActions().find(item=>item.action==='start'&&item.number===23).blocked,/for a person/);
   const copilot=duetActions().find(item=>item.number===21&&/agent:copilot/.test(item.line));await copilot.run();assert.match(s.msg,/comes from BMAD, and GitHub Copilot does not work with it/);
   s.sel=3;key('w');assert.equal(s.menuMode,'confirm');assert.match(s.confirm.title,/marked #23 for a person/);key('\x1b');
+  // Without the planning setting too, because the default branch has BMAD 7.
+  key('4');assert.match(s.review?.app.render(100,30)||'',/Stories  o\/r/);key('1');assert.ok(!s.review);
+});
+
+test('a story has no issue while it still needs its owner',async()=>{
+  const at=C+'tickets/c.md',open=async(text,more='')=>{const {github,app}=world({files:{...FILES(),[at]:story(3,more)+text}});await app.refresh();return {github,app,row:app.rows().find(row=>row.number==='1.3')};};
+  const step="\n- **Person's step (before):** approve the assets:\n  - Kit, CC0\n  - Font, OFL\n- Other note.\n",{github,app,row}=await open(step,'hitl: true\n');
+  assert.deepEqual([row.state,row.can,rowText(row)],['decide',false,'Decide first']);
+  assert.match(row.why,/^It still needs you before an agent builds it: approve the assets:\n- Kit, CC0\n- Font, OFL$/m);
+  await assert.rejects(app.publish(['1.3']),/1\.3 cannot be published: It still needs you/);assert.equal(github.issues.length,0);
+  assert.match((await open("\nPerson's step: read it\n")).row.why,/before an agent builds it: read it \(the story does not say whether this comes before or after the build\)/);
+  assert.match((await open('','hitl: true\n')).row.why,/does not say for what/);
+  const later=(await open("\nPerson's step (after the build): read the report\n",'hitl: true\n')).row;assert.deepEqual([later.state,later.can,later.later],['ready',true,['read the report']]);
+  const decided=(await open('\n- Decision: 2026-12-30, Bert approved the kit before the build.\n')).row;assert.deepEqual([decided.state,decided.asks],['ready',[]]);
+  // The checkpoints are only in the list of stories.
+  const list=C+'tickets/tickets.toml',listed=async(flags,text='')=>{const files={...FILES(),[at]:story(3)+text};files[list]+=flags;const {app}=world({files});await app.refresh();return app.rows().find(row=>row.number==='1.3');};
+  const plan=await listed('plan_checkpoint = true\n');assert.deepEqual([plan.state,plan.can],['decide',false]);assert.match(plan.why,/approve its plan \(plan_checkpoint/);
+  assert.match((await listed('plan_checkpoint = true\n',"\nPerson's step: read it\n")).why,/\n1\. approve its plan[^\n]*\n2\. read it/,'all of it at once');
+  assert.equal((await listed('plan_checkpoint = true\n','\n- Decision: 2026-12-30, plan checkpoint approved.\n')).state,'ready');
+  assert.match((await listed('done_checkpoint = true\n')).later[0],/approve the result/);
+  // Only a warning, because an ordinary requirement can sound like that too.
+  const prose=(await open('\n- **Checkpoint:** Bert approves the mock before Amelia starts.\n')).row;assert.deepEqual([prose.can,prose.asks],[true,['Checkpoint: Bert approves the mock before Amelia starts.']]);
+});
+
+test('an issue that exists stays as it is when its story names no step',async()=>{
+  const files=FILES(),{github,app}=world({files});await app.refresh();await app.publish(['1.3']);
+  github.files[C+'tickets/c.md']=files[C+'tickets/c.md'].replace(' (after)','');await app.refresh();
+  assert.equal(app.rows().find(row=>row.number==='1.3').state,'published');
+});
+
+test('Duet gets every open point of a story with a refused publish, when it asks, and as something that waits',async()=>{
+  const {bridgeFiles,startBridge}=await import('../src/bridge.mjs'),{answer}=await import('../src/duet-tools.mjs');
+  const files={...FILES(),[C+'tickets/c.md']:story(3,'hitl: true\nafter: [1]\n')+"\n- **Person's step (before):** approve the assets:\n  - Kit, CC0, by jane.doe@gmail.com\n- Unknown: which font?\n",[C+'tickets/b.md']:story(2,'after: [1]\n')+"\nPerson's step (before): open the account\n"};
+  const {app}=world({files}),root=fs.mkdtempSync(join(tmpdir(),'bmad-duet-')),bridge=bridgeFiles(root),alerts=[];test.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  let at=Date.now();const started=startBridge({files:bridge,every:0,now:()=>at,alert:text=>alerts.push(text),labels:()=>async()=>{},read:()=>({console:'issues',repo:'o/r',readAt:at,auto:false,paused:false,issues:[],pulls:[],stories:app.rows(),signIn:[]})});
+  const call=async(name,args={})=>(await answer({id:1,method:'tools/call',params:{name,arguments:args}},bridge)).result.content.map(item=>item.text).join('\n');
+  await app.refresh();await started.tick();
+  assert.deepEqual(started.waiting(),[],'their turn has not come, because story 1.1 has no issue');
+  assert.match(await call('get_decisions',{story:'1.3'}),/"itsTurn":false/);
+  await app.publish(['1.1']);await app.refresh();await started.tick();
+  assert.deepEqual(started.waiting().map(item=>[item.kind,item.on,item.number,item.url]),[['decisions','story','1.2',undefined],['decisions','story','1.3',undefined]]);
+  at+=31000;await started.tick();assert.match(alerts[0],/answer what story 1\.2 needs from you before it gets an issue in the Issues console/);
+  assert.match(await call('get_status'),/story 1\.3 needs from you/);assert.doesNotMatch(await call('get_status'),/which font/,'the normal status has no texts');
+  const refused=await call('confirm_action',{line:'Do publish on story 1.3 of o/r, seen decide.'});
+  assert.match(refused,/^Not done\./);for(const part of [/approve the assets/,/Kit, CC0/,/answer this question: which font\?/,/tickets\/c\.md/,/Decision: lines/])assert.match(refused,part);
+  assert.doesNotMatch(refused,/jane\.doe@gmail|open the account/,'no personal data, and only this story');
+  assert.match(await call('run_action',{line:'Do publish-stories on o/r.'}),/open the account[^]*which font/);
+  assert.match(await call('get_decisions',{story:'2.1'}),/No story/);
+  // The answers are merged, so the story no longer waits.
+  files[C+'tickets/c.md']=story(3,'after: [1]\n')+'\n- Decision: 2026-12-30, the kit and Nunito.\n';await app.refresh();await started.tick();assert.deepEqual(started.waiting().map(item=>item.number),['1.2']);
 });

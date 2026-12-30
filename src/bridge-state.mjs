@@ -37,6 +37,7 @@ export const KINDS={
   'review-limit':{type:'approval',weak:true,say:on=>'decide on '+on+', which used up its automatic rounds of changes',resolve:{issues:'v, or merge',prs:'v, or merge'}},
   draft:{type:'approval',weak:true,where:'GitHub',say:on=>'mark '+on+' as ready',resolve:'Ready for review'},
   merge:{type:'approval',weak:true,where:'GitHub',say:on=>'approve and merge '+on,resolve:'merge'},
+  decisions:{type:'blocked',say:on=>'answer what '+on+' needs from you before it gets an issue',resolve:'4 and read the story, or ask Duet to go through it with you'},
   'sign-in':{type:'blocked',say:on=>'sign in to '+on,resolve:'c or C, then 6'}
 };
 const PENDING=['privacy','security','secrets','dependencies','diverged'];
@@ -65,7 +66,7 @@ const link=(repo,on,id)=>'https://github.com/'+repo+'/'+(on==='pr'?'pull':'issue
 // gets another one.
 function waiting(repo,on,id,kind,saved,{agent,items,issue}={}){
   const waitId=createHash('sha256').update(JSON.stringify([repo,on,id,kind,saved])).digest('hex').slice(0,16);
-  return {waitId,kind,type:KINDS[kind].type,on,...(on==='agent'?{agent}:{number:id,url:link(repo,on,id)}),
+  return {waitId,kind,type:KINDS[kind].type,on,...(on==='agent'?{agent}:on==='story'?{number:id}:{number:id,url:link(repo,on,id)}),
     ...(number(items)?{count:items}:{}),...(number(issue)?{issue}:{})};
 }
 function decision(repo,on,id,state,extra){
@@ -129,6 +130,14 @@ export const signIn=(repo,agent)=>waiting(repo,'agent',agent,'sign-in','',{agent
 export const storyRecord=(repo,{number:id,state,issue,type})=>({type:known(CHANGE_TYPES,type)||'none',number:/^\d+\.\d+[a-z]?$/.test(id)?id:undefined,state:known(Object.keys(FITS.story),state),
   ...(number(issue?.number)?{issue:issue.number,url:link(repo,'issue',issue.number)}:{})});
 
+// A story whose turn has come waits for you. The later ones only show in getDecisions.
+const storyWaits=(repo,{number:id,state,due,mark})=>state==='decide'&&due&&/^\d+\.\d+[a-z]?$/.test(id)?waiting(repo,'story',id,'decisions',mark):undefined;
+// What Duet gets when it asks what a story needs from you, or when its issue is refused. These
+// are texts of the project, so like the failures they stay out of the normal status.
+export const storyDecisions=(stories=[],clean=text=>text)=>stories.filter(({state,points})=>state==='decide'&&points?.length).slice(0,40).map(({number,path,points,later=[],asks=[],due})=>{
+  const list=texts=>texts.slice(0,20).map(text=>text.split('\n').map(line=>clean(line)).join('\n').slice(0,3000));
+  return {story:number,file:clean(path),itsTurn:Boolean(due),open:list(points),...(later.length?{afterTheBuild:list(later)}:{}),...(asks.length?{mayAlsoAsk:list(asks)}:{})};});
+
 // The part of one console. input: {console, repo, auto, paused, issues, pulls,
 // signIn: [agents], readAt}. auto, paused and readAt, when GitHub was last read,
 // exist only in the Issues console.
@@ -137,7 +146,7 @@ export function consolePart({console:name,repo,readAt,auto,paused,issues=[],pull
   const work=issues.map(item=>issueRecord(repo,{...item,auto:auto&&!paused&&!item.paused})),prs=pulls.map(item=>pullRecord(repo,item));
   return screened({console:name,repo,...(name==='issues'?{autoSend:Boolean(auto),paused:Boolean(paused),githubReadAt:readAt?date(readAt):undefined}:{}),
     issues:work.map(item=>item.record),pullRequests:prs.map(item=>item.record),...(stories?{stories:stories.map(item=>storyRecord(repo,item))}:{}),
-    waitingOnYou:[...work,...prs].map(item=>item.waiting).concat(agents.filter(agent=>AGENTS.includes(agent)).map(agent=>signIn(repo,agent))).filter(Boolean)});
+    waitingOnYou:[...work,...prs].map(item=>item.waiting).concat((stories||[]).map(item=>storyWaits(repo,item)),agents.filter(agent=>AGENTS.includes(agent)).map(agent=>signIn(repo,agent))).filter(Boolean)});
 }
 
 // The same rules as the check before a push, without its scanner container.
@@ -180,7 +189,7 @@ export function allWaiting(parts,now=Date.now()){
 // the Duet session.
 export function describeWaiting(item,{many=false}={}){
   if(item.withheld)return 'look at an item in the '+CONSOLES[item.console]+' that was withheld for privacy';
-  const rule=KINDS[item.kind],subject=item.on==='agent'?item.agent.replace(/^./,c=>c.toUpperCase()):(item.on==='pr'?'PR ':'issue ')+item.number+(many?' of '+item.repo:'');
+  const rule=KINDS[item.kind],subject=item.on==='agent'?item.agent.replace(/^./,c=>c.toUpperCase()):({pr:'PR ',story:'story '}[item.on]||'issue ')+item.number+(many?' of '+item.repo:'');
   // A console with newer code can report a kind that this process does not know.
   if(!rule)return 'look at '+subject+' in the '+CONSOLES[item.console];
   const place=rule.where||CONSOLES[item.console];

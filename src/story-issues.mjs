@@ -14,6 +14,7 @@ import {api} from './release.mjs';
 import {statuses} from './status-labels.mjs';
 import {readPlan} from './stories.mjs';
 import {storyLabels} from './story-labels.mjs';
+import {openPoints,personOpen,personSteps} from './story-person.mjs';
 import {MARK} from './story-mark.mjs';
 import {hasRole} from './trust.mjs';
 
@@ -55,7 +56,7 @@ function unborn(name,{rows,epics,issues}){
 }
 const said=name=>(/^epic /.test(name)?'Epic '+name.slice(5):'Story '+name)+' comes first and has no issue yet.';
 // One row for each story, in the order of the plan, with its issue. state is one word:
-// detail, ready, waiting, progress, review, done, check, or published when it has an issue
+// detail, decide, ready, waiting, progress, review, done, check, or published when it has an issue
 // and is not done. can says that its issue can be created. why says why not, or what to know.
 // by: the labels of the project. store: where BMAD 7 keeps its tickets. Sofia creates the
 // issues when that is GitHub, because two publishers would make each ticket twice.
@@ -70,7 +71,7 @@ export function storyRows({repo,commit,epics,issues,by=statuses,store=project?.s
     const text=storyIssue(story,{repo,commit,epic:epic.title,depends}),problem=story.problem||text.problem||(story.hitl&&!by.bmad&&['ready','waiting'].includes(story.state)?'BMAD marked it for a person, so it does not go to an agent.':'');
     const row={number:story.number,epic:epic.epic,epicTitle:epic.title,first:!index,title:story.title,path:story.path,after:story.after,issue,post:{title:text.title,body:text.body},type:story.change||'',release:story.release||'',kind:story.kind,risk:story.risk,hitl:Boolean(story.hitl),blockers,
       // What you confirm. The commit changes with every merge, so it does not count.
-      mark:createHash('sha256').update(JSON.stringify([story.title,story.body,story.state,story.path,story.change,story.release,...(by.bmad?[story.hitl,story.risk,story.kind,story.blockers]:[])])).digest('hex').slice(0,16)};
+      mark:createHash('sha256').update(JSON.stringify([story.title,story.body,story.state,story.path,story.change,story.release,...(by.bmad?[story.hitl,story.risk,story.kind,story.blockers,story.planCheck,story.doneCheck]:[])])).digest('hex').slice(0,16)};
     // Built, merged and closed is done here. BMAD's files say it once the epic is closed.
     const word=problem||own.length>1?'check':by.bmad&&issue&&!issue.open&&!issue.dropped&&story.state==='review'?'done':story.state;
     row.waits=Boolean(by.bmad&&story.state==='waiting');
@@ -93,7 +94,12 @@ export function storyRows({repo,commit,epics,issues,by=statuses,store=project?.s
     }
     else if(word==='waiting'&&!before.issue&&!['progress','review'].includes(before.state)){row.why='Story '+story.after+' comes first and has no issue yet.';row.needs=story.after;}
     if(row.unfinished&&!problem&&own.length<2)row.why='Its issue is not finished: its epic, its order or its labels are missing. p completes it.';
-    row.can=!theirs&&own.length<2&&!problem&&['ready','waiting'].includes(story.state)&&(!issue||row.unfinished);
+    // What only you can decide or do comes before the issue. Afterwards nobody asks.
+    const asked=Boolean(story.question)&&problem===story.problem,steps=by.bmad&&(asked||['ready','waiting'].includes(story.state))&&personSteps(story),open=steps&&!issue&&!theirs&&(!problem||asked)?personOpen(steps,story.hitl):'';
+    if(steps){row.later=steps.after;row.asks=steps.asks;}
+    // due: nothing else holds its issue back, so its turn has come.
+    if(open){row.state='decide';row.points=openPoints(steps,story.hitl);row.due=!blockers.some(name=>unborn(name,{rows,epics,issues}));row.open=row.why=open;delete row.needs;}
+    row.can=!open&&!theirs&&own.length<2&&!problem&&['ready','waiting'].includes(story.state)&&(!issue||row.unfinished);
     rows.push(row);
   }
   return rows;
@@ -104,7 +110,7 @@ export function rowText(row){
   if(row.state==='check')return 'Check it';
   if(row.state==='done')return '✓ Done';
   if(issue)return !issue.open?issue.dropped?'Issue dropped':'Issue closed':row.unfinished?'Issue not finished':row.changed?'Issue differs from the story':row.next?'Next: needs status:ready':issue.status?'Issue: '+(issue.status==='ready'&&row.hitl?'ready, for a person':issue.status==='ready'&&row.waits?'waits for '+row.after:statuses.shown('status:'+issue.status).replace(/^status:/,'')):row.hitl?'Issue for a person':'Issue waits for '+(row.after||'a label');
-  return {detail:'Needs detail',ready:'Ready',waiting:'Ready, waits for '+row.after,progress:'In progress',review:'In review'}[row.state];
+  return {detail:'Needs detail',decide:'Decide first',ready:'Ready',waiting:'Ready, waits for '+row.after,progress:'In progress',review:'In review'}[row.state];
 }
 const several=(n,one,many)=>n+' '+(n===1?one:many);
 
