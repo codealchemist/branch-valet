@@ -1,6 +1,8 @@
 // Work on a repository that has no package.json yet. Runs the real host runner, with local stand-ins for gh, Docker and the agent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {noManifests,validateChange} from '../src/approvals.mjs';
 import {trustedManifests} from '../src/browser-session.mjs';
 import {setup} from './work-runner.mjs';
@@ -27,6 +29,21 @@ fi
   assert.deepEqual(work.store.read().pending.items.filter(item=>/^npm script/.test(item)),['npm script test (absent) → vitest']);
   work.accept();await work.run();
   assert.match(await work.published(),/^[0-9a-f]{40}$/);assert.equal(work.read('tests.log'),'tested\n');
+});
+
+test('packages that do not fit together go back to the agent with what npm said',{timeout:120000},async t=>{
+  const work=await setup(t,{npm:false,agent:`git add -A; git $ID commit -qm Work --allow-empty; echo '[{"name":"three","version":"1.0.0","reason":"The 3D scene"}]' > .git/dispatcher-dependencies.json\n`});
+  await assert.rejects(work.run(),/Dependency approval required/);
+  writeFileSync(join(work.root,'npm-error'),'npm error code ERESOLVE\nnpm error peer typescript@"<6.1.0" from lint@8.0.0\nnpm error A complete log of this run can be found in: /tmp/_logs/x.log\n');
+  work.accept();
+  await assert.rejects(work.run(),/Dependency approval required/,'the agent asks again, and the work does not stop on the same error');
+  const [first,second]=work.prompts();
+  assert.match(first,/no network and no browser/);
+  assert.match(second,/none was added[^]*peer typescript@"<6\.1\.0" from lint/);assert.doesNotMatch(second,/_logs/);
+  assert.equal(work.store.read().authorized,undefined);
+  work.accept();
+  await assert.rejects(work.run(),/Dependency approval required/);
+  assert.match(work.prompts()[2],/Authorized packages \["three@1\.0\.0"\]/);
 });
 
 test('work without package.json at the end goes back to the agent with the reason',{timeout:120000},async t=>{

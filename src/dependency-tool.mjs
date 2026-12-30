@@ -21,6 +21,13 @@ async function execute(image,pair,command,worker){
   task.child.stdin.end(JSON.stringify(pair));
   return (await task).stdout;
 }
+// What npm said when these versions cannot be installed, or "" when something else failed.
+export function unresolved(error){
+  const text=String(error.stderr||'');
+  if(!/^npm (?:error|ERR!) code (?:ERESOLVE|ETARGET|E404)\s*$/m.test(text))return '';
+  return text.split('\n').filter(line=>/^npm (?:error|ERR!)/.test(line)&&!/complete log|full report|_logs/.test(line))
+    .map(line=>line.replace(/^npm (?:error|ERR!) ?/,'')).filter(line=>line.trim()).join('\n').slice(0,2000);
+}
 export async function resolvePackages(image,pair,allowed,options={label:'Resolve packages'}){
   const pkg=JSON.parse(pair[0]);
   for(const {name,version,dev} of requests(allowed)){
