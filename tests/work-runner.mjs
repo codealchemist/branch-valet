@@ -14,8 +14,8 @@ const exec=promisify(execFile);
 const manifests={'package.json':'{"name":"x","version":"1.0.0"}','package-lock.json':'{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"x","version":"1.0.0"}}}'};
 const identity=['-c','user.name=t','-c','user.email=t@example.invalid','-c','commit.gpgsign=false'];
 // agent: the shell script that stands in for the agent. files: more files of the base branch.
-// issue: what GitHub answers about it. env: more variables of the runner.
-export async function setup(t,{pr=false,agent,files={},issue,env:more={}}={}){
+// npm: whether the base branch has package.json. issue: what GitHub answers about it. env: more variables of the runner.
+export async function setup(t,{pr=false,agent,files={},issue,env:more={},npm=true}={}){
   const root=realpathSync(mkdtempSync(join(tmpdir(),'base-moved-'))),dir=join(root,'work'),remote=join(root,'remote.git'),main=join(root,'main'),bin=join(root,'bin'),state=join(root,'state');
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const at=folder=>async(...args)=>(await exec('git',['-C',folder,...identity,...args])).stdout.trim();
@@ -23,7 +23,7 @@ export async function setup(t,{pr=false,agent,files={},issue,env:more={}}={}){
   const branch=pr?'topic':'agent/issue-7',git=at(dir),host=at(main);
   await host('init','-q','-b','master');
   const commit=async files=>{for(const [name,text] of Object.entries(files)){mkdirSync(dirname(join(main,name)),{recursive:true});writeFileSync(join(main,name),text);}await host('add','.');await host('commit','-qm','master '+Object.keys(files));return host('rev-parse','HEAD');};
-  const base=await commit({...manifests,'a.txt':'one\n','.gitignore':'node_modules\n',...files});
+  const base=await commit({...(npm?manifests:{}),'a.txt':'one\n','.gitignore':'node_modules\n',...files});
   await exec('git',['clone','-q','--bare',main,remote]);await host('remote','add','origin',remote);
   // A merge of another PR into master.
   const move=async files=>{const sha=await commit(files);await host('push','-q','origin','master');return sha;};
@@ -51,7 +51,9 @@ export ROOT='${root}' ID='${identity.join(' ')}'
 case "$1 $*" in
   "info "*) echo 17179869184; exit;;
   "stats "*|"volume "*|"stop "*|"rm "*) exit;;
-  "run "*"tar -czf -"*) cat > /dev/null; mkdir -p '${root}/deps/node_modules'; cd '${root}/deps'; echo x > package.json; echo x > package-lock.json; tar -czf - package.json package-lock.json node_modules; exit;;
+  "run "*"tar -czf -"*) mkdir -p '${root}/deps/node_modules'; cd '${root}/deps'; echo installed >> '${root}/installs.log'; '${process.execPath}' -e 'JSON.parse(fs.readFileSync(0)).forEach((text,i)=>fs.writeFileSync(["package.json","package-lock.json"][i],text))'; tar -czf - package.json package-lock.json node_modules; exit;;
+  "run "*"npm install --package-lock-only"*) exec '${process.execPath}' -e 'const [pkg,lock]=JSON.parse(fs.readFileSync(0)).map(JSON.parse);lock.packages[""].dependencies=pkg.dependencies;for(const [name,version] of Object.entries(pkg.dependencies))lock.packages["node_modules/"+name]={version,resolved:"https://registry.npmjs.org/"+name,integrity:"sha512-x"};console.log(JSON.stringify(lock))';;
+  "run "*"scan source"*) '${process.execPath}' -e 'const lock=JSON.parse(fs.readFileSync(/src=([^,]+),dst=.input/.exec(process.argv.slice(1).join(" "))[1]));fs.writeFileSync("${root}/scanned.json",JSON.stringify(Object.keys(lock.packages)));console.log(JSON.stringify({results:[{packages:Object.entries(lock.packages).filter(([path])=>path).map(([path,item])=>({package:{name:path.split("node_modules/").at(-1),version:item.version,ecosystem:"npm"}}))}]}))' -- "$@"; echo 'Loaded npm local db' >&2; exit;;
   "run "*"--network none --name pr-tests-"*) cat > '${root}/tested.tgz'; echo tested >> '${root}/tests.log'; if [ -e '${root}/during-tests.sh' ]; then . '${root}/during-tests.sh'; fi; exit;;
   "run "*pr-tests-*) cat > /dev/null; exit;;
   "run "*) echo scan >> '${root}/scans.log'; exec '${process.execPath}' '${scanner}' "$@";;
@@ -72,6 +74,9 @@ exec "$@"
   const file=fileURLToPath(new URL('../src/implementation.mjs',import.meta.url));
   const env={...process.env,
     PATH:bin+':'+process.env.PATH,DISPATCH_STATE_DIR:state,DISPATCH_MANUAL:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'url.'+remote+'.insteadOf',GIT_CONFIG_VALUE_0:'https://github.com/o/r.git',...more};
+  // A database of known problems that is up to date, so nothing is downloaded.
+  const osv=join(state,'osv'),revision='0'.repeat(64);mkdirSync(osv,{recursive:true});writeFileSync(join(osv,revision+'.zip'),'x');writeFileSync(join(osv,'npm.json'),JSON.stringify({revision,size:1,updated:Date.now()}));
+  env.DISPATCH_OSV_DIR=osv;
   const run=()=>exec(process.execPath,[file,'box','image','key',pr?'pr-work':'work','claude','o/r','7','Do it',...(pr?[branch,head]:[])],{timeout:60000,env});
   const discussion=()=>gitTransport({repo:'o/r',container:'box',dir:'/workspace/key/issue-7-work',root:state,run:(command,args,options)=>exec(command,args,{...options,env})}).checkout({kind:'discuss',number:7});
   const store=workflow('o/r',7,pr,state),read=name=>existsSync(join(root,name))?readFileSync(join(root,name),'utf8'):'';

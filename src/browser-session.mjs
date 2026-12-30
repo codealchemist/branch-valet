@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {BROWSER_IMAGE,finish,hold} from './docker-cleanup.mjs';
 import {resources} from './resource-scheduler.mjs';
 import {INSTALL_SECONDS} from '../tools/agent-sandbox/bin/npm-install.mjs';
+import {validateChange} from './approvals.mjs';
 import {workflow} from './workflow.mjs';
 import {SIZES} from './captures.mjs';
 const exec=promisify(execFile);
@@ -22,7 +23,9 @@ const closed=p=>new Promise((resolve,reject)=>{p.once('error',reject);p.once('cl
 // those of the commit the PR started from, or the pair the owner approved for
 // this issue or PR. A lockfile that only the PR contains is never installed.
 export async function trustedManifests(found,{repo,pr,base,head,branch},{api,state=(number,isPr)=>workflow(repo,number,isPr).read()}){
-  const same=pair=>pair?.length===2&&pair.every((text,i)=>text===found[i]);
+  // The agent may take packages out and change scripts.
+  let fresh=false;
+  const same=pair=>pair?.length===2&&(pair.every((text,i)=>text===found[i])||(()=>{try{validateChange(pair,found,{fresh});return true;}catch{return false;}})());
   const at=sha=>Promise.all(['package.json','package-lock.json'].map(file=>api('repos/'+repo+'/contents/'+file+'?ref='+sha,'raw')));
   const issue=/^agent\/issue-(\d+)$/.exec(branch)?.[1];
   const sources=[()=>at(base),
@@ -30,7 +33,7 @@ export async function trustedManifests(found,{repo,pr,base,head,branch},{api,sta
     ()=>state(pr,true).authorized?.pair,...(issue?[()=>state(issue,false).authorized?.pair]:[])];
   let problem;
   for(const source of sources){
-    try{if(same(await source()))return found;}catch(error){problem??=error;}
+    try{if(same(await source()))return found;}catch(error){problem??=error;if(source===sources[0]&&/HTTP 404/.test(String(error.stderr||error.message)))fresh=true;}
   }
   throw Error('The dependencies of this revision are not the ones of the base branch and were not approved, so the app cannot start here.'+
     (problem?' '+String(problem.stderr||problem.message).slice(0,300):''));

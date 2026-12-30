@@ -16,10 +16,16 @@ export function requests(value){
   });
 }
 
+// The manifests of a project that has none yet.
+export const noManifests=repo=>{
+  const name=repo.split('/').at(-1).toLowerCase().replace(/[^a-z0-9._-]/g,'-').replace(/^[._-]+/,'')||'project';
+  return [JSON.stringify({name,private:true},null,2)+'\n',JSON.stringify({name,lockfileVersion:3,requires:true,packages:{'':{name}}},null,2)+'\n'];
+};
 // Allow a subset of trusted direct requirements and unchanged lock entries.
 // Scripts are reviewed separately and never used by the dependency installer.
 // The version of the project has a rule of its own, in release-guard.mjs.
-export function validateChange(before,after){
+// fresh: the base has no package.json yet, so the agent writes its other fields.
+export function validateChange(before,after,{fresh=false}={}){
   const [pkg,lock]=before.map(JSON.parse),[next,newLock]=after.map(JSON.parse);
   for(const data of [pkg,next,lock,newLock,lock.packages[''],newLock.packages['']])delete data.version;
   const subset=(old={},now={})=>Object.entries(now).every(([key,v])=>Object.hasOwn(old,key)&&same(old[key],v));
@@ -30,8 +36,16 @@ export function validateChange(before,after){
     }
     delete old.scripts;delete now.scripts;
   }
-  strip(pkg,next);
-  strip(lock.packages[''],newLock.packages['']);
+  const roots=[pkg,next,lock.packages[''],newLock.packages['']];
+  strip(...roots.slice(0,2));strip(...roots.slice(2));
+  if(fresh){
+    // These would change what the approved packages bring along.
+    if(next.workspaces)throw Error('BranchValet does not support projects with several packages (npm workspaces) yet.');
+    const bad=['overrides','bundleDependencies','bundledDependencies'].filter(key=>Object.hasOwn(next,key));
+    if(bad.length)throw Error('A new package.json cannot have '+bad.join(' or ')+'.');
+    for(const root of roots)for(const key of Object.keys(root))delete root[key];
+    delete lock.name;delete newLock.name;
+  }
   if(!same(pkg,next)||!subset(lock.packages,newLock.packages)||!subset(lock.dependencies,newLock.dependencies))
     throw Error('Unexpected manifest or lockfile edits. Only removals and reviewed scripts are supported.');
   for(const obj of [lock,newLock]){delete obj.packages;delete obj.dependencies;}

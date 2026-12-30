@@ -55,6 +55,12 @@ The host token is the only GitHub credential. Everything the consoles publish ap
 
 The [test pipeline](../src/pr-workers.mjs) downloads manifests from the selected base commit. A temporary installer with ordinary Docker networking accepts integrity-pinned npm registry dependencies and disables lifecycle scripts. A second worker receives the selected head archive and read-only dependencies. It checks for matching manifests before running project scripts, with networking disabled, no host checkout and no provider credentials. The worker copies dependencies into its executable temporary filesystem for build tools. Both implementation providers have a separate dependency preparation step described in the [sandbox guide](../tools/agent-sandbox/README.md#unattended-codex-permissions).
 
+### New projects
+
+- **A repository without `package.json`** counts as a project without packages. The first issue creates it, and it may write any field except `workspaces`, `overrides` and `bundleDependencies`. The first pull request needs both `package.json` and `package-lock.json`, with a `check` or a `test` script.
+- **Every package still needs your approval**, also the first ones.
+- **The scripts of the new `package.json`** appear in the Security review.
+
 ## Who controls the policy?
 
 The [proxy image](../tools/agent-sandbox/proxy.Dockerfile) contains the [Squid rules](../tools/agent-sandbox/proxy/squid.conf). The agent has no mount of the proxy configuration and no Docker daemon socket. Under this configuration, a process in the agent cannot edit the proxy's rules, restart the proxy, or attach itself to an internet-enabled network through Docker. The host dispatcher retains Docker control. Treat its source, Docker daemon and images as trusted infrastructure. The launcher refuses a Docker version with [known ways out of a container](../tools/agent-sandbox/README.md#build-and-launch), and base images and agent tools have [exact versions](updates.md).

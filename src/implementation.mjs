@@ -11,7 +11,7 @@ import {sizeNote} from './push-size.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {groupFindings,remember,reviewedAt} from './security-review.mjs';
-import {approved,oneByOne,requests,validateChange,alerts,pause} from './approvals.mjs';
+import {approved,oneByOne,requests,validateChange,alerts,pause,noManifests} from './approvals.mjs';
 import {acceptedHashes,describe,isSecret,redact,summary as privacySummary} from './privacy.mjs';
 import {checkSecurity} from './security.mjs';
 import {resolvePackages} from './dependency-tool.mjs';
@@ -98,7 +98,13 @@ async function guard(){
   return JSON.parse(await api('commits/'+encodeURIComponent(baseName))).sha;
 }
 let manifests,instructions='';
-const readPair=sha=>Promise.all(['package.json','package-lock.json'].map(name=>trusted('cat-file','blob',sha+':'+name)));
+// The first story of a project creates package.json, so a commit can be without it.
+const manifestsIn=async sha=>(await trusted('ls-tree','--name-only',sha,'--','package.json','package-lock.json')).split('\n').filter(Boolean);
+async function readPair(sha){
+  const there=await manifestsIn(sha),none=noManifests(repo);
+  return Promise.all(['package.json','package-lock.json'].map((name,i)=>there.includes(name)?trusted('cat-file','blob',sha+':'+name):none[i]));
+}
+const checkManifests=async(state,original,pair)=>validateChange(await trustedPair(state,original),pair,{fresh:!(await manifestsIn(base)).includes('package.json')});
 async function provision(pair,write,worker){
   const builder=fileURLToPath(new URL('../tools/agent-sandbox/bin/prepare-codex-npm.mjs',import.meta.url));
   const task=exec(process.execPath,[builder,repo,container,'-',image,worker],{timeout:(INSTALL_SECONDS+40)*1000,maxBuffer:8<<20});
@@ -123,7 +129,8 @@ const isAncestor=(ancestor,commit)=>git('merge-base','--is-ancestor',ancestor,co
 const baseTip=async()=>JSON.parse(await api('commits/'+encodeURIComponent(baseName))).sha;
 // Packages approved earlier stay approved while the base manifests are unchanged.
 async function trustedPair(state,original){
-  const {authorized}=state;
+  // What you approved for the issue also counts for the pull request that came from it.
+  const issue=pr&&/^agent\/issue-(\d+)$/.exec(branch)?.[1],authorized=state.authorized||(issue?workflow(repo,issue).read().authorized:null);
   if(!authorized)return original;
   if(authorized.base===base)return authorized.pair;
   const before=await readPair(authorized.base).catch(()=>null);
@@ -153,7 +160,7 @@ async function checkChange(sha,state,stage,submission){
   stage('Checking package manifests');
   const original=await readPair(base);
   manifests=await readPair(sha);
-  validateChange(await trustedPair(state,original),manifests);
+  await checkManifests(state,original,manifests);
   stage('Security scan · inspecting changes and Git hooks');
   const findings=await scanRange(base,sha,original,manifests,acceptedHashes(state));
   const scan=fingerprint([base,findings]);
@@ -420,7 +427,7 @@ async function prepare(state,stage){
   }
   if(instructions){
     manifests=await readPair(sha);
-    validateChange(await trustedPair(state,await readPair(base)),manifests);
+    await checkManifests(state,await readPair(base),manifests);
   }else{
     if(finished||recovery&&submission?.ready)await checkTests(sha,state);
     await inspect(sha,state,stage,recovery||single||pending?.kind==='security'?submission:finished?{ready:true}:null);
@@ -441,7 +448,8 @@ async function prepare(state,stage){
     if(candidate.sha!==sha||candidate.base!==base){delete state.candidate;throw Error('Dependency candidate expired. Request again.');}
     manifests=candidate.pair;instructions=candidate.instructions;write=true;
   }
-  if(!rejected){
+  // Without package.json there is nothing to install yet.
+  if(!rejected&&(write||(await manifestsIn(sha)).includes('package.json'))){
     await checkAudit(state,stage,{sha,base,prBase,branch,expected});
     stage('Installing dependencies');
     await resources.run('installer',{label,onWait},job=>provision(manifests,write,job.container));
@@ -509,6 +517,7 @@ async function implement(repair,stage,state,done={}){
     '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
     'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
     'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
+    'Do not use npm workspaces: they are not supported yet. '+
     'Never commit or publish a screenshot, also when the task asks for one. '+
     'Never change CHANGELOG.md or the version of the project in package.json and package-lock.json, also when the task asks for it. Only a release changes them. '+
     (versionNote?versionNote+' ':'')+(edit||repair||amelia?'':finishingPass)+reasonsGuide+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
@@ -715,7 +724,7 @@ async function proposalAction(action){
     delete proposal.tests;store.save(state);
     step('Checking package manifests');
     const pair=await readPair(sha);
-    validateChange(await trustedPair(state,await readPair(base)),pair);
+    await checkManifests(state,await readPair(base),pair);
     step('Comparing the existing tests');
     const guard=await checkTests(sha,state);store.save(state);
     const result=guard.ok?await verify(sha,pair,step):guard;
@@ -737,7 +746,11 @@ async function runProposal(action){
   try{await proposalAction(action);store.passed();}
   catch(error){store.failed(error);throw error;}
 }
-const verify=async(sha,pair,progress=()=>{})=>runTests(repo,{baseRefOid:base,label},progress,await transport.archive(sha),pair,toLog);
+async function verify(sha,pair,progress=()=>{}){
+  const there=await manifestsIn(sha),missing=['package.json','package-lock.json'].filter(name=>!there.includes(name));
+  if(missing.length)return {ok:false,log:'The project has no '+missing.join(' and no ')+', so its checks cannot run. Commit both, with a "check" or a "test" script.'};
+  return runTests(repo,{baseRefOid:base,label},progress,await transport.archive(sha),pair,toLog);
+}
 resources.run('workspace',{container:'workspace:'+dir,label,onWait,provider},()=>proposalStep?runProposal(proposalStep):verifyLoop(store,{provider,rounds:Math.max(2,settings.reviewRounds),resume:pr||process.env.DISPATCH_MANUAL==='1',implement:async(...args)=>{
     try{return await implement(...args);}catch(error){if(edit&&error.pending)error.pending.origin='edit';throw error;}
   },publish,
