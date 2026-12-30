@@ -69,9 +69,10 @@ async function open(asked,argv){
     }
   }
   // In a checkout without a folder, the current one is BranchValet itself.
-  let project=asked.dev&&asked.folder===undefined?{root:'',folder:process.cwd(),problem:{kind:'folder',text:'Name the folder of a repository: npm start -- <project-folder>'}}:await readProject(asked.folder);
+  const read=async()=>asked.dev&&asked.folder===undefined?{root:'',folder:process.cwd(),problem:{kind:'folder',text:'Name the folder of a repository: npm start -- <project-folder>'}}:readProject(asked.folder);
+  let project=await read();
   // The first time in a repository, or with something missing that every tool needs.
-  const read=()=>readProject(asked.folder),screen=command?.name==='setup'||(!command||command.name==='issues')&&needsSetup(project);
+  const screen=command?.name==='setup'||(!command||command.name==='issues')&&needsSetup(project);
   if(screen){
     if(!process.stdin.isTTY||!process.stdout.isTTY){console.error((project.problem?.text||'BranchValet has not been set up for '+project.repo+' yet.')+' Open it in an interactive terminal: branch-valet setup');process.exitCode=2;return;}
     project=await setup(project,{read,always:command?.name==='setup'});
@@ -83,6 +84,13 @@ async function open(asked,argv){
   }
   // A tool with back returns here. The others close to the shell.
   for(let tool;tool=await chooseTool(project,tool);){
+    if(tool.setup){
+      const found=await setup(project,{read,always:true,menu:true});
+      if(!found){process.exitCode=130;return;}
+      // A repository that was found but not accepted yet cannot be used from the menu.
+      if(!needsSetup(found))project=found;
+      continue;
+    }
     process.exitCode=await launch(tool.script,tool.project&&project.root?[project.root]:[],{...await environment(project),...(tool.back?{BRANCH_VALET_MENU:'1'}:{})});
     if(!tool.back||process.exitCode)return;
   }

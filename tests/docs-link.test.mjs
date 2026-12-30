@@ -13,8 +13,8 @@ test('a link goes to the page of the installed version, and a checkout to main',
   assert.equal(moreLine('releases.md',60),'More: press m to open the page','a link is never cut');
 });
 
-test('only the release check and Duet have a page, and it exists',()=>{
-  assert.deepEqual(TOOLS.filter(tool=>tool.more).map(tool=>tool.key),['c','r']);
+test('only the release check, Duet and the setup have a page, and it exists',()=>{
+  assert.deepEqual(TOOLS.filter(tool=>tool.more).map(tool=>tool.key),['c','r','s']);
   for(const {more} of TOOLS.filter(tool=>tool.more)){
     const [page,section]=more.split('#'),file=fileURLToPath(new URL('../docs/'+page,import.meta.url));assert.ok(existsSync(file),page);
     if(section)assert.ok(readFileSync(file,'utf8').split('\n').some(line=>/^#+ /.test(line)&&line.replace(/^#+ /,'').toLowerCase().replace(/ /g,'-')===section),section);

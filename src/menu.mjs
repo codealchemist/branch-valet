@@ -7,16 +7,18 @@ import {folderStages,nextStage} from './bmad-stage.mjs';
 import {color,fitWidth} from './dashboard.mjs';
 import {docsLink,moreLine,openLink} from './docs-link.mjs';
 import {openFor} from './open-consoles.mjs';
-import {chosen} from './pr-model.mjs';
 import {isOpen} from './open-tools.mjs';
+import {agentsFor} from './settings.mjs';
 import {TITLE,VERSION} from './updates.mjs';
 
 // detail says what the selected tool does and what it is for. Its first paragraph has to be
 // enough by itself, because a low terminal shows only that one. more is the page of docs/
-// that explains the rest, only for a tool that needs it.
+// that explains the rest, only for a tool that needs it. A part can be a function of the
+// repository, because Setup can change the agents while the menu is open.
+const workers=repo=>{const chosen=providers.filter(agent=>agentsFor(repo).includes(agent));return chosen.length?chosen:providers;};
 export const TOOLS=[
   {key:'i',name:'Issues console',about:'plan, assign, review and push',script:'dispatcher.mjs',project:true,detail:[
-    'The place to work on this repository: hand issues to '+(chosen.length?chosen:providers).map(agentName).join(' or ')+', follow their work, answer what waits for you and push what passed the checks.',
+    repo=>'The place to work on this repository: hand issues to '+workers(repo).map(agentName).join(' or ')+', follow their work, answer what waits for you and push what passed the checks.',
     'Navigate between its three views with the number keys:\n1 Issues: plan, assign and discuss the work.\n2 Pull requests: review them, test them and send them back for fixes.\n3 Releases: prepare the next version and see the earlier ones.',
     'Agents start by themselves only if you left Auto Send on in this repository.']},
   {key:'d',name:'Dashboard',about:'what is happening now, read-only',script:'live-dashboard.mjs',single:'dashboard',detail:[
@@ -29,7 +31,11 @@ export const TOOLS=[
   {key:'r',name:'Release check',about:'add it to this project',script:'install-check.mjs',project:true,back:true,more:'release-check.md',detail:[
     'Adds a check on GitHub that protects the releases of this project. A release pull request has to change the version and the changelog, and nothing else. Any other pull request must not touch them.',
     'BranchValet already checks this before it pushes. The check on GitHub also covers what somebody pushes later. You add it once.',
-    'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and change the settings of the repository on GitHub. To prepare a release, open the Issues console and press 3.']}
+    'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and change the settings of the repository on GitHub. To prepare a release, open the Issues console and press 3.']},
+  {key:'s',name:'Setup',about:'choose agents, sign in, install',setup:true,local:true,back:true,more:'first-run.md',detail:[
+    'Choose which agents you use, for all your repositories or only for this one. It also shows what is ready on this computer and what is missing.',
+    'It can install programs, build the Docker images, open the sign-in of each agent and create the labels on GitHub. It only looks until you continue, and it asks before each install.',
+    'An Issues console that is already open keeps the earlier agents until you open it again.']}
 ];
 // Only while a project has something left to plan, see menuTools(). It works without GitHub.
 export const PLAN={key:'b',name:'Plan with BMAD',about:'from an idea to the first stories',script:'plan-guide.mjs',project:true,local:true,back:true,more:'plan-guide.md',detail:[
@@ -67,13 +73,15 @@ export function menuLines({repo='',problem='',selected,open=[],tools=TOOLS,width
   lines.push('',...(problem?[...wrapAnsi(problem,Math.max(20,width-1),{hard:true}).split('\n'),'']:[]),fitWidth('↑/↓ move   Enter open   '+tools.map(tool=>tool.key.toUpperCase()).join('/')+' open directly   q quit'+(tools[selected].more?'   m more':''),width));
   // The space of the longest detail, so that nothing moves with the selection. A terminal
   // without room for all of it gets the first paragraph, or none.
-  const wide=Math.min(92,Math.max(20,width-6)),detail=(tool,parts)=>[...tool.detail.slice(0,parts).flatMap(text=>wrapAnsi(text,wide,{hard:true}).split('\n')),
+  const wide=Math.min(92,Math.max(20,width-6)),detail=(tool,parts)=>[...tool.detail.slice(0,parts).flatMap(text=>wrapAnsi(typeof text==='function'?text(repo):text,wide,{hard:true}).split('\n')),
     ...(tool.more&&parts>1?[moreLine(tool.more,width-5)]:[])];
   const longest=parts=>Math.max(...tools.map(tool=>detail(tool,parts).length)),parts=[3,1].find(parts=>lines.length+longest(parts)<height);
   if(parts){
     const text=detail(tools[selected],parts).map(line=>'  '+color('│','36')+' '+line);
     lines.splice(3+tools.length,0,...text,...Array(longest(parts)-text.length).fill(''),'');
   }
+  // In a very low terminal the empty rows go first, so that the title stays.
+  while(lines.length>height&&lines.includes(''))lines.splice(lines.lastIndexOf(''),1);
   return [...banner(width,height-lines.length),...lines];
 }
 

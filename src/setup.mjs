@@ -45,9 +45,11 @@ export const outputLines=text=>stripVTControlCharacters(text).split('\n').map(li
 // check(agents, project) returns a function that checks one step. run(id, command, output)
 // runs in the background and returns {done, cancel}. terminal(command, title) lends the
 // terminal. labels(project), accept(repo), save(agents, repo), read() the project again.
-export function createSetup({project,agents,choose=false,always=false,brew=()=>'',deps,paint=()=>{},finish=()=>{},now=Date.now}){
+// menu says that leaving goes back to the start menu. finish(value, true) leaves at once.
+export function createSetup({project,agents,choose=false,always=false,menu=false,brew=()=>'',deps,paint=()=>{},finish=()=>{},now=Date.now}){
   const s={stage:choose?'agents':'checking',project,agents:[...agents],marks:new Set(agents),scope:'',results:{},later:new Set(),step:'',option:0,at:0,output:'',error:'',job:null,started:0,agreed:'',ended:false};
   let round=0;
+  const leave=menu?'q back to the menu':'q quit',quit={label:menu?'Back to the menu':'Quit',run:()=>end(null)};
   const steps=()=>stepsFor(s.agents,s.project.repo),result=id=>s.results[id]||{state:'checking',detail:''};
   const fine=id=>['ok','warning'].includes(result(id).state);
   const open=step=>!fine(step.id)&&result(step.id).state!=='waits'&&!s.later.has(step.id);
@@ -55,7 +57,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
   // A screen that only waits must not hide a mistake of the program.
   const task=promise=>void promise.catch(error=>{if(!s.ended)go('step',{error:clean(error.message)});});
   const starts=(...args)=>task(work(...args)),lends=(...args)=>task(lend(...args));
-  function end(value){if(s.ended)return;s.ended=true;s.job?.cancel();finish(value);}
+  function end(value,now=false){if(s.ended)return;s.ended=true;s.job?.cancel();finish(value,now);}
 
   async function checkAll(only){
     const mine=++round,check=deps.check(s.agents,s.project),list=steps(),pending=new Map();
@@ -174,9 +176,9 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
   }
   const start={label:'Continue',run:()=>{s.agreed=s.project.repo||'';s.later.clear();next();}};
   function options(){
-    if(s.stage==='overview')return result('labels').state==='blocked'&&!always?choices('labels').options:[start,{label:'Change the agents',run:pickAgents},{label:'Quit',run:()=>end(null)}];
+    if(s.stage==='overview')return result('labels').state==='blocked'&&!always?choices('labels').options:[start,{label:'Change the agents',run:pickAgents},quit];
     if(s.stage==='step')return choices().options;
-    return s.stage==='done'?[{label:'Close',run:()=>end({project:s.project})},{label:'Change the agents',run:pickAgents}]:[];
+    return s.stage==='done'?[{label:menu?quit.label:'Close',run:()=>end({project:s.project})},{label:'Change the agents',run:pickAgents}]:[];
   }
   function pickAgents(){go('agents',{marks:new Set(s.agents),at:0,error:''});}
   function agentKey(k){
@@ -193,7 +195,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
   }
   function key(k){
     if(s.ended)return;
-    if(k==='\x03')return end(null);
+    if(k==='\x03')return end(null,true);
     if(s.stage==='output'){if(['\x1b','l','q'].includes(k))go(s.back);return;}
     if(k==='l'&&s.output&&['running','step'].includes(s.stage)){s.back=s.stage;s.stage='output';return paint();}
     if(s.stage==='running'){if(k==='x')s.job?.cancel();return;}
@@ -229,7 +231,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
       out.push('  Which agents do you want to use?','');
       AGENTS.forEach((name,i)=>out.push(pick('['+(s.marks.has(name)?'x':' ')+'] '+providerName(name).padEnd(9)+describe(name).about,i===s.at)));
       out.push('',...wrap(consequence(AGENTS.filter(name=>s.marks.has(name)))),...wrap(s.scope?'Only for '+s.scope+'.':repo?'For all your repositories. r changes it only for '+repo+'.':''),...(s.error?wrap(s.error).map(line=>color(line,'31')):[]),'',
-        fitWidth('↑/↓ move   Space mark   Enter continue   q quit   m more',width));
+        fitWidth('↑/↓ move   Space mark   Enter continue   '+leave+'   m more',width));
       return [...banner(width,height-out.length),...out];
     }
     const about=[...wrap((s.stage==='done'?'Everything that you chose is ready.':'Continuing helps to install what is missing, builds the Docker images where the agents work, opens their sign-ins'+(repo?' and creates the missing labels in '+repo:'')+'. It asks before each install. No agent starts working on issues.')),'  '+moreLine('first-run.md',width-3),''];
@@ -238,7 +240,7 @@ export function createSetup({project,agents,choose=false,always=false,brew=()=>'
       const {command,text,options:list}=choices();
       tail.push('',...(s.error?wrap(s.error).map(line=>color(line,'31')):[]),...(s.error?outputLines(s.output).slice(-4).map(line=>fitWidth('  │ '+line,width)):[]),...(command?[fitWidth('  '+command,width)]:[]),...wrap(text),'',...list.map((item,i)=>pick('  '+item.label,i===s.option)));
     }else if(['overview','done'].includes(s.stage))tail.push('',...(s.project.problem?[...wrap(s.project.problem.text),'']:[]),...options().map((item,i)=>pick('  '+item.label,i===s.option)));
-    const hint=s.stage==='running'?(s.output?'l full output   ':'')+(s.job?'x cancel':''):s.stage==='checking'?'Checking. Nothing changes':'↑/↓ move   Enter choose   a change agents   '+(s.output?'l output   ':'')+'q quit   m more';
+    const hint=s.stage==='running'?(s.output?'l full output   ':'')+(s.job?'x cancel':''):s.stage==='checking'?'Checking. Nothing changes':'↑/↓ move   Enter choose   a change agents   '+(s.output?'l output   ':'')+leave+'   m more';
     tail.push('',fitWidth('  '+hint,width));
     // A low window keeps the steps and the question. The drawing goes first, then the text.
     const room=height-out.length-table.length-tail.length,text=about.length<=room?about:[];
@@ -266,7 +268,8 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export const needsSetup=project=>['git','gh','sign-in'].includes(project.problem?.kind)||Boolean(project.repo)&&!readRepository(project.repo).accepted;
 
 // Opens the screen in this terminal. Returns the project, ready to use, or null after q.
-export async function setup(project,{read,always=false}){
+// With menu, q returns the project as it is known now, and only Ctrl+C gives null.
+export async function setup(project,{read,always=false,menu=false}){
   const {stdin,stdout}=process;
   completePath();
   const saved=personal.repositories[project.repo?.toLowerCase()]?.agents||personal.agents;
@@ -319,7 +322,7 @@ export async function setup(project,{read,always=false}){
   return new Promise((resolve,reject)=>{
     const leave=value=>{clearInterval(timer);stdout.off('resize',draw);give();resolve(value);};
     try{
-      app=createSetup({project,agents:marked,choose:!saved,always,brew:()=>which('brew'),deps,paint:draw,finish:value=>leave(value?.project||null)});
+      app=createSetup({project,agents:marked,choose:!saved,always,menu,brew:()=>which('brew'),deps,paint:draw,finish:(value,now)=>leave(value?.project||(menu&&!now?app.s.project:null))});
       take();stdout.on('resize',draw);
       // Moves the clock of what runs.
       timer=setInterval(()=>{if(app.s.stage==='running')draw();},500);

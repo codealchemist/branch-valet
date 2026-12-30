@@ -92,9 +92,10 @@ After that, `branch-valet` opens the start menu, and nothing starts until you ch
 | **d** | The [dashboard](docs/terminal-dashboard.md) | `branch-valet dashboard` |
 | **c** | The [Duet connector](#connect-claude-duet) | `branch-valet duet` |
 | **r** | The [release check](docs/release-check.md), which it adds to this project on GitHub | `branch-valet release-check` |
+| **s** | The [setup](docs/first-run.md): choose agents, sign in and install what is missing | `branch-valet setup` |
 | **b** | The [guide to plan with BMAD](docs/plan-guide.md), while the project has something left to plan | `branch-valet plan` |
 
-Each one uses its own terminal, and closing it returns to the shell. Only the release check and the guide go back to the menu. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message. See [all commands](docs/commands.md).
+Each one uses its own terminal, and closing it returns to the shell. Only the release check, the setup and the guide go back to the menu. The dashboard and the connector open once each: while one is open, the menu blocks its option and opening it directly stops with a message. See [all commands](docs/commands.md).
 
 To update, run `branch-valet update`, or choose it when the start offers a [new version](docs/updates.md#new-versions-of-branchvalet). To uninstall, see [below](#uninstall). To work on BranchValet itself, use a [checkout](docs/development.md).
 

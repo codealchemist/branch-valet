@@ -21,7 +21,7 @@ function machine(change={}){
     open:url=>log.push('page '+url),async labels(project){log.push('labels '+project.repo);have.labels=true;},accept:repo=>log.push('accept '+repo),
     save:(agents,scope)=>log.push('save '+agents+(scope?' '+scope:'')),read:async()=>state.read
   };
-  const app=createSetup({project:change.project||state.read,agents:change.agents||['claude','codex'],choose:change.choose,always:change.always,brew:()=>change.brew===false?'':'/opt/homebrew/bin/brew',deps:effects,finish:value=>{ended=value||'quit';}});
+  const app=createSetup({project:change.project||state.read,agents:change.agents||['claude','codex'],choose:change.choose,always:change.always,menu:change.menu,brew:()=>change.brew===false?'':'/opt/homebrew/bin/brew',deps:effects,finish:(value,now)=>{ended=value||(now?'now':'quit');}});
   return {app,log,have,ended:()=>ended,text:(width=100,height=50)=>app.lines(width,height).join('\n'),stage:name=>settle(()=>app.s.stage===name)};
 }
 
@@ -33,6 +33,15 @@ test('in a second repository it only asks once, about the labels',async()=>{
   assert.deepEqual(m.log,[],'nothing changes before the answer');
   m.app.key('\r');await settle(m.ended);
   assert.deepEqual(m.log,['labels o/game','accept o/game']);assert.equal(m.ended().project.repo,'o/game');
+});
+
+test('opened from the start menu, it goes back there',async()=>{
+  const m=machine({menu:true,always:true,have:{labels:true}});await m.app.begin();
+  assert.match(m.text(),/Change the agents[^]*Back to the menu[^]*q back to the menu/);assert.doesNotMatch(m.text(),/Quit|q quit/);
+  m.app.key('\r');await m.stage('done');assert.match(m.text(),/Back to the menu/);assert.doesNotMatch(m.text(),/Close/);
+  m.app.key('\r');assert.equal(m.ended().project.repo,'o/game');
+  const n=machine({menu:true,always:true});await n.app.begin();n.app.key('q');assert.equal(n.ended(),'quit');
+  const c=machine({menu:true,always:true});await c.app.begin();c.app.key('\x03');assert.equal(c.ended(),'now','Ctrl+C leaves BranchValet');
 });
 
 test('leaving changes nothing',async()=>{

@@ -10,7 +10,7 @@ import {COMMANDS,helpText,parse} from '../src/commands.mjs';
 import {githubProblem,locate} from '../src/project.mjs';
 import {readProject} from '../src/start.mjs';
 import {VERSION} from '../src/updates.mjs';
-import {agentIds} from '../src/agent-adapters.mjs';
+import {agentIds,agentName} from '../src/agent-adapters.mjs';
 
 const cli=fileURLToPath(new URL('../src/cli.mjs',import.meta.url));
 function setup(t,gh){
@@ -118,5 +118,14 @@ test('the first time it asks, then it creates the labels and opens the menu, and
   assert.match(readFileSync(join(dir,'home.labels'),'utf8'),/status:ready/);
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'state/config.json'),'utf8')).agents,agentIds,'this Docker says that every sign-in exists');
   const second=open();
-  await second.seen(/BranchValet v\d+\.\d+\.\d+ · o\/game[\s\S]*Issues console/);assert.doesNotMatch(second.text(),/First time/);second.type('q');assert.equal(await second.exit,0);
+  await second.seen(/BranchValet v\d+\.\d+\.\d+ · o\/game[\s\S]*Issues console/);assert.doesNotMatch(second.text(),/First time/);
+  // Setup, from the menu and back. The menu then names only the agent that is left.
+  second.type('s');await second.seen(/· Setup[\s\S]*Back to the menu/);
+  second.type('a');await second.seen(/Which agents/);
+  const [keep,...others]=agentIds;second.type(others.map(()=>'\x1b[B ').join('')+'\r');
+  await second.seen(RegExp('Which agents[\\s\\S]*Checking[\\s\\S]*Back to the menu'));second.type('q');
+  // Setup is the last option, and the plan guide the first one, above the Issues console.
+  await second.seen(/Back to the menu[\s\S]*Choose which agents you use/);second.type('\x1b[B\x1b[B');
+  await second.seen(RegExp('hand issues to '+agentName(keep)+','));
+  second.type('q');assert.equal(await second.exit,0);
 });

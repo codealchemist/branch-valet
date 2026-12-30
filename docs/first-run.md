@@ -1,6 +1,6 @@
 # The first time
 
-The first time that you run `branch-valet` in a repository, a screen shows what BranchValet needs, what is already there and what it would change. **Nothing changes until you continue, and it asks again before each installation.** `branch-valet setup` opens the same screen at any time.
+The first time that you run `branch-valet` in a repository, a screen shows what BranchValet needs, what is already there and what it would change. **Nothing changes until you continue, and it asks again before each installation.** To open the same screen at any time, press **s** in the start menu or run `branch-valet setup`.
 
 BranchValet supports macOS for now. On another system it says so and goes on, but some parts can fail.
 
@@ -17,7 +17,7 @@ BranchValet supports macOS for now. On another system it says so and goes on, bu
 - **With Codex and without Claude**, you choose the level of each issue. Claude does that otherwise.
 - **With Copilot alone**, nobody works on issues from BranchValet.
 
-The choice counts for all your repositories. Press **r** on that screen to make it for the current one only. Only the agents that you chose are offered later. To change them, press **a** on the screen, or run `branch-valet setup`.
+The choice counts for all your repositories. Press **r** on that screen to make it for the current one only. Only the agents that you chose are offered later. To change them, press **a** on the screen, which you open with **s** in the start menu or with `branch-valet setup`. An Issues console that is already open keeps the earlier agents until you open it again.
 
 You do not need Claude Code or Codex on your computer: both come inside the Docker image. Only the optional [Duet connector](duet-connection.md) uses the Claude Code of your computer.
 
