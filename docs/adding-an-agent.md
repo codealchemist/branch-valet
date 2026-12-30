@@ -66,6 +66,7 @@ Any other name is refused. An adapter cannot ask for a mount, a port or another 
 | `forget` | The shell command that deletes the session `$1` |
 | `cleanAuth`, or `keepAuth` and `restoreAuth` | Which files of the sign-in stay when the container [changes repository](container-reset.md). The first is for an agent with `signIn.volume` |
 | `analysis({modelFlags, maxBudgetUsd})`, `readAnalysis(text)` | Optional: read an issue for [Agent Routing](labels.md#who-chooses-the-agent-and-the-level). Then `analyzer.agent` in your [settings](settings.md#personal-settings) can name this agent |
+| `listModels` | Optional: lists the [models of the account](labels.md#model-levels) without calling one. `command` runs in the container, `ask` holds the lines to send it, and `read(event)` gets each line of its output, as JSON, and returns a list of `{id, name, efforts, usual}`. `usual` marks the model that takes the place of one that the account does not offer |
 | `usage`, `weigh`, `modelName`, `background`, `activity` | Optional: usage limits, cost, a readable model name, processes that are not work, and long commands. Without them the console says "not reported" or shows less |
 
 The folders of [Claude](../tools/agent-sandbox/agents/adapters/claude/commands.mjs) and [Codex](../tools/agent-sandbox/agents/adapters/codex/commands.mjs) show the optional parts.

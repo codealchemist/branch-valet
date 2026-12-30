@@ -55,6 +55,17 @@ if(login){const home='/home/agent/';fs.mkdirSync(home+'.claude',{recursive:true,
         {minutes,usedPercent:limits[name].utilization_precise??limits[name].utilization,resetsAt:Date.parse(limits[name].resets_at)})};
     }
   },
+  // Asks for the models of the account without calling one.
+  listModels:{
+    command:['claude','-p','--input-format','stream-json','--output-format','stream-json','--verbose','--no-session-persistence','--tools',''],
+    ask:[{type:'control_request',request_id:'models',request:{subtype:'initialize'}}],
+    read(event){
+      if(event.type!=='control_response'||event.response?.request_id!=='models')return;
+      // Its first entry is only the name of the usual one.
+      return event.response.response?.models?.toSorted((a,b)=>Number(a.value==='default')-Number(b.value==='default'))
+        .map(item=>({id:item.resolvedModel||item.value,name:item.displayName,efforts:item.supportedEffortLevels,usual:item.value==='default'}));
+    }
+  },
   // Both functions run inside the container, so they use only what they are given.
   activity:{
     // The session files of this turn. Those of its helpers are in a folder.

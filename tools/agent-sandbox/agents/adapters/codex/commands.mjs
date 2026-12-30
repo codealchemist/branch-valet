@@ -65,6 +65,14 @@ if(login)write('/to/auth.json',login);`,
       return {plan,windows:[primary,secondary].map(item=>item&&{minutes:item.windowDurationMins,usedPercent:item.usedPercent,resetsAt:item.resetsAt*1000})};
     }
   },
+  // Asks for the models of the account without calling one.
+  listModels:{
+    command:['codex','app-server'],
+    ask:[{id:0,method:'initialize',params:{clientInfo:{name:'branch_valet',title:'BranchValet',version:'1'}}},{method:'initialized'},
+      {id:1,method:'model/list',params:{limit:100}}],
+    read:event=>event.id===1?event.result?.data.filter(item=>!item.hidden)
+      .map(item=>({id:item.model,name:item.displayName,efforts:item.supportedReasoningEfforts?.map(({reasoningEffort})=>reasoningEffort),usual:item.isDefault})):undefined
+  },
   // It reports tokens without a price. Its rate card is in the settings.
   weigh(models,{codexCredits}){
     let total=0;

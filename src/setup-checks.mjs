@@ -14,6 +14,8 @@ import {gitWarning} from './push-size.mjs';
 import {toolImages} from './tool-images.mjs';
 import {NAME,installed} from './updates.mjs';
 import {adapters,agentName,authVolume,providers} from './agent-adapters.mjs';
+import {listsModels,readModels} from './account-models.mjs';
+import {modelNames} from './agent-models.mjs';
 import {signedIn} from './sign-in.mjs';
 
 const exec=promisify(execFile);
@@ -52,10 +54,11 @@ async function present(program,{run,find,platform}){
   return true;
 }
 
+const MODELS=':models';
 const ok=detail=>({state:'ok',detail}),missing=(detail,more)=>({state:'missing',detail,...more});
 const firstLine=error=>String(error.stderr||error.message).trim().split('\n').at(-1).slice(0,200);
 // Checks one step. again has the results so far, because agents need Docker first.
-export function checks({project={},agents=[],run=quiet,find=which,platform=process.platform,exists=existsSync,database=async()=>(await import('./security.mjs')).advisories.current(),shared=async()=>[],command=process.argv[1],terminal=async()=>installed()?askShell(NAME):null}={}){
+export function checks({project={},agents=[],run=quiet,find=which,platform=process.platform,exists=existsSync,database=async()=>(await import('./security.mjs')).advisories.current(),shared=async()=>[],command=process.argv[1],terminal=async()=>installed()?askShell(NAME):null,models=readModels}={}){
   const tools={run,find,platform},exist=(...args)=>run('docker',args).then(()=>true,error=>{
     if(/no such/i.test(String(error.stderr||error.message)))return false;
     throw error;
@@ -103,7 +106,7 @@ export function checks({project={},agents=[],run=quiet,find=which,platform=proce
       const images=await Promise.all(toolImages.map(name=>exist('image','inspect',name)));
       return images.every(Boolean)&&await database()?ok('downloaded'):missing('not downloaded yet');
     },
-    ...Object.fromEntries(providers.map(id=>[id,()=>account(id)])),
+    ...Object.fromEntries(providers.flatMap(id=>[[id,()=>account(id)],[id+MODELS,()=>offer(id)]])),
     async labels(){
       if(!canWrite(project.permission))return {state:'blocked',detail:'your GitHub account cannot write in this repository'};
       const {create,edit}=await labelPlan(project.repo,args=>run('gh',args),...await shared());
@@ -119,6 +122,14 @@ export function checks({project={},agents=[],run=quiet,find=which,platform=proce
     }
     return await savedSignIn(agent,run)?ok('set up before · checked when it starts'):missing('not set up yet');
   }
+  // Which models the account offers. Reading them uses nothing, and never holds up the setup.
+  async function offer(agent){
+    const uses=modelNames(agent);
+    if(!listsModels(agent))return ok(uses+' · its tool cannot list others');
+    if(await run('docker',['container','inspect','--format','{{.State.Status}}','branch-valet-agent-'+agent]).catch(()=>'')!=='running')return ok(uses+' · read when it starts');
+    try{const {models:found}=await models(agent);return ok(modelNames(agent)+' · your account offers '+found.length);}
+    catch{return {state:'warning',detail:uses+' · the models of your account were not read'};}
+  }
   return id=>all[id]().catch(error=>({state:'failed',detail:firstLine(error)}));
 }
 export async function savedSignIn(agent,run=quiet){
@@ -131,7 +142,7 @@ export function stepsFor(agents,repo){
   return [
     {id:'node',name:'Node.js'},{id:'git',name:'Git'},{id:'gh',name:'GitHub CLI'},{id:'docker',name:'Docker Desktop'},{id:'python',name:'Python 3'},
     {id:'images',name:'Docker images',needs:'docker'},{id:'security',name:'Security tools',needs:'images'},
-    ...local.map(agent=>({id:agent,name:agentName(agent)+' sign-in',needs:'images'})),
+    ...local.flatMap(agent=>[{id:agent,name:agentName(agent)+' sign-in',needs:'images'},{id:agent+MODELS,name:agentName(agent)+' models',needs:agent}]),
     ...(repo?[{id:'labels',name:'Labels on GitHub',needs:'gh'}]:[])
   ];
 }

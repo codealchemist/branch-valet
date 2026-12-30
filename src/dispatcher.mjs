@@ -68,7 +68,8 @@ import {blockers} from "./bmad-links.mjs";
 import {api} from "./release.mjs";
 import {agentKey,githubAgents} from "./agent-adapters.mjs";
 import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from "./agents-view.mjs";
-import {analystName,analyzer,highestLevel,levelEnv,levelsOf} from "./agent-models.mjs";
+import {listsModels,modelsAreOld,readModels} from "./account-models.mjs";
+import {analystName,analyzer,highestLevel,levelEnv,levelsOf,modelLines,modelNames} from "./agent-models.mjs";
 import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,routingStep,settle} from "./issue-routing.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -492,9 +493,10 @@ async function managePr(provider,action){
  if(action==="details")return containerText(agent);
  if(action==="activity"){const runner=latestRunnerForAgent(agent);return runner?lastSaid(runner):"";}
  if(action==="shell")return inTerminal(()=>control(provider,action));
+ if(action==="models")return readModels(provider);
  if(s.containerOps.has(agent))throw Error(agent+" is "+(s.containerStates[agent]?.operation||"busy")+".");
  if(["stop","force-stop","restart","force-restart"].includes(action)&&(activeRunner(agent)||draftingWith(agent)))throw Error("Stop the active work of "+provider+" in the issue list first.");
- const afterSignIn=async()=>{await checkAuth(agent);await loadRuntimeSessions();maybeAutoDispatch();};
+ const afterSignIn=async()=>{await checkAuth(agent);if(action==="setup")void keepModels(agent,true);await loadRuntimeSessions();maybeAutoDispatch();};
  // Replacing the container of another repository takes long, so it shows its steps.
  if(["start","force-start"].includes(action)&&s.containerStates[agent]?.other){
   s.resetHeld.delete(agent);
@@ -1026,7 +1028,7 @@ function agentsNow(){
  const jobs=runningWork(),tasksOf=id=>jobs.filter(job=>job.provider===id).map(job=>(job.on==="other"?"":target(job)+" · ")+job.phase+(job.started?" · "+duration(Date.now()-job.started):""));
  const here=localAgents().map(agent=>{
   const id=runtimeProvider(agent);
-  return {id,name:providerName(id),state:s.containerStates[agent],auth:authOf(agent),held:s.resetHeld.has(agent),working:powerState(agent).working,tasks:tasksOf(id),until:limitedUntil(agent),usage:readingOf(id)};
+  return {id,name:providerName(id),state:s.containerStates[agent],auth:authOf(agent),held:s.resetHeld.has(agent),working:powerState(agent).working,tasks:tasksOf(id),until:limitedUntil(agent),usage:readingOf(id),models:modelLines(id),lists:listsModels(id)};
  });
  const reviews=linkedPrs().details().filter(({pr})=>copilotRequested(pr)).map(({pr})=>"PR #"+pr.number+" · review");
  // GitHub only says that a review was asked of Copilot.
@@ -1041,8 +1043,23 @@ function openAgents(){
 // What the menu of an agent offers, in the issues and in the releases.
 function agentActions(agent){
  const {busy,working}=powerState(agent),run={start:()=>setContainerPower(agent,"start"),stop:()=>askPower(agent,"stop"),restart:()=>askPower(agent,"restart"),
-  details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:()=>runAgentSetup(agent)};
+  details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:()=>runAgentSetup(agent),models:()=>updateModels(agent)};
  return agentMenu(providerName(runtimeProvider(agent)),{state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)},action=>run[action]());
+}
+// Reads again which models and efforts the account offers. It calls no model.
+const modelsText=id=>providerName(id)+" works with "+modelNames(id)+".";
+async function updateModels(agent){
+ const id=runtimeProvider(agent);msg("Asking "+providerName(id)+" for its models…",40000);
+ try{const {models}=await readModels(id);msg(modelsText(id)+" Your account offers "+models.length+(models.length===1?" model.":" models."),15000);}
+ catch(e){msg("The models of "+providerName(id)+" were not read: "+clip(e.message,90),15000);}
+}
+// By itself once a day, and after a sign-in. It only speaks when the work changes.
+async function keepModels(agent,now=false){
+ const id=runtimeProvider(agent);
+ if(!interactive||!listsModels(id)||!now&&!modelsAreOld(id)||authOf(agent)!==true)return;
+ const before=modelsText(id);
+ try{await readModels(id);}catch{return;}
+ if(modelsText(id)!==before)msg(modelsText(id),15000);
 }
 // The question before the containers of an agent stop, with Enter on Back.
 function askContainers(agent,question){
@@ -1378,7 +1395,7 @@ function manualPoll(){
 // Jobs of a closed console may have ended already, and what follows needs the issues.
 let issuesReady;
 const issuesRead=new Promise(resolve=>{issuesReady=resolve;});
-async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();readUsage();const asked=Date.now();try{
+async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();readUsage();localAgents().forEach(agent=>void keepModels(agent));const asked=Date.now();try{
  const peopleRead=refreshPeople().catch(e=>{s.error="People of the repository: "+clip(e.stderr||e.message,70);});
  const authors=readAuthors().catch(e=>{s.error="Issue authors: "+clip(e.stderr||e.message,70);return null;});
  const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
@@ -2176,7 +2193,7 @@ function runAgentSetup(agent){
   await new Promise(resolve=>process.stdin.once("data",resolve));
   process.stdin.setRawMode(false);process.stdin.pause();
   s.agentSetupRunning=false;
-  await refreshContainerStatus(agent);await checkAuth(agent);await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
+  await refreshContainerStatus(agent);await checkAuth(agent);void keepModels(agent,true);await loadRuntimeSessions();await cleanMergedSessions();maybeAutoDispatch();
   resumeTerminal();s.menuRow=0;
   msg(s[id+"AuthReady"]?name+" sign-in verified.":name+" sign-in is not verified. Review setup output and try again if needed.");
  };

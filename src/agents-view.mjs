@@ -2,7 +2,8 @@
 // An agent here is {id, name, github, state, auth, held, working, tasks, until, usage}. state
 // is that of its containers, auth true, false or null while nobody knows, held whether its
 // container keeps unsaved work of another repository, tasks what it works on, until the end
-// of its usage limit and usage its last reading.
+// of its usage limit and usage its last reading. models says which ones it works with, see
+// modelLines(), and lists whether its tool can say which ones the account offers.
 import {stripVTControlCharacters} from 'node:util';
 import {cellWidth,color,fillWidth,fitWidth,loadingFrame,menuButton} from './dashboard.mjs';
 import {windowName} from './usage-estimates.mjs';
@@ -87,6 +88,13 @@ export function agentsLines(agents,at,width,now=Date.now()){
   for(const item of windows)lines.push(windowName(item.period||item.minutes).replace(/ hours$/,' h').padEnd(8)+(percent(item.availablePercent)+' left').padEnd(11)+'until '+clock(Date.parse(item.resetsAt),now));
   if(windows.length)lines.push(color('Read at '+clock(Date.parse(agent.usage.readAt),now),GRAY));
   else lines.push(color(agent.usage?'Its usage started again and was not read yet.':'It did not report its usage.',GRAY));
+  if(agent.models){
+    lines.push('');
+    const {levels,notes,offer,readAt}=agent.models;
+    for(const text of notes)lines.push(tint(text,YELLOW));
+    lines.push(...levels);
+    lines.push(color(offer.length?'Your account offers, read at '+clock(Date.parse(readAt),now)+':':agent.lists?'The models of your account were not read yet. Open it, then 7.':'Its tool cannot list the models of your account.',GRAY),...offer.map(text=>'  '+text));
+  }
   return lines;
 }
 

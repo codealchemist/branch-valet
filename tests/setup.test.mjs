@@ -14,7 +14,7 @@ function machine(change={}){
   const have={node:true,git:true,gh:true,docker:true,python:true,images:true,security:true,claude:true,codex:true,labels:false,...change.have};
   const log=[],state={read:{root:'/x/game',repo:'o/game',permission:'WRITE'}};let ended;
   const effects={
-    check:()=>async id=>change.found?.(id,have)||(have[id]?{state:'ok',detail:'fine'}:{state:'missing',detail:id==='labels'?'2 to create':'not installed'}),
+    check:()=>async id=>/:models$/.test(id)?{state:'ok',detail:'fine'}:change.found?.(id,have)||(have[id]?{state:'ok',detail:'fine'}:{state:'missing',detail:id==='labels'?'2 to create':'not installed'}),
     run(id,command,output){log.push(command.shown);output('Downloading '+id+'\n');return {done:Promise.resolve(change.run?.(id,have,output)||(have[id]=true,{code:0})),cancel(){}};},
     async terminal(command){log.push('terminal '+command.shown);const id=/docker|git$/.test(command.shown)?command.shown.includes('docker')?'docker':'git':/gh auth/.test(command.shown)?'gh':/claude/.test(command.shown)?'claude':'codex';have[id]=true;return 0;},
     async openDocker(){log.push('open docker');have.docker=true;return true;},

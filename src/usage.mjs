@@ -6,11 +6,12 @@
 //                             of Copilot comes from copilot-usage.mjs
 //   readings-2026-12.jsonl    every reading, for the use over time
 //   runs-2026-12.jsonl        one line per run
-import {spawn,execFile} from 'node:child_process';
+import {execFile} from 'node:child_process';
 import {appendFileSync,readdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {adapters,providers} from './agent-adapters.mjs';
+import {askTool} from './ask-tool.mjs';
 import {locked} from './resource-registry.mjs';
 import {settings} from './settings.mjs';
 import {stateRoot} from './state-root.mjs';
@@ -33,25 +34,10 @@ const windowsOf=list=>(Array.isArray(list)?list:[]).filter(item=>(positive(item?
     ...(positive(credits?.included)&&positive(credits.used)?{credits:{included:credits.included,used:credits.used}}:{})}));
 
 // Asks the tool in its container. It does not call a model, so it uses nothing.
-export function askLimits(agent,start=spawn){
-  const {command,ask,read}=adapters.get(agent).usage;
-  return new Promise((resolve,reject)=>{
-    const child=start('docker',['exec','-i','-w','/tmp','branch-valet-agent-'+agent,'timeout','-k','2','30',...command],{stdio:['pipe','pipe','ignore']});
-    let rest='',found;
-    // A console or a job that wants to end does not wait for a reading.
-    for(const item of [child,child.stdin,child.stdout])item.unref?.();
-    const limit=setTimeout(()=>child.kill('SIGKILL'),35000).unref();
-    child.stdin.on('error',()=>{});
-    child.stdin.write(ask.map(item=>JSON.stringify(item)+'\n').join(''));
-    child.stdout.setEncoding('utf8').on('data',text=>{
-      const lines=(rest+text).split('\n');rest=lines.pop();
-      for(const line of lines)try{const answer=found?undefined:read(JSON.parse(line));if(answer)found={...answer,windows:windowsOf(answer.windows)};}catch{}
-      if(found)child.stdin.end();
-    });
-    child.once('error',reject);
-    child.once('close',()=>clearTimeout(limit));
-    child.once('close',()=>found?.windows.length?resolve(found):reject(Error('No usage reading from '+agent)));
-  });
+export async function askLimits(agent,start){
+  const found=await askTool(agent,adapters.get(agent).usage,start),windows=windowsOf(found?.windows);
+  if(!windows.length)throw Error('No usage reading from '+agent);
+  return {...found,windows};
 }
 
 // Puts agent-usage in front of an unattended turn. An image from before it has no such

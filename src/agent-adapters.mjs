@@ -53,6 +53,8 @@ export function checkAdapter(id,manifest,commands={},has=()=>true){
   for(const name of TURNS)if(typeof commands[name]!=='function')fail('commands.mjs has no '+name+'()');
   if(!text(commands.forget))fail('commands.mjs has no forget');
   if(signIn.volume?typeof commands.cleanAuth!=='string':typeof commands.keepAuth!=='string'||typeof commands.restoreAuth!=='string')fail('commands.mjs does not say which files of the sign-in stay');
+  const list=commands.listModels;
+  if(list&&(!Array.isArray(list.command)||typeof list.read!=='function'))fail('listModels has "command" and read()');
   if(Boolean(commands.analysis)!==Boolean(commands.readAnalysis))fail('analysis() and readAnalysis() go together');
   for(const file of ['turn.sh','forget.sh','package.json','package-lock.json'])if(!has(file))fail(file+' is missing');
 }

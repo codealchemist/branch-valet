@@ -72,7 +72,14 @@ Every agent turn names its model and effort, so an update of Claude Code or Code
 | Standard | Opus 5.6, medium effort | GPT-6.3 Astra, low effort | Grok 4.7, medium effort |
 | Deep | Opus 5.6, high effort | GPT-6.3 Astra, high effort | Grok 4.7, high effort |
 
-The level of an issue applies to its implementation, discussions, reviews and send-backs. If an issue has several model labels, the highest one counts. Conflict fixes, edits of a PR in a discussion, drafts, test analysis and second opinions always use the standard level. Your account must offer the models that are set there.
+The level of an issue applies to its implementation, discussions, reviews and send-backs. If an issue has several model labels, the highest one counts. Conflict fixes, edits of a PR in a discussion, drafts, test analysis and second opinions always use the standard level.
+
+**BranchValet asks each agent which models and efforts your account offers.** This calls no model, so it uses nothing. It happens after the sign-in in `branch-valet setup`, once a day while the console is open, and when you press **a**, open the agent and press **7 Update models**, for example after you change your plan. The list of the agents (**a**) shows what each level runs and everything that your account offers. Then:
+
+- **A model from the table that your account does not offer** gives way to the usual model of your account.
+- **A model that you or the repository set** always stays. If the account does not list it, the list of the agents warns you, because its work can fail.
+- **An effort that the model does not have** becomes the nearest lower one.
+- **Without a list**, for example because the tool did not answer, the last one counts. If there was none, the table does.
 
 ### Who chooses the agent and the level
 

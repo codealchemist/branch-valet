@@ -119,7 +119,8 @@ export function agentMenu(name,{state,auth=null,changing=false,working=false,out
     [item('1','Start containers','start',changing?moves:all?'The containers of '+name+' are already running.':''),
       item('2','Stop containers','stop',stops),item('r','Restart containers','restart',stops),item('3','Details','details')],
     [item('4','Open shell','shell',up?'':off),item('5','Agent activity','activity',output?'':name+' has no output to show yet.'),
-      item('6',!up||auth===null||auth===undefined?'Sign in':auth?'Signed in':'Sign in required','setup',changing?moves:!up?off:auth?name+' is already signed in.':'')]
+      item('6',!up||auth===null||auth===undefined?'Sign in':auth?'Signed in':'Sign in required','setup',changing?moves:!up?off:auth?name+' is already signed in.':''),
+      item('7','Update models','models',changing?moves:!up?off:auth===false?name+' is not signed in.':'')]
   ];
 }
 // The first button of the next row, or of the previous one, for menus with one index over all rows.

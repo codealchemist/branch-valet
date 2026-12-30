@@ -19,6 +19,8 @@ import {loadingFrame,agentMenu,containerLabel,color,fillWidth,fitWidth,actionLin
 import {githubAgents} from './agent-adapters.mjs';
 import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from './agents-view.mjs';
 import {usesAgent} from './settings.mjs';
+import {listsModels} from './account-models.mjs';
+import {modelLines,modelNames} from './agent-models.mjs';
 import {chosen as local,providerName,copilotRequested,login,offered as assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport,testRecord} from './test-labels.mjs';
@@ -278,7 +280,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const reviews=s.prs.filter(copilotRequested).map(pr=>'PR #'+pr.number+' · review');
     return [...local.map(id=>{
       const {state,auth,working}=agentFacts(id);
-      return {id,name:providerName(id),state,auth,working,usage:readingOf(id),
+      return {id,name:providerName(id),state,auth,working,usage:readingOf(id),models:modelLines(id),lists:listsModels(id),
         tasks:activeJobs().filter(([owner,job])=>owner===id&&job.number).map(([,job])=>'PR #'+job.number+' · '+(job.phase||job.role)+' · '+elapsed(job))};
     }),...githubAgents.filter(id=>usesAgent(id)).map(id=>({id,name:providerName(id),github:true,working:reviews.length>0,tasks:reviews,usage:readingOf(id)}))];
   }
@@ -297,7 +299,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     show(provider+' · '+action+'…');
     try{
       await manage(provider,action);
-      show(provider+' · '+action+' finished');
+      show(action==='models'?providerName(provider)+' works with '+modelNames(provider)+'.':provider+' · '+action+' finished');
     }catch(error){
       // Only leftover processes are in the way, not a task.
       // Or the container of another repository has work that is nowhere else.

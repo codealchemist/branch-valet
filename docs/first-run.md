@@ -33,6 +33,7 @@ You do not need Claude Code or Codex on your computer: both come inside the Dock
 | Docker images | The agent image and the proxy of each agent | Build them. The first time takes several minutes |
 | Security tools | The scanners and the npm database | Download them. Without them nothing is pushed |
 | Claude and Codex sign-in | Signed in inside their container | Start the container and open the sign-in |
+| Models of each agent | Which [models and efforts](labels.md#model-levels) your account offers | Nothing. If they cannot be read, the last list or the usual models count |
 | Labels on GitHub | The [labels](labels.md) that drive the work | Create or correct them in the repository. Needs write access |
 
 A step that waits for another one says so. Steps that are already done are not repeated, so the second repository usually only asks about its labels.
