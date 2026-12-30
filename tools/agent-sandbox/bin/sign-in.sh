@@ -63,7 +63,7 @@ docker run --detach --name "$proxy" --network "$egress_network" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m,uid=13,gid=13 \
   --cap-drop ALL --security-opt no-new-privileges:true "$proxy_image" >/dev/null
 docker network connect --alias agent-egress "$internal_network" "$proxy"
-echo "Waiting for the restricted proxy to reach $auth_host…" >&2
+echo "Waiting for the restricted proxy to reach ${auth_host}…" >&2
 proxy_ready=false
 attempt=0
 while [ "$attempt" -lt 20 ]; do

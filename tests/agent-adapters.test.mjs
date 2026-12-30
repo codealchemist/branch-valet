@@ -69,6 +69,14 @@ test('no file of the core names an agent',()=>{
   assert.deepEqual(found,[],'This belongs in tools/agent-sandbox/agents/adapters. See docs/adding-an-agent.md.');
 });
 
+// The /bin/sh of a Mac takes the first byte of a character like … as part of the name before it.
+test('no shell script has a special character directly after a variable',()=>{
+  const folder='tools/agent-sandbox/',scripts=readdirSync(join(root,folder),{recursive:true}).map(String).filter(name=>name.endsWith('.sh')&&!name.includes('node_modules')),found=[];
+  assert.ok(scripts.includes(join('bin','sign-in.sh'))&&scripts.includes(join('agents','adapters','grok','turn.sh')));
+  for(const name of scripts)for(const [i,line] of read(folder+name).split('\n').entries())if(/\$\w+[^\x00-\x7f]/.test(line))found.push(name+':'+(i+1)+' '+line.trim());
+  assert.deepEqual(found,[],'Write ${name} there.');
+});
+
 // A copy of the program with one more folder. Nothing else in it changes.
 function withTestAgent(t){
   const program=mkdtempSync(join(tmpdir(),'test-agent-')),folder=join(program,'tools/agent-sandbox/agents/adapters/test-agent');
