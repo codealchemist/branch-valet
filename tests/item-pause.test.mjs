@@ -28,7 +28,7 @@ const button=label=>menuRows().flat().find(item=>item.label===label);
 
 test('Space pauses the selected issue after y, and nothing starts on it until it resumes',t=>{
   setup(t,[issue(42,codex,'status:ready'),issue(43,codex,'status:ready')]);
-  assert.match(plain(footerLines(300).join('\n')),/\[Space\] Pause .*\n.*\[A\] Pause all/);
+  assert.match(plain(footerLines(300).join('\n')),/\[Space\] Pause .*\n.*\[P\] Pause all/);
   key(' ');assert.equal(s.menuMode,'confirm');assert.match(s.confirm.title,/^Pause issue #42\? Nothing starts/);
   key(esc);assert.equal(itemPause('o/r',42).read(),null,'Esc changes nothing');
   key(' ');key('y');
@@ -63,11 +63,11 @@ test('pausing stops the agent of the issue and remembers it',async t=>{
   runner.status='interrupted';key(' ');assert.match(s.confirm.title,/codex continues its work/);
 });
 
-test('A pauses everything, also after y',t=>{
+test('P pauses everything, also after y',t=>{
   setup(t,[issue(42,codex,'status:ready')]);
-  key('A');assert.equal(s.paused,false);key('y');assert.equal(s.paused,true);
-  assert.match(statusFor(s.issues[0]).reason,/Press A/);
-  key('A');key('y');assert.equal(s.paused,false);
+  key('P');assert.equal(s.paused,false);key('y');assert.equal(s.paused,true);
+  assert.match(statusFor(s.issues[0]).reason,/Press P/);
+  key('P');key('y');assert.equal(s.paused,false);
 });
 
 test('Space in the PR list pauses the PR with its issue, or a PR on its own',async t=>{
@@ -95,7 +95,7 @@ test('the PR list has the header of the issues and makes room for the conflicts'
   const frame=plain(s.review.app.render(110,40)),lines=frame.split('\n');
   assert.match(frame,/Poll .*auto OFF .*dispatch enabled .*U approvals · J jobs .*agents 2\n. Claude · PR #36 .*\[g\] Go to it\n. Codex · Issue #7 /,'also work without a PR');
   assert.match(frame,/REVIEW {14}TITLE\n>. 36 .*Resolving conflicts \? PR 36/);
-  const at=lines.findIndex(line=>/pipeline · Merge base branch · 0:0\d {3}a Activity/.test(line));
+  const at=lines.findIndex(line=>/pipeline · Merge base branch · 0:0\d {3}O Activity/.test(line));
   assert.ok(at>0);assert.match(lines[at+1],/claude is resolving/);assert.match(lines[at+2],/shelter\.ts/,'the whole description');
   assert.ok(lines.every(line=>line.length<=110));
 });
@@ -108,7 +108,7 @@ test('w fixes the conflicts of the PR of an issue in review, after P or h',async
   s.sel=1;assert.deepEqual([work().label,work().disabled],['Start work',true],'no conflicts, as before');s.sel=0;
   s.issues[0].labels=[codex,'status:ready'];assert.equal(work().label,'Start work','the agent of a ready issue merges the base branch itself');
   s.issues[0].labels=[codex,'status:in-review'];
-  s.paused=true;assert.match(work().reason,/Press A/);await key('d');assert.equal(s.review,null);s.paused=false;
+  s.paused=true;assert.match(work().reason,/Press P/);await key('d');assert.equal(s.review,null);s.paused=false;
   const choices=()=>menuRows()[0].map(item=>item.shortcut+' '+item.label);
   key('w');
   assert.equal(s.review,null,'the issues stay on screen');
@@ -117,8 +117,8 @@ test('w fixes the conflicts of the PR of an issue in review, after P or h',async
   assert.equal(pullWork.busy.size,0,'nothing starts before P or h');
   key(esc);assert.equal(s.menuMode,'main');
   // Choosing an agent on the issue chooses who fixes them.
-  key('W');key('1');assert.match(s.confirm.title,/^Claude merges main into #36/);
-  key(esc);key(esc);
+  key('W');key('1');key('1');assert.match(s.confirm.title,/^Claude merges main into #36/);
+  key(esc);key(esc);key(esc);
   pullWork.busy.set('claude',{number:36,issues:[42],role:'fix',started:Date.now()});
   assert.match(work().reason,/being worked on/);pullWork.busy.clear();
 });

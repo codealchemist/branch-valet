@@ -39,7 +39,7 @@ export const KINDS={
   draft:{type:'approval',weak:true,where:'GitHub',say:on=>'mark '+on+' as ready',resolve:'Ready for review'},
   merge:{type:'approval',weak:true,where:'GitHub',say:on=>'approve and merge '+on,resolve:'merge'},
   decisions:{type:'blocked',say:on=>'answer what '+on+' needs from you before it gets an issue',resolve:'4 and read the story, or ask Duet to go through it with you'},
-  'sign-in':{type:'blocked',say:on=>'sign in to '+on,resolve:'c or C, then 6'}
+  'sign-in':{type:'blocked',say:on=>'sign in to '+on,resolve:'a, the number of the agent, then 6'}
 };
 const PENDING=['privacy','security','secrets','dependencies','diverged'];
 const STEPS=['Prepare','Implementation','Verification','Publication','Privacy','Security','Tests','Push','Review','Changes requested','Merge'];

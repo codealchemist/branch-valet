@@ -40,7 +40,7 @@ BranchValet checks every folder when it starts, and says what is wrong.
 | `name` | The id with your capitals, such as `Codex`. Reviews start with it |
 | `tool` | Optional: the name of the program, when it is another one, such as `Claude Code` |
 | `about`, `guide` | What the first-time screen says, and which work Agent Routing gives it |
-| `color`, `key` | The color of its label, and optionally the letter that opens its containers. Two agents cannot share a letter |
+| `color` | The color of its label |
 | `bin` | The programs to install. One has the name of the folder |
 | `network` | Lists of exact hosts: `model`, `auth` and `service` |
 | `signIn` | `command` signs in and `check` ends with 0 when you are signed in. `volume` keeps the sign-in in its own volume: `path` in `/home/agent` and `env`, a variable that can name another volume |

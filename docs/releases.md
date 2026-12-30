@@ -37,7 +37,7 @@ Below the list is the selected release:
 | **n** | Switch between steps and notes |
 | **o** | Open the pull request or the release on GitHub |
 | **f** | Full screen |
-| **c** / **C** | Claude / Codex containers, with the [same menu](../README.md#keyboard-reference) as in the issues |
+| **a** | [Agents](../README.md#agents), as in the issues |
 | **r** | Read the releases from GitHub again |
 
 Updates and corrections that start by themselves use the agent of the `agent:` label on the pull request, or else the one of the last time. **To give the release to the other agent**, change that label on GitHub, or press **w** and choose it.

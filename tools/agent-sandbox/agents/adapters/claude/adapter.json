@@ -3,7 +3,6 @@
   "name": "Claude",
   "tool": "Claude Code",
   "color": "6F42C1",
-  "key": "c",
   "about": "works on issues and reviews, in Docker",
   "guide": "changes across many files, refactors, architecture, bugs with an unclear cause, Blender models and geometry.",
   "bin": ["claude"],

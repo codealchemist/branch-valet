@@ -14,17 +14,17 @@ const read=name=>readFileSync(join(root,name),'utf8');
 
 test('the bundled agents, in order, and what each one is',()=>{
   assert.deepEqual([providers,githubAgents,defaultAgents],[['claude','codex'],['copilot'],['claude','codex','copilot']]);
-  assert.deepEqual(agentIds.map(id=>[describe(id).name,describe(id).color,describe(id).key]),[['Claude','6F42C1','c'],['Codex','1F6FEB','C'],['Copilot','8250DF',undefined]]);
+  assert.deepEqual(agentIds.map(id=>[describe(id).name,describe(id).color]),[['Claude','6F42C1'],['Codex','1F6FEB'],['Copilot','8250DF']]);
   assert.ok(!adapters.has('copilot'),'it has no container');
 });
 
 test('an adapter cannot reach GitHub, ask for options of Docker or leave out a part',()=>{
-  const {id,dir,type,...claude}=adapters.get('claude'),names=['default','name','tool','color','key','about','guide','bin','skills','network','signIn','models'];
+  const {id,dir,type,...claude}=adapters.get('claude'),names=['default','name','tool','color','about','guide','bin','skills','network','signIn','models'];
   const manifest=Object.fromEntries(names.map(name=>[name,claude[name]])),ok=(change={},commands={},has)=>checkAdapter('claude',{...manifest,...change},{...claude,...commands},has);
   ok();
   for(const host of ['github.com','api.github.com','raw.githubusercontent.com'])assert.throws(()=>ok({network:{model:[host]}}),/cannot reach/);
   for(const host of ['.example.com','*.example.com','example.com evil.com','example.com;x','10.0.0.1',''])assert.throws(()=>ok({network:{model:[host]}}),/not the exact name of a host/,host);
-  for(const name of ['mounts','ports','dockerArgs','env'])assert.throws(()=>ok({[name]:['x']}),/is not part of an adapter/);
+  for(const name of ['key','mounts','ports','dockerArgs','env'])assert.throws(()=>ok({[name]:['x']}),/is not part of an adapter/);
   for(const word of ["x'; rm","$(x)",'a b'])assert.throws(()=>ok({signIn:{...manifest.signIn,check:['claude',word]}}),/signIn/);
   assert.throws(()=>ok({signIn:{...manifest.signIn,volume:{path:'/etc',env:'X_AUTH_VOLUME'}}},{cleanAuth:''}),/signIn.volume/);
   assert.throws(()=>ok({name:'Codex'}),/name of its folder/);assert.throws(()=>ok({bin:['other']}),/is called claude/);

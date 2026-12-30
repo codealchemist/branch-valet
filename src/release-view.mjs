@@ -2,7 +2,8 @@
 // the earlier ones with their notes. It only shows and asks. The work is in release.mjs.
 import {stripVTControlCharacters} from 'node:util';
 import wrapAnsi from 'wrap-ansi';
-import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,actionLines,agentRow,containerLabel,listHelp,nextRow,scrollHelp} from './dashboard.mjs';
+import {color,fitWidth,footerRow,loadingFrame,menuButton,menuDivider,actionLines,containerLabel,listHelp,nextRow,scrollHelp} from './dashboard.mjs';
+import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu} from './agents-view.mjs';
 import {duration,flowLines,nowLine} from './flow.mjs';
 import {markdown} from './markdown.mjs';
 import {providers} from './agent-adapters.mjs';
@@ -129,7 +130,7 @@ export function releaseSteps(state,row,review){
 
 // app: see release-console.mjs. header() gives what headerLines() needs. jobs() lists the
 // jobs of the running release in the shared scheduler. go(where) changes the view. agents:
-// {items(): their row, menu(agent): its two rows, title(agent), state(agent), blender()}.
+// {list(): all of them, see agents-view.mjs, open(id), menu(agent): its two rows, title(agent), state(agent), blender()}.
 export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],waiting=()=>'',system=()=>'',paint=()=>{},open=()=>{},go=()=>{},leave=()=>go('issues'),jump=()=>{},quit=()=>{},agents,ask=api,now=Date.now,read=()=>readReleases(repo,ask)}){
   const s={index:0,scroll:0,full:false,reading:false,notes:null,menu:null,picker:null,reader:null,column:0,message:'',loading:false,updated:'not read yet',error:'',remote:null,paneTop:0,page:8};
   let readAt=0;
@@ -196,6 +197,13 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
         {shortcut:'Esc',label:'Back',run:closeMenu}];}};
   }
   const closeMenu=()=>{s.menu=s.menu?.parent||null;s.column=0;};
+  const panel=()=>{let menu=s.menu;while(menu&&!menu.panel)menu=menu.parent;return menu?.panel;};
+  let agentAt=0;
+  function openAgents(){
+    const view={at:agentAt,full:false};
+    s.menu={title:'Agents',panel:view,rows(){const list=agentsMenu(agents.list(),view,{open:agents.open,full:()=>key('a')});agentAt=view.at;return [list,[]];}};
+    s.reading=false;s.column=s.scroll=0;s.message='';
+  }
   function openAgent(agent){
     const parent=s.menu?.agent||s.menu?.ask?s.menu.parent:s.menu;
     s.menu={agent,title:agents.title(agent),rows:()=>agents.menu(agent),parent:parent?.agent?parent.parent:parent};s.reader=null;s.column=0;paint();
@@ -218,8 +226,8 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
   // Like the other views: first what acts on the selected release, then the rest, with the
   // agents last. The views are only on the first line of the screen.
   function groups(){
-    const list=options(),row=s.reader||s.picker?[]:(agents?.items()||[]).map(({action,...item})=>({...item,run:action}));
-    return row.length?[...list,row]:list;
+    const list=options();
+    return agents&&!s.reader&&!s.picker&&!s.menu?[...list,[{shortcut:'a',label:'Agents',run:openAgents}]]:list;
   }
   function options(){
     if(s.reader)return [[{shortcut:'Esc',label:'Back',run(){s.reader=null;s.column=s.scroll=0;}}]];
@@ -258,6 +266,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       if(item)return press(item);
       s.picker.key(k);return paint();
     }
+    if(s.menu?.panel&&!s.reader&&agentsKey(s.menu.panel,k,agents.list(),{open:agents.open,close:closeMenu})){s.message='';if(k==='a')s.scroll=0;return paint();}
     if(k==='\x1b'){
       if(s.reader){s.reader=null;s.column=s.scroll=0;}
       else if(s.menu)closeMenu();
@@ -334,6 +343,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     if(s.reader)return 'Esc returns to the previous menu.';
     if(s.picker)return s.picker.text()!==row.version&&s.picker.problem()||'Enter uses this version for the release.';
     if(item.reason)return item.reason;
+    if(s.menu?.panel)return AGENTS_HINT;
     if(s.menu)return s.menu.ask||(s.menu.agent?s.menu.agent+' · '+containerLabel(agents.state(s.menu.agent))+' · Esc back':s.menu.title);
     if(s.error)return 'Could not read the releases · '+s.error;
     if(!row.current)return 'This version is already released. Press o to open it on GitHub.';
@@ -349,18 +359,19 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     width=Math.max(1,width);
     const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),parts=groups(),items=parts.flat();
     s.column=Math.min(s.column,items.length-1);
-    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':s.reader?scrollHelp('Esc back'):s.menu?listHelp('release',{submenu:true}):s.reading||s.full?scrollHelp(s.full?'f/Esc show list':'z/Esc choose release'):listHelp('release',{views:header().tabs?.items.length});
+    const known=agents?.list()||[],inPanel=!s.reader&&!s.picker&&panel(),full=inPanel?inPanel.full:s.full;
+    const help=s.picker?'←→ Major, Minor or Patch   ↑↓ raise or lower   0-9 type the number':s.reader?scrollHelp('Esc back'):s.menu?.panel?agentsHelp(known,s.menu.panel):inPanel?AGENT_HELP:s.menu?listHelp('release',{submenu:true}):s.reading||s.full?scrollHelp(s.full?'f/Esc show list':'z/Esc choose release'):listHelp('release',{views:header().tabs?.items.length});
     let before=0;
-    const agentItems=agents?.items()||[],onRow=agentItems.length&&!s.reader&&!s.picker,at=items.length-agentItems.length;
-    const drawn=actionLines((onRow?parts.slice(0,-1):parts).map(part=>{
+    const button=parts.at(-1)[0]?.run===openAgents;
+    const drawn=actionLines((button?parts.slice(0,-1):parts).map(part=>{
       const at=(s.picker?0:s.column)-before;before+=part.length;
       return {index:part[at]?at:0,buttons:part.map((item,i)=>menuButton({...item,label:item.label+(item.disabled&&!s.menu&&!s.picker?' · not now':'')},i===at))};
     }),width,height,measure);
-    if(agentItems.length)drawn.push(...agentRow(agentItems,{index:onRow?s.column-at:-1,width,measure,blender:agents.blender(),plain:!onRow}));
+    if(known.length)drawn.push(agentsLine(known,{width,button:button?{shortcut:'a'}:undefined,selected:button&&s.column===items.length-1,blender:agents.blender()}));
     const footer=[menuDivider(width,s.reader?[s.reader.title]:s.menu?path(s.menu):s.picker?['Version of the open release']:[]),...drawn,help,s.message||hint(row,items[s.column])]
       .map((line,i,all)=>footerRow(fitWidth(line,width),width,i===all.length-1));
     const out=headerLines({update:updateNotice(),...header(),title:'Releases  '+repo,running:running(),wait:waiting(),system:system(),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width);
-    if(!s.full){
+    if(!full){
       const room=height-out.length-footer.length,count=Math.max(1,Math.min(list.length,Math.floor(room/3))),from=Math.max(0,Math.min(s.index-Math.floor(count/2),list.length-count));
       const cells=(version,text,date,agent,changes)=>version.padEnd(13)+text.padEnd(31)+(width>=60?date.padEnd(12):'')+(width>=80?agent.padEnd(9)+changes:'');
       out.push(color('─'.repeat(width),'90'),color(fitWidth('   '+cells('VERSION','STATE','DATE','AGENT','CHANGES'),width),'1;36'));
@@ -372,16 +383,16 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
       if(!s.remote)out.push(color(s.error?'   The earlier releases could not be read. r tries again.':'   Reading the earlier releases…','90'));
       else if(!s.remote.past.length)out.push(color('   There are no earlier releases or version tags on GitHub.','90'));
     }
-    const steps=row.current?releaseSteps(saved(),row,review()):[],name=row.version?'v'+row.version:'Next release',active=row.working&&nowLine(steps,{frame:loadingFrame()});
+    const steps=row.current?releaseSteps(saved(),row,review()):[],name=row.version?'v'+row.version:'Next release',active=!inPanel&&row.working&&nowLine(steps,{frame:loadingFrame()});
     const captionAt=out.length;out.push('');
     if(active){
       out.push(color(fitWidth(active.before+active.phase+active.after,width),'1;33'));
       for(const line of containers())out.push(color(fitWidth('       '+line,width),'33'));
       out.push('');
     }
-    const room=Math.max(1,height-out.length-footer.length),lines=s.reader?wrap(s.reader.text,Math.max(8,width-2)):s.picker?s.picker.lines():pane(row,steps,Math.max(8,width-2)),end=Math.max(0,lines.length-room);
+    const room=Math.max(1,height-out.length-footer.length),lines=s.reader?wrap(s.reader.text,Math.max(8,width-2)):s.picker?s.picker.lines():inPanel?agentsLines(known,inPanel.at,Math.max(8,width-2)):pane(row,steps,Math.max(8,width-2)),end=Math.max(0,lines.length-room);
     s.scroll=Math.min(s.scroll,end);s.paneTop=captionAt;s.page=Math.max(1,room-1);
-    const caption=(s.reader?' '+s.reader.title:' Release '+name+' · ')+(s.reader?'':s.picker?'version':showsNotes(row)&&(!row.current||row.body)?'notes':'steps')+(end?' · '+(s.scroll+1)+'–'+Math.min(lines.length,s.scroll+room)+' of '+lines.length:'')+' ',left=Math.max(0,Math.floor((width-caption.length)/2));
+    const caption=(s.reader?' '+s.reader.title:inPanel?' Agents':' Release '+name+' · ')+(s.reader||inPanel?'':s.picker?'version':showsNotes(row)&&(!row.current||row.body)?'notes':'steps')+(end?' · '+(s.scroll+1)+'–'+Math.min(lines.length,s.scroll+room)+' of '+lines.length:'')+' ',left=Math.max(0,Math.floor((width-caption.length)/2));
     out[captionAt]=color(fitWidth('─'.repeat(left)+caption+'─'.repeat(Math.max(0,width-left-caption.length)),width),s.reading?'30;103':'90');
     out.push(...lines.slice(s.scroll,s.scroll+room).map(line=>'  '+line));
     while(out.length<height-footer.length)out.push('');

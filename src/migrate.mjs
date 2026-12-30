@@ -139,7 +139,7 @@ async function main(){
   // Ctrl+C also reaches docker. Its error removes the unfinished copy.
   process.on('SIGINT',()=>{});
   await migrate();
-  console.log('Done. Start a console and press c or C, then 1, to build the renamed containers.');
+  console.log('Done. Start a console and press a, the number of an agent, then 1, to build the renamed containers.');
 }
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url))
   main().catch(error=>{console.error(error.message);process.exitCode=1;});

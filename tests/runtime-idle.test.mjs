@@ -45,7 +45,7 @@ test('the PR console offers a force stop only for leftover processes',async()=>{
   const app=createConsole({repo:'o/r',git:{list:async()=>[]},paint(){},status:async()=>({agent:'running',proxy:'running',auth:true}),
     manage:async(provider,action)=>{calls.push(action);if(action==='stop')throw Object.assign(Error('failed'),{code,stderr:'codex container still has: bash (2 h)\n'});}});
   await app.refresh();await app.poll();
-  for(const k of ['C','2','y'])await app.key(k);
+  for(const k of ['a','2','2','y'])await app.key(k);
   assert.match(app.render(120,30),/still has: bash \(2 h\)\. Stop anyway\?/);
   await app.key('y');
   assert.deepEqual(calls,['stop','force-stop']);
@@ -150,7 +150,7 @@ test('the PR console confirms a restart and offers to force it',async()=>{
   const app=createConsole({repo:'o/r',git:{list:async()=>[]},paint(){},status:async()=>({agent:'running',proxy:'running',auth:true}),
     manage:async(provider,action)=>{calls.push(action);if(action==='restart')throw Object.assign(Error('failed'),{code:3,stderr:'codex container still has: bash (2 h)\n'});}});
   await app.refresh();await app.poll();
-  await app.key('C');await app.key('r');
+  await app.key('a');await app.key('2');await app.key('r');
   assert.deepEqual(calls,[]);
   assert.match(app.render(120,30),/Restart the containers of Codex\?/);
   await app.key('y');

@@ -45,7 +45,8 @@ export const holding=busy=>new Map([...busy].filter(([,job])=>!job.background));
 
 const reachable=job=>Boolean(job.number||job.on==='release');
 const who=job=>job.provider?providerName(job.provider):'BranchValet';
-const target=job=>job.on==='release'?'Release'+(job.version?' v'+job.version:''):job.number?(job.on==='pr'?'PR':'Issue')+' #'+job.number:'containers';
+// Names a job, for the list of the agents too.
+export const target=job=>job.on==='release'?'Release'+(job.version?' v'+job.version:''):job.number?(job.on==='pr'?'PR':'Issue')+' #'+job.number:'containers';
 // Only the phase gives way when the line is too long.
 export function jobLines(jobs,width,{frame='',limit=3}={}){
   const shown=jobs.length>limit?jobs.slice(0,Math.max(0,limit-1)):jobs;

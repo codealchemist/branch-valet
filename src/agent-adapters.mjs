@@ -20,8 +20,8 @@ const words=value=>Array.isArray(value)&&value.length>0&&value.every(word=>/^[\w
 // The manifest can only hold these names, so that no adapter asks for a mount, a port or
 // another option of Docker.
 const NAMES={
-  container:['type','default','name','tool','color','key','about','guide','bin','skills','network','signIn','models','nestedSandbox'],
-  github:['type','default','name','color','key','about']
+  container:['type','default','name','tool','color','about','guide','bin','skills','network','signIn','models','nestedSandbox'],
+  github:['type','default','name','color','about']
 };
 
 export function checkAdapter(id,manifest,commands={},has=()=>true){
@@ -35,7 +35,6 @@ export function checkAdapter(id,manifest,commands={},has=()=>true){
   // Reviews start with this name, and labels and answers hold the folder's.
   if(manifest.name.toLowerCase()!==id)fail('"name" must be the name of its folder, with your capitals');
   if(!/^[0-9A-F]{6}$/.test(manifest.color||''))fail('"color" is a color such as 2DA44E');
-  if(manifest.key!==undefined&&!/^[a-zA-Z]$/.test(manifest.key))fail('"key" is one letter');
   if(manifest.default!==undefined&&typeof manifest.default!=='boolean')fail('"default" is true or false');
   if(type==='github')return;
   if(!text(manifest.guide))fail('"guide" says which work it is good at');
@@ -70,8 +69,6 @@ for(const entry of readdirSync(root,{withFileTypes:true})){
 }
 // Those that everyone has go first. A new agent stays off until you choose it.
 found.sort(([a,one],[b,other])=>Number(Boolean(other.default))-Number(Boolean(one.default))||(a<b?-1:1));
-const keys=found.map(([,{key}])=>key).filter(Boolean);
-if(new Set(keys).size!==keys.length)throw Error('Two adapters have the same key.');
 
 // Those that work here, in a container.
 export const adapters=new Map(found.filter(([,adapter])=>adapter.type==='container'));
@@ -83,8 +80,8 @@ export const agentIds=[...providers,...githubAgents];
 export const defaultAgents=agentIds.filter(id=>all.get(id).default);
 export const describe=id=>all.get(id);
 export const agentName=id=>all.get(id)?.name||id.charAt(0).toUpperCase()+id.slice(1);
-// Where the console opens an agent: its own key, or the Containers menu.
-export const agentKey=id=>all.get(id)?.key||'Containers → '+agentName(id);
+// Where the console opens an agent: in the list of the agents.
+export const agentKey=id=>'a → '+agentName(id);
 // Folders of a repository that agents read as instructions, or run without asking. Changes
 // in them are shown before a push.
 export const instructions=new RegExp('(?:^|/)(?:_bmad|'+['.agents/skills',...[...adapters.values()].flatMap(({skills=[]})=>skills)].map(folder=>RegExp.escape(folder)).join('|')+')/');

@@ -89,4 +89,4 @@ A file without bullets goes straight to the agent. **X** takes an idea or a file
 - Drafts and decisions are saved in `~/.branch-valet/drafts`, so you can quit and continue later. Changing a bullet's text makes it a new item without a draft.
 - An open issue with exactly the same title is never created twice. The item is held back so you can rename or skip it. The check covers the latest 200 issues.
 - If GitHub fails halfway, created issues are kept and the remaining ones stay accepted. Press **s** to continue.
-- A stopped provider is started when needed. Sign in from the issue list: **c** for Claude or **C** for Codex, then **6**.
+- A stopped provider is started when needed. Sign in from the issue list: **a**, the number of the agent, then **6**.

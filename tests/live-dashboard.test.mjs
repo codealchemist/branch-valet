@@ -9,6 +9,7 @@ import {bridgeFiles} from '../src/bridge.mjs';
 import {consolePart,describeWaiting,allWaiting} from '../src/bridge-state.mjs';
 import {gather,readComputer} from '../src/dashboard-data.mjs';
 import {box,cell} from '../src/panels.mjs';
+import {capacity} from '../src/agent-capacity.mjs';
 import {frame} from '../src/live-dashboard.mjs';
 import {takeReadings} from '../src/system-failure.mjs';
 import {workflow} from '../src/workflow.mjs';
@@ -77,14 +78,27 @@ test('usage shows what is left, a reset that passed and a limit that a run hit',
   save(dir,'usage/claude.json',reading([window(300,62,now+90*MINUTE),window(10080,71.5,now+3*1440*MINUTE)]));
   save(dir,'usage/codex.json',reading([window(300,3,now-10*MINUTE)],now-60*MINUTE));
   const screen=text();
-  assert.match(screen,/Claude  5 h 62% left until 13:30  week 72% left until \w{3} 12:00/);
+  assert.match(screen,/○ Claude  5 h 62% left until 13:30  week 72% left until \w{3} 12:00/);
   assert.match(screen,/Codex   5 h reset at 11:50, not read yet/);
-  assert.match(screen,/USAGE ─+ read Claude 12:00, Codex 11:00 ──/);
+  assert.match(screen,/AGENTS ─+ read Claude 12:00, Codex 11:00 ──/);
   await bridgeFiles().publishStatus({...consolePart({console:'issues',repo}),capacity:{agents:[{agent:'codex',usageLimitUntil:iso(now+30*MINUTE)}]}},{startedAt:'a',now});
-  assert.match(text(),/Codex   ▲ limit reached until 12:30/);
+  assert.match(text(),/◔ Codex   limit until 12:30/);
   assert.doesNotMatch(screen,/Copilot/);
   save(dir,'usage/copilot.json',reading([{period:'month',availablePercent:62,resetsAt:iso(now+20*1440*MINUTE),credits:{included:1500,used:570}}]));
-  assert.match(text(),/Copilot month █+░+ 62% left until \w{3} \d+ 12:00/);
+  assert.match(text(),/● Copilot on GitHub  month █+░+ 62% left until \w{3} \d+ 12:00/);
+});
+
+test('the agents show what a console knows of their containers, dim once it closed',async t=>{
+  const dir=state(t),up={agent:'running',proxy:'running'};
+  const agents=capacity([{agent:'claude',state:up,auth:false},{agent:'codex',state:up,auth:true}],[]);
+  await bridgeFiles().publishStatus({...consolePart({console:'issues',repo}),capacity:agents},{startedAt:'a',now});
+  assert.match(text(),/▲ Claude  sign in/);assert.match(text(),/● Codex   free/);
+  save(dir,'usage/claude.json',reading([window(300,62,now+90*MINUTE)]));
+  assert.match(lines({},140).join('\n'),/AGENTS[\s\S]*▲ Claude  sign in · read 12:00/);
+  save(dir,'resources/jobs.json',{jobs:[turn(43)]});assert.match(text(),/[⠀-⣿] Codex   working/);
+  save(dir,'resources/jobs.json',{jobs:[]});
+  const later=frame(gather({now:now+61000}),73,40).join('\n');
+  assert.match(later,/● Codex   free at 12:00/);assert.doesNotMatch(later,/● Codex {3}free ·/);
 });
 
 test('the system shows present causes, dated Docker readings and only its own failures',t=>{
@@ -134,7 +148,7 @@ const base=(title,extra={})=>({now,errors:[],titleOf:()=>title,consoles:[{repo,c
   running:[{repo,on:'issue',number:43,agent:'codex',step:'Implementation',turn:{activeMinutes:23,normalMinutes:45}},{repo,on:'pr',number:64,agent:'claude',step:title,turn:{activeMinutes:50,normalMinutes:20,activity:'stuck',minutesSinceActivity:11}},{repo,on:'issue',number:44,agent:'codex',inLine:'its agent has all turns of this kind taken'}],
   pulls:{total:80,ready:Array.from({length:40},(_,i)=>({repo,number:100+i})),conflicts:[{repo,number:62}],working:[{repo,number:64}],others:38},
   system:{causes:['The Mac has 3.0 GB of disk left'],dockerCauses:['The containers use 95% of the memory of Docker'],computer:{diskFreeGB:3,load:[1,9,1],cores:8,pressure:4},docker:{at:now,docker:{memoryMiB:8000},containers:{usedMiB:7600}},failure:{at:now,on:'issue',number:37,text:title},lastHour:2},
-  usage:['claude','codex','copilot'].map(agent=>({agent,readAt:iso(now),windows:agent==='copilot'?[{period:'month',availablePercent:.4,resetsAt:iso(now+20*1440*MINUTE)}]:[window(300,100,now-MINUTE),window(10080,14,now+4*1440*MINUTE)]})),
+  agents:['claude','codex','copilot'].map(agent=>({agent,readAt:iso(now),windows:agent==='copilot'?[{period:'month',availablePercent:.4,resetsAt:iso(now+20*1440*MINUTE)}]:[window(300,100,now-MINUTE),window(10080,14,now+4*1440*MINUTE)]})),
   today:{updatedAt:now-60*MINUTE,merged:12,runs:140},...extra});
 
 test('no text leaves its box, whatever the titles say',()=>{
@@ -156,7 +170,7 @@ test('a narrower terminal has the system and the usage side by side, under what 
     const found=frame(base(title),width,height),place='\n'+width+'x'+height+'\n'+found.join('\n');
     assert.ok(found.length<=height,place);
     for(const line of found)assert.equal(stringWidth(line),width,place);
-    const start=found.findIndex(line=>/^╭─ SYSTEM ─+╮ ╭─ USAGE ─+╮$/.test(line)),end=found.findIndex((line,i)=>i>start&&/^╰─+╯ ╰─+╯$/.test(line)),split=found[start].indexOf('╮')+1;
+    const start=found.findIndex(line=>/^╭─ SYSTEM ─+╮ ╭─ AGENTS ─+╮$/.test(line)),end=found.findIndex((line,i)=>i>start&&/^╰─+╯ ╰─+╯$/.test(line)),split=found[start].indexOf('╮')+1;
     assert.ok(found.findIndex(line=>/^╭─ WAITING ON YOU/.test(line))<start&&end>start,place);
     found.slice(2).forEach((line,i)=>{
       if(!line.trim())return;
@@ -194,8 +208,8 @@ test('a small terminal has rules in place of boxes, and work that is stuck stays
 });
 
 test('in one column an empty row separates the parts, unless that hides what matters',()=>{
-  const calm={...base('Ok').system,causes:[],dockerCauses:[],failure:undefined},two=base('Ok').usage.slice(0,2);
-  const look=(width,height,extra={})=>frame(base('Ok',{system:calm,usage:two,...extra}),width,height);
+  const calm={...base('Ok').system,causes:[],dockerCauses:[],failure:undefined},two=base('Ok').agents.slice(0,2);
+  const look=(width,height,extra={})=>frame(base('Ok',{system:calm,agents:two,...extra}),width,height);
   const spaced=found=>{const rules=found.flatMap((line,i)=>/^── /.test(line)?[i]:[]);return rules.every(i=>!found[i-1].trim())&&rules.length;};
   assert.equal(spaced(look(73,40)),6);
   // In 80 x 24 the least important part goes, and not the empty rows.
@@ -222,7 +236,7 @@ test('nothing, damaged files and unknown kinds never stop it',async t=>{
   assert.equal(describeWaiting(allWaiting(status.consoles,now)[0]),'look at PR 61 in the Issues console');
   for(const name of ['bridge/out/status.json','resources/jobs.json','export/dashboard.json','system/last.json','usage/claude.json'])save(dir,name,'{bad');
   const screen=text();
-  assert.match(screen,/WAITING ON YOU ─+\n ▲ could not be read/);assert.match(screen,/RUNNING ─+\n ▲ could not be read/);assert.match(screen,/Codex   no reading yet/);
+  assert.match(screen,/WAITING ON YOU ─+\n ▲ could not be read/);assert.match(screen,/RUNNING ─+\n ▲ could not be read/);assert.match(screen,/Codex   no usage read yet/);
 });
 
 test('it writes nothing',async t=>{

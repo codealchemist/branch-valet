@@ -46,8 +46,11 @@ const jobsNow=()=>{try{return registry().read().jobs;}catch{return [];}};
 export function capacity(agents,jobs=jobsNow()){
   const slots=(list,bucket)=>({limit:SLOTS[bucket],free:freeSlots(list,bucket),jobs:inBucket(list,bucket).map(({on,number,work})=>({on:on==='pr'?'pr':'issue',number,work:WORK[work]||'work'}))});
   return {
-    agents:agents.filter(({agent})=>AGENTS.includes(agent)).map(({agent,jobs:list=[],until})=>({agent,
+    agents:agents.filter(({agent})=>AGENTS.includes(agent)).map(({agent,jobs:list=[],until,state,auth,held})=>({agent,
       development:slots(list,'development'),reviews:slots(list,'review'),
+      // For the dashboard, which asks Docker nothing.
+      ...(state?{containers:{agent:state.agent,proxy:state.proxy,...(state.outdated?{outdated:true}:{}),...(state.operation?{operation:state.operation}:{}),...(held&&state.other?{other:true}:{})}}:{}),
+      ...(typeof auth==='boolean'?{signedIn:auth}:{}),
       ...(until?{usageLimitUntil:new Date(until).toISOString()}:{})})),
     turns:turns(jobs)
   };

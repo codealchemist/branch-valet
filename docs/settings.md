@@ -80,13 +80,13 @@ These are the defaults that people change most:
 
 ### Network of the agents
 
-Agents reach only their own model provider. To let them reach another address, add its exact name to `network.allow`. Subdomains are not included. Then restart the agent containers from the console (**c** or **C**, then **r**).
+Agents reach only their own model provider. To let them reach another address, add its exact name to `network.allow`. Subdomains are not included. Then restart the agent containers from the console (**a**, its number, then **r**).
 
 **Each address is a way out for the code that an agent can read**, in every repository on this computer. Add only addresses that you trust. GitHub's addresses are refused: BranchValet checks the work of an agent and pushes it.
 
 ## Auto Send
 
-Auto Send is not in these files. You turn it on and off with **a** in the Issues console. Each repository has its own value on your computer, and it is off in a new one.
+Auto Send is not in these files. You turn it on and off with **A** in the Issues console. Each repository has its own value on your computer, and it is off in a new one.
 
 ## Other places
 

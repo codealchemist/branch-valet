@@ -170,21 +170,22 @@ test('standalone container controls work without PRs and require stop confirmati
  await app.refresh();
  await app.poll();
  const screen=stripVTControlCharacters(app.render(100,25));
- assert.match(screen,/\[c\] claude · RUNNING +\[C\] codex · RUNNING · sign in/);
- for(const key of ['C','6','1','2'])await app.key(key);
+ assert.match(screen,/\[a\] Agents +● Claude +▲ Codex/);
+ for(const key of ['a','2','6','1'])await app.key(key);
  assert.deepEqual(calls,[['codex','setup']]);
  assert.match(app.s.message,/already running/);
+ await app.key('2');
  // The names and keys of the issues, and Enter answers the question with Back.
  const buttons=()=>[...stripVTControlCharacters(app.render(400,25)).matchAll(/\[(Esc|.)\] (.+?)(?= {2}|$)/gm)].map(([,k,label])=>k+' '+label.replace(/ ›$/,''));
  assert.deepEqual(buttons().slice(0,2),['Esc Back','y Stop containers']);
  await app.key('\r');assert.equal(calls.length,1);
- assert.deepEqual(buttons(),['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','Esc Back','c claude · RUNNING','C codex · RUNNING · sign in']);
+ assert.deepEqual(buttons(),['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','Esc Back']);
  assert.match(stripVTControlCharacters(app.render(400,25)),/‹ \[1\] Start containers ›[\s\S]*already running\.\s*$/,'the first option is chosen, and the last line says why it is off');
  await app.key('2');
  await app.key('y');
  assert.deepEqual(calls.at(-1),['codex','stop']);
  await app.key('\x1b');
- await app.key('c');
+ await app.key('1');
  app.s.busy.set('claude',{role:'review',number:2});
  await app.key('2');
  await app.key('y');
@@ -290,15 +291,16 @@ test('menu divider identifies the selected provider and nested action until Esc'
  const app=createConsole({repo,posts:fakePosts(repo),git:{list:async()=>[]},paint(){},manage(){},status:async()=>({agent:'running',proxy:'running'})});
  await app.poll();
  const screen=()=>stripVTControlCharacters(app.render(42,16));
- for(const [key,name] of [['c','Claude'],['C','Codex']]){
+ await app.key('a');
+ for(const [key,name] of [['1','Claude'],['2','Codex']]){
    await app.key(key);
-   assert.ok(screen().includes('─ '+name+' containers ─'));
+   assert.ok(screen().includes('Agents › '+name+' containers ─'));
    app.key('2');
    assert.ok(screen().includes(name+' containers › Stop containers'));
    app.key('\x1b');
-   assert.ok(screen().includes('─ '+name+' containers ─'));
+   assert.ok(screen().includes('Agents › '+name+' containers ─'));
    app.key('\x1b');
-   assert.ok(!screen().includes('─ '+name+' containers ─'));
+   assert.ok(!screen().includes('Agents › '+name+' containers ─'));
  }
 });
 

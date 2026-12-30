@@ -40,14 +40,14 @@ test('active review offers activity and independent testing, then reports and re
   const work=app.key('v');await started.promise;
   assert.match(screen(),/Claude #7 review/);
   assert.match(screen(),/Claude shared.*CPU 13.5%.*RAM 150MiB/);
-  assert.match(screen(),/\[a\] Activity/);
+  assert.match(screen(),/\[O\] Activity/);
   assert.match(screen(),/\[t\] Test/);
   assert.match(screen(),/\[v\] Review · claude · busy/);
   await app.key('v');
   assert.match(app.s.message,/already running/);
   assert.equal(app.s.busy.size,1);
   assert.doesNotMatch(screen(),/\[l\] Labels|\[e\] Reports/);
-  app.key('a');
+  app.key('O');
   assert.match(screen(),/Reviewing diff/);
   assert.match(screen(),/Commit abcd/);
   app.key('\x1b');
@@ -56,7 +56,7 @@ test('active review offers activity and independent testing, then reports and re
   finish.resolve('<<<DISPATCHER REVIEW\nAPPROVE\nDone\nDISPATCHER REVIEW>>>');await work;
   assert.match(screen(),/\[e\] Reports/);
   assert.match(screen(),/\[v\] Re-review/);
-  assert.doesNotMatch(screen(),/\[a\] Activity/);
+  assert.doesNotMatch(screen(),/\[O\] Activity/);
 });
 test('parallel review and test show both providers and isolated worker usage',async()=>{
   const worker='pr-tests-00112233-4455-6677-8899-aabbccddeeff';
@@ -68,7 +68,7 @@ test('parallel review and test show both providers and isolated worker usage',as
   assert.match(screen(),/pr-tests-00112233.*72.1%/);
   assert.match(screen(),/review \+ test/);
   assert.doesNotMatch(screen(),/\[(t|w|l)\]/);
-  app.key('a');assert.match(screen(),/Running tests/);assert.match(screen(),/Reviewing diff/);
+  app.key('O');assert.match(screen(),/Running tests/);assert.match(screen(),/Reviewing diff/);
   app.key('\x1b');
   const narrow=screen(42,16).split('\n');
   assert.equal(narrow.length,16);assert.ok(narrow.every(line=>line.length<=42));
@@ -79,7 +79,7 @@ test('draft and pending PRs restrict actions. A completed Copilot review allows 
   assert.doesNotMatch(screen(),/\[(R|t|w|e)\]/);
   assert.match(screen(),/\[v\] Review · claude · draft/);
   pr.isDraft=false;pr.legacyPending=true;
-  assert.match(screen(),/\[a\] Activity/);
+  assert.match(screen(),/\[O\] Activity/);
   assert.match(screen(),/\[v\] Review · claude · busy/);
   pr.legacyPending=false;
   app.s.pending.add('7/abcd/1234');
@@ -102,11 +102,23 @@ test('stale stats are cleared after failure and polling cannot overlap',async()=
   assert.match(screen(),/CPU —/);
 });
 
+test('the list of the agents keeps the selected PR, takes the whole screen and closes',async()=>{
+  const {app,screen}=await setup({manage:async()=>'ok'});
+  app.s.busy.set('claude',{role:'review',number:7,phase:'Reviewing diff',started:Date.now()});
+  await app.key('a');assert.match(screen(),/─ Agents ─+\n +1 . Claude +working +PR #7 · Reviewing diff · 0:00|>1 . Claude +working +PR #7 · Reviewing diff · 0:00/);
+  assert.match(screen(),/branch-valet setup changes which agents you use\.\s*$/);assert.match(screen(),/REVIEWER/);
+  await app.refresh();assert.match(screen(),/─ Agents ─/,'a refresh leaves it open');
+  await app.key('\x1b[B');await app.key('f');assert.equal(app.s.overlay,null);
+  await app.key('a');assert.doesNotMatch(screen(),/REVIEWER/);assert.match(screen(),/>2 . Codex/);
+  await app.key('a');assert.match(screen(),/REVIEWER[\s\S]*\[O\] Activity/);
+  await app.key('f');await app.key('a');assert.match(screen(),/─ Agents ─/);await app.key('\x1b');assert.ok(app.s.overlay.flow,'the flow is still there');
+});
+
 test('the controls of a working agent dim what would stop it and never stop a shared session',async()=>{
   const calls=[];
   const {app,screen}=await setup({manage:async(p,action)=>{calls.push(action);return 'ok';}});
   app.s.busy.set('claude',{role:'review',number:7});
-  await app.key('c');
+  await app.key('a');await app.key('1');
   assert.match(screen(),/\[3\] Details/);
   assert.match(screen(),/\[2\] Stop containers[\s\S]*\[5\] Agent activity/);
   await app.key('2');await app.key('y');assert.deepEqual(calls,[]);

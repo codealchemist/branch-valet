@@ -42,14 +42,14 @@ test('only the Copilot app counts, and only since the issue was given to it',()=
 });
 
 test('a queued issue says what keeps Claude or Codex from starting',()=>{
-  const up={agent:'running',proxy:'running'},why=more=>localBlock({name:'Codex',key:'C',container:up,signedIn:true,...more});
+  const up={agent:'running',proxy:'running'},why=more=>localBlock({name:'Codex',key:'a → Codex',container:up,signedIn:true,...more});
   assert.equal(why(),null);assert.equal(why({container:{agent:'exited'}}),null,'work starts a stopped container');
   assert.equal(why({signedIn:null}),null,'not known yet');
   assert.deepEqual([why({signedIn:false}).short,why({container:{...up,outdated:true}}).short,why({container:{agent:'unknown'}}).short,why({container:{...up,other:'a/b'},held:true}).short],['Sign in','Outdated','No Docker','Container']);
   const limit=why({limitedUntil:Date.now()+60000,auto:true});
   assert.match(why({limitedUntil:Date.now()+60000,auto:true,other:'Codex'}).text,/Auto Send gives it to Codex/);
   assert.equal(limit.short,'Usage limit');assert.match(limit.text,/Auto Send starts it then · W picks another agent$/);
-  assert.match(why({name:'Claude',key:'c',signedIn:false,routing:true}).text,/^! Agent Routing needs Claude, but Claude is not signed in · c, then 6$/);
+  assert.match(why({name:'Claude',key:'a → Claude',signedIn:false,routing:true}).text,/^! Agent Routing needs Claude, but Claude is not signed in · a → Claude, then 6$/);
 });
 
 test('the flow shows the refusal between Ready and the work, and what to do',()=>{

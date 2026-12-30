@@ -43,16 +43,21 @@ test('Esc backs out of details, container, agent, picker and labels',()=>{
  assert.equal(s.menuMode,'main');
  key('1');assert.equal(s.menuMode,'main','1 is the view of the issues');
  key('W');assert.equal(s.menuMode,'agent-mode');
- assert.match(footerLines()[0],/─ Agents /);
- assert.deepEqual(menuRows()[0].map(item=>item.shortcut+' '+item.label),['1 Claude · Start work','2 Claude · Discuss','3 Codex · Start work','4 Codex · Discuss']);
- key('4');assert.match(s.confirm.title,/issue #42 with codex/);key(esc);key('W');
- key('C');assert.match(footerLines()[0],/Agents › Codex containers/);
+ assert.match(footerLines()[0],/─ Pick agent /);
+ assert.deepEqual(menuRows()[0].map(item=>item.shortcut+' '+item.label),['1 Claude','2 Codex']);
+ key('2');assert.match(footerLines()[0],/─ Pick agent › Codex /);
+ assert.deepEqual(menuRows()[0].map(item=>item.shortcut+' '+item.label),['1 Start work','2 Discuss']);
+ key(esc);assert.equal(s.menuMode,'agent-mode');assert.deepEqual(menuRows()[0].map(item=>item.label),['Claude','Codex']);
+ key('2');key('2');assert.match(s.confirm.title,/issue #42 with codex/);key(esc);
+ while(s.menuMode!=='main')key(esc);
+ key('a');assert.match(footerLines()[0],/─ Agents /);
+ key('2');assert.match(footerLines()[0],/Agents › Codex containers/);
  key(esc);assert.match(footerLines()[0],/─ Agents /);
- key('c');assert.equal(s.menuMode,'container-mode');
+ key('1');assert.equal(s.menuMode,'container-mode');
  assert.match(footerLines()[0],/Agents › Claude containers/);
  s.containerDetails={agent:claude,text:'test'};
  key(esc);assert.equal(s.containerDetails,null);assert.equal(s.menuMode,'container-mode');
- key(esc);assert.equal(s.menuMode,'agent-mode');
+ key(esc);assert.equal(s.menuMode,'agents');
  key(esc);assert.equal(s.menuMode,'main');
  s.labelPicker={focus:'options'};key(esc);assert.equal(s.labelPicker,null);
  s.errorViewer={};key(esc);assert.equal(s.errorViewer,null);
@@ -62,14 +67,25 @@ test('Esc backs out of details, container, agent, picker and labels',()=>{
  key('\x1b[C');assert.equal(s.menuIndexes[0],0);
 });
 
+test('the list of the agents takes the lower pane, then the whole screen, and leaves the rest alone',()=>{
+ s.menuMode='main';s.menuRow=0;s.menuIndexes=[0,0,0];s.flow=s.jobsView=s.reading=false;s.issues=[issue('status:ready'),issue('status:ready',43)];s.sel=0;
+ key('a');assert.deepEqual([s.menuMode,s.agentsView.full],['agents',false]);
+ for(const k of ['f','J','z'])key(k);
+ assert.deepEqual([s.flow,s.jobsView,s.reading,s.menuMode],[false,false,false,'agents']);
+ key('\x1b[B');assert.deepEqual([s.sel,s.agentsView.at],[0,1],'the arrows choose an agent, not an issue');
+ key('\r');assert.deepEqual([s.menuMode,s.pendingAgent],['container-mode',codex]);key(esc);assert.equal(s.menuMode,'agents');
+ key('a');assert.equal(s.agentsView.full,true);key('a');assert.equal(s.menuMode,'main');
+ s.flow=true;key('a');key(esc);assert.deepEqual([s.menuMode,s.flow],['main',true],'the flow is still there');s.flow=false;
+});
+
 test('stopped containers override cached auth and Blender remains visible',()=>{
  s.claudeAuthReady=s.codexAuthReady=true;
  for(const agent of [claude,codex])s.containerStates[agent]={agent:'exited',proxy:'exited'};
  s.menuMode='container-mode';s.pendingAgent=claude;
  const footer=footerLines().join(' ');
  assert.doesNotMatch(footer,/READY|Signed in/);
- assert.match(footer,/claude · STOPPED/);
- assert.match(footer,/codex · STOPPED/);
+ assert.match(footer,/○ Claude/);
+ assert.match(footer,/○ Codex/);
  assert.match(footer,/Blender/);
  assert.equal(containerLabel({agent:'running',proxy:'exited'}),'PARTIAL');
  s.containerStates[claude]={agent:'running',proxy:'running',outdated:true};
@@ -78,12 +94,12 @@ test('stopped containers override cached auth and Blender remains visible',()=>{
  assert.equal(fitButtons(['one','two','three'],2,9,x=>x.length),'two three');
 });
 
-test('narrow terminal keeps the work action and all three runtime indicators visible',()=>{
+test('narrow terminal keeps the work action and the agents visible',()=>{
  s.menuMode='main';s.menuRow=0;s.menuIndexes=[0,0,0];
  s.issues=[issue(claude,'status:ready')];
  const lines=footerLines(42);
  assert.match(lines[1],/Start work/);
- for(const name of ['claude','codex','Blender'])assert.ok(lines.some(line=>line.includes(name)));
+ for(const name of ['Claude','Codex'])assert.ok(lines.some(line=>line.includes(name)));
  assert.ok(lines.slice(0,-1).every(line=>line.length<=42));
 });
 
@@ -127,20 +143,21 @@ test('new issues open from the issue list',()=>{
  assert.equal(item.label,'New issues');
 });
 
-test('turning Auto on needs a confirmation, turning it off does not',t=>{
+test('turning Auto on or off needs a confirmation',t=>{
  const root=fs.mkdtempSync(join(tmpdir(),'auto-')),before=process.env.DISPATCH_STATE_DIR;process.env.DISPATCH_STATE_DIR=root;
  t.after(()=>{if(before===undefined)delete process.env.DISPATCH_STATE_DIR;else process.env.DISPATCH_STATE_DIR=before;fs.rmSync(root,{recursive:true,force:true});});
  s.repo='o/r';s.runners.clear();s.issues=[];s.autoDispatch=false;s.menuMode='main';
- for(const keys of [['a','\r'],['a',esc],['a','a',esc]]){
+ for(const keys of [['A','\r'],['A',esc],['A','A',esc]]){
   for(const k of keys)key(k);
   assert.deepEqual([s.autoDispatch,s.menuMode,fs.readdirSync(root).length],[false,'main',0],'not turned on by '+JSON.stringify(keys));
  }
- key('a');
+ key('A');
  assert.deepEqual(menuRows()[0].map(item=>item.label),['Back','Turn Auto on']);
  assert.match(footerLines()[0],/Turn Auto on/);
  key('y');
  assert.deepEqual([s.autoDispatch,s.menuMode,readRepository('o/r').autoSend],[true,'main',true]);
- key('a');
+ key('A');key('\r');assert.deepEqual([s.autoDispatch,s.menuMode],[true,'main'],'Enter is Back');
+ key('A');assert.deepEqual(menuRows()[0].map(item=>item.label),['Back','Turn Auto off']);key('y');
  assert.deepEqual([s.autoDispatch,readRepository('o/r').autoSend],[false,false]);
 });
 
@@ -304,9 +321,9 @@ test('the menus of the three views follow the same rules',async t=>{
  const shared=['o Open on GitHub','m Stats','r Refresh','q Quit'];
  for(const view of ['issues','pulls'])assert.deepEqual(items[view].map(({k,label})=>k+' '+label).filter(text=>shared.includes(text)),shared,view);
  assert.deepEqual(items.releases.map(({k,label})=>k+' '+label).filter(text=>shared.includes(text)),shared.slice(-2));
- // The agents are the last row, with their state in the button.
- for(const [view,list] of Object.entries(items))assert.deepEqual(list.slice(-2).map(({k,label})=>k+' '+label.split(' · ')[0]),['c claude','C codex'],view);
- assert.equal(new Set(Object.values(menus).map(text=>text.split('\n').find(line=>/claude · /.test(line)).trim())).size,1,'the same row in every view');
+ // The agents are the last row, with the key that opens their list.
+ for(const [view,list] of Object.entries(items))assert.deepEqual(list.slice(-1).map(({k,label})=>k+' '+label),['a Agents'],view);
+ assert.equal(new Set(Object.values(menus).map(text=>text.split('\n').find(line=>/ Claude/.test(line)).trim().replace(/[○▲●]/g,'·'))).size,1,'the same row in every view');
  const order=view=>items[view].map(({k})=>k).filter(k=>['v','D','Space','l','f','o','m','r','q'].includes(k));
  assert.deepEqual(order('pulls'),order('issues'));
 
@@ -321,12 +338,12 @@ test('the menus of the three views follow the same rules',async t=>{
   const press=k=>s.review?s.review.app.key(k):key(k);
   await press(k);if(view==='pulls')await s.review.app.poll();
   const frame=()=>{states();return under(s.review?s.review.app.render(400,40):footerLines(400).join('\n'));};
-  states();press('C');agentMenus[view]=shown(frame().join('\n'));assert.match(frame()[0],/Codex containers/);
+  states();press('a');assert.match(frame()[0],/─ Agents ─/);assert.match(frame().join('\n'),/\n↑↓ agent   1-3 or Enter open   a full screen   Esc back/);press('2');agentMenus[view]=shown(frame().join('\n'));assert.match(frame()[0],/Codex containers/);
   press('2');questions[view]=shown(frame().join('\n')).slice(0,2);assert.match(frame()[0],/Codex containers/);
   press('\r');assert.deepEqual(shown(frame().join('\n')),agentMenus[view],'Enter goes back in '+view);
-  press(esc);
+  press(esc);press(esc);
  }
- const wanted=['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','Esc Back','c claude · RUNNING','C codex · RUNNING · sign in'];
+ const wanted=['1 Start containers','2 Stop containers','r Restart containers','3 Details','4 Open shell','5 Agent activity','6 Sign in required','Esc Back'];
  assert.deepEqual(agentMenus,{pulls:wanted,releases:wanted,issues:wanted});
  assert.deepEqual(questions,{pulls:['Esc Back','y Stop containers'],releases:['Esc Back','y Stop containers'],issues:['Esc Back','y Stop containers']});
  const keys=Object.values(help).map(line=>line.replace(/^↑↓ \S+/,''));

@@ -106,15 +106,6 @@ export const listHelp=(item,{views=true,submenu=false}={})=>'↑↓ '+item+'   T
 // The keys while the arrows scroll a pane. close says how to leave it.
 export const scrollHelp=close=>'↑↓ scroll   Space/PgDn PgUp page   Home/End   ←→ move   Enter select   '+close;
 
-// The row of the agents, the same in every view that has one: the name, the state of its
-// containers and whether it still has to sign in.
-export const agentLabel=(name,state,auth)=>name+' · '+containerLabel(state)+(auth===false?' · sign in':'');
-export function agentRow(items,{index=-1,width,measure,blender='',plain=false}){
-  const labels=[...items.map((item,i)=>plain?item.label:menuButton(item,i===index,true)),...(blender?[plain?'Blender · '+blender:color('Blender · '+blender,'97;45')]:[])];
-  if(!plain&&measure(labels.join(' '))<=width)return [labels.join(' ')];
-  return wrapButtons(plain?labels:labels.map(text=>stripVTControlCharacters(text).trim().replaceAll(' · ',' ')),width,measure);
-}
-
 // What the menu of an agent offers, in two rows and the same in every view. name is the
 // agent as people read it, state its containers, auth true, false or null while nobody knows,
 // changing: they are starting or stopping, working: it has work, output: there is something to

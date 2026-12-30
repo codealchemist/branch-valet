@@ -10,6 +10,7 @@ import {requireMigrated} from './migrate.mjs';
 import {clean,providerName} from './pr-model.mjs';
 import {openOnce} from './open-tools.mjs';
 import {bar,box,cell,cells,choose,rule,wrap} from './panels.mjs';
+import {agentMark} from './agents-view.mjs';
 import {windowName} from './usage-estimates.mjs';
 
 const SECOND=1000,MINUTE=60*SECOND,DAY=24*60*MINUTE;
@@ -127,26 +128,36 @@ function runningBlock({running,now,titleOf,errors},many,width,panel){
 // Whole percents, as the apps of the agents show them.
 const left=percent=>(percent>0&&percent<1?'<1':Math.round(percent))+'% left';
 const level=percent=>percent<=5?RED:percent<=20?YELLOW:'';
-function usageBlock({usage,now,errors},width,panel){
-  const block={id:'usage',title:'USAGE',tone:TITLE};
+// The state of an agent, with the same symbols as in the consoles. Work is read from this
+// computer. The containers are known only from a console, so they are dim after it closed.
+function agentState({agent,github,seen,limitUntil},{running,now}){
+  const working=running.some(job=>job.agent===agent&&!job.inLine);
+  const mark=agentMark({name:providerName(agent),github,state:seen?.state,auth:seen?.auth,held:Boolean(seen?.state.other),working,until:limitUntil},now);
+  if(!seen&&!github&&!working&&mark.symbol!=='◔')return {symbol:'○',tone:DIM,text:'',urgent:false};
+  if(mark.symbol==='◔')return {...mark,text:'limit until '+when(limitUntil,now)};
+  return seen&&!seen.open&&!working?{...mark,tone:DIM,text:mark.text+' at '+when(seen.at,now),urgent:false}:mark;
+}
+function agentsBlock(data,width,panel){
+  const {agents,now,errors}=data,block={id:'agents',title:'AGENTS',tone:TITLE};
   if(errors.includes('usage'))return {...block,items:[bad('could not be read')]};
-  const read=usage.filter(item=>item.windows?.length).map(({agent,readAt})=>({name:providerName(agent),at:when(Date.parse(readAt),now)}));
+  const read=agents.filter(item=>item.windows?.length).map(({agent,readAt})=>({name:providerName(agent),at:when(Date.parse(readAt),now)}));
   const right=panel||!read.length?'':read.every(({at})=>at===read[0].at)?'read '+read[0].at:'read '+read.map(({name,at})=>name+' '+at).join(', ');
-  const items=usage.map(({agent,windows,readAt,limitUntil})=>{
-    const name=providerName(agent),stop=limitUntil>now?[[ALERT+'limit reached until '+when(limitUntil,now),RED]]:[];
-    if(!windows?.length)return [[[name.padEnd(8),BOLD],...stop,...(stop.length?[]:[['no reading yet',DIM]])]];
+  const items=agents.map(item=>{
+    const {agent,windows,readAt}=item,state=agentState(item,data),say=state.text?[[state.text,state.tone]]:[];
+    const head=[[state.symbol+' ',state.tone],[providerName(agent).padEnd(8),BOLD]],join=pieces=>pieces.flatMap((piece,i)=>[...(i?[[' · ',DIM]]:[]),piece]);
+    if(!windows?.length)return [choose(width,[...head,...join([...say,['no usage read yet',DIM]])],[...head,...say])];
     const all=windows.map(({minutes:length,period,availablePercent,resetsAt})=>{
       const reset=Date.parse(resetsAt);
       return {label:windowName(period||length).replace(/ hours$/,' h'),percent:availablePercent,until:when(reset,now),passed:reset<=now};
     });
     const amount=(item,size,until=' until ')=>item.passed?choose(width-8,[['reset at '+item.until+', not read yet',DIM]],[['reset, not read yet',DIM]]):
       [...(size?[...bar(item.percent/100,size,level(item.percent)||GREEN),[' ']]:[]),[left(item.percent),level(item.percent)],...(until?[[until+item.until,DIM]]:[])];
-    const rowsOf=(size,until)=>all.map(item=>[['  '+item.label.padEnd(6)],...amount(item,size,until)]);
-    if(panel)return [[[name.padEnd(8),BOLD],...(stop.length?stop:[['read '+when(Date.parse(readAt),now),DIM]])],
+    const rowsOf=(size,until)=>all.map(item=>[['  '+(item.label+' ').padEnd(6)],...amount(item,size,until)]);
+    if(panel)return [choose(width,[...head,...join([...say,['read '+when(Date.parse(readAt),now),DIM]])],[...head,...say]),
       // The same length for all the bars, so that they can be compared.
       ...([...[12,10,8,6,4,0].map(size=>rowsOf(size)),rowsOf(0,' to ')].find(rows=>rows.every(row=>cells(row)<=width))||rowsOf(0,''))];
-    const line=(size,until)=>[[name.padEnd(8)],...stop,...all.flatMap((item,i)=>[[(i||stop.length?'  ':'')+item.label+' '],...amount(item,size,until)])];
-    return [choose(width,line(10),line(5),line(0),line(0,' to '),line(0,''))];
+    const line=(size,until,text=state.urgent||state.symbol==='◔')=>[...head,...(text?say:[]),...all.flatMap((item,i)=>[[(i||text&&say.length?'  ':'')+item.label+' '],...amount(item,size,until)])];
+    return [choose(width,line(10,undefined,true),line(10),line(5),line(0),line(0,' to '),line(0,''))];
   });
   return {...block,right,items};
 }
@@ -187,9 +198,9 @@ function boxed(block,rows,width,at){
 function panels(data,many,width,height,place){
   if(width<120)return;
   const right=Math.min(60,Math.floor(width*.375)),wide=width-right-1;
-  const usage=usageBlock(data,right-4,true),waiting=waitingBlock(data,many,wide-4);
+  const agents=agentsBlock(data,right-4,true),waiting=waitingBlock(data,many,wide-4);
   const none=title=>({title,tone:TITLE,items:[[[['no data yet',DIM]]]]}),last=[pullsBlock(data,many,wide-4)||none('PRs'),todayBlock(data)||none('TODAY')];
-  let middle=size(usage.items),foot=true,running,system,top;
+  let middle=size(agents.items),foot=true,running,system,top;
   for(const detail of [2,1,0]){system=systemBlock(data,right-4,true,detail);top=size(system.items);if(top+middle+7<=height)break;}
   const room=()=>height-4-(foot?3:0)-top-middle;
   const missing=()=>Math.max(0,size(waiting.items)-top)+Math.max(0,size(running.items)-middle);
@@ -204,7 +215,7 @@ function panels(data,many,width,height,place){
     const sides=[boxed(a,rows,wide,place?1:0),boxed(b,rows,right,place?wide+2:0)];
     return sides[0].map((line,i)=>line+' '+sides[1][i]);
   };
-  return [...pair(waiting,system,top),...pair(running,usage,middle),...(foot?pair(...last,1):[])];
+  return [...pair(waiting,system,top),...pair(running,agents,middle),...(foot?pair(...last,1):[])];
 }
 
 // For a narrower terminal: what waits for you and the running jobs in the whole width, and
@@ -213,10 +224,10 @@ function panels(data,many,width,height,place){
 function stacked(data,many,width,height,place){
   if(width<74||width>=120)return;
   const first=Math.max(37,Math.floor((width-1)*.46)),second=width-1-first,at=place?1:0,inner=width-4;
-  const waiting=waitingBlock(data,many,inner),usage=usageBlock(data,second-4,true),today=todayBlock(data);
+  const waiting=waitingBlock(data,many,inner),agents=agentsBlock(data,second-4,true),today=todayBlock(data);
   const found=pullsBlock(data,many,inner),note=today&&(today.right?today.right+': ':'today: ')+today.items[0][0].map(([text])=>text).join('');
   const pulls=found?{...found,right:note}:today;
-  const middle=size(usage.items),system=[2,1,0].map(detail=>systemBlock(data,first-4,true,detail)).find(({items},i)=>i===2||size(items)<=Math.max(6,middle));
+  const middle=size(agents.items),system=[2,1,0].map(detail=>systemBlock(data,first-4,true,detail)).find(({items},i)=>i===2||size(items)<=Math.max(6,middle));
   const both=Math.max(middle,size(system.items));
   // First without the bars, then with three items in each list, then without empty rows and
   // last without the PRs.
@@ -230,7 +241,7 @@ function stacked(data,many,width,height,place){
       if(a<=0&&b<=0)break;
       keep[a>=b?0:1]++;
     }
-    const sides=[boxed(system,both,first,at),boxed(usage,both,second,place?first+2:0)];
+    const sides=[boxed(system,both,first,at),boxed(agents,both,second,place?first+2:0)];
     const groups=[boxed(waiting,keep[0],width,at),sides[0].map((line,i)=>line+' '+sides[1][i]),boxed(running,keep[1],width,at),...(last?[boxed(last,1,width,at)]:[])];
     return groups.flatMap(lines=>[...(gap?[' '.repeat(width)]:[]),...lines]);
   }
@@ -241,7 +252,7 @@ function stacked(data,many,width,height,place){
 // whole. Without them at least one item of each stays.
 function column(data,many,width,height){
   const inner=Math.max(1,width-1);
-  const all=[waitingBlock(data,many,inner),systemBlock(data,inner,false,height<20?1:2),runningBlock(data,many,inner),usageBlock(data,inner),pullsBlock(data,many,inner),todayBlock(data)].filter(Boolean);
+  const all=[waitingBlock(data,many,inner),systemBlock(data,inner,false,height<20?1:2),runningBlock(data,many,inner),agentsBlock(data,inner),pullsBlock(data,many,inner),todayBlock(data)].filter(Boolean);
   let blocks,gap;
   const cost=()=>blocks.reduce((sum,{items,most})=>sum+gap+1+size(items,most),0),fits=()=>cost()<=height;
   const drop=id=>()=>{blocks=blocks.filter(block=>block.id!==id);};
@@ -253,7 +264,7 @@ function column(data,many,width,height){
     }
   };
   const roomy=[drop('today'),shrink(3),drop('pulls')];
-  for(const [rows,steps] of [[1,roomy],[0,[...roomy,shrink(1),drop('usage')]]]){
+  for(const [rows,steps] of [[1,roomy],[0,[...roomy,shrink(1),drop('agents')]]]){
     gap=rows;blocks=all.map(block=>({...block,most:block.items.length}));
     for(const step of steps)if(!fits())step();
     if(fits())break;

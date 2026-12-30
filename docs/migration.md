@@ -15,7 +15,7 @@ You need this once per computer, and only if you used the project under the old 
    ```
 
 4. Read the list of what will be copied and confirm with **y**.
-5. Start a console. Press **c** for Claude or **C** for Codex, then **1**. The first start builds the renamed images, which needs internet access.
+5. Start a console. Press **a**, the number of an agent, then **1**. The first start builds the renamed images, which needs internet access.
 6. Check that both providers show as signed in.
 
 Until you migrate, the consoles stop at startup and ask for it, so they never start with empty data by accident.

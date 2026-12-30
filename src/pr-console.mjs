@@ -15,8 +15,10 @@ import {stripVTControlCharacters} from 'node:util';
 import {duration,flowIcons,flowLines,flowSummary,nowLine} from './flow.mjs';
 import {diffText,prettyDiff} from './diff-view.mjs';
 import {awaitingUpdate,compactSteps,prSteps,prTimeline,timelineLines,testRun} from './pr-flow.mjs';
-import {loadingFrame,agentLabel,agentMenu,agentRow,containerLabel,color,fillWidth,fitWidth,actionLines,listHelp,powerQuestion,scrollHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
-import {describe} from './agent-adapters.mjs';
+import {loadingFrame,agentMenu,containerLabel,color,fillWidth,fitWidth,actionLines,listHelp,powerQuestion,scrollHelp,menuButton,menuDivider,footerRow} from './dashboard.mjs';
+import {githubAgents} from './agent-adapters.mjs';
+import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from './agents-view.mjs';
+import {usesAgent} from './settings.mjs';
 import {chosen as local,providerName,copilotRequested,login,assignments,roleKey,block,ci,clean,names,privacyPassed,reviewState,needsAuthor,needsChanges,requested,reviewerOf,route,sameRevision,testResult,REQUEST,TEST,OUTSIDE_PR} from './pr-model.mjs';
 import {reviewVerdict} from './task-output.mjs';
 import {claimReport,hasReport,hasRequest,releaseReport,testRecord} from './test-labels.mjs';
@@ -50,7 +52,8 @@ const pick=(key,title,action)=>({key,title,action});
 // For one PR its review is the home view, under embed.heading. With embed.list it shows
 // all open PRs, plus {jump(): goes to the next running job, header(): {auto, paused, seconds, jobs, error}
 // for the top lines, agentJobs(provider): its work on issues, which takes the same slots, agent(provider): what that
-// console knows of the agent, as {state, auth, changing, working, output}, paused(pr), pause(pr): what Space does, as {label, title, reason, run}, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
+// console knows of the agent, as {state, auth, changing, working, output}, agents(): all of
+// them for the list, see agents-view.mjs, paused(pr), pause(pr): what Space does, as {label, title, reason, run}, issueWork(pr): {kind, text}|null, decision(pr): {title, action}|null}.
 // work is what consoles of one process share, so that none starts what another runs.
 // Its leaving is set when quitting had to wait for that work.
 export const consoleWork=()=>({busy:new Map(),reports:new Map(),pending:new Set(),pipelines:new Map(),live:null,leaving:false});
@@ -80,11 +83,13 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   const locked=(pr,role)=>hasJob(pr,role)||(role==='review'&&pending(pr));
   const selected=()=>s.prs[s.index];
   const show=text=>{s.message=clean(text).replaceAll('\n',' ');paint();};
-  const closeMenu=()=>{s.menus=[];s.column=s.row=0;};
+  // The list of the agents, which is about no PR: a change in the selected one leaves it open.
+  const panel=()=>s.menus.find(menu=>menu.panel)?.panel;
+  const closeMenu=()=>{if(panel())return;s.menus=[];s.column=s.row=0;};
   // z moves the arrows from the list into the details below, and back.
   // The flow opens below the list, and f gives it the place of the list. Every
   // other view takes that place at once.
-  const listed=()=>!s.overlay||Boolean(s.overlay.flow&&!s.overlay.full);
+  const listed=()=>!panel()?.full&&(!s.overlay||Boolean(s.overlay.flow&&!s.overlay.full));
   // The flow and the shared jobs only change what is above the menu, as in the issues.
   const kept=overlay=>Boolean(overlay?.flow||overlay?.jobs);
   const covered=()=>Boolean(s.overlay&&!kept(s.overlay));
@@ -94,7 +99,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   const running=()=>Boolean(commands||s.busy.size||embed?.header?.().jobs.length||s.prs.some(pr=>embed?.issueWork?.(pr))||s.loading||s.approval?.running?.()||s.live?.starting);
   const push=(title,items,extra)=>{if(s.overlay?.review)s.overlay=null;s.menus.push({title,items,parent:invoking?.title||title,...extra});s.column=s.row=0;paint();};
   // A question that Enter answers with Back.
-  const ask=(title,label,run,parent=label)=>push(title,[pick('Esc','Back',back),pick('y',label,run)],{ask:title,parent});
+  const ask=(title,label,run,parent=label)=>{s.message='';push(title,[pick('Esc','Back',back),pick('y',label,run)],{ask:title,parent});};
   const back=()=>{
     if(s.overlay?.live&&s.live){stopLive();return;}
     if(single&&s.overlay?.review)return embed.close();
@@ -265,8 +270,24 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const role=activeJobs().find(([owner,job])=>owner===provider&&changes[job.role])?.[1].role,state=embed?.agent?.(provider).state||states[provider];
     return role&&!state?.operation?{...state,operation:changes[role]}:state;
   }
-  const agentItems=()=>manage?local.map(provider=>({shortcut:describe(provider).key||'',label:agentLabel(provider,stateOf(provider),agentFacts(provider).auth),
-    ready:containerLabel(stateOf(provider))==='RUNNING',action:()=>controls(provider)})):[];
+  // The agents as the line and the list show them, see agents-view.mjs. The Issues console
+  // knows more of them than this one.
+  function agentList(){
+    if(!manage)return [];
+    if(embed?.agents)return embed.agents().map(agent=>agent.github?agent:{...agent,state:stateOf(agent.id),working:agent.working||inUse(agent.id)});
+    const reviews=s.prs.filter(copilotRequested).map(pr=>'PR #'+pr.number+' · review');
+    return [...local.map(id=>{
+      const {state,auth,working}=agentFacts(id);
+      return {id,name:providerName(id),state,auth,working,usage:readingOf(id),
+        tasks:activeJobs().filter(([owner,job])=>owner===id&&job.number).map(([,job])=>'PR #'+job.number+' · '+(job.phase||job.role)+' · '+elapsed(job))};
+    }),...githubAgents.filter(id=>usesAgent(id)).map(id=>({id,name:providerName(id),github:true,working:reviews.length>0,tasks:reviews,usage:readingOf(id)}))];
+  }
+  let agentAt=0;
+  function openAgents(){
+    const view={at:agentAt,full:false};
+    s.reading=false;s.message='';s.scroll=0;
+    push('Agents',[],{parent:'Agents',panel:view,rows:()=>{const list=agentsMenu(agentList(),view,{open:controls,full:()=>key('a')});agentAt=view.at;return [list,[]];}});
+  }
   async function operate(provider,action){
     if(action==='details'||action==='activity'){
       return modal(providerName(provider)+' '+action,await manage(provider,action));
@@ -516,7 +537,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     })));
   }
   const canAskCopilot=pr=>!embed?.busy?.(pr)&&!locked(pr,'review')&&!hasJob(pr,'fix')&&route(pr,'reviewer').length<=1&&!block(pr,'review','copilot');
-  const reviewBusyMessage='Review already running or requested. Press a for activity.';
+  const reviewBusyMessage='Review already running or requested. Press O for activity.';
   function reviewButton(pr,title,action){
     // Reviews of an issue's PR belong to the Issues console, which also moves its labels.
     const request=embed?.reviewRequest(pr);
@@ -537,7 +558,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   }
   // Why v cannot start a review now, or null. note is the short form for the menu.
   function reviewBlocked(pr){
-    if(hasJob(pr,'discussion')||hasJob(pr,'fix'))return {note:'busy',reason:'Wait for the work on this PR to end. Press a for activity.'};
+    if(hasJob(pr,'discussion')||hasJob(pr,'fix'))return {note:'busy',reason:'Wait for the work on this PR to end. Press O for activity.'};
     const assigned=route(pr,'reviewer');
     if(assigned.length>1)return {note:'two reviewers',reason:'Resolve duplicate reviewer labels with Labels first.'};
     if(needsAuthor(pr))return null;
@@ -1132,7 +1153,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         if(index>0)choices.unshift(...choices.splice(index,1));
         push('Address GitHub feedback on #'+pr.number,choices);
       }));
-    if(running)actions.push(pick('a','Activity',()=>{
+    if(running)actions.push(pick('O','Activity',()=>{
       modal('Activity #'+pr.number,'',pr);void sample();
     }));
     if(report)actions.push(pick('e','Reports',()=>evidence(pr)));
@@ -1205,6 +1226,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
   function hint(item){
     const open=covered()?null:s.menus.at(-1),pr=selected();
     if(item&&off(item)&&item.reason)return item.reason;
+    if(open?.panel)return AGENTS_HINT;
     if(open?.agent)return open.agent+' · '+containerLabel(stateOf(open.agent))+' · Esc back';
     if(open)return clean(open.ask||open.title);
     if(covered())return s.overlay.live?'Esc stops the live test.':single&&s.overlay.review?'Esc returns to the issues.':'Esc returns to the previous view.';
@@ -1212,15 +1234,15 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(s.overlay?.jobs)return 'J or Esc closes the shared jobs.';
     if(!embed&&notice)return notice;
     if(!pr)return s.loading?'Reading the open pull requests.':'There are no open pull requests. Press r to look again.';
-    if(jobs(pr).length)return 'Work on this pull request is running. Press a to follow it.';
+    if(jobs(pr).length)return 'Work on this pull request is running. Press O to follow it.';
     const keys=usable(prActions(pr));
     return nextStep(pr,keys)||(keys.has('v')?'Press v to review this pull request.':'Press f to see where this pull request is.');
   }
   const refreshButton=()=>pick('r','Refresh',()=>Promise.all([refresh(),status&&poll()]));
   // The rows of the menu, with the agents last. What covers the menu shows them without keys.
   function menu(){
-    const rows=options(),agents=covered()?[]:agentItems();
-    return agents.length?[...rows,agents]:rows;
+    const rows=options();
+    return manage&&!covered()&&!s.menus.length&&!fileView()?[...rows,[pick('a','Agents',openAgents)]]:rows;
   }
   function options(){
     home();
@@ -1268,6 +1290,11 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       try{if(workflow(repo,selected().number,true).read().decision)return Promise.resolve(resumeDecision(selected())).catch(fail);if(!openRequest(selected())){const waits=embed?.decision?.(selected());if(waits)return waits.action();show('No undecided request.');}}catch(e){show(e.message);}
       return;
     }
+    if(panel()&&!covered()){
+      const top=s.menus.at(-1);
+      if(top.panel&&agentsKey(top.panel,k,agentList(),{open:controls,close:back})){s.message='';if(k==='a')s.scroll=0;return paint();}
+      if(['\x1b[A','\x1b[B','j','k'].includes(k))return;
+    }
     if(k==='f'&&s.overlay?.flow&&listed()&&!s.menus.length){s.overlay.full=true;s.reading=false;paint();return;}
     if(k==='\x1b'||k==='f'&&s.overlay?.flow&&!s.menus.length)return back();
     if(k==='\x1b[5~'||k==='\x1b[6~'||(k===' '&&(!listed()||fileView()||reading()))){s.scroll=Math.max(0,s.scroll+(k==='\x1b[5~'?-1:1)*Math.max(1,(s.page||7)-1));paint();return;}
@@ -1280,7 +1307,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     if(!covered()&&!s.menus.length&&k==='v'&&selected()&&!rows.flat().some(x=>x.key==='v')){
       const pr=selected(),assigned=route(pr,'reviewer');
       return show(assigned.length>1?'Resolve duplicate reviewer labels with Labels first.':
-        locked(pr,'review')?'Review already running or requested. Press a for activity.':
+        locked(pr,'review')?'Review already running or requested. Press O for activity.':
         block(pr,'review',assigned[0]||local[0])||'Reviewer unavailable.');
     }
     if(k==='\t'||k==='\x1b[Z'){s.row=(s.row+(k==='\t'?1:rows.length-1))%rows.length;s.column=0;paint();return;}
@@ -1318,8 +1345,8 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     const rows=menu();
     s.row=Math.min(s.row,rows.length-1);
     s.column=Math.min(s.column,rows[s.row].length-1);
-    const agents=agentItems(),onAgents=!covered()&&agents.length>0&&s.row===rows.length-1;
-    const buttonRows=(covered()||!agents.length?rows:rows.slice(0,-1)).map((row,i)=>{
+    const known=agentList(),button=rows.at(-1)[0]?.action===openAgents&&rows.at(-1)[0],inPanel=!covered()&&panel();
+    const buttonRows=(button?rows.slice(0,-1):rows).map((row,i)=>{
       const index=i===s.row?s.column:0;
       const buttons=row.map((item,j)=>menuButton({
         shortcut:item.key??item.shortcut,active:item.active,disabled:off(item),editLaunch:item.editLaunch,label:shorten((item.title??item.label)+(off(item)&&item.title?' · '+(item.note||'busy'):''),Math.max(1,width-(item.key??item.shortcut).length-7))
@@ -1328,7 +1355,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
     });
     const actions=actionLines(buttonRows,width,height,measure);
     const files=fileView();
-    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...actions,...(agents.length?agentRow(agents,{index:onAgents?s.column:-1,width,measure,blender:blender(),plain:covered()}):[]),shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):s.menus.length&&!covered()?listHelp('PR',{submenu:true}):!listed()?scrollHelp(s.overlay.flow?'f/Esc close flow':s.overlay.jobs?'J/Esc back':'Esc back'):reading()?scrollHelp(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):listHelp('PR',{views:embed?.move&&(embed.header?.().tabs?.items.length||true),submenu:Boolean(s.menus.length)}),width),
+    const footer=[menuDivider(width,s.menus.map(m=>m.parent)),...actions,...(known.length?[agentsLine(known,{width,button:button?{shortcut:'a'}:undefined,selected:Boolean(button)&&s.row===rows.length-1,blender:blender()})]:[]),shorten(files?(files.reading?'↑↓ scroll   Space/PgDn PgUp page   Home/End   Tab or Esc choose file':'↑↓ file   Tab read diff   Wheel scroll   Space/PgDn PgUp page   Esc back'):!covered()&&s.menus.at(-1)?.panel?agentsHelp(known,panel()):!covered()&&panel()?AGENT_HELP:s.menus.length&&!covered()?listHelp('PR',{submenu:true}):!listed()?scrollHelp(s.overlay.flow?'f/Esc close flow':s.overlay.jobs?'J/Esc back':'Esc back'):reading()?scrollHelp(s.overlay?'z choose PR   Esc close flow':'z/Esc choose PR'):listHelp('PR',{views:embed?.move&&(embed.header?.().tabs?.items.length||true),submenu:Boolean(s.menus.length)}),width),
       ...(work.leaving?[shorten(quitNotice(pullJobs(holding(s.busy)),width,rows.flat().some(item=>item.key==='g')?'Press Esc, then g,':'Press g'),width)]:[]),
       field(s.message||hint(rows[s.row]?.[s.column]),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
@@ -1388,20 +1415,20 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         status==='draft'?'90':status==='approved'?'32':'36';
       out.push(color(fillWidth(clean(row).replaceAll('\n',' '),width),item===pr?'30;103':tone));
     }
-    const caption=field(' '+(s.overlay?.title||s.menus.at(-1)?.title||'PR details')+' ',width).trimEnd()+' ';
+    const caption=field(' '+(inPanel?'Agents':s.overlay?.title||s.menus.at(-1)?.title||'PR details')+' ',width).trimEnd()+' ';
     const left=Math.max(0,Math.floor((width-caption.length)/2));
     const captionAt=out.length;
     out.push(color(('─'.repeat(left)+caption+'─'.repeat(width)).slice(0,width),'90'));
     // Keep active work for the selected PR visible above its details.
-    if(s.overlay?.flow){
+    if(s.overlay?.flow&&!inPanel){
       const shown=s.prs.find(item=>item.number===s.overlay.flow.number)||s.overlay.flow,elsewhere=embed?.issueWork?.(shown),rows=height-out.length-footer.length-4;
       const now=nowLine(stepsFor(shown))||(elsewhere?{before:loadingFrame()+' Now  ',phase:elsewhere.text,after:''}:null);
       if(now)out.push(...stateLines(now,width-2,textLines,rows).map(line=>color('  '+line,'1;33')));
     }
-    if(pr&&!s.overlay&&!fileView()){
+    if(pr&&!s.overlay&&!fileView()&&!inPanel){
       if(!s.menus.length)out.push(shorten('  '+flowSummary(stepsFor(pr),{frame:'▶'})+'   f Flow',width));
       // Whole, on more rows when one is too short, but the details keep some rows.
-      for(const [provider,job] of jobs(pr))out.push(...stateLines({before:loadingFrame()+' '+providerName(provider)+' '+job.role+' · ',phase:clean(job.phase||'Starting').replace(/\s+/g,' '),after:' · '+elapsed(job)+'   a Activity'},
+      for(const [provider,job] of jobs(pr))out.push(...stateLines({before:loadingFrame()+' '+providerName(provider)+' '+job.role+' · ',phase:clean(job.phase||'Starting').replace(/\s+/g,' '),after:' · '+elapsed(job)+'   O Activity'},
         width-2,textLines,height-out.length-footer.length-4).map(line=>color('  '+line,'1;33')));
       const turn=(on,number)=>{const text=turnText(jobFor(repo,on,number));if(text)out.push(...stateLines({before:'  ',phase:text,after:''},width-2,textLines,height-out.length-footer.length-4).map(line=>color('  '+line,'33')));};
       if(jobs(pr).length)turn('pr',pr.number);
@@ -1436,7 +1463,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
         out.push('');
     }
     const fileDiff=files&&prettyDiff(files.diff,columns,{header:false});
-    const details=files?fileDiff.lines:s.overlay?.flow?journeyLines(s.prs.find(x=>x.number===s.overlay.flow.number)||s.overlay.flow,columns):s.overlay?.review?reviewLines(s.prs.find(x=>x.number===s.overlay.review.number)||s.overlay.review,columns):s.overlay?.diff?prettyDiff(s.overlay.text||'No textual diff.',columns).lines:s.overlay?.live?liveLines(columns):s.overlay?.pipeline?pipelineLines(s.overlay.pipeline,columns):task?plain(activity(s.prs.find(x=>x.number===task.number)||task)):
+    const details=inPanel?agentsLines(known,inPanel.at,columns):files?fileDiff.lines:s.overlay?.flow?journeyLines(s.prs.find(x=>x.number===s.overlay.flow.number)||s.overlay.flow,columns):s.overlay?.review?reviewLines(s.prs.find(x=>x.number===s.overlay.review.number)||s.overlay.review,columns):s.overlay?.diff?prettyDiff(s.overlay.text||'No textual diff.',columns).lines:s.overlay?.live?liveLines(columns):s.overlay?.pipeline?pipelineLines(s.overlay.pipeline,columns):task?plain(activity(s.prs.find(x=>x.number===task.number)||task)):
       entry?[
         ...(entry.decision?[...plain(s.overlay.text.split('\n')[0]),'']:[]),
         ...rich(entry.text),
@@ -1469,7 +1496,7 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       const path=shorten('─ Diff · '+clean(files.paths[files.index]).replaceAll('\n',' '),Math.max(1,width-suffix.length));
       out[out.length-1]=color(fitWidth((path+suffix).padEnd(width,'─'),width),files.reading?'30;103':'1;36');
     }else if(!files&&(position||reading())){
-      const title=shorten(' '+clean(s.overlay?.title||s.menus.at(-1)?.title||'PR details').replaceAll('\n',' '),Math.max(1,width-position.length-4))+(position?' · '+position:'')+' ';
+      const title=shorten(' '+clean(inPanel?'Agents':s.overlay?.title||s.menus.at(-1)?.title||'PR details').replaceAll('\n',' '),Math.max(1,width-position.length-4))+(position?' · '+position:'')+' ';
       const start=Math.max(0,Math.floor((width-title.length)/2));
       out[captionAt]=color(('─'.repeat(start)+title+'─'.repeat(width)).slice(0,width),reading()?'30;103':'90');
     }

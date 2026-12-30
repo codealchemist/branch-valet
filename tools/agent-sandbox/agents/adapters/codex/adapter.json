@@ -2,7 +2,6 @@
   "default": true,
   "name": "Codex",
   "color": "1F6FEB",
-  "key": "C",
   "about": "works on issues and reviews, in Docker",
   "guide": "well-defined fixes, tests, small features, screens, layout and visual effects.",
   "bin": ["codex"],

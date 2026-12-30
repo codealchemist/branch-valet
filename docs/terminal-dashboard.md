@@ -18,11 +18,11 @@ BranchValet · horizon-shelter   ● Issues console open   ● Auto Send on   Gi
 │                                                                        │ │   Last failure   15:50 · issue 37         │
 │                                                                        │ │   Docker did not answer in time           │
 ╰────────────────────────────────────────────────────────────────────────╯ ╰───────────────────────────────────────────╯
-╭─ RUNNING ────────────────────────────────────────────────────────── 3 ─╮ ╭─ USAGE ───────────────────────────────────╮
-│ ▲ Claude  PR 64     Review · no progress for 11 min                    │ │ Claude  read 18:43                        │
+╭─ RUNNING ────────────────────────────────────────────────────────── 3 ─╮ ╭─ AGENTS ──────────────────────────────────╮
+│ ▲ Claude  PR 64     Review · no progress for 11 min                    │ │ ⠋ Claude  working · read 18:43            │
 │   ████████████████████ 30 min, normal 20                               │ │   5 h   █████░░░ 62% left until 20:10     │
 │ ● Codex   issue 43  Implementation                                     │ │   week  ██████░░ 71% left until Tue 18:50 │
-│   ██████████░░░░░░░░░░ 23 min, normal 45                               │ │ Codex   read 18:43                        │
+│   ██████████░░░░░░░░░░ 23 min, normal 45                               │ │ ⠋ Codex   working · read 18:43            │
 │ ○ Codex   issue 44  Waits: its agent has all turns of this kind taken  │ │   5 h   ███████░ 88% left until 20:10     │
 │                                                                        │ │   week  █░░░░░░░ 14% left until Tue 18:50 │
 ╰────────────────────────────────────────────────────────────────────────╯ ╰───────────────────────────────────────────╯
@@ -31,7 +31,7 @@ BranchValet · horizon-shelter   ● Issues console open   ● Auto Send on   Gi
 ╰────────────────────────────────────────────────────────────────────────╯ ╰───────────────────────────────────────────╯
 ```
 
-This is how it looks in a terminal of at least 120 columns. In a narrower one, what waits for you, RUNNING and PRs use the whole width, and SYSTEM and USAGE stay side by side. With less than 74 columns, or few rows, there are no boxes: every part is in one column, with a line over it.
+This is how it looks in a terminal of at least 120 columns. In a narrower one, what waits for you, RUNNING and PRs use the whole width, and SYSTEM and AGENTS stay side by side. With less than 74 columns, or few rows, there are no boxes: every part is in one column, with a line over it.
 
 An empty row separates the parts while there is room. In a short terminal, the lists get shorter, and the number on the right says how many more there are. TODAY and PRs go before what waits for you, the system and the running jobs. With more than one project, each line names its own.
 
@@ -45,7 +45,8 @@ The dashboard reads the files in `~/.branch-valet` every second. It never asks G
 | --- | --- | --- |
 | Waiting on you, PRs | Up to date. The console reads GitHub every minute | Dimmed, with the time of the last data. A merge on GitHub shows once the console opens again |
 | Running | Up to date | Up to date, because [jobs go on](../README.md#close-the-console-while-agents-work) without the console |
-| Usage | Every 15 minutes, and around each run. Copilot every hour, and around its reviews | Only around runs, and not for Copilot |
+| Agents, their state | Up to date, with the [symbols of the console](../README.md#agents). What they work on never depends on the console | Dimmed, with the time it was last seen |
+| Agents, usage | Every 15 minutes, and around each run. Copilot every hour, and around its reviews | Only around runs, and not for Copilot |
 | System, disk, load and memory pressure | Every minute, by the dashboard itself | The same |
 | System, Docker memory | When a job starts, with its time | The same |
 | Last failure, for a day | When one happens | The same |

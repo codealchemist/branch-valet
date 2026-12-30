@@ -104,7 +104,7 @@ All the work happens in the Issues console. Navigate between its views with **1*
 
 If an Issues console is already open for the same repository on this computer, the new one says so and opens only if you press **y**. Two of them could start the same issue.
 
-In the console, press **c** for Claude or **C** for Codex, then **1** to start the agent and proxy. Press **r** there and confirm with **y** to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **6** to sign in. The row of the agents, with the state of each one, and its menu are the same in the issues, the pull requests and the releases. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
+In the console, press **a** for the list of agents, then the number of one, then **1** to start the agent and proxy. Press **r** there and confirm with **y** to restart them, for example after an update. Restart follows the rules of Stop, so it refuses while an agent is working. It rebuilds changed images before it stops anything. Use **6** to sign in. The [row and the list of the agents](#agents) are the same in the issues, the pull requests and the releases. See [sandbox setup](tools/agent-sandbox/README.md) for Docker requirements and sign-in alternatives.
 
 > [!WARNING]
 > **Each provider runs in one agent container, for one repository at a time.** When you start a provider from a console of another repository, BranchValet destroys that container and its volumes and starts a clean one, so no checkout, cache or conversation carries over. Only the provider sign-in is kept, in a separate volume that every repository shares. BranchValet asks first only if there is agent work that is not on this computer yet. Inside a container, the issues and PRs of one repository are not isolated from each other. See [changing repositories](docs/container-reset.md).
@@ -113,7 +113,7 @@ The first-time screen also downloads the security tools. `branch-valet security-
 
 ### Start the issue queue
 
-**Auto Send is off in each new repository.** Start work with **w**, or press **a**, then **y**, to turn Auto Send on. The console first shows which issues are waiting to start. Eligible work can then start on the next poll. BranchValet remembers your choice for each repository, on this computer. The console also creates the standard labels that are missing, in the repositories that you accepted.
+**Auto Send is off in each new repository.** Start work with **w**, or press **A**, then **y**, to turn Auto Send on. The console first shows which issues are waiting to start. Eligible work can then start on the next poll. BranchValet remembers your choice for each repository, on this computer. The console also creates the standard labels that are missing, in the repositories that you accepted.
 
 When [several people](docs/several-people.md) work on a repository, each BranchValet takes the issues that are assigned to its person or to nobody.
 
@@ -171,7 +171,7 @@ Press **Space** on an issue or a PR, then **y**, to set it aside. An issue and i
 - **Nothing starts on it**, by hand, from Duet or with Auto Send, until you press **Space** and **y** again. Then an agent that the pause stopped continues its work.
 - **The pause is saved**, so it also counts after you close the console. PR Dispatcher does not know about it.
 
-**A** pauses everything instead: no new work starts on any issue, and agents that already run go on. It lasts until you resume or close the console.
+**P** pauses everything instead: no new work starts on any issue, and agents that already run go on. It lasts until you resume or close the console.
 
 ### Keep the Mac awake
 
@@ -237,7 +237,7 @@ In the Issues console, a push from this view or from the PR list returns the iss
 
 ### Fix an issue in a discussion
 
-**D** on any issue starts a discussion in its checkout. First you choose the mode, then the agent. On a held issue the agent is the one that worked on it. **W** and then **2** for Claude or **4** for Codex does the same, with the agent first. The modes are:
+**D** on any issue starts a discussion in its checkout. First you choose the mode, then the agent. On a held issue the agent is the one that worked on it. **W**, the number of an agent and then **2** does the same, with the agent first. The modes are:
 
 - **1** **Read-only:** the agent reads the code and answers. It cannot change files, commit or publish.
 - **e** **Edit mode:** the agent can also change files, run checks, merge the base branch to resolve conflicts and commit. It cannot reach GitHub.
@@ -274,11 +274,13 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **i** | On a ready issue without an agent or a model level: [let Opus choose them](docs/labels.md#who-chooses-the-agent-and-the-level), without starting the work | — |
 | **d** | Same as **w** | View diff |
 | **r** | Refresh from GitHub | Refresh from GitHub |
-| **a** | Turn Auto Send on, after confirming with **y**, or off. The choice is saved | View activity |
+| **a** | [Agents](#agents): the list below, again for the whole screen, and a third time to close it | Same, also in the releases |
+| **A** | Turn Auto Send on or off, after **y**. The choice is saved | — |
 | **Space** | [Pause](#pause-an-issue-or-pr) the selected issue, or resume it, after **y** | Same, for the PR and its issue. PR Dispatcher has no pause |
-| **A** | Pause all, so that no new work starts, or resume, after **y** | — |
+| **P** | Pause all, so that no new work starts, or resume, after **y** | — |
 | **s** | Stop the agent of the issue, after **y** | — |
-| **W** | Agents: **1** work or **2** discussion with Claude, **3** work or **4** discussion with Codex | — |
+| **W** | Pick the agent, then **1** work or **2** discussion | — |
+| **O** | — | Activity of the running work |
 | **V** | Read the review of the issue's PR, then discuss, fix and push from there | Read the reviews of the PR |
 | **D** / **R** | **D**: [discuss the issue](#fix-an-issue-in-a-discussion) with an agent, read-only or in edit mode. In a review, it discusses the review | Discuss reviews / send back for fixes |
 | **t** | — | Run tests |
@@ -294,7 +296,6 @@ The mouse wheel or trackpad works in every view of both consoles, on whatever is
 | **e** | Last task output | Local reports for this revision |
 | **S** | [Captures](docs/local-captures.md) of what changed on screen: open their folder or delete them. Only shown when there are any | Same, for the PR |
 | **L** | — | Persistent PR logs |
-| **c** / **C** | Claude / Codex containers: **1** start, **2** stop, **r** restart, **3** details, **4** shell, **5** agent activity, **6** sign in. Stop and restart ask first | Same, also in the releases |
 | **m** | Stats | Stats |
 | **J** | Shared jobs | Shared jobs |
 | **g** | Go to the running work: the PR or issue of each job in turn | Same. PR Dispatcher only has PR work |
@@ -315,6 +316,26 @@ Each agent has its own folder with everything that is particular to it. Claude, 
 **Who can take part.** On a public repository, agents only work on issues, comments, reviews and pull requests by [collaborators](docs/security-architecture.md#who-can-take-part), and on Copilot's reviews.
 
 **GitHub access.** You approve and merge every PR yourself. The consoles use your GitHub CLI token (`GH_TOKEN`, `GITHUB_TOKEN` or the saved `gh` token) on the host for every read and write: fetches, pushes, PRs, labels and comments. Pushes and comments appear under your account. **Agents get no GitHub token.** The host prepares their checkout and supplies the issue, PR, comments and diff. Prefer a fine-grained token limited to the target repositories with **Contents**, **Issues** and **Pull requests → Read and write**, without **Workflows**. The consoles need no change when you replace the token. A broader token also accepts CI file changes, so the dispatcher asks you to accept their exact content in the security review before pushing any. Protect the default branch with a ruleset that requires a reviewed PR and allows no bypass. See [security architecture](docs/security-architecture.md).
+
+## Agents
+
+The last row of the menu shows the agents that you use, in the issues, the pull requests and the releases:
+
+```text
+[a] Agents (% left)   ⠋ Claude 62%   ● Codex 14%
+```
+
+| Symbol | Meaning |
+| --- | --- |
+| `▲` red | It needs you: sign in, restart an outdated or half running container, start Docker, or decide on unsaved work of another repository |
+| `◔` yellow | It reached its usage limit |
+| `⠋` green, moving | It works, or its containers start or stop |
+| `●` green | It is running and free |
+| `○` gray | It is stopped, or not read yet. Work starts it by itself |
+
+The first that applies is shown. The percentage is what is **left** in the usage window that has the least, and an agent that did not report its usage has none. When the agents do not fit, all the percentages go. If they still do not fit, those that need you come first, and the end of the row says how many more there are.
+
+**a** opens the list below, with what each agent does, what is left in each window and what to do. Press it again for the whole screen, and once more to close it. **Esc** closes it at any point. A number, or **Enter**, opens the menu of an agent: **1** start, **2** stop, **r** restart, **3** details, **4** shell, **5** agent activity, **6** sign in. Stop and restart ask first. Copilot works on GitHub, so it has no menu. `branch-valet setup` changes which agents you use.
 
 ## CPU and RAM
 
@@ -359,7 +380,7 @@ Both consoles render Markdown headings, lists, checkboxes, emphasis, links, quot
 
 ## Verification before publication
 
-Restart any outdated provider containers from the console (**c** or **C**, then **r**) after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews its diff once, fixes the findings, simplifies the change once and reruns the checks. Both guides ask for one self-review pass and one simplification pass, and limit minor fixes to three. These are instructions to the model. The host enforces the verification budget.
+Restart any outdated provider containers from the console (**a**, its number, then **r**) after updating the sandbox. The bundled launchers gate both issue work and PR **Send back**. The agent works locally, writes tests, runs the project checks, reviews its diff once, fixes the findings, simplifies the change once and reruns the checks. Both guides ask for one self-review pass and one simplification pass, and limit minor fixes to three. These are instructions to the model. The host enforces the verification budget.
 
 The host checks the submitted commit in a clean offline Docker container. npm projects need a v2 or v3 lockfile with integrity-pinned public registry packages. A repository can [start without `package.json`](docs/security-architecture.md#new-projects): the first issue creates it. Projects with several packages (npm workspaces) are not supported yet. The runner uses `npm run check` when available. Otherwise it runs optional typechecking, required `npm test` and an optional build. Unsupported projects and unrecognized lockfile edits require manual review. No unverified branch is published by these launchers.
 

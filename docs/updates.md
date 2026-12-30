@@ -8,7 +8,7 @@ An installed BranchValet looks for a new version when it opens, and then every 8
 - **The next time that you run `branch-valet`**, it shows the version with a short summary and a link to the changelog. Choose **Update now** or **Later**. Nothing is installed without your answer.
 - **`branch-valet update`** looks and installs at once.
 
-An update replaces the files of the program. So it first waits until no console, dashboard, connector or agent of this copy runs, and says which one it waits for. It then runs `npm install -g branch-valet@<version>`. If that fails, npm keeps the version that you had. After an update, the agent images can be outdated: restart the containers from the console (**c** or **C**, then **r**).
+An update replaces the files of the program. So it first waits until no console, dashboard, connector or agent of this copy runs, and says which one it waits for. It then runs `npm install -g branch-valet@<version>`. If that fails, npm keeps the version that you had. After an update, the agent images can be outdated: restart the containers from the console (**a**, its number, then **r**).
 
 To look less often or never, change `updates.checkHours` in the [personal settings](settings.md#personal-settings). A [checkout](development.md) is updated with Git and never looks.
 
@@ -30,7 +30,7 @@ Debian packages inside the images, such as Git and Squid, are not pinned. They c
 
 ## Automatic updates of pinned versions
 
-[Dependabot](../.github/dependabot.yml) looks for new versions once a week and opens a pull request for each. A version must be **three days old** first, because most malicious releases are found and withdrawn within that time. Nothing is merged by itself. After you merge one, restart the agent containers (**c** or **C**, then **r**), which rebuilds the images.
+[Dependabot](../.github/dependabot.yml) looks for new versions once a week and opens a pull request for each. A version must be **three days old** first, because most malicious releases are found and withdrawn within that time. Nothing is merged by itself. After you merge one, restart the agent containers (**a**, its number, then **r**), which rebuilds the images.
 
 Dependabot does not know the digests in `tool-images.mjs` or the filter in `codex-seccomp.json`, and neither the files in `wheels.txt`. Change the digests by hand, then run `npm run security:setup`. For `wheels.txt`, copy the address and the SHA-256 of each file from its page on [PyPI](https://pypi.org), for `x86_64` and `aarch64`. They must fit the Python of the base image, now 3.11.
 

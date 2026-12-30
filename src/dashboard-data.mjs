@@ -130,6 +130,15 @@ function system(computer,now){
     failure:list.at(-1),lastHour:list.filter(item=>now-item.at<DAY/24).length};
 }
 
+// What the consoles said last about the containers of an agent. An open one goes first.
+function lastSeen(consoles,agent,now){
+  const said=consoles.flatMap(item=>{const known=item.capacity?.agents?.find(other=>other.agent===agent);return known?[{...known,open:live(item,now),at:time(item.heartbeat)}]:[];})
+    .sort((a,b)=>b.open-a.open||b.at-a.at);
+  const seen=said.find(item=>item.containers);
+  // The limit that a run hit, which can be newer than the reading.
+  return {limitUntil:time(said.find(item=>item.open&&item.usageLimitUntil)?.usageLimitUntil),...(seen?{seen:{state:seen.containers,auth:seen.signedIn??null,open:seen.open,at:seen.at}}:{})};
+}
+
 // error: names of the parts that could not be read.
 export function gather({computer,now=Date.now()}={}){
   const errors=[],part=(name,read,fallback)=>{try{return read();}catch{errors.push(name);return fallback;}};
@@ -141,9 +150,8 @@ export function gather({computer,now=Date.now()}={}){
     pulls:part('status',()=>pullRequests(list),undefined),
     system:part('system',()=>system(computer,now),undefined),
     // An agent on GitHub has a row only once its allowance was read.
-    usage:[...providers.filter(id=>usesAgent(id)||lastReading(id)),...githubAgents.filter(id=>lastReading(id))].map(agent=>({agent,...part('usage',()=>lastReading(agent),undefined),
-      // The limit that a run hit, which can be newer than the reading.
-      limitUntil:time(status.consoles.filter(item=>live(item,now)).flatMap(item=>item.capacity?.agents||[]).find(item=>item.agent===agent)?.usageLimitUntil)})),
+    agents:[...providers.filter(id=>usesAgent(id)||part('usage',()=>lastReading(id))),...githubAgents.filter(id=>part('usage',()=>lastReading(id)))].map(agent=>({agent,github:githubAgents.includes(agent),...part('usage',()=>lastReading(agent),undefined),
+      ...lastSeen(status.consoles,agent,now)})),
     today:part('export',()=>today(projects,now),undefined)};
 }
 
