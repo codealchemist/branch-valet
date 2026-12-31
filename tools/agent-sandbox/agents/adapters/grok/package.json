@@ -3,6 +3,6 @@
   "private": true,
   "description": "The command line tool of this agent, with an exact version.",
   "dependencies": {
-    "@xai-official/grok": "1.0.121"
+    "@xai-official/grok": "1.0.122"
   }
 }
