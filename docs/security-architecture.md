@@ -69,13 +69,14 @@ The [proxy image](../tools/agent-sandbox/proxy.Dockerfile) contains the [Squid r
 
 Both containers run as unprivileged users with read-only root filesystems, all Linux capabilities dropped and privilege escalation disabled. The agent has writable workspace, home and exchange volumes, plus temporary storage. Stopping a container preserves its volumes. A container works for one repository at a time. For another one, it is destroyed with its volumes, and only the sign-in is kept. See [changing repositories](container-reset.md). Issue and PR tasks of that repository share the environment. Separate directories and conversations do not isolate processes running as the same user. Treat the entire provider container as one trust boundary.
 
-Squid allows HTTPS CONNECT tunnels on port 443 to these destinations and denies other requests by default.
+Squid allows HTTPS CONNECT tunnels on port 443 to these destinations and denies other requests by default. A local model is the exception: the proxy of that agent allows HTTP on port 11434 to `host.docker.internal`, and only `/api/tags` and `/v1/`.
 
 | Scope | Allowed destinations |
 | --- | --- |
 | Claude only | `api.anthropic.com`, `claude.ai`, `platform.claude.com` |
 | Codex only | `api.openai.com`, `auth.openai.com`, `chatgpt.com` |
 | Grok only | `cli-chat-proxy.grok.com`, `auth.x.ai` |
+| Ollama only | `host.docker.internal:11434` |
 
 You can [add addresses](settings.md#network-of-the-agents) in your personal settings, for both agents. A repository cannot, and GitHub's own addresses are always refused. GitHub and the npm registry are outside this runtime allowlist. Image builds and temporary npm installers use separate network access. To change policy, review the launcher and Squid rules together, then rebuild and restart the affected provider through the dispatcher. Avoid granting the agent Docker access to fix a connection problem.
 

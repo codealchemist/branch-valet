@@ -16,9 +16,9 @@ test('the menu of an agent signs in again, reads the account and signs out',()=>
 });
 test('signing out uses the command of the adapter, and never while another console works',async()=>{
   const ran=[],run=async args=>ran.push(args.join(' '));
-  for(const id of ['claude','codex','grok'])await signOut(id,{run,busy:()=>null});
-  assert.deepEqual(ran,['exec branch-valet-agent-claude claude auth logout','exec branch-valet-agent-codex codex logout','exec branch-valet-agent-grok grok logout']);
-  await assert.rejects(signOut('grok',{run,busy:()=>({code:1,text:'grok is working on #6.'})}),/working on #6/);assert.equal(ran.length,3);
+  for(const id of ['claude','codex','grok','ollama'])await signOut(id,{run,busy:()=>null});
+  assert.deepEqual(ran,['exec branch-valet-agent-claude claude auth logout','exec branch-valet-agent-codex codex logout','exec branch-valet-agent-grok grok logout','exec branch-valet-agent-ollama sh /opt/agent-guides/adapters/ollama/sign-out.sh']);
+  await assert.rejects(signOut('grok',{run,busy:()=>({code:1,text:'grok is working on #6.'})}),/working on #6/);assert.equal(ran.length,4);
 });
 test('reading the account says the plan, or what to do when the tool does not know it',async()=>{
   const models=async()=>({models:[{}]});

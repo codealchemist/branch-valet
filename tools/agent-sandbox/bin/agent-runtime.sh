@@ -43,11 +43,12 @@ build_images() {
   # Other addresses that you allowed in your personal settings.
   extra_domains=$(node "$tool_dir/../../src/network.mjs")
   proxy_fingerprint=$(source_fingerprint "$tool_dir" proxy.Dockerfile proxy)
-  proxy_fingerprint=$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.argv.slice(1).join("\n")).digest("hex"))' "$proxy_fingerprint" "$model_domain" "$auth_domain" "$service_domain" $extra_domains)
+  proxy_fingerprint=$(node -e 'process.stdout.write(require("node:crypto").createHash("sha256").update(process.argv.slice(1).join("\n")).digest("hex"))' "$proxy_fingerprint" "$model_domain" "$auth_domain" "$service_domain" "$local_host" "$local_port" $extra_domains)
   proxy_image_fingerprint=$(docker image inspect --format '{{index .Config.Labels "io.branch-valet.proxy-source"}}' "$proxy_image" 2>/dev/null || true)
   if [ "$proxy_fingerprint" != "$proxy_image_fingerprint" ]; then
     docker build --build-arg "MODEL_DOMAIN=$model_domain" --build-arg "AUTH_DOMAIN=$auth_domain" \
-      --build-arg "SERVICE_DOMAIN=$service_domain" --build-arg "EXTRA_DOMAINS=${extra_domains:-invalid.invalid}" --label "io.branch-valet.proxy-source=$proxy_fingerprint" \
+      --build-arg "SERVICE_DOMAIN=$service_domain" --build-arg "EXTRA_DOMAINS=${extra_domains:-invalid.invalid}" \
+      --build-arg "LOCAL_HOST=$local_host" --build-arg "LOCAL_PORT=$local_port" --label "io.branch-valet.proxy-source=$proxy_fingerprint" \
       --tag "$proxy_image" --file "$tool_dir/proxy.Dockerfile" "$tool_dir"
   fi
 }
@@ -68,13 +69,24 @@ seccomp_label=io.branch-valet.seccomp
 expected_seccomp() { if [ -n "$seccomp_file" ]; then source_fingerprint "$tool_dir" "$seccomp_file"; fi; }
 container_seccomp() { docker container inspect --format "{{with index .Config.Labels \"$seccomp_label\"}}{{.}}{{end}}" "$container" 2>/dev/null || true; }
 
+# A model on this computer is reached through the proxy. Squid uses the IPv6 address that
+# Docker writes for host-gateway, and that gateway does not answer, so the proxy gets IPv4.
+proxy_host() {
+  [ "$local_host" = host.docker.internal ] || return 0
+  ipv4=$(docker run --rm --network "$egress_network" --add-host=host.docker.internal:host-gateway \
+    --entrypoint getent "$proxy_image" ahostsv4 host.docker.internal | awk '$2=="STREAM"{print $1; exit}')
+  [ -n "$ipv4" ] || { echo "Docker cannot reach this computer as host.docker.internal." >&2; exit 1; }
+  printf '%s' "--add-host=host.docker.internal:$ipv4"
+}
+
 ensure_networks() {
   docker network inspect "$internal_network" >/dev/null 2>&1 || docker network create --internal "$internal_network" >/dev/null
   docker network inspect "$egress_network" >/dev/null 2>&1 || docker network create "$egress_network" >/dev/null
   if ! docker container inspect "$proxy" >/dev/null 2>&1; then
+    # shellcheck disable=SC2046
     docker run --detach --restart unless-stopped --name "$proxy" --network "$egress_network" \
       --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m,uid=13,gid=13 \
-      --cap-drop ALL --security-opt no-new-privileges:true "$proxy_image" >/dev/null
+      --cap-drop ALL --security-opt no-new-privileges:true $(proxy_host) "$proxy_image" >/dev/null
   else
     docker start "$proxy" >/dev/null 2>&1 || true
   fi
@@ -148,9 +160,10 @@ ensure_instance() {
   if [ -n "$old_proxy_image" ] && [ "$old_proxy_image" != "$current_proxy_image" ]; then
     require_idle
     docker rm --force "$proxy" >/dev/null
+    # shellcheck disable=SC2046
     docker run --detach --restart unless-stopped --name "$proxy" --network "$egress_network" \
       --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m,uid=13,gid=13 \
-      --cap-drop ALL --security-opt no-new-privileges:true "$proxy_image" >/dev/null
+      --cap-drop ALL --security-opt no-new-privileges:true $(proxy_host) "$proxy_image" >/dev/null
     docker network connect --alias agent-egress "$internal_network" "$proxy" >/dev/null 2>&1 || true
   fi
   if docker container inspect "$container" >/dev/null 2>&1; then

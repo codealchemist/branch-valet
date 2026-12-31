@@ -1,0 +1,8 @@
+{
+  "name": "branch-valet-agent-ollama",
+  "private": true,
+  "description": "The command line tool of this agent, with an exact version.",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0"
+  }
+}

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Starts Pi against the Ollama of this computer. The adapter folder is the id of the agent.
+set -eu
+dir=${PI_CODING_AGENT_DIR:-/home/agent/.ollama}
+mkdir -p "$dir"
+export PI_CODING_AGENT_DIR="$dir" PI_OFFLINE=1 NODE_USE_ENV_PROXY=1
+if [ -f /etc/ollama/settings.json ]; then cp /etc/ollama/settings.json "$dir/settings.json"; fi
+if [ -f /etc/ollama/mcp.json ]; then cp /etc/ollama/mcp.json "$dir/mcp.json"; fi
+listening() { node -e 'require("net").connect({host:"127.0.0.1",port:11434},function(){this.end();process.exit(0)}).on("error",()=>process.exit(1))'; }
+if ! listening; then
+  node /opt/agent-guides/adapters/ollama/forward.mjs >/tmp/ollama-forward.log 2>&1 &
+  n=0
+  while ! listening; do
+    n=$((n+1))
+    [ "$n" -lt 50 ] || { echo "The local model forwarder did not start." >&2; exit 1; }
+    sleep 0.1
+  done
+fi
+node /opt/agent-guides/adapters/ollama/refresh-models.mjs
+exec pi "$@"

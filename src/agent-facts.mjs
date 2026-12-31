@@ -9,7 +9,10 @@ export function facts(id){
   // Squid needs a name where there is none.
   const hosts=list=>list?.join(' ')||'invalid.invalid',name=volume?authVolume(id):'';
   if(name&&!/^[\w][\w.-]*$/.test(name))throw Error(volume.env+' is not the name of a Docker volume.');
+  // A model on this computer is reached as host.docker.internal, on the port of that server.
+  const local=network.model.includes('host.docker.internal');
   return {programs:bin.join(' '),model_domain:hosts(network.model),auth_domain:hosts(network.auth),service_domain:hosts(network.service),
+    local_host:local?'host.docker.internal':'invalid.invalid',local_port:local?'11434':'1',
     sign_in:signIn.command.join(' '),sign_in_check:signIn.check.join(' '),auth_target:volume?.path||'',account_volume:name,seccomp_file:nestedSandbox?NESTED:''};
 }
 if(import.meta.main){

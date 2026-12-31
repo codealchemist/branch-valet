@@ -66,11 +66,11 @@ New work gets its type by itself where BranchValet creates it: in [drafts of new
 
 Every agent turn names its model and effort, so an update of Claude Code or Codex does not change them. These are the defaults. A repository or your personal settings can [change them](settings.md) under `models`:
 
-| Level | Claude | Codex | Grok |
-| --- | --- | --- | --- |
-| Light | Sonnet 5.6, medium effort | GPT-6.2 Sol, medium effort | Grok 4.7, low effort |
-| Standard | Opus 5.6, medium effort | GPT-6.3 Astra, low effort | Grok 4.7, medium effort |
-| Deep | Opus 5.6, high effort | GPT-6.3 Astra, high effort | Grok 4.7, high effort |
+| Level | Claude | Codex | Grok | Ollama |
+| --- | --- | --- | --- | --- |
+| Light | Sonnet 5.6, medium effort | GPT-6.2 Sol, medium effort | Grok 4.7, low effort | qwen3.5:4b, low effort |
+| Standard | Opus 5.6, medium effort | GPT-6.3 Astra, low effort | Grok 4.7, medium effort | qwen3-coder, medium effort |
+| Deep | Opus 5.6, high effort | GPT-6.3 Astra, high effort | Grok 4.7, high effort | gpt-oss:20b, high effort |
 
 The level of an issue applies to its implementation, discussions, reviews and send-backs. If an issue has several model labels, the highest one counts. Conflict fixes, edits of a PR in a discussion, drafts, test analysis and second opinions always use the standard level.
 

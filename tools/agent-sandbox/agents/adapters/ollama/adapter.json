@@ -1,0 +1,20 @@
+{
+  "name": "Ollama",
+  "tool": "Pi",
+  "color": "D97706",
+  "about": "works on issues and reviews, in Docker, with a model on this computer",
+  "guide": "local work that must stay on this computer, and issues that fit the models installed in Ollama.",
+  "bin": ["ollama", "pi"],
+  "skills": [".pi"],
+  "network": {"model": ["host.docker.internal"]},
+  "signIn": {
+    "command": ["sh", "/opt/agent-guides/adapters/ollama/ready.sh"],
+    "check": ["sh", "/opt/agent-guides/adapters/ollama/ready.sh"],
+    "signOut": ["sh", "/opt/agent-guides/adapters/ollama/sign-out.sh"]
+  },
+  "models": {
+    "light": {"model": "qwen3.5:4b", "effort": "low"},
+    "standard": {"model": "qwen3-coder", "effort": "medium"},
+    "deep": {"model": "gpt-oss:20b", "effort": "high"}
+  }
+}

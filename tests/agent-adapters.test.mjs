@@ -7,14 +7,15 @@ import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import {adapters,agentIds,checkAdapter,defaultAgents,describe,githubAgents,providers} from '../src/agent-adapters.mjs';
+import {facts} from '../src/agent-facts.mjs';
 import {setup} from './work-runner.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
 const read=name=>readFileSync(join(root,name),'utf8');
 
 test('the bundled agents, in order, and what each one is',()=>{
-  assert.deepEqual([providers,githubAgents,defaultAgents],[['claude','codex','grok'],['copilot'],['claude','codex','copilot']]);
-  assert.deepEqual(agentIds.map(id=>[describe(id).name,describe(id).color]),[['Claude','6F42C1'],['Codex','1F6FEB'],['Grok','57606A'],['Copilot','8250DF']]);
+  assert.deepEqual([providers,githubAgents,defaultAgents],[['claude','codex','grok','ollama'],['copilot'],['claude','codex','copilot']]);
+  assert.deepEqual(agentIds.map(id=>[describe(id).name,describe(id).color]),[['Claude','6F42C1'],['Codex','1F6FEB'],['Grok','57606A'],['Ollama','D97706'],['Copilot','8250DF']]);
   assert.ok(!adapters.has('copilot'),'it has no container');
 });
 
@@ -47,6 +48,29 @@ test('Grok cannot upload the repository, whatever its server or a repository ask
   for(const live of [false,true]){const args=adapters.get('grok').report(live);assert.equal(args[args.indexOf('--tools')+1],'list_dir');assert.match(args[args.indexOf('--disallowed-tools')+1],/^list_dir/);}
 });
 
+test('Ollama stays on this computer, and a review cannot edit files',()=>{
+  assert.deepEqual(adapters.get('ollama').network,{model:['host.docker.internal']});
+  assert.equal(adapters.get('ollama').tool,'Pi');
+  for(const live of [false,true]){
+    const args=adapters.get('ollama').report(live);
+    assert.ok(args.includes('--no-approve')&&args.includes('--offline'));
+    assert.match(args[args.indexOf('--exclude-tools')+1],/edit,write/);
+    if(!live)assert.ok(args.includes('--no-mcp'));
+  }
+  assert.deepEqual([facts('ollama').local_host,facts('ollama').local_port,facts('claude').local_host,facts('claude').local_port],['host.docker.internal','11434','invalid.invalid','1']);
+  const squid=read('tools/agent-sandbox/proxy/squid.conf');
+  assert.match(squid,/http_access deny CONNECT local_host/);
+  assert.match(squid,/http_access allow local_host local_port local_path/);
+  const folder='tools/agent-sandbox/agents/adapters/ollama/';
+  assert.match(read(folder+'refresh-models.mjs'),/http:\/\/127\.0\.0\.1:11434\/v1/);
+  assert.match(read(folder+'bin/ollama'),/forward\.mjs/);
+  const forward=read(folder+'forward.mjs');
+  assert.match(forward,/127\.0\.0\.1/);
+  assert.match(forward,/\/api\/tags/);
+  assert.match(forward,/\/v1\//);
+  assert.doesNotMatch(read(folder+'etc/settings.json'),/httpProxy/);
+});
+
 // Files that are about one tool by their nature. Everything else asks the adapter.
 const EXCEPTIONS=[
   [/^src\/duet[\w-]*\.mjs$/,'the connector is a Claude Code session of yours, not an agent that takes work'],
@@ -58,7 +82,7 @@ const PHRASES=/claude duet|prepare-codex-npm\.mjs|codex-seccomp\.json|Claude Cod
 test('no file of the core names an agent',()=>{
   const sandbox='tools/agent-sandbox/',files=[...readdirSync(join(root,'src')).map(name=>'src/'+name),...readdirSync(join(root,'web'),{recursive:true}).filter(name=>name.endsWith('.js')).map(name=>'web/'+name),
     ...['Dockerfile','agent.Dockerfile','proxy.Dockerfile','bin/agent-runtime.sh','bin/sign-in.sh','container/agent-entrypoint.sh','container/agent-usage'].map(name=>sandbox+name)];
-  const name=new RegExp('claude|codex|\\bgrok|gpt-|\\bopus\\b','i'),found=[];
+  const name=new RegExp('claude|codex|\\bgrok|\\bollama|gpt-|\\bopus\\b','i'),found=[];
   for(const file of files){
     if(EXCEPTIONS.some(([pattern])=>pattern.test(file)))continue;
     for(const [i,line] of read(file).split('\n').entries()){
@@ -113,7 +137,7 @@ test('a new agent appears everywhere, and stays off until you choose it',t=>{
       all:consequence(['claude','codex','test-agent']),alone:consequence(['test-agent']),steps:stepsFor(['test-agent']).map(step=>step.name),facts:facts('test-agent'),
       analyst:[ANALYZER,analysisArgs('/dir').at(-1),answer],usage:status('test-agent')}));`;
   const first=inside(program,state,look);
-  assert.deepEqual(first.agentIds,['claude','codex','grok','test-agent','copilot']);
+  assert.deepEqual(first.agentIds,['claude','codex','grok','ollama','test-agent','copilot']);
   assert.deepEqual(first.agents,['claude','codex','copilot'],'an update does not turn it on');assert.deepEqual(first.chosen,['claude','codex']);
   assert.doesNotMatch(first.prompt,/test-agent/);
   assert.deepEqual([first.label.color,first.label.description],['0F766E','Route work to the local Test-Agent agent.']);

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "live": {
+      "command": "/usr/local/bin/browser-mcp",
+      "timeout": 330
+    }
+  }
+}

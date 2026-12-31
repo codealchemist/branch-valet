@@ -53,7 +53,7 @@ if(args.includes('--json'))console.log('{"type":"thread.started","thread_id":"00
 }
 
 const found={};
-for(const agent of ['claude','codex','grok']){
+for(const agent of ['claude','codex','grok','ollama']){
   const levels=make=>Object.fromEntries(['light','standard','deep'].map(level=>[level,make(level)]));
   const discussion=async mode=>{
     const calls=[];

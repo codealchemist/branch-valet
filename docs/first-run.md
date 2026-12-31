@@ -11,6 +11,7 @@ BranchValet supports macOS for now. On another system it says so and goes on, bu
 | Claude | Works on issues and reviews, in Docker |
 | Codex | Works on issues and reviews, in Docker |
 | Copilot | Reviews pull requests on GitHub, with your Copilot plan |
+| Ollama | Works on issues and reviews, in Docker, with a model on this computer |
 
 - **With Claude and Codex**, each one reviews the work of the other.
 - **With one of them**, Copilot or you review its work, because an agent does not review its own.

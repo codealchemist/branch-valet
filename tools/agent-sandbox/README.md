@@ -1,6 +1,6 @@
 # BranchValet agent sandbox
 
-The [BranchValet consoles](../../README.md) share one persistent Claude container and one persistent Codex container. Each works for one repository at a time and has a Docker workspace volume and a private home volume. Issue branches and CLI session histories survive dispatcher exits and container stops. They do not survive a [change of repository](../../docs/container-reset.md), which destroys the container and its volumes and keeps only the sign-in. The selected host project and host home are never mounted. GitHub credentials never enter the containers.
+The [BranchValet consoles](../../README.md) share one persistent container for each local agent that you chose. Each works for one repository at a time and has a Docker workspace volume and a private home volume. Issue branches and CLI session histories survive dispatcher exits and container stops. They do not survive a [change of repository](../../docs/container-reset.md), which destroys the container and its volumes and keeps only the sign-in. The selected host project and host home are never mounted. GitHub credentials never enter the containers.
 
 ## Build and launch
 

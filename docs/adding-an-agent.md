@@ -12,8 +12,8 @@ Check these with the real tool. Without them, the agent does not fit:
 - It can continue a session by an id.
 - It has a mode that cannot change files, for reviews and discussions.
 - It can use an MCP server, for the browser of the live tests.
-- You know the exact hosts that it needs. GitHub is not possible.
-- Its sign-in works in a container, for example with a code, and a command tells whether you are signed in.
+- You know the exact hosts that it needs. GitHub is not possible. A model that runs on this computer is `host.docker.internal`. The proxy then allows that host on port 11434, and only `/api/tags` and `/v1/`.
+- Its sign-in works in a container, for example with a code, and a command tells whether you are signed in. A local model has no account: the check then tells whether that model server is ready.
 
 Also read what the tool sends to its provider. The proxy allows hosts, and does not see what goes to them. If the tool can send more than its work needs, turn that off in `etc/`, as [Grok](../tools/agent-sandbox/agents/adapters/grok/etc/requirements.toml) does, and check it against a simulated server.
 
@@ -43,7 +43,7 @@ BranchValet checks every folder when it starts, and says what is wrong.
 | `about`, `guide` | What the first-time screen says, and which work Agent Routing gives it |
 | `color` | The color of its label |
 | `bin` | The programs to install. One has the name of the folder |
-| `network` | Lists of exact hosts: `model`, `auth` and `service` |
+| `network` | Lists of exact hosts: `model`, `auth` and `service`. `host.docker.internal` is a model on this computer |
 | `signIn` | `command` signs in and `check` ends with 0 when you are signed in and `signOut` signs out. `volume` keeps the sign-in in its own volume: `path` in `/home/agent` and `env`, a variable that can name another volume |
 | `models` | `model` and `effort` for `light`, `standard` and `deep` |
 | `skills` | Folders of a repository that the tool reads as instructions. Changes in them are shown before a push |
