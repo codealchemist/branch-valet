@@ -87,13 +87,14 @@ test('Space in the PR list pauses the PR with its issue, or a PR on its own',asy
   assert.deepEqual(progress().issues.map(item=>item.paused),[false]);
 });
 
-test('the PR list has the header of the issues and makes room for the conflicts',async t=>{
+test('the PR list counts the agents in the header and makes room for the conflicts',async t=>{
   setup(t,[issue(42,codex,'status:in-progress'),issue(7,codex,'status:in-progress')],[pr(36,'agent/issue-42')]);
   await key('2');
   s.runners.set(1,{issue:7,agent:codex,kind:'work',status:'running',started:Date.now()});
   pullWork.busy.set('claude',{number:36,issues:[42],role:'pipeline',step:'sync',phase:'Merge base branch · claude is resolving '+'src/world/shelter.ts, '.repeat(9),started:Date.now()});
   const frame=plain(s.review.app.render(110,40)),lines=frame.split('\n');
-  assert.match(frame,/Poll .*auto OFF .*dispatch enabled .*U approvals · J jobs .*agents 2\n. Claude · PR #36 .*\[g\] Go to it\n. Codex · Issue #7 /,'also work without a PR');
+  assert.match(frame,/Poll .*auto OFF .*dispatch enabled .*U approvals · J jobs .*agents 2\n─/,'the header counts the agents and leaves their lines to J');
+  assert.doesNotMatch(frame,/\[g\] Go to it/);
   assert.match(frame,/REVIEW {14}TITLE\n>. 36 .*Resolving conflicts \? PR 36/);
   const at=lines.findIndex(line=>/pipeline · Merge base branch · 0:0\d {3}O Activity/.test(line));
   assert.ok(at>0);assert.match(lines[at+1],/claude is resolving/);assert.match(lines[at+2],/shelter\.ts/,'the whole description');

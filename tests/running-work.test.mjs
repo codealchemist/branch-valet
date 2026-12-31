@@ -40,6 +40,9 @@ test('every agent is in the header, with its container',()=>{
   assert.doesNotMatch(jobLines(all,60)[0],/agent-claude/,'the container goes first when there is no room');assert.match(jobLines(all,60)[0],/Isolated tests/);
   assert.equal(allWork([],{...base,saved,live:()=>false}).length,0,'a job whose process ended does not count');
   assert.match(headerLines({jobs:all},140).join('\n'),/agents 4/);
+  assert.match(headerLines({jobs:all},140).join('\n'),/Claude · PR #61/);
+  assert.doesNotMatch(headerLines({jobs:all,list:false},140).join('\n'),/Claude · PR #61|\[g\] Go to it/);
+  assert.match(headerLines({jobs:all,list:false},140).join('\n'),/agents 4/);
   assert.equal(nextJob(all,all[1]).on,'release');assert.equal(nextJob(all,all[2]).number,61,'other work has no row');
   assert.match(jobLines([{on:'release',phase:'Tests'}],100)[0],/^BranchValet · Release · Tests +\[g\]/,'a step without an agent');
 });

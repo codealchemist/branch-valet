@@ -38,7 +38,8 @@ test('active review offers activity and independent testing, then reports and re
   const started=pause(),finish=pause();
   const {app,screen}=await setup({analyze:()=>{started.resolve();return finish.promise;}});
   const work=app.key('v');await started.promise;
-  assert.match(screen(),/Claude #7 review/);
+  assert.match(screen(),/Claude review/);
+  assert.doesNotMatch(screen(),/Claude #7 review/);
   assert.match(screen(),/Claude shared.*CPU 13.5%.*RAM 150MiB/);
   assert.match(screen(),/\[O\] Activity/);
   assert.match(screen(),/\[t\] Test/);
@@ -64,7 +65,8 @@ test('parallel review and test show both providers and isolated worker usage',as
   app.s.busy.set('claude',{role:'review',number:7,phase:'Reviewing diff'});
   app.s.busy.set('codex',{role:'test',number:7,phase:'Running tests',worker});
   app.key('m');await app.key('3');app.key('\x1b');
-  assert.match(screen(),/Codex #7 test/);
+  assert.match(screen(),/Codex test/);
+  assert.doesNotMatch(screen(),/Codex #7 test/);
   assert.match(screen(),/pr-tests-00112233.*72.1%/);
   assert.match(screen(),/review \+ test/);
   assert.doesNotMatch(screen(),/\[(t|w|l)\]/);

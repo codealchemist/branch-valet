@@ -249,7 +249,8 @@ test('2 lists all PRs over the issues while issue work goes on',async t=>{
  const [one]=menuRows()[0].filter(item=>item.shortcut==='v');assert.equal(one.disabled,false);
 
  s.runners.set(1,{issue:42,agent:codex,kind:'work',status:'running',started:Date.now()});
- assert.match(frame(),/agents 1.*\n. Codex · Issue #42 · .*\[g\] Go to it[\s\S]*issue work[\s\S]*Issue #42 · codex · work/);
+ assert.match(frame(),/agents 1[\s\S]*issue work[\s\S]*Issue #42 · codex · work/);
+ assert.doesNotMatch(frame(),/Codex · Issue #42|\[g\] Go to it/);
  key('D');key('1');await key('1');
  assert.match(app().s.message,/Issue #42 has an active agent/);assert.equal(pullWork.busy.size,0);
  assert.equal(progress().issues[0].running,'work');

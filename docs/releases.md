@@ -42,7 +42,7 @@ Below the list is the selected release:
 
 Updates and corrections that start by themselves use the agent of the `agent:` label on the pull request, or else the one of the last time. **To give the release to the other agent**, change that label on GitHub, or press **w** and choose it.
 
-The header of all three views has one line for each agent that BranchValet runs for this repository, with its container: work on issues and pull requests, releases, the choice of an agent and drafts of new issues. **g** goes to it. On a narrow terminal the container is left out first.
+The header of the issues and of the releases has one line for each agent that BranchValet runs for this repository, with its container: work on issues and pull requests, releases, the choice of an agent and drafts of new issues. **g** goes to it. On a narrow terminal the container is left out first. The pull requests keep the number of agents, and **J** shows the jobs.
 
 ## What the pull request changes
 

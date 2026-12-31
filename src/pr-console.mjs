@@ -1362,18 +1362,12 @@ export function createConsole({repo,background,talk,inTerminal,showImages=viewIm
       field(s.message||hint(rows[s.row]?.[s.column]),width).trimEnd()].map((line,i,lines)=>footerRow(line,width,i===lines.length-1));
     const compact=width<85;
     const top=embed?.header?.(),name=(embed?'Pull requests  ':'PR Dispatcher  ')+repo+'  |  '+s.prs.length+' open';
-    // The Issues console shows the same header over both lists.
-    const out=top?headerLines({update:updateNotice(),...top,title:name,running:running(),wait:waiting(),system:systemLine(repo),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3},width):
+    // The Issues console keeps Auto Send and the number of agents. The jobs stay on J.
+    const out=top?headerLines({update:updateNotice(),...top,title:name,running:running(),wait:waiting(),system:systemLine(repo),updated:s.updated,polling:s.loading,frame:loadingFrame(),limit:height<24?1:3,list:false},width):
       [color(field((running()?loadingFrame()+' ':'')+(single?embed.heading:name)+'  |  '+s.busy.size+' active  |  '+(s.loading?'loading':s.updated),width),'1;36')];
     const line=!top&&waiting();
     if(line)out.push(color(shorten(line,width),'1;93'));
     if(listed()){
-      if(!top)for(const [provider,job] of activeJobs()){
-        if(!local.includes(provider))continue;
-        if(!job?.number)continue;
-        const line=loadingFrame()+' '+providerName(provider)+' #'+job.number+' '+job.role+'  '+elapsed(job)+'  '+(job.phase||'Starting');
-        out.push(color(shorten(line,width),'33'));
-      }
       const lines=stats.lines(height-footer.length-out.length-5).map(line=>color(shorten(line,width),'36'));
       if(top)out.splice(top.tabs?2:1,0,...lines);else out.push(...lines);
     }
