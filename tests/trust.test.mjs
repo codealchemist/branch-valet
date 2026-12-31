@@ -1,3 +1,4 @@
+import {reconcileIssues} from "../src/issue-poll.mjs";
 import {sandboxAdapters} from './adapter-fixture.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -116,4 +117,12 @@ test('a session gets the operating guide once, and again after it changes',t=>{
     run(agent,'cleanup');assert.ok(!existsSync(join(state,'issue-7-work.guide')));
     mkdirSync(join(work,'key/issue-7-work/.git'),{recursive:true});mkdirSync(join(work,'key/issue-7-review/.git'),{recursive:true});
   }
+});
+
+test('issue polling blocks unverified authors and reconciles verified authors by issue number',()=>{
+  const rows=[{number:3},{number:1},{number:2}];
+  const previous=[{number:1,outside:null},{number:2,outside:'visitor'}];
+  const statuses=authors=>reconcileIssues(rows,authors,previous,new Map(),0).map(issue=>issue.outside);
+  assert.deepEqual(statuses(null),[null,'visitor','unknown']);
+  assert.deepEqual(statuses(new Map([[1,null],[3,'new-visitor']])),[null,'unknown','new-visitor']);
 });

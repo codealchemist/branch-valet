@@ -19,8 +19,9 @@ import {workflow} from "./workflow.mjs";
 import {duration,nowLine} from "./flow.mjs";
 import {itemPause} from "./item-pause.mjs";
 import {allWork,target,headerLines,issueJobs,jobState,nextJob,pullStatus,rowStart,stateLines,pullJobs as pullWorkJobs,holding,quitNotice,stillRunning} from "./running-work.mjs";
-import {markdown} from "./markdown.mjs";
-import {authorOf,isCopilot,trusted,untrusted} from "./trust.mjs";
+import {issueDetailLines} from "./issue-detail-lines.mjs";
+import {textLines as wrapText} from "./markdown.mjs";
+import {isCopilot,untrusted} from "./trust.mjs";
 import {capture,commentGuide,failureText,lastOutput,reviewBlock,reviewVerdict} from "./task-output.mjs";
 import {closeLog,jobSummaries,newLog,saveLog} from "./job-logs.mjs";
 import {loadingAnimation, loadingFrame, containerLabel, workState, actionLines, agentMenu, powerQuestion, listHelp, scrollHelp, color, menuButton, menuDivider, footerRow, screen} from "./dashboard.mjs";
@@ -63,7 +64,8 @@ import {createTypes} from "./type-agent.mjs";
 import {CHANGE_TYPES,typeLabel,typeOf} from "./change-types.mjs";
 import {decisions,labelActions,masked,offer} from "./duet-actions.mjs";
 import {applyLabels as applyRepositoryLabels,repositoryLabels} from "./labels.mjs";
-import {readIssueLabels,statuses} from "./status-labels.mjs";
+import {completeAuthors,issueAuthors,issueDetails,openIssues,reconcileIssues} from "./issue-poll.mjs";
+import {statuses} from "./status-labels.mjs";
 import {blockers} from "./bmad-links.mjs";
 import {api,releaseStore} from "./release.mjs";
 import {agentKey,githubAgents} from "./agent-adapters.mjs";
@@ -152,13 +154,6 @@ const isManuallyAssignable=name=>manualLabels.has(name);
 const find=(q,p)=>labels(q).find(x=>x.startsWith(p))||"—";
 const clip=(x,n)=>{x=String(x||"").replace(/[\r\n\t]/g," ");return x.length>n?x.slice(0,n-1)+"…":x;};
 function terminalSafe(x){return String(x||"").replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g,"").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"");}
-function wrapText(value,width){
- const out=[];for(const raw of terminalSafe(value).split("\n")){const words=raw.split(/\s+/).filter(Boolean);if(!words.length){out.push("");continue;}let line="";
-  for(let word of words){while(word.length>width){if(line){out.push(line);line="";}out.push(word.slice(0,width));word=word.slice(width);}if(!word)continue;const next=line?line+" "+word:word;if(next.length>width){out.push(line);line=word;}else line=next;}
-  out.push(line);
- }return out;
-}
-
 // New issues opens over the issue list. Its agents keep drafting while it is closed.
 let drafts=null;
 async function inTerminal(run){
@@ -1296,6 +1291,13 @@ function footerLines(width=process.stdout.columns||120){
 }
 const animate=loadingAnimation(draw),terminal=screen();
 let pendingCommands=0;
+function detailPane(agents,selected,width){
+ if(agents)return agentsLines(agentsNow(),s.agentsView.at,width);
+ if(s.jobsView)return wrapText(stats.queue(),width);
+ if(s.flow&&selected&&!flowOver())return flowView(selected,width);
+ return issueDetailLines(s,selected,width);
+}
+
 function draw(){
  frameStates.clear();frameLimits.clear();
  if(s.approval?.over())s.approval=null;
@@ -1319,18 +1321,7 @@ function draw(){
  if(full)a.length-=2;else a.splice(2,0,...stats.lines(h-bottomLines-a.length-4));
  const available=Math.max(1,h-a.length-bottomLines);
  const selected=currentIssue(),detailWidth=Math.max(1,w-2);
- const detailLines=agents?agentsLines(agentsNow(),s.agentsView.at,detailWidth):s.jobsView?wrapText(stats.queue(),detailWidth):s.flow&&selected&&!flowOver()?flowView(selected,detailWidth):s.containerDetails?[
-  "Container details: "+s.containerDetails.agent,"",
-  ...wrapText(s.containerDetails.text,detailWidth)
- ]:s.errorLoading?["Loading agent output…"]:s.errorViewer?[
-  "Agent output for issue #"+s.errorViewer.issue+" ("+s.errorViewer.agent+"):","",
-  ...markdown(s.errorViewer.text||"(No output was captured.)",detailWidth)
- ]:selected?(s.detailsLoading?["Loading issue details…"]:s.issueDetails?[
-  ...wrapText("Issue #"+selected.number+": "+s.issueDetails.title,detailWidth),
-  ...wrapText("URL: "+s.issueDetails.url,detailWidth),
-  ...wrapText("Labels: "+(s.issueDetails.labels||[]).map(x=>statuses.shown(x.name)).join(", "),detailWidth),
-  "","Description:",...markdown(s.issueDetails.body||"(empty)",detailWidth)
- ]:["Issue details unavailable."]):["Select an issue to see its details."];
+ const detailLines=detailPane(agents,selected,detailWidth);
  const listRows=Math.min(Math.max(0,available-2),Math.max(1,Math.ceil(available/3)),s.labelPicker?s.labelPicker.names.length||1:s.issues.length||1);
  const listLength=s.labelPicker?s.labelPicker.names.length:s.issues.length,listIndex=s.labelPicker?s.labelPicker.index:s.sel,start=Math.max(0,Math.min(listIndex-Math.floor(listRows/2),listLength-listRows));
  const rows=s.labelPicker?[]:s.issues.slice(start,start+listRows).map(q=>rowStatus(q,workflow(s.repo,q.number).read()));
@@ -1348,7 +1339,7 @@ function draw(){
   for(let i=start;i<Math.min(s.issues.length,start+listRows);i++){
    const q=s.issues[i],st=find(q,"status:");
    const now=rows[i-start];
-   const head=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(statuses.shown(st),15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,agentWidth).padEnd(agentWidth)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+(w>=100?"\0"+typeText(q).padEnd(10)+"\0":untyped(q)?"\0? \0":"\0\0")+clip(q.title,Math.max(8,w-(w>=100?69:48)-(w<100&&untyped(q)?2:0)-agentWidth));
+   const head=rowStart(q.number,i===s.sel,issueWorking(q.number)&&loadingFrame(),{width:6,right:true}),row="  "+clip(statuses.shown(st),15).padEnd(15)+" "+clip(find(q,"agent:"),14).padEnd(14)+" "+"\0"+clip(now.short,agentWidth).padEnd(agentWidth)+"\0  "+clip(linkedPrs().cell(q.number,w>=100),w>=100?16:6).padEnd(w>=100?18:7)+(w>=100?"\0"+typeText(q).padEnd(10)+"\0":untyped(q)?"\0? \0":"\0\0")+clip(terminalSafe(q.title),Math.max(8,w-(w>=100?69:48)-(w<100&&untyped(q)?2:0)-agentWidth));
    const statusColor=st==="status:ready"?"32":st==="status:in-progress"?"33":st==="status:in-review"?"36":st==="status:done"?"90":"37";
    const [before,state,links,type,after]=row.split("\0");
    a.push(i===s.sel?color((head+before+state+links+type+after).padEnd(w),"30;103"):color(head,issueWorking(q.number)?"1;33":statusColor)+color(before,statusColor)+color(state,now.tone||statusColor)+color(links,statusColor)+color(type,untyped(q)?"33":statusColor)+color(after,statusColor));
@@ -1412,20 +1403,47 @@ function manualPoll(){
 // Jobs of a closed console may have ended already, and what follows needs the issues.
 let issuesReady;
 const issuesRead=new Promise(resolve=>{issuesReady=resolve;});
-async function poll(){if(s.polling||s.discussion)return;s.polling=true;s.error="";draw();readUsage();localAgents().forEach(agent=>void keepModels(agent));const asked=Date.now();try{
- const peopleRead=refreshPeople().catch(e=>{s.error="People of the repository: "+clip(e.stderr||e.message,70);});
- const authors=readAuthors().catch(e=>{s.error="Issue authors: "+clip(e.stderr||e.message,70);return null;});
- const r=await exec("gh",["issue","list","--repo",s.repo,"--state","open","--limit",String(cfg.maxIssues),"--json","number,title,url,updatedAt,assignees,labels"],{cwd:project,timeout:30000,maxBuffer:5e6});
- const list=JSON.parse(r.stdout).map(q=>readIssueLabels(q)).sort((a,b)=>a.number-b.number),known=await authors;await peopleRead;
- // Without the authors, each issue keeps what was known of its own.
- for(const q of list){
-  q.outside=(known?known.get(q.number):s.issues.find(x=>x.number===q.number)?.outside)||null;
-  q.other=otherOwner(q);
-  if(relabeled.get(q.number)?.at>=asked)q.labels=relabeled.get(q.number).names;
- }
- const previous=currentIssue()?.number;s.issues=list;issuesAsked=asked;issuesReady();const position=s.issues.findIndex(issue=>issue.number===previous);s.sel=position>=0?position:Math.min(s.sel,Math.max(0,s.issues.length-1));s.last=new Date().toLocaleTimeString();const selected=currentIssue(),cached=selected&&s.detailCache.get(selected.number);if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
+async function poll(){
+ if(s.polling||s.discussion)return;
+ s.polling=true;
+ s.error="";
+ draw();
+ readUsage();
+ for(const agent of localAgents())void keepModels(agent);
+ const asked=Date.now();
+ try{
+  const peopleRead=refreshPeople().catch(e=>{s.error="People of the repository: "+clip(e.stderr||e.message,70);});
+  const authors=issueAuthors(s.repo,project).catch(e=>{s.error="Issue authors: "+clip(e.stderr||e.message,70);return null;});
+  const rows=await openIssues(s.repo,cfg.maxIssues,project);
+  const known=await authors;
+  await Promise.all([peopleRead,completeAuthors(s.repo,rows,known,project)]);
+  const list=reconcileIssues(rows,known,s.issues,relabeled,asked);
+  const previous=currentIssue()?.number;
+  s.issues=list;
+  issuesAsked=asked;
+  issuesReady();
+  const position=list.findIndex(issue=>issue.number===previous);
+  s.sel=position>=0?position:Math.min(s.sel,Math.max(0,list.length-1));
+  s.last=new Date().toLocaleTimeString();
+  const selected=currentIssue();
+  const cached=selected&&s.detailCache.get(selected.number);
+  if(selected&&(selected.number!==previous||!cached||cached.updatedAt!==selected.updatedAt))loadSelectedDetails();
  }catch(e){s.error=clip(e.stderr||e.message,90);}finally{s.polling=false;draw();}
- if(!s.error){await adoptWork();void loadPrs();void readCopilot();if(!storiesOpen())void s.review?.app.refresh();if(planned()&&(interactive||storiesOpen()))void storiesView().app.refresh(STORIES_EVERY);if(interactive){void releasesView().app.refresh();void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));}await cleanMergedSessions();await cleanPrCheckouts();await readBlockers();maybeAutoDispatch();}}
+ if(s.error)return;
+ await adoptWork();
+ void loadPrs();
+ void readCopilot();
+ if(!storiesOpen())void s.review?.app.refresh();
+ if(planned()&&(interactive||storiesOpen()))void storiesView().app.refresh(STORIES_EVERY);
+ if(interactive){
+  void releasesView().app.refresh();
+  void releases().tick().catch(e=>msg("Release: "+clip(e.message,90)));
+ }
+ await cleanMergedSessions();
+ await cleanPrCheckouts();
+ await readBlockers();
+ maybeAutoDispatch();
+}
 // Keeps the usage of the accounts up to date, also of what is used outside BranchValet.
 function readUsage(){if(interactive)for(const reading of [...local.filter(agent=>usesAgent(agent)&&reportsUsage(agent)).map(agent=>refresh(agent)),...(usesAgent("copilot")?[refreshCopilot()]:[])])void reading.catch(()=>{});}
 const fill=(x,v)=>String(x).replace(/\{(project|tooling|repo|issue|title|url|prompt|model|pr)\}/g,(_,k)=>v[k]||"");
@@ -1433,7 +1451,6 @@ function activeRunner(agent){return [...s.runners.values()].some(x=>(!agent||x.a
 // Agents only work on issues of people with a role in the repository. Anyone can open
 // one on a public repository, and its author can still change the text after you put
 // a label on it. outside is the author's name, or null.
-const authorFields="{number,author_association,user:{login:.user.login,type:.user.type}}";
 const outsideText=q=>"Issue #"+q.number+" was opened by @"+terminalSafe(q.outside)+", who is not a collaborator. Agents do not work on it. Open an issue of your own with what you want done.";
 // An issue of another person, see owners.mjs. Their computer has its agent and its commits.
 const otherText=q=>"Issue #"+q.number+" belongs to @"+terminalSafe(q.other)+". To take it over, change its assignee on GitHub."+(linkedPrs().unpushed(q.number)||!["","Published",undefined].includes(workflow(s.repo,q.number).read().stage)?" This computer has work on it that may not be on GitHub.":"");
@@ -1475,16 +1492,10 @@ async function claimIssue(q){
  if(people.several&&!mine(q))q.assignees=[{login:people.me}];
  return true;
 }
-async function readAuthors(){
- const {stdout}=await exec("gh",["api","--paginate","repos/"+s.repo+"/issues?state=open&per_page=100","--jq",".[]|select(.pull_request|not)|"+authorFields],{cwd:project,timeout:30000,maxBuffer:5e6});
- return new Map(stdout.split("\n").filter(Boolean).map(line=>JSON.parse(line)).map(item=>[item.number,trusted(item)?null:authorOf(item)]));
-}
 async function readIssue(q){
  try{
-  const [d,author]=(await Promise.all([exec("gh",["issue","view",String(q.number),"--repo",s.repo,"--json","title,body,url,labels,updatedAt,state,assignees"],{cwd:project,timeout:20000}),
-   exec("gh",["api","repos/"+s.repo+"/issues/"+q.number,"--jq",authorFields],{cwd:project,timeout:20000})])).map(r=>JSON.parse(r.stdout));
-  d.labels=readIssueLabels(d).labels;
-  d.outside=q.outside=trusted(author)?null:authorOf(author);
+  const d=await issueDetails(s.repo,q.number,project);
+  q.outside=d.outside;
   if(d.assignees)q.assignees=d.assignees;
   q.other=otherOwner(q);
   s.detailCache.set(q.number,d);return d;

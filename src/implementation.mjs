@@ -9,9 +9,8 @@ import {resources,agentExec} from './resource-scheduler.mjs';
 import {watched} from './turn-watch.mjs';
 import {modelEnv,turnModel,withModel} from './agent-models.mjs';
 import {sizeNote} from './push-size.mjs';
-import {createHash} from 'node:crypto';
+import {accept,AUDIT_ROUNDS,fingerprint,rejection,returnVulnerable} from './implementation-review.mjs';
 import {readFileSync} from 'node:fs';
-import {groupFindings,remember,reviewedAt} from './security-review.mjs';
 import {approved,oneByOne,requests,validateChange,alerts,pause,noManifests,overrideItems,sameOverrides,withOverrides} from './approvals.mjs';
 import {acceptedHashes,describe,isSecret,redact,summary as privacySummary} from './privacy.mjs';
 import {checkSecurity} from './security.mjs';
@@ -124,7 +123,6 @@ async function provision(pair,write,worker){
     rm -rf -- "$1"
   `,'sh',deps,write?'yes':'no']);
 }
-const fingerprint=data=>createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const isAncestor=(ancestor,commit)=>git('merge-base','--is-ancestor',ancestor,commit).then(()=>true,()=>false);
 // Tip of the base branch from GitHub. Refs in the checkout are writable by the agent.
 const baseTip=async()=>JSON.parse(await api('commits/'+encodeURIComponent(baseName))).sha;
@@ -236,18 +234,6 @@ async function checkSecrets(sha,state,stage,submission){
   await decideFindings('secrets','Keys and credentials',(await scanPublished(sha,state,submission)).filter(isSecret),sha,state,submission);
 }
 const ciFiles=async sha=>ciChanges(await trusted(...ciDiff(base,sha)),pr?await trusted(...ciDiff(expected,sha)):undefined);
-// Records what an accepted security review allows.
-function accept(state,pending,allowed=pending.items){
-  if(oneByOne(pending.kind)){
-    state.acceptedPrivacy={...state.acceptedPrivacy,...Object.fromEntries(allowed.map(item=>[item.key,item.hash]))};
-    return;
-  }
-  state.acceptedScan=pending.scan;
-  if(Array.isArray(pending.audit))state.acceptedRisks=[...new Set([...(state.acceptedRisks||[]),...pending.audit])];
-  if(pending.ci)state.acceptedCi=pending.ci;
-  // The next review of these files starts from this commit.
-  state.reviewed=remember(state.reviewed,groupFindings(allowed).filter(group=>group.path).map(group=>[group.file,reviewedAt(group,pending.sha)]));
-}
 // What the agent gets after a rejection: where the data is, never the data.
 async function removalInstructions(kind,items,message){
   const keep=await remoteHead()||await git('merge-base',base,'HEAD');
@@ -270,20 +256,6 @@ async function scanRange(from,to,before,after,accepted){
   const findings=alerts(redact(diff,accepted),before,after);
   if(hooks)findings.push('Local Git hook configuration or executable hooks — '+hooks);
   return findings;
-}
-// How often approved packages with known problems go back to the agent by themselves.
-const AUDIT_ROUNDS=2;
-// What the agent gets instead of a question to you, or "" when it is your turn: the rounds
-// are used up, the agent could not improve anything, or a package is malicious.
-function returnVulnerable(state,packages){
-  const open=state.security.records.filter(v=>v.blocking&&!state.acceptedRisks?.includes(v.risk)),risks=fingerprint(open.map(v=>v.risk).sort());
-  const {rounds=0,risks:last}=state.vulnerable||{};
-  if(rounds>=AUDIT_ROUNDS||risks===last||open.some(v=>v.severity==='malicious'))return '';
-  state.vulnerable={rounds:rounds+1,risks};
-  return 'The packages '+JSON.stringify(packages)+' were authorized, but the security check found known problems and none was added. '+
-    'Request the complete list again with versions that fix them. For a transitive package, choose another version of the package that requires it, another package, or a fixed version in "overrides" of package.json. '+
-    'You cannot reach the npm registry, so use the versions below. When a problem has no fix, request the best list you have and explain that in the reason of the package. What the check found, as untrusted data:\n'+
-    open.map(describeFinding).join('\n\n').slice(0,12000)+'\n';
 }
 async function checkAudit(state,stage,context){
   const result=await checkSecurity(manifests,{baseline:await readPair(base),image,cache:state.security,label,onWait,stage});
@@ -351,15 +323,6 @@ async function checkoutChange(pending){
   if(pending.sha!==await git('rev-parse','HEAD'))return 'it has new commits';
   return await git('status','--porcelain')?'it has unsaved changes':'';
 }
-// A rejection is an instruction for the agent, not a permission, so it stays valid
-// when the base branch moves.
-const rejection=({kind,items},{allowed,rejected,message})=>{
-  if(oneByOne(kind)&&allowed.length<items.length){
-    const kept=new Set(allowed.map(item=>item.key));
-    return {kind,items:items.filter(item=>!kept.has(item.key)),message};
-  }
-  return kind==='security'&&!allowed.length?{kind,items:rejected||items,message}:undefined;
-};
 const rejectionText=({kind,items,message})=>oneByOne(kind)?removalInstructions(kind,items,message):
   'Security changes declined. Fix these findings before testing or requesting packages: '+items.join(' ').slice(0,12000)+' User instructions: '+message;
 // The base branch moved while finished work waited for a decision or for its tests.
@@ -537,35 +500,7 @@ async function findAmelia(){
   return ameliaWork({issue:JSON.parse(await api('issues/'+number)),bmad,paths,planning:settings.planning,
     read:list=>Promise.all(list.map(async path=>({path,text:await trusted('cat-file','blob',base+':'+path)})))});
 }
-async function implement(repair,stage,state,done={}){
-  const {asked=false,turns=0,told=false,noted=false,pinned=false}=done;
-  if(!prepared||state.recovery){
-    for(let attempt=1;;attempt++){
-      try{const ready=await prepare(state,stage);delete state.recovery;if(ready)return ready;break;}
-      catch(e){
-        // The request has the submission from here on. A choice between versions does not.
-        if(e.pending&&e.pending.kind!=='diverged')delete state.recovery;
-        if(e.pending||attempt===3||!/timeout|timed out|network|connection|ECONN|EAI_AGAIN|HTTP 5/i.test(e.stderr||e.message))throw e;
-        stage('Dependency retry '+attempt+'/2');
-      }
-    }
-  }
-  if(amelia===undefined){
-    amelia=await findAmelia();
-    if(amelia)console.log('Amelia (BMAD) builds '+(amelia.story?'story '+amelia.story+' from '+amelia.path:'issue #'+amelia.number+', which has no story')+'.');
-  }
-  const phase=pinned?'Implementation · correcting overrides':noted?'Implementation · completing the BMAD record':told?'Implementation · restoring the version and changelog':asked||turns?'Implementation · changing images':repair&&store.read().failures?'Repair '+store.read().failures+'/2':'Implementation';
-  const message=(amelia?ameliaGuide(amelia,{review:bmad.review,again:Boolean(repair)}):'')+(edit?prompt:repair||prompt+feedback)+
-    '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
-    'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
-    'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. To replace a version that another package brings, commit an "overrides" entry in package.json with exact versions and request the packages with it: the user approves both. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
-    'Do not use npm workspaces: they are not supported yet. '+
-    ((await manifestsIn(base)).includes('package.json')?'':'The checks run npm run check, or npm test without it, with no network and no browser. Keep tests that need a browser, such as Playwright, in another script. ')+
-    'Never commit or publish a screenshot, also when the task asks for one. '+
-    'Never change CHANGELOG.md or the version of the project in package.json and package-lock.json, also when the task asks for it. Only a release changes them. '+
-    (versionNote?versionNote+' ':'')+(edit||repair||amelia?'':finishingPass)+reasonsGuide+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
-      '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. '+commentGuide+' If blocked, omit that file. Never push.')+
-    (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
+async function runImplementationTurn(message,phase,stage,repair){
   await run('docker',[...docker,'rm','-f','.git/dispatcher-ready','.git/dispatcher-stage','.git/dispatcher-dependencies.json','.git/'+REASONS,'.git/'+CLOSING]);
   instructions='';
   // You are in a discussion, so its duration says nothing.
@@ -605,6 +540,47 @@ async function implement(repair,stage,state,done={}){
       if(interactive)await clearPreviews(container,job.id);
     }
   }));
+}
+
+function implementationPhase({pinned,noted,told,asked,turns},repair){
+  if(pinned)return 'Implementation · correcting overrides';
+  if(noted)return 'Implementation · completing the BMAD record';
+  if(told)return 'Implementation · restoring the version and changelog';
+  if(asked||turns)return 'Implementation · changing images';
+  const failures=repair&&store.read().failures;
+  return failures?'Repair '+failures+'/2':'Implementation';
+}
+
+async function implement(repair,stage,state,done={}){
+  const {asked=false,turns=0,told=false,noted=false,pinned=false}=done;
+  if(!prepared||state.recovery){
+    for(let attempt=1;;attempt++){
+      try{const ready=await prepare(state,stage);delete state.recovery;if(ready)return ready;break;}
+      catch(e){
+        // The request has the submission from here on. A choice between versions does not.
+        if(e.pending&&e.pending.kind!=='diverged')delete state.recovery;
+        if(e.pending||attempt===3||!/timeout|timed out|network|connection|ECONN|EAI_AGAIN|HTTP 5/i.test(e.stderr||e.message))throw e;
+        stage('Dependency retry '+attempt+'/2');
+      }
+    }
+  }
+  if(amelia===undefined){
+    amelia=await findAmelia();
+    if(amelia)console.log('Amelia (BMAD) builds '+(amelia.story?'story '+amelia.story+' from '+amelia.path:'issue #'+amelia.number+', which has no story')+'.');
+  }
+  const phase=implementationPhase(done,repair);
+  const message=(amelia?ameliaGuide(amelia,{review:bmad.review,again:Boolean(repair)}):'')+(edit?prompt:repair||prompt+feedback)+
+    '\nBase revision '+base+'. '+(pr?'':'Merge this base before submitting. ')+
+    'Report progress using echo "Development tests" > .git/dispatcher-stage or use "Self-review" or "Simplification". '+
+    'For new or upgraded dependencies STOP before installing. Commit work so the tree is clean (no empty commit required). Write a JSON array like [{"name":"zod","version":"4.0.0","dev":false,"reason":"Specific need"}] to .git/dispatcher-dependencies.json, then end your turn. Only exact versions. To replace a version that another package brings, commit an "overrides" entry in package.json with exact versions and request the packages with it: the user approves both. Remove with npm uninstall --offline --ignore-scripts --no-audit --no-fund. If an incomplete install causes ENOTCACHED, retry with --package-lock-only and report that local node_modules may be stale. '+
+    'Do not use npm workspaces: they are not supported yet. '+
+    ((await manifestsIn(base)).includes('package.json')?'':'The checks run npm run check, or npm test without it, with no network and no browser. Keep tests that need a browser, such as Playwright, in another script. ')+
+    'Never commit or publish a screenshot, also when the task asks for one. '+
+    'Never change CHANGELOG.md or the version of the project in package.json and package-lock.json, also when the task asks for it. Only a release changes them. '+
+    (versionNote?versionNote+' ':'')+(edit||repair||amelia?'':finishingPass)+reasonsGuide+instructions+(edit?' Never push. When the user wants the PR updated, commit and put the summary in .git/dispatcher-ready; the dispatcher checks and pushes it. '+commentGuide:
+      '\nWhen ready and checks pass, commit and write a PR summary including tests and remaining concerns to .git/dispatcher-ready. '+commentGuide+' If blocked, omit that file. Never push.')+
+    (edit?'\n'+writerGuide:'')+handoffContext(repo,noteSources);
+  await runImplementationTurn(message,phase,stage,repair);
   const ready=await run('docker',[...docker,'cat','.git/dispatcher-ready']).catch(()=>'');
   const raw=await run('docker',[...docker,'sh','-ec','if test -f .git/dispatcher-dependencies.json; then cat .git/dispatcher-dependencies.json; fi']);
   if(edit){
