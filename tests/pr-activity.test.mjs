@@ -22,7 +22,7 @@ async function setup(options={}){
     ...options
   });
   await app.refresh();await app.poll();
-  return {pr,app,screen:(w=135,h=26)=>plain(app.render(w,h))};
+  return {pr,app,screen:(w=135,h=26)=>plain(app.render(w,h)),showAgents:async()=>{app.key('m');await app.key('2');app.key('\x1b');}};
 }
 
 test('Docker stats sample names are restricted and parse only used memory',async()=>{
@@ -40,7 +40,7 @@ test('active review offers activity and independent testing, then reports and re
   const work=app.key('v');await started.promise;
   assert.match(screen(),/Claude review/);
   assert.doesNotMatch(screen(),/Claude #7 review/);
-  assert.match(screen(),/Claude shared.*CPU 13.5%.*RAM 150MiB/);
+  assert.doesNotMatch(screen(),/Claude shared/);
   assert.match(screen(),/\[O\] Activity/);
   assert.match(screen(),/\[t\] Test/);
   assert.match(screen(),/\[v\] Review · claude · busy/);
@@ -92,11 +92,12 @@ test('draft and pending PRs restrict actions. A completed Copilot review allows 
 });
 test('stale stats are cleared after failure and polling cannot overlap',async()=>{
   let calls=0;const hold=pause();
-  const {app,screen}=await setup({usage:async names=>{
+  const {app,screen,showAgents}=await setup({usage:async names=>{
     calls++;
     if(calls===1)return new Map([[names[0],{cpu:'21.3%',ram:'30MiB'}]]);
     await hold.promise;throw Error('Docker offline');
   }});
+  await showAgents();
   assert.match(screen(),/21.3%/);
   const current=app.sample();await app.sample();assert.equal(calls,2);
   hold.resolve();await current;
@@ -132,14 +133,16 @@ test('stats toggles are local to the console and avoid hidden Docker sampling',a
  let samples=0;
  const {app,screen}=await setup({usage:async()=>{samples++;return new Map();}});
  const other=await setup();
+ assert.doesNotMatch(screen(),/Claude shared|Machine  CPU/);
+ assert.doesNotMatch(other.screen(),/Claude shared/);
  app.key('m');await app.key('2');await app.key('1');app.key('\x1b');
  assert.match(screen(),/Machine  CPU .*RAM/);
- assert.doesNotMatch(screen(),/Claude shared/);
- assert.match(other.screen(),/Claude shared/);
- assert.doesNotMatch(other.screen(),/Machine  CPU/);
- app.key('m');await app.key('1');app.key('\x1b');
+ assert.match(screen(),/Claude shared/);
+ assert.doesNotMatch(other.screen(),/Claude shared|Machine  CPU/);
+ app.key('m');await app.key('1');await app.key('2');app.key('\x1b');
+ const hidden=samples;
  await app.sample();
- assert.equal(samples,1);
+ assert.equal(samples,hidden);
  assert.doesNotMatch(screen(),/CPU|RAM/);
 });
 
@@ -150,10 +153,11 @@ test('container stats include dispatcher workers only and avoid repeating agent 
  app.key('m');await app.key('3');
  assert.match(screen(),/proxy-claude .*50MiB/);
  assert.match(screen(),/blender .*50MiB/);
- assert.doesNotMatch(screen(),/other-service|agent-codex/);
- await app.key('2');
  assert.match(screen(),/agent-codex .*50MiB/);
- assert.doesNotMatch(screen(),/Codex shared/);
+ assert.doesNotMatch(screen(),/other-service|Codex shared/);
+ await app.key('2');
+ assert.match(screen(),/Codex shared/);
+ assert.doesNotMatch(screen(),/agent-codex/);
 });
 test('J opens shared job details and Esc returns to PR selection',async()=>{
  const {app,screen}=await setup();

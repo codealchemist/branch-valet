@@ -340,7 +340,7 @@ The first that applies is shown. The percentage is what is **left** in the usage
 
 ## CPU and RAM
 
-Press **m** and toggle **1** Machine, **2** Agents and **3** Containers independently. Press **Esc** to return. Each running console remembers its own selection until exit. Issues starts with Machine enabled and PRs starts with Agents enabled.
+Press **m** and toggle **1** Machine, **2** Agents and **3** Containers independently. Press **Esc** to return. Each running console remembers its own selection until exit. Issues starts with Machine enabled. PRs starts with none of them enabled.
 
 Machine shows host CPU and used/total RAM. Agents shows shared Claude and Codex container totals across sessions. Containers includes agents, proxies, Blender and temporary PR workers. Each container appears once. Docker CPU can exceed 100% across cores. A dash indicates no measurement. These readings cannot attribute usage to a single issue or PR.
 
