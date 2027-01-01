@@ -22,7 +22,7 @@ const web=path=>path.split('/').map(encodeURIComponent).join('/');
 
 // app: see storyConsole(). header() gives what headerLines() needs. auto() says whether Auto
 // Send starts what is ready. go(where) changes the view.
-export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'',system=()=>'',paint=()=>{},open=()=>{},go=()=>{},leave=()=>go('issues'),jump=()=>{},quit=()=>{},auto=()=>false}){
+export function createStoriesView({repo,app,agents=()=>[],discuss,header=()=>({jobs:[]}),waiting=()=>'',system=()=>'',paint=()=>{},open=()=>{},go=()=>{},leave=()=>go('issues'),jump=()=>{},quit=()=>{},auto=()=>false}){
   const s={index:0,scroll:0,full:false,reading:false,asking:null,choosing:null,privacy:null,column:0,message:'',paneTop:0,page:8};
   const chosen=new Set();
   const rows=()=>app.rows(),selected=()=>{const list=rows();s.index=Math.max(0,Math.min(s.index,list.length-1));return list[s.index];};
@@ -75,10 +75,18 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
   // Like the other views: first what acts on the stories, then the rest.
   function groups(){
     const act=(shortcut,label,run,reason='')=>({shortcut,label,run,disabled:Boolean(reason),reason});
+    if(s.agentChoice)return [[...agents().map((provider,i)=>act(String(i+1),provider,async()=>{
+      const {row,commit}=s.agentChoice;
+      s.agentChoice=null;s.column=0;
+      if(!rows().some(item=>item.number===row.number&&item.state==='decide'&&item.mark===row.mark))return say('The story changed. Read it again.');
+      try{s.decisionResult={number:row.number,text:await discuss(provider,row,commit)};say(s.decisionResult.text);}
+      catch(error){say(error.message);}
+    })),act('Esc','Back',()=>{s.agentChoice=null;s.column=0;})]];
     if(s.asking)return [[act('y','Create '+issues(s.asking.length),()=>publish(s.asking.map(item=>item.number),Object.fromEntries(s.asking.map(({number,mark})=>[number,mark])),Object.fromEntries(s.asking.map(({number,type})=>[number,type])))),act('Esc','Back',()=>{s.asking=null;s.column=0;})]];
     if(s.choosing)return [[...CHANGE_TYPES.map((type,i)=>act(String(i+1),typeName(type),()=>chose(type))),act('Esc','Back',()=>{s.choosing=null;s.column=0;})]];
     const row=selected(),list=targets(),first=[];
     if(row){
+      if(row.state==='decide')first.push(act('d','Decide with BMAD',()=>{s.agentChoice={row,commit:app.s.commit};s.column=0;},!agents().length&&'Enable a discussion agent for this repository.'));
       if(app.held.has(row.number))first.push(act('U','Decide private data',decide,app.s.busy&&'Issues are being created.'));
       first.push(act('Space',chosen.has(row.number)&&row.can?'Unselect':'Select',()=>{chosen.has(row.number)?chosen.delete(row.number):chosen.add(row.number);if(s.index<rows().length-1)s.index++;s.scroll=0;},row.can?'':whyNot(row)),
         act('p','Create '+issues(list.length),ask,refused(list)));
@@ -100,7 +108,7 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
       return paint();
     }
     if(k==='\x1b'){
-      if(s.asking||s.choosing){s.asking=s.choosing=null;s.column=0;}
+      if(s.asking||s.choosing||s.agentChoice){s.agentChoice=s.asking=s.choosing=null;s.column=0;}
       else if(s.reading)s.reading=false;
       else if(s.full)s.full=false;
       else return leave();
@@ -108,11 +116,11 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
     }
     const list=buttons();
     if(k==='\x1b[D'||k==='\x1b[C'){s.column=(Math.min(s.column,list.length-1)+(k==='\x1b[D'?list.length-1:1))%list.length;return paint();}
-    if((k==='\t'||k==='\x1b[Z')&&!s.asking&&!s.choosing){const first=groups()[0].length;s.column=s.column<first?first:0;return paint();}
-    const pane=s.reading||s.full||s.asking||s.choosing;
+    if((k==='\t'||k==='\x1b[Z')&&!s.agentChoice&&!s.asking&&!s.choosing){const first=groups()[0].length;s.column=s.column<first?first:0;return paint();}
+    const pane=s.reading||s.full||s.agentChoice||s.asking||s.choosing;
     const pressed=k==='\r'?list[Math.min(s.column,list.length-1)]:k===' '?!pane&&list.find(item=>item.shortcut==='Space'):list.find(item=>item.shortcut===k);
     if(pressed)return press(pressed);
-    if(!s.asking&&!s.choosing){
+    if(!s.agentChoice&&!s.asking&&!s.choosing){
       if(/^[1234]$/.test(k))return go(k);
       if(k==='g')return jump();
       if(k==='z'){s.reading=!s.reading;return paint();}
@@ -124,7 +132,7 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
   }
   function wheel(lines,row){
     if(s.privacy)s.privacy.view.wheel(lines);
-    else if(!s.full&&!s.asking&&!s.choosing&&row<=s.paneTop)return move(wheelRows(lines));
+    else if(!s.full&&!s.agentChoice&&!s.asking&&!s.choosing&&row<=s.paneTop)return move(wheelRows(lines));
     else s.scroll=Math.max(0,s.scroll+lines);
     paint();
   }
@@ -132,7 +140,7 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
   const wrap=(text,width)=>wrapAnsi(clean(text),Math.max(8,width),{hard:true}).split('\n');
   const shown=text=>text.replace(/^<!--.*?-->\n/,'');
   // The last line while there is nothing else to say, never empty.
-  const hint=row=>s.choosing?'What type of change is story '+untold().number+'? It decides the section of the changelog.':s.asking?'Press y to create them on GitHub, or Esc to go back.':!row?app.s.rows?'There are no stories yet.':'Reading the stories.':
+  const hint=row=>s.agentChoice?'Choose a discussion agent, or press Esc to go back.':s.choosing?'What type of change is story '+untold().number+'? It decides the section of the changelog.':s.asking?'Press y to create them on GitHub, or Esc to go back.':!row?app.s.rows?'There are no stories yet.':'Reading the stories.':
     row.issue?'Press o to open the issue of this story.':row.can?'Press p to create the issue, or Space to select more stories first.':whyNot(row);
   const labels=(row,type)=>[...storyLabels(row,type),...(row.type||type?[]:['the type that you choose'])].join(', ')+(storyLabels(row,type).includes('status:ready')?row.state==='waiting'?'. It waits on GitHub until what comes first is closed':'':'. No status:ready, because '+(row.hitl?'it is for a person':row.after?'story '+row.after+' comes first':'it is not ready'));
   const later=row=>[...(row.later||[]).map(text=>'For you after the build: '+text),...(row.issue?[]:row.asks||[]).map(text=>'! This may still ask for you. If it is settled, go on: '+text)];
@@ -149,13 +157,14 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
     return [...wrap('Story '+number+(row?' · '+row.title:''),width),'',...wrap('The story does not say what type of change it is. The type becomes a label of its issue and gives the section of the changelog. To skip this question, add it to the story, such as Change: fix.',width),'',...(row?markdown(shown(row.post.body),width):[])];
   }
   function pane(row,width){
+    if(s.agentChoice)return wrap('Choose an agent to decide story '+s.agentChoice.row.number+' with BMAD. '+s.agentChoice.row.open,width);
     if(s.asking)return question(width);
     if(s.choosing)return choice(width);
     if(!row){
       if(!app.s.rows)return wrap(app.s.error?'The stories could not be read. r tries again.':'Reading the stories from GitHub…',width);
       return wrap(app.s.plan?.tree&&app.s.problems.length?app.s.problems.join(' '):'The default branch has no written stories. Create them with BMAD and merge them. Then they appear here.',width);
     }
-    const notes=[row.path,row.why||'',row.open?'Decide it with BMAD (bmad-agent-po). The answer replaces that line in the story, as a line that starts with Decision:. Once that is merged, the issue can be created.':'',
+    const notes=[row.path,s.decisionResult?.number===row.number?s.decisionResult.text:'',row.why||'',row.open?'Decide it with BMAD (bmad-agent-po). The answer replaces that line in the story, as a line that starts with Decision:. Once that is merged, the issue can be created.':'',
       ...later(row),row.changed?'The story and issue #'+row.issue.number+' have a different text. BranchValet does not change the issue.':'',
       row.next?'Its turn has come. Add status:ready to issue #'+row.issue.number+' with l in Issues.':'',
       app.held.has(row.number)?'Private data was found, so no issue was created. U decides.':'',
@@ -170,7 +179,7 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
     const measure=line=>stripVTControlCharacters(line).length,list=rows(),row=selected(),parts=groups(),items=parts.flat();
     s.column=Math.min(s.column,items.length-1);
     const top=header(),views=top.tabs?.items.length;
-    const help=s.asking||s.choosing?'↑↓ scroll   ←→ move   Enter select   Esc back':s.reading||s.full?scrollHelp(s.full?'f/Esc show list':'z/Esc choose story'):listHelp('story',{views});
+    const help=s.agentChoice||s.asking||s.choosing?'↑↓ scroll   ←→ move   Enter select   Esc back':s.reading||s.full?scrollHelp(s.full?'f/Esc show list':'z/Esc choose story'):listHelp('story',{views});
     let before=0;
     const drawn=actionLines(parts.map(part=>{
       const at=s.column-before;before+=part.length;
@@ -179,7 +188,7 @@ export function createStoriesView({repo,app,header=()=>({jobs:[]}),waiting=()=>'
     const note=s.message||app.s.busy||(app.s.error?'Could not read the stories · '+app.s.error:items[s.column].reason)||app.s.problems[0]||hint(row);
     const footer=[menuDivider(width,s.asking?['Create '+issues(s.asking.length)+' in '+repo+'?']:s.choosing?['Type of story '+untold().number]:[]),...drawn,help,note].map((line,i,all)=>footerRow(fitWidth(line,width),width,i===all.length-1));
     const out=headerLines({update:updateNotice(),...top,title:'Stories  '+repo+(chosen.size?'  |  '+chosen.size+' selected':''),running:running(),wait:waiting(),system:system(),updated:app.s.at?new Date(app.s.at).toLocaleTimeString():'not read yet',polling:Boolean(app.s.loading),frame:loadingFrame(),limit:height<24?1:3},width);
-    if(!s.full&&!s.asking&&!s.choosing&&list.length){
+    if(!s.full&&!s.agentChoice&&!s.asking&&!s.choosing&&list.length){
       const agent=width>=70?12:0,state=Math.min(36,Math.floor(width*0.4)),title=Math.max(8,width-12-agent-state);
       const cells=(number,name,text,issue)=>pad(number,7)+pad(name,title)+pad(text,state)+(agent?pad(issue,agent):'');
       out.push(color('─'.repeat(width),'90'),color(fitWidth('     '+cells('STORY','TITLE','STATE','ISSUE'),width),'1;36'));
