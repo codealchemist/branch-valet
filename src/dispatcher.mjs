@@ -2448,7 +2448,7 @@ function duetActions(){
 export const useAnalysis=run=>{analysis=run;analystOut=null;for(const saved of [tried,missed,starting,reviewLimits])saved.clear();};
 export const useTypes=asking=>{askTypes=asking;typing=null;};
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {limitsOver,authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
+export {limitsOver,authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,loadPrs,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 requireSettings();

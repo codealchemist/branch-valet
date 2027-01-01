@@ -159,11 +159,13 @@ test('w says so when the conflicts are gone by the time the PR is read',async t=
 
 test('the conflict fix runs with the issues on screen',async t=>{
   setup(t,[issue(42,codex,'status:in-review')],[{...pr(36,'agent/issue-42'),labels:[{name:codex}],mergeable:'CONFLICTING'}]);
-  key('w');const done=key('P');
-  for(let i=0;i<200&&!pullWork.busy.size;i++)await new Promise(resolve=>setTimeout(resolve,10));
-  assert.equal([...pullWork.busy.values()][0].number,36);
-  assert.deepEqual([s.review,s.menuMode],[null,'main']);
-  await done;
+  const started=[];
+  t.mock.method(pullWork.busy,'set',function(key,job){
+    started.push([job.number,job.role,s.review,s.menuMode]);
+    return Map.prototype.set.call(this,key,job);
+  });
+  key('w');await key('P');
+  assert.deepEqual(started,[[36,'pipeline',null,'main']]);
   assert.equal(s.review,null);assert.match(s.msg,/#36 · Pipeline halted/,'docker is missing here');
 });
 
