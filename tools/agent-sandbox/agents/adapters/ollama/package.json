@@ -4,5 +4,8 @@
   "description": "The command line tool of this agent, with an exact version.",
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.12.0"
+  },
+  "overrides": {
+    "minimatch": "11.0.25"
   }
 }
