@@ -111,7 +111,7 @@ export const scrollHelp=close=>'↑↓ scroll   Space/PgDn PgUp page   Home/End 
 // changing: they are starting or stopping, working: it has work, output: there is something to
 // read. run(action) does it: start, stop, restart, details, shell, activity,
 // setup, account or signout.
-export function agentMenu(name,{state,auth=null,changing=false,working=false,output=false},run){
+export function agentMenu(name,{state,auth=null,changing=false,working=false,output=false,localModels=false},run){
   const up=state?.agent==='running',some=up||state?.proxy==='running',all=up&&state.proxy==='running';
   const moves=name+"'s containers are changing.",off='The containers of '+name+' are not running.';
   const busy=working?name+' is working. Stop its work or wait until it ends.':'',out=auth===false?name+' is not signed in.':'';
@@ -123,7 +123,7 @@ export function agentMenu(name,{state,auth=null,changing=false,working=false,out
     [item('4','Open shell','shell',up?'':off),item('5','Agent activity','activity',output?'':name+' has no output to show yet.'),
       item('6',!up||auth===null||auth===undefined?'Sign in':auth?'Sign in again':'Sign in required','setup',changing?moves:!up?off:busy),
       item('7','Update account','account',changing?moves:!up?off:out),
-      item('8','Sign out','signout',changing?moves:!up?off:out||busy)]
+      item('8','Sign out','signout',changing?moves:!up?off:out||busy),...(localModels?[item('m','Default model','model')]:[])]
   ];
 }
 // The first button of the next row, or of the previous one, for menus with one index over all rows.

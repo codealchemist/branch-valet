@@ -9,7 +9,8 @@ import {flowSummary} from './flow.mjs';
 import {diffText} from './diff-view.mjs';
 import {awaitingUpdate, compactSteps} from './pr-flow.mjs';
 import {agentMenu, powerQuestion} from './dashboard.mjs';
-import {githubAgents} from './agent-adapters.mjs';
+import {chooseStandardModel} from './local-models.mjs';
+import {adapters,githubAgents} from './agent-adapters.mjs';
 import {agentsMenu, readingOf} from './agents-view.mjs';
 import {usesAgent} from './settings.mjs';
 import {listsModels} from './account-models.mjs';
@@ -135,8 +136,10 @@ export function attachActions(ctx){
   }
   ctx.openAgents=openAgents;
   async function operate(provider,action){
+    if(action==='model')return ctx.inTerminal(async()=>ctx.show(await chooseStandardModel(provider)));
     if(action==='details'||action==='activity'){
-      return ctx.modal(providerName(provider)+' '+action,await ctx.manage(provider,action));
+      const choices=action==='details'&&adapters.get(provider)?.localModels?[ctx.pick('m','Default model',()=>operate(provider,'model'))]:[];
+      return ctx.modal(providerName(provider)+' '+action,await ctx.manage(provider,action),null,choices);
     }
     if(ctx.inUse(provider))throw Error(provider+' is busy.');
     const end=ctx.begin(provider,{role:action});
@@ -158,7 +161,7 @@ export function attachActions(ctx){
   ctx.operate=operate;
   function agentFacts(provider){
     const more=ctx.embed?.agent?.(provider),state=ctx.stateOf(provider);
-    return {state,auth:more?more.auth:state?.auth,changing:Boolean(state?.operation||more?.changing),working:ctx.inUse(provider)||Boolean(more?.working),output:more?more.output:state?.agent==='running'};
+    return {localModels:Boolean(adapters.get(provider)?.localModels),state,auth:more?more.auth:state?.auth,changing:Boolean(state?.operation||more?.changing),working:ctx.inUse(provider)||Boolean(more?.working),output:more?more.output:state?.agent==='running'};
   }
   ctx.agentFacts=agentFacts;
   function controls(provider){

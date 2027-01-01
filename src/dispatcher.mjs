@@ -70,7 +70,8 @@ import {completeAuthors,issueAuthors,issueDetails,openIssues,reconcileIssues} fr
 import {statuses} from "./status-labels.mjs";
 import {blockers} from "./bmad-links.mjs";
 import {api,releaseStore} from "./release.mjs";
-import {agentKey,githubAgents} from "./agent-adapters.mjs";
+import {chooseStandardModel} from "./local-models.mjs";
+import {adapters,agentKey,githubAgents} from "./agent-adapters.mjs";
 import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from "./agents-view.mjs";
 import {readAccount,signOut} from "./account.mjs";
 import {listsModels,modelsAreOld,readModels} from "./account-models.mjs";
@@ -1043,10 +1044,16 @@ function openAgents(){
  localAgents().forEach(refreshAgent);
 }
 // What the menu of an agent offers, in the issues and in the releases.
+const hasLocalModels=agent=>Boolean(adapters.get(runtimeProvider(agent))?.localModels);
+async function pickDefaultModel(agent){
+ try{msg(await inTerminal(()=>chooseStandardModel(runtimeProvider(agent))),15000);}
+ catch(error){msg(error.message,15000);}
+}
 function agentActions(agent){
  const {busy,working}=powerState(agent),run={start:()=>setContainerPower(agent,"start"),stop:()=>askPower(agent,"stop"),restart:()=>askPower(agent,"restart"),
+  model:()=>pickDefaultModel(agent),
   details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:()=>runAgentSetup(agent),account:()=>updateAccount(agent),signout:()=>askPower(agent,"signout")};
- return agentMenu(providerName(runtimeProvider(agent)),{state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)},action=>run[action]());
+ return agentMenu(providerName(runtimeProvider(agent)),{localModels:hasLocalModels(agent),state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)},action=>run[action]());
 }
 const modelsText=id=>providerName(id)+" works with "+modelNames(id)+".";
 async function updateAccount(agent){
@@ -1285,7 +1292,7 @@ function footerLines(width=process.stdout.columns||120){
  const measure=line=>terminalSafe(line).length,groups=[];
  const agentLine=selected=>agentsLine(agentsNow(),{width,button:s.labelPicker||s.errorLoading||s.errorViewer||s.containerDetails?undefined:rows[2]?.[0],selected,blender:blenderStatus()});
  const divider=menuDivider(width,menuPath());
- if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · ↑↓ PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":""),agentLine(false)];
+ if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · ↑↓ PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":s.containerDetails&&hasLocalModels(s.containerDetails.agent)?" · [m] Default model":""),agentLine(false)];
  const lines=rows.flatMap((items,row)=>{
   const active=s.labelPicker?(s.labelPicker.focus==="actions"&&row===0):row===s.menuRow,index=s.menuIndexes[row]||0;
   if(row===2)return [agentLine(active&&items.length>0)];
@@ -1639,7 +1646,7 @@ async function startRuntimeContainer(agent,action="start"){
  try{return await task;}finally{if(s.containerTasks.get(agent)===task)s.containerTasks.delete(agent);}
 }
 async function showContainerDetails(agent){
- if(releasesOpen())return releaseScreen.app.showText(providerName(runtimeProvider(agent))+" details",()=>containerText(agent));
+ if(releasesOpen())return releaseScreen.app.showText(providerName(runtimeProvider(agent))+" details",()=>containerText(agent),hasLocalModels(agent)?[{shortcut:"m",label:"Default model",run:()=>pickDefaultModel(agent)}]:[]);
  s.containerDetails={agent,text:"Loading container details…"};s.detailScroll=0;draw();
  const text=await containerText(agent);
  if(s.containerDetails?.agent===agent)s.containerDetails.text=text;draw();
@@ -2327,6 +2334,7 @@ function key(k){
   draw();return;
  }
  if(s.containerDetails||s.errorViewer||s.errorLoading){
+  if(k==="m"&&s.containerDetails&&hasLocalModels(s.containerDetails.agent))return pickDefaultModel(s.containerDetails.agent);
   if(k==="r"&&s.errorViewer)return viewOutput(s.errorViewer.issue,s.errorViewer.runner);
   if(k==="\u001b"||k==="q"){s.containerDetails=null;s.errorViewer=null;s.errorLoading=false;s.detailScroll=0;draw();return;}
   return;

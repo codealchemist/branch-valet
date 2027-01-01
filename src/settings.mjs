@@ -7,6 +7,7 @@
 // 2. The personal file of this computer, ~/.branch-valet/config.json.
 // See docs/settings.md.
 import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {EFFORTS,adapters,agentIds,defaultAgents,isDomain,isGithub,providers} from './agent-adapters.mjs';
 import {METHODS} from './bmad-stories.mjs';
@@ -176,14 +177,29 @@ export const usesAgent=(agent,repo=process.env.BRANCH_VALET_REPO)=>agentsFor(rep
 // Writes your choice into the personal file and keeps the rest of it. Without a repository
 // it counts for all of them.
 export function saveAgents(agents,repo=''){
-  const text=readText(personalFile()),data=text.trim()?parse(text,personalFile()):{};
+  const data=personalData();
   if(repo){
     const known=Object.keys(data.repositories||{}).find(name=>name.toLowerCase()===repo.toLowerCase())||repo;
     data.repositories={...data.repositories,[known]:{...data.repositories?.[known],agents}};
   }else data.agents=agents;
+  writePersonal(data);
+}
+function personalData(){
+  const text=readText(personalFile());
+  return text.trim()?parse(text,personalFile()):{};
+}
+export function saveStandardModel(provider,model){
+  if(!adapters.get(provider)?.localModels||!model)throw Error('Choose an installed local model.');
+  const data=personalData();
+  const levels=data.models||={},standard=levels.standard||={};
+  standard[provider]={...standard[provider],model};
+  writePersonal(data);
+}
+function writePersonal(data){
   const next=JSON.stringify(data,null,2)+'\n';
-  personal=parsePersonal(next);
+  const own=parsePersonal(next),combined=combine(shared,own);
   mkdirSync(stateRoot(),{recursive:true,mode:0o700});
-  const temp=personalFile()+'.new';
+  const temp=personalFile()+'.'+randomUUID();
   writeFileSync(temp,next,{mode:0o600});renameSync(temp,personalFile());
+  personal=own;settings=combined;
 }
