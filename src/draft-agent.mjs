@@ -74,14 +74,19 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
           return schedule('draft',{container:container(provider),label:repo+' issue draft',work:'draft',signal,onWait:reason=>onStage('Waiting · '+reason)},async job=>{
             onStage(next?'Next item, same session':'Reading the code');
             if(!next&&!adapters.get(provider).parseDraftTurn)id=randomUUID();
+            let text;
             try{
-              const text=await run(agentExec(analysisArgs(provider,dir,{id,resume:next,model}),job.id),analysisPrompt({repo,...input,next}),920000);
+              text=await run(agentExec(analysisArgs(provider,dir,{id,resume:next,model}),job.id),analysisPrompt({repo,...input,next}),920000);
               const parse=adapters.get(provider).parseDraftTurn;
               if(!parse)return parseDraft(text);
               const turn=parse(text);
               id=turn.id||id;
               return parseDraft(turn.message);
-            }catch(error){await close();throw error;} // The next item starts a new session.
+            }catch(error){
+              await close(); // The next item starts a new session.
+              if(text)error.stdout=text;
+              throw error;
+            }
           });
         }
       };

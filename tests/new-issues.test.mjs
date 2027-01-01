@@ -282,9 +282,13 @@ test('a failed creation keeps what was created and can be continued later',async
 });
 
 test('one failed analysis does not stop the others, but a failed setup does',async t=>{
-  const one=fixture(t,{results:{'Add sound':Error('Provider returned nonsense')}});
+  const one=fixture(t,{results:{'Add sound':Object.assign(Error('Provider returned nonsense'),{cause:{stdout:'original output',stderr:'password=private-value'}})}});
   await one.press('A');
   assert.match(one.screen(),/! problem[\s\S]*Provider returned nonsense/);
+  const failure=one.app.rows()[0].entry.error;
+  assert.match(failure,/stdout\noriginal output/);
+  assert.match(failure,/stderr\npassword=\[redacted\]/);
+  assert.doesNotMatch(failure,/private-value/);
   assert.equal(one.app.rows()[1].entry.draft.title,'Issue: Dark mode');
   const two=fixture(t);
   two.deps.agent.session=()=>({prepare:async()=>{throw Error('Sign in to claude first');},close:async()=>{}});

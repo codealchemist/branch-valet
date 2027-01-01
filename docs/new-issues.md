@@ -59,6 +59,8 @@ Turn a rough idea, a todo list or meeting notes into GitHub issues, one reviewed
 
 With Ollama selected, press **m** in the New issues list to choose an installed local model. Use **←/→** and **Enter**, or press the number beside a model. BranchValet remembers your choice for this repository and uses it for new drafting sessions, note imports and Ollama discussions. Choose **0** to follow the configured standard model again.
 
+If drafting fails, select the **! problem** row. Its preview shows the error and the last 12,000 characters of each available output stream, including a model response that could not be parsed. Use **PgDn/PgUp** to scroll. The diagnostic is saved with the draft until a retry replaces it.
+
 ### Add ideas
 
 - **n Write one.** Type or paste the idea. **Enter** lets the agent draft it, **Tab** only adds it to the list.

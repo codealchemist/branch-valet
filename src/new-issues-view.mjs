@@ -9,6 +9,7 @@ import {adapters} from './agent-adapters.mjs';
 import {clean,chosen as local,providerName} from './pr-model.mjs';
 import {decided,pendingDecision} from './outbox.mjs';
 import {describe} from './privacy.mjs';
+import {withoutKeys} from './pr-log.mjs';
 import {privacyView} from './privacy-view.mjs';
 import {editable,issueBody,parseEdited} from './issue-drafts.mjs';
 import {CHANGE_TYPES,typeLabel,typeName} from './change-types.mjs';
@@ -18,7 +19,7 @@ const count=(n,word)=>n+' '+word+(n===1?'':'s');
 const pad=(text,cells)=>{const line=fit(text,cells);return line+' '.repeat(Math.max(0,cells-stringWidth(line)));};
 const firstLine=text=>text.split('\n')[0];
 const VERDICT={create:'ready',unclear:'has questions',split:'split it',duplicate:'duplicate?',done:'already done?'};
-const errorText=error=>clean(error.stderr||error.message).replace(/\s+/g,' ').trim().slice(0,400);
+const errorText=error=>clean(withoutKeys(String(error.stderr||error.message))).replace(/\s+/g,' ').trim().slice(0,400);
 
 const BACK='Issue list',PARALLEL=2;
 const ELSEWHERE='Issues created in Claude Duet or on GitHub are not checked for private data here. Whoever creates one checks its text first.';
@@ -138,8 +139,13 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,listLocalM
           if(now){update(now,{draft:{...draft,provider:lane.provider},decision:undefined,error:undefined});lane.ready++;}
         }catch(error){
           lane.failed++;lane.error=errorText(error);
+          const output=[];
+          for(const stream of ['stdout','stderr']){
+            const value=error[stream]||error.cause?.[stream];
+            if(value)output.push(stream+'\n'+clean(withoutKeys(String(value))).slice(-12000));
+          }
           const row=find(id);
-          if(row&&!s.stopping)update(row,{error:lane.error});
+          if(row&&!s.stopping)update(row,{error:[lane.error,...output].join('\n\n')});
           s.notice='Analysis failed · '+lane.error;
         }finally{lane.active=null;paint();}
       }
