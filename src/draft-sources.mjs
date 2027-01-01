@@ -84,8 +84,8 @@ export function draftSources(repo,root=stateRoot()){
     write();
   }
   return {
-    get ollamaModel(){return data.ollamaModel;},
-    setOllamaModel(model){data.ollamaModel=model;write();},
+    modelFor(provider){return data.models?.[provider];},
+    setModel(provider,model){data.models={...data.models,[provider]:model};write();},
     get provider(){return data.provider;},
     setProvider(provider){data.provider=provider;write();},
     read:()=>data.entries,

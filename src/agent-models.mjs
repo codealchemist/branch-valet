@@ -29,7 +29,7 @@ export const highestLevel=labels=>levelsOf(labels).at(-1);
 // {level, model, effort}. Work without a level is standard.
 export function turnModel(provider,level,selectedModel){
   if(!LEVELS.includes(level))level='standard';
-  if(provider==='ollama'&&validModel(selectedModel))return {level,...forAccount(provider,{...models[level][provider],model:selectedModel},true)};
+  if(adapters.get(provider)?.localModels&&validModel(selectedModel))return {level,...forAccount(provider,{...models[level][provider],model:selectedModel},true)};
   const {model,effort}=forAccount(provider,models[level][provider],own(provider,level));
   return {level,model,effort};
 }

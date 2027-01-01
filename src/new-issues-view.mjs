@@ -5,7 +5,7 @@
 import stringWidth from 'string-width';
 import {color,fitWidth as fit,footerRow,loadingFrame,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
 import {markdown,textLines} from './markdown.mjs';
-import {providers} from './agent-adapters.mjs';
+import {adapters} from './agent-adapters.mjs';
 import {clean,chosen as local,providerName} from './pr-model.mjs';
 import {decided,pendingDecision} from './outbox.mjs';
 import {describe} from './privacy.mjs';
@@ -23,23 +23,23 @@ const errorText=error=>clean(error.stderr||error.message).replace(/\s+/g,' ').tr
 const BACK='Issue list',PARALLEL=2;
 const ELSEWHERE='Issues created in Claude Duet or on GitHub are not checked for private data here. Whoever creates one checks its text first.';
 // deps: {repo, sources, files(query), inspect(path), agent, issues(), check({texts,cleared}), create({title,body,labels}), created(), editText(text), open(url), stop(), announce(text), paint()}
-export function createNewIssuesView({repo,sources,files,inspect,agent,listOllamaModels,defaultOllamaModel,providers=local,issues,check,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
+export function createNewIssuesView({repo,sources,files,inspect,agent,listLocalModels,defaultModel,providers=local,issues,check,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
   const s={items:[],entries:sources.read(),provider:providers.includes(sources.provider)?sources.provider:providers[0]||local[0],index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
   let page=8,modelReturn='list',modelRequest=0,availableModels=[];
-  const selectedModel=provider=>provider==='ollama'?sources.ollamaModel:undefined;
+  const selectedModel=provider=>adapters.get(provider)?.localModels?sources.modelFor(provider):undefined;
   async function openModels(){
     modelReturn=s.mode;
     const request=++modelRequest;
     choose('models');
     availableModels=[];
-    note('Reading local Ollama models…');
+    note('Reading local models…');
     try{
-      const models=await listOllamaModels();
+      const models=await listLocalModels(s.provider);
       if(request!==modelRequest||s.mode!=='models')return;
       availableModels=models;
-      note(models.length?'':'No local Ollama models found.');
+      note(models.length?'':'No local models found.');
     }catch(error){
-      if(request===modelRequest&&s.mode==='models')note('Could not list Ollama models · '+errorText(error));
+      if(request===modelRequest&&s.mode==='models')note('Could not list local models · '+errorText(error));
     }
   }
 
@@ -339,10 +339,10 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,listOllama
   }
   function buttons(){
     const back={shortcut:'Esc',label:'Back',action:()=>choose('list')};
-    const modelButton=s.provider==='ollama'?[{shortcut:'m',label:'Model · '+(sources.ollamaModel||defaultOllamaModel()),action:openModels}]:[];
+    const modelButton=adapters.get(s.provider)?.localModels?[{shortcut:'m',label:'Model · '+(sources.modelFor(s.provider)||defaultModel(s.provider)),action:openModels}]:[];
     if(s.mode==='models')return [undefined,...availableModels].map((model,index)=>({
-      shortcut:index<10?String(index):'',label:(model||'Default · '+defaultOllamaModel())+(model===sources.ollamaModel?' · selected':''),
-      action:()=>{sources.setOllamaModel(model);choose(modelReturn);}
+      shortcut:index<10?String(index):'',label:(model||'Default · '+defaultModel(s.provider))+(model===sources.modelFor(s.provider)?' · selected':''),
+      action:()=>{sources.setModel(s.provider,model);choose(modelReturn);}
     })).concat({...back,action:()=>choose(modelReturn)});
     if(s.mode==='idea')return [{shortcut:'\r',key:'Enter',label:'Draft with '+providerName(s.provider),action:()=>addIdea(true)},{shortcut:'p',label:'Choose agent · '+providerName(s.provider),action:()=>choose('agent')},...modelButton,{shortcut:'\t',key:'Tab',label:'Only add',action:()=>addIdea(false)},back];
     if(s.mode==='agent')return providers.map((id,i)=>({shortcut:String(i+1),label:providerName(id)+(id===s.provider?' · selected':''),action:()=>{sources.setProvider(id);s.provider=id;choose('list');}})).concat(back);
@@ -476,7 +476,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,listOllama
       s.mode!=='list'?'←→ move   Enter select   Esc back':'↑↓ item   Tab read   ←→ move   Enter select   PgUp/PgDn preview';
     const progress=s.working?loadingFrame()+' '+s.working+'…':s.running.length?loadingFrame()+' '+s.running.map(lane=>providerName(lane.provider)+' · '+clean(lane.name)+' · '+lane.phase+(lane.queue.length?' · '+lane.queue.length+' queued':'')).join('  |  ')+(s.waiting.length?'  |  '+s.waiting.length+' more waiting':''):'';
     const status=[progress,s.notice||(progress?'':accepted().length+' accepted · '+drafts+' to decide · '+list.filter(row=>!row.entry.draft&&!row.entry.decision&&!row.entry.issue).length+' to analyze')].filter(Boolean);
-    const path=['New issues',...({models:['Ollama model'],confirm:['Create'],route:['Labels'],type:['Type of change'],discuss:['Discuss with'],idea:['Write one'],file:['Import from a file'],how:['Import from a file']}[s.mode]||[])];
+    const path=['New issues',...({models:[providerName(s.provider)+' model'],confirm:['Create'],route:['Labels'],type:['Type of change'],discuss:['Discuss with'],idea:['Write one'],file:['Import from a file'],how:['Import from a file']}[s.mode]||[])];
     return [menuDivider(cells,path),...wrapButtons(rendered,cells,stringWidth),hint,...status].map((line,i,lines)=>footerRow(fit(line,cells),cells,i===lines.length-1));
   }
 

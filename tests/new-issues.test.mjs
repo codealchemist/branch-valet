@@ -146,7 +146,7 @@ test('Ollama picker remembers the model, uses it for drafts and can restore the 
   const sessions=[];
   const session=deps.agent.session;
   const view=()=>createNewIssuesView({...deps,providers:['ollama'],sources:draftSources('o/r',join(dir,'.state')),
-    listOllamaModels:async()=>['first:3b','second:7b'],defaultOllamaModel:()=>'first:3b',
+    listLocalModels:async()=>['first:3b','second:7b'],defaultModel:()=>'first:3b',
     agent:{...deps.agent,session:(...args)=>{sessions.push(args[3]);return session(...args);}}});
   const first=view();
   await first.key('m');
@@ -163,7 +163,7 @@ test('Ollama picker remembers the model, uses it for drafts and can restore the 
   assert.equal(args[args.indexOf('--model')+1],'second:7b');
   await next.key('m');
   next.key('0');
-  assert.equal(draftSources('o/r',join(dir,'.state')).ollamaModel,undefined);
+  assert.equal(draftSources('o/r',join(dir,'.state')).modelFor('ollama'),undefined);
 });
 
 test('analyze, accept and confirm create the issues and mark the file',async t=>{

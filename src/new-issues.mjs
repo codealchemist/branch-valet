@@ -4,6 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {adapters} from './agent-adapters.mjs';
 import {validModel,readModels} from './account-models.mjs';
 import {turnModel} from './agent-models.mjs';
 import {draftAgent} from './draft-agent.mjs';
@@ -47,13 +48,12 @@ export function newIssues({repo,project,paint,inTerminal,created,announce}){
   }
   const agent=draftAgent(repo);
   return createNewIssuesView({repo,sources:draftSources(repo),providers:Object.keys(settings.agentCommands||{}).map(id=>id.replace(/^agent:/,'')).filter(usesAgent),paint,editText,created,announce,
-    defaultOllamaModel:()=>turnModel('ollama').model,
-    async listOllamaModels(){
+    defaultModel:provider=>turnModel(provider).model,
+    async listLocalModels(provider){
       try{
-        const {stdout}=await exec('ollama',['list'],{timeout:5000});
-        return stdout.trim().split('\n').slice(1).map(line=>line.trim().split(/\s+/)[0]).filter(id=>validModel(id)&&!id.endsWith(':cloud'));
+        return (await adapters.get(provider).localModels(exec)).filter(validModel);
       }catch{
-        return (await readModels('ollama')).models.map(item=>item.id);
+        return (await readModels(provider)).models.map(item=>item.id);
       }
     },
     files:query=>findFiles(project,query),inspect,
