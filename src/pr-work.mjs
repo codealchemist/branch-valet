@@ -28,7 +28,7 @@ export function attachWork(ctx){
     if(ctx.hasJob(pr,'fix')||ctx.hasJob(pr,role))throw Error('Already running.');
     if(ctx.occupied(provider,bucketOf({role})))throw Error(busyText(provider,bucketOf({role}),ctx.agentJobs(provider))+'.');
     if(role==='review'&&ctx.s.pending.has(id))throw Error('Copilot already requested for this revision.');
-    const job={number:pr.number,issues:issuesOf(pr),role,started:Date.now(),head:pr.headRefOid,phase:'Checking assignment'};
+    const job={number:pr.number,issues:issuesOf(pr),role,provider,model:provider==='ollama'?turnName(provider,pr.level||'standard'):undefined,started:Date.now(),head:pr.headRefOid,phase:'Checking assignment'};
     if(role==='review'&&!failed)resetRounds(ctx.repo,pr);
     ctx.record(pr,provider,role,job.phase);
     let output='',exit=1;
@@ -221,7 +221,7 @@ export function attachWork(ctx){
       if(ctx.occupied(provider))throw Error(busyText(provider,'development',ctx.agentJobs(provider))+'.');
       ctx.closeMenu();
     }
-    const job={number:pr.number,issues:issuesOf(pr),role:'fix',started:resumed?.started||Date.now(),head:pr.headRefOid,phase:'Checking PR'};
+    const job={number:pr.number,issues:issuesOf(pr),role:'fix',provider,model:provider==='ollama'?turnName(provider,pr.level||'standard'):undefined,started:resumed?.started||Date.now(),head:pr.headRefOid,phase:'Checking PR'};
     let claimed=resumed?.claimed||false,after,run;
     const started=job_=>{run=job_;job.background=true;};
     if(!resumed&&!automatic)resetRounds(ctx.repo,pr);

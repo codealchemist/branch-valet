@@ -124,7 +124,7 @@ export function attachActions(ctx){
     return [...local.map(id=>{
       const {state,auth,working}=ctx.agentFacts(id);
       return {id,name:providerName(id),state,auth,working,usage:readingOf(id),models:modelLines(id),lists:listsModels(id),
-        tasks:ctx.activeJobs().filter(([owner,job])=>owner===id&&job.number).map(([,job])=>'PR #'+job.number+' · '+(job.phase||job.role)+' · '+ctx.elapsed(job))};
+        tasks:ctx.activeJobs().filter(([owner,job])=>owner===id&&job.number).map(([,job])=>'PR #'+job.number+' · '+(job.model?job.model+' · ':'')+(job.phase||job.role)+' · '+ctx.elapsed(job))};
     }),...githubAgents.filter(id=>usesAgent(id)).map(id=>({id,name:providerName(id),github:true,working:reviews.length>0,tasks:reviews,usage:readingOf(id)}))];
   }
   ctx.agentList=agentList;
