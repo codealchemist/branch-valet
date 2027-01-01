@@ -126,6 +126,46 @@ function fixture(t,{text='- Add sound\n- Dark mode\n',results={},existing=[],fai
 }
 const nothing=()=>()=>{};
 
+test('the drafting agent is remembered across restarts when still available',t=>{
+  const {deps,dir}=fixture(t);
+  const view=providers=>createNewIssuesView({...deps,providers,sources:draftSources('o/r',join(dir,'.state'))});
+  const first=view(['claude','codex']);
+  first.key('p');
+  first.key('2');
+  function ideaScreen(providers){
+    const app=view(providers);
+    app.key('n');
+    return plain(app.render(110,40));
+  }
+  assert.match(ideaScreen(['claude','codex']),/Draft with Codex/i);
+  assert.match(ideaScreen(['claude']),/Draft with Claude/i);
+});
+
+test('Ollama picker remembers the model, uses it for drafts and can restore the default',async t=>{
+  const {deps,dir}=fixture(t);
+  const sessions=[];
+  const session=deps.agent.session;
+  const view=()=>createNewIssuesView({...deps,providers:['ollama'],sources:draftSources('o/r',join(dir,'.state')),
+    listLocalModels:async()=>['first:3b','second:7b'],defaultModel:()=>'first:3b',
+    agent:{...deps.agent,session:(...args)=>{sessions.push(args[3]);return session(...args);}}});
+  const first=view();
+  await first.key('m');
+  assert.match(plain(first.render(110,40)),/second:7b/);
+  first.key('2');
+  const next=view();
+  await next.key('m');
+  assert.match(plain(next.render(110,40)),/second:7b · selected/);
+  next.key('\x1b');
+  next.key('r');
+  await settle();
+  assert.deepEqual(sessions,['second:7b']);
+  const args=analysisArgs('ollama','/tmp',{id:'draft',model:sessions[0]});
+  assert.equal(args[args.indexOf('--model')+1],'second:7b');
+  await next.key('m');
+  next.key('0');
+  assert.equal(draftSources('o/r',join(dir,'.state')).modelFor('ollama'),undefined);
+});
+
 test('analyze, accept and confirm create the issues and mark the file',async t=>{
   const {app,file,created,calls,press,screen}=fixture(t);
   await press('a');assert.match(screen(),/before accepting/);
@@ -242,9 +282,13 @@ test('a failed creation keeps what was created and can be continued later',async
 });
 
 test('one failed analysis does not stop the others, but a failed setup does',async t=>{
-  const one=fixture(t,{results:{'Add sound':Error('Provider returned nonsense')}});
+  const one=fixture(t,{results:{'Add sound':Object.assign(Error('Provider returned nonsense'),{cause:{stdout:'original output',stderr:'password=private-value'}})}});
   await one.press('A');
   assert.match(one.screen(),/! problem[\s\S]*Provider returned nonsense/);
+  const failure=one.app.rows()[0].entry.error;
+  assert.match(failure,/stdout\noriginal output/);
+  assert.match(failure,/stderr\npassword=\[redacted\]/);
+  assert.doesNotMatch(failure,/private-value/);
   assert.equal(one.app.rows()[1].entry.draft.title,'Issue: Dark mode');
   const two=fixture(t);
   two.deps.agent.session=()=>({prepare:async()=>{throw Error('Sign in to claude first');},close:async()=>{}});
@@ -369,7 +413,7 @@ test('one agent handles a file in order, and at most two agents draft at once',a
   await press('A');
   assert.deepEqual(log,['claude 1','claude 2','1 Add sound','2 Idea one']);
   assert.match(screen(150),/Claude · todo\.md · .*1 queued {2}\| {2}Claude · Your idea .*1 more waiting *\nAnalyzing 4 items/);
-  await press('p');
+  await press('p','2');
   open.shift()();await settle();
   assert.equal(log.at(-1),'1 Dark mode','the same session continues with the file');
   await press('D','2');

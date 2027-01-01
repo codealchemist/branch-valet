@@ -57,6 +57,8 @@ import {releaseConsole} from "./release-console.mjs";
 import {isReleasePr} from "./release-plan.mjs";
 import {atLimit,releaseReview} from "./release-review.mjs";
 import {correctionStep,createReleaseView} from "./release-view.mjs";
+import {draftAgent} from "./draft-agent.mjs";
+import {saveStoryDecision} from "./story-decision.mjs";
 import {createStoriesView} from "./stories-view.mjs";
 import {storyConsole,storyLabels} from "./story-issues.mjs";
 import {queueHold,stayAwake} from "./stay-awake.mjs";
@@ -323,7 +325,11 @@ let stories,storyScreen;
 const STORIES_EVERY=300000;
 const storyApp=()=>stories||=storyConsole({repo:s.repo,planning:settings.planning,changed:draw,created:()=>void poll()});
 const storiesOpen=()=>Boolean(storyScreen&&s.review===storyScreen);
-const storiesView=()=>storyScreen||={app:createStoriesView({repo:s.repo,app:storyApp(),paint:draw,open:openUrl,go:goView,jump:jumpToWork,quit,auto:autoOn,
+const storiesView=()=>storyScreen||={app:createStoriesView({repo:s.repo,app:storyApp(),agents:()=>localAgents().map(runtimeProvider).filter(canDiscuss),
+  discuss:async(provider,row,commit)=>{
+    const edits=await inTerminal(()=>draftAgent(s.repo).decideStory(provider,row,commit));
+    return saveStoryDecision({repo:s.repo,project,path:row.path,number:row.number,commit,...edits});
+  },paint:draw,open:openUrl,go:goView,jump:jumpToWork,quit,auto:autoOn,
   waiting:()=>waitingLine(bridge?.waiting()||[]),system:()=>systemLine(s.repo),
   header:()=>({auto:s.autoDispatch,awake:s.awake,paused:s.paused,seconds:cfg.pollIntervalSeconds,jobs:runningWork(),error:s.error,tabs:viewTabs("stories"),keys:false})})};
 function openStories(){

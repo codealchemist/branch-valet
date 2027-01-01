@@ -84,6 +84,10 @@ export function draftSources(repo,root=stateRoot()){
     write();
   }
   return {
+    modelFor(provider){return data.models?.[provider];},
+    setModel(provider,model){data.models={...data.models,[provider]:model};write();},
+    get provider(){return data.provider;},
+    setProvider(provider){data.provider=provider;write();},
     read:()=>data.entries,
     save:write,
     remove,

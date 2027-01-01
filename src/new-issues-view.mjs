@@ -5,10 +5,11 @@
 import stringWidth from 'string-width';
 import {color,fitWidth as fit,footerRow,loadingFrame,menuButton,menuDivider,wrapButtons} from './dashboard.mjs';
 import {markdown,textLines} from './markdown.mjs';
-import {providers} from './agent-adapters.mjs';
+import {adapters} from './agent-adapters.mjs';
 import {clean,chosen as local,providerName} from './pr-model.mjs';
 import {decided,pendingDecision} from './outbox.mjs';
 import {describe} from './privacy.mjs';
+import {withoutKeys} from './pr-log.mjs';
 import {privacyView} from './privacy-view.mjs';
 import {editable,issueBody,parseEdited} from './issue-drafts.mjs';
 import {CHANGE_TYPES,typeLabel,typeName} from './change-types.mjs';
@@ -18,14 +19,30 @@ const count=(n,word)=>n+' '+word+(n===1?'':'s');
 const pad=(text,cells)=>{const line=fit(text,cells);return line+' '.repeat(Math.max(0,cells-stringWidth(line)));};
 const firstLine=text=>text.split('\n')[0];
 const VERDICT={create:'ready',unclear:'has questions',split:'split it',duplicate:'duplicate?',done:'already done?'};
-const errorText=error=>clean(error.stderr||error.message).replace(/\s+/g,' ').trim().slice(0,400);
+const errorText=error=>clean(withoutKeys(String(error.stderr||error.message))).replace(/\s+/g,' ').trim().slice(0,400);
 
 const BACK='Issue list',PARALLEL=2;
 const ELSEWHERE='Issues created in Claude Duet or on GitHub are not checked for private data here. Whoever creates one checks its text first.';
 // deps: {repo, sources, files(query), inspect(path), agent, issues(), check({texts,cleared}), create({title,body,labels}), created(), editText(text), open(url), stop(), announce(text), paint()}
-export function createNewIssuesView({repo,sources,files,inspect,agent,issues,check,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
-  const s={items:[],entries:sources.read(),provider:local[0]||providers[0],index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
-  let page=8;
+export function createNewIssuesView({repo,sources,files,inspect,agent,listLocalModels,defaultModel,providers=local,issues,check,create,created=()=>{},editText,open,stop=async()=>{},announce=()=>{},paint=()=>{}}){
+  const s={items:[],entries:sources.read(),provider:providers.includes(sources.provider)?sources.provider:providers[0]||local[0],index:0,column:0,scroll:0,mode:'list',reading:false,notice:'',message:'',working:'',running:[],waiting:[],results:[],unread:0,open:false,stopping:false,idea:'',query:'',found:[],pick:0,file:null};
+  let page=8,modelReturn='list',modelRequest=0,availableModels=[];
+  const selectedModel=provider=>adapters.get(provider)?.localModels?sources.modelFor(provider):undefined;
+  async function openModels(){
+    modelReturn=s.mode;
+    const request=++modelRequest;
+    choose('models');
+    availableModels=[];
+    note('Reading local models…');
+    try{
+      const models=await listLocalModels(s.provider);
+      if(request!==modelRequest||s.mode!=='models')return;
+      availableModels=models;
+      note(models.length?'':'No local models found.');
+    }catch(error){
+      if(request===modelRequest&&s.mode==='models')note('Could not list local models · '+errorText(error));
+    }
+  }
 
   const save=()=>sources.save();
   const note=text=>{s.notice=text;paint();};
@@ -83,7 +100,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
     }
   }
   function add(lane){
-    s.waiting.push({queue:[],active:null,ready:0,failed:0,error:'',phase:'Starting',controller:new AbortController(),...lane});
+    s.waiting.push({model:selectedModel(lane.provider),queue:[],active:null,ready:0,failed:0,error:'',phase:'Starting',controller:new AbortController(),...lane});
     fill();
   }
   const staging=lane=>phase=>{lane.phase=phase;paint();};
@@ -101,7 +118,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
     note(['Analyzing '+count(fresh.length,'item')+'. You can review drafts as they arrive.',...kept].join(' '));
   }
   async function draftItems(lane){
-    const stage=staging(lane),session=agent.session(lane.provider,lane.slot,lane.controller.signal);
+    const stage=staging(lane),session=agent.session(lane.provider,lane.slot,lane.controller.signal,lane.model);
     let known;
     // Items can join while the session closes. They get a new one.
     do{
@@ -122,8 +139,13 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
           if(now){update(now,{draft:{...draft,provider:lane.provider},decision:undefined,error:undefined});lane.ready++;}
         }catch(error){
           lane.failed++;lane.error=errorText(error);
+          const output=[];
+          for(const stream of ['stdout','stderr']){
+            const value=error[stream]||error.cause?.[stream];
+            if(value)output.push(stream+'\n'+clean(withoutKeys(String(value))).slice(-12000));
+          }
           const row=find(id);
-          if(row&&!s.stopping)update(row,{error:lane.error});
+          if(row&&!s.stopping)update(row,{error:[lane.error,...output].join('\n\n')});
           s.notice='Analysis failed · '+lane.error;
         }finally{lane.active=null;paint();}
       }
@@ -133,7 +155,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
   async function readFile(lane){
     const {path,label,text}=lane.file,name=providerName(lane.provider);
     try{
-      const items=await agent.extract(lane.provider,{name:label,text},staging(lane),lane.controller.signal);
+      const items=await agent.extract(lane.provider,{name:label,text},staging(lane),lane.controller.signal,lane.model);
       if(!items.length)return report(name+' found no work in '+label+'.');
       sources.addNotes(path,items);reload();
       report('Found '+count(items.length,'possible issue')+' in '+label+'. Skip what you do not want with x, then press A to analyze the rest.');
@@ -183,7 +205,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
   });
   const discuss=(row,provider)=>exclusive('Discussion',async()=>{
     const before=row.entry.draft||blank(row);
-    const draft=await agent.discuss(provider,{text:row.text},before);
+    const draft=await agent.discuss(provider,{text:row.text},before,selectedModel(provider));
     const changed=['verdict','title','type','body','acceptance','questions','parts'].some(key=>JSON.stringify(draft[key])!==JSON.stringify(before[key]));
     if(!changed)return note('The discussion ended without changes to the draft.');
     revise(row.id,{...draft,provider},'Draft updated from the discussion. Read it, then press a to accept it.');
@@ -323,22 +345,28 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
   }
   function buttons(){
     const back={shortcut:'Esc',label:'Back',action:()=>choose('list')};
-    if(s.mode==='idea')return [{shortcut:'\r',key:'Enter',label:'Draft with '+providerName(s.provider),action:()=>addIdea(true)},{shortcut:'\t',key:'Tab',label:'Only add',action:()=>addIdea(false)},back];
+    const modelButton=adapters.get(s.provider)?.localModels?[{shortcut:'m',label:'Model · '+(sources.modelFor(s.provider)||defaultModel(s.provider)),action:openModels}]:[];
+    if(s.mode==='models')return [undefined,...availableModels].map((model,index)=>({
+      shortcut:index<10?String(index):'',label:(model||'Default · '+defaultModel(s.provider))+(model===sources.modelFor(s.provider)?' · selected':''),
+      action:()=>{sources.setModel(s.provider,model);choose(modelReturn);}
+    })).concat({...back,action:()=>choose(modelReturn)});
+    if(s.mode==='idea')return [{shortcut:'\r',key:'Enter',label:'Draft with '+providerName(s.provider),action:()=>addIdea(true)},{shortcut:'p',label:'Choose agent · '+providerName(s.provider),action:()=>choose('agent')},...modelButton,{shortcut:'\t',key:'Tab',label:'Only add',action:()=>addIdea(false)},back];
+    if(s.mode==='agent')return providers.map((id,i)=>({shortcut:String(i+1),label:providerName(id)+(id===s.provider?' · selected':''),action:()=>{sources.setProvider(id);s.provider=id;choose('list');}})).concat(back);
     if(s.mode==='file')return [{shortcut:'\r',key:'Enter',label:'Import',action:pickFile},{shortcut:'\t',key:'Tab',label:'Complete',action:()=>{const file=s.found[s.pick];if(file)search(file.label);}},back];
     if(s.mode==='how')return [{shortcut:'1',label:'One issue per bullet · '+s.file.open,action:addList},{shortcut:'2',label:'Let '+providerName(s.provider)+' find the issues',action:()=>extract()},{...back,action:()=>choose('file')}];
     const row=current();
     if(s.mode==='confirm')return [{shortcut:'y',explicit:true,label:'Create '+count(accepted().length,'issue')+' on GitHub',action:()=>void submit()},back];
-    if(s.mode==='route')return [['','No labels'],...local.map(id=>[id,providerName(id)+', ready to start'])].map(([route,label],i)=>
+    if(s.mode==='route')return [['','No labels'],...providers.map(id=>[id,providerName(id)+', ready to start'])].map(([route,label],i)=>
       ({shortcut:String(i+1),label,action:()=>{update(row,{route:route||undefined});choose('list');}})).concat(back);
     if(s.mode==='type')return CHANGE_TYPES.map((type,i)=>({shortcut:String(i+1),label:typeName(type),active:entryType(row)===type,action:()=>{setType(row.id,type);choose('list');}})).concat(back);
-    if(s.mode==='discuss')return local.map((name,i)=>({shortcut:String(i+1),label:providerName(name),action:()=>{choose('list');if(s.running.length>=PARALLEL)return note('Two agents are drafting already. Discuss when one of them is done.');void discuss(row,name);}})).concat(back);
+    if(s.mode==='discuss')return providers.map((name,i)=>({shortcut:String(i+1),label:providerName(name),action:()=>{choose('list');if(s.running.length>=PARALLEL)return note('Two agents are drafting already. Discuss when one of them is done.');void discuss(row,name);}})).concat(back);
     const add=[{shortcut:'n',label:'Write one',action:()=>choose('idea')},{shortcut:'i',label:'Import from a file',action:()=>{choose('file');search('');}}];
-    const which={shortcut:'p',label:'Agent: '+providerName(s.provider),action:()=>{s.provider=local[(local.indexOf(s.provider)+1)%local.length];}};
+    const which={shortcut:'p',label:'Choose agent · '+providerName(s.provider),action:()=>choose('agent')};
     const quit={shortcut:'Esc',label:BACK,action:()=>{s.open=false;return 'close';}};
-    if(!row)return [...add,which,quit];
+    if(!row)return [...add,which,...modelButton,quit];
     const discard={shortcut:'X',label:'Remove '+(row.item.source.kind==='idea'?'idea':row.item.source.name),action:()=>removeSource(row.item)};
     const {entry}=row,todo=rows().filter(other=>!other.entry.draft&&!other.entry.decision&&!other.entry.issue&&!pending(other.id));
-    if(entry.issue)return [{shortcut:'o',label:'Open on GitHub',action:()=>open(entry.issue.url)},...add,quit];
+    if(entry.issue)return [{shortcut:'o',label:'Open on GitHub',action:()=>open(entry.issue.url)},...add,...modelButton,quit];
     const busy=pending(row.id);
     return [
       ...(holding(row)?[{shortcut:'U',label:'Review private data',action:()=>decidePrivacy(row)}]:[]),
@@ -355,7 +383,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
       ]),
       ...(accepted().length?[{shortcut:'s',label:'Create '+count(accepted().length,'issue'),action:()=>choose('confirm')}]:[]),
       {shortcut:'\t',key:'Tab',label:s.reading?'Choose item':'Read',action:()=>{s.reading=!s.reading;}},
-      ...add,which,discard,quit
+      ...add,which,...modelButton,discard,quit
     ];
   }
   // Text input for the idea and the file search. Returns true when it used the key.
@@ -454,7 +482,7 @@ export function createNewIssuesView({repo,sources,files,inspect,agent,issues,che
       s.mode!=='list'?'←→ move   Enter select   Esc back':'↑↓ item   Tab read   ←→ move   Enter select   PgUp/PgDn preview';
     const progress=s.working?loadingFrame()+' '+s.working+'…':s.running.length?loadingFrame()+' '+s.running.map(lane=>providerName(lane.provider)+' · '+clean(lane.name)+' · '+lane.phase+(lane.queue.length?' · '+lane.queue.length+' queued':'')).join('  |  ')+(s.waiting.length?'  |  '+s.waiting.length+' more waiting':''):'';
     const status=[progress,s.notice||(progress?'':accepted().length+' accepted · '+drafts+' to decide · '+list.filter(row=>!row.entry.draft&&!row.entry.decision&&!row.entry.issue).length+' to analyze')].filter(Boolean);
-    const path=['New issues',...({confirm:['Create'],route:['Labels'],type:['Type of change'],discuss:['Discuss with'],idea:['Write one'],file:['Import from a file'],how:['Import from a file']}[s.mode]||[])];
+    const path=['New issues',...({models:[providerName(s.provider)+' model'],confirm:['Create'],route:['Labels'],type:['Type of change'],discuss:['Discuss with'],idea:['Write one'],file:['Import from a file'],how:['Import from a file']}[s.mode]||[])];
     return [menuDivider(cells,path),...wrapButtons(rendered,cells,stringWidth),hint,...status].map((line,i,lines)=>footerRow(fit(line,cells),cells,i===lines.length-1));
   }
 
