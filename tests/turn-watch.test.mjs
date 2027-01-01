@@ -130,7 +130,8 @@ test('both lists say Long, and the details explain it',async t=>{
   folder(t);
   t.after(()=>{s.runners.clear();pullWork.busy.clear();s.issues=[];linkedPrs().set([]);});
   await registry().update(state=>{state.jobs.push(jobOf(),jobOf({type:'development',active:100*MIN,normal:45*MIN},{id:'y',label:'o/r issue #7'}));});
-  await new Promise(resolve=>setTimeout(resolve,1050));
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  t.mock.timers.tick(1050);
   s.repo='o/r';const issue={number:7,title:'T',url:'u',labels:['status:in-progress','agent:codex']};s.issues=[issue];
   assert.notEqual(rowStatus(issue,{}).short,'Overdue','nothing runs here');
   s.runners.set(1,{issue:7,agent:'agent:codex',kind:'work',status:'running',started:Date.now()});

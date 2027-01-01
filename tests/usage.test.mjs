@@ -84,9 +84,9 @@ test('a Grok turn prints only its last message, and notes what it used',t=>{
 });
 test('stopping agent-usage stops the tool',async t=>{
   const bin=temp(t),lease='stop-'+process.pid;t.after(()=>rmSync('/tmp/branch-valet-usage/'+lease+'.jsonl',{force:true}));
-  writeFileSync(join(bin,'claude'),'#!/bin/sh\necho "{}"\nexec sleep 30\n');chmodSync(join(bin,'claude'),0o755);
+  writeFileSync(join(bin,'claude'),'#!/bin/sh\necho \'{"type":"result","result":"ready"}\'\nexec sleep 30\n');chmodSync(join(bin,'claude'),0o755);
   const child=spawn('python3',[program,'claude','-p','x'],{env:{PATH:bin+':'+process.env.PATH,DISPATCH_LEASE:lease}});
-  setTimeout(()=>child.kill('SIGTERM'),500);
+  child.stdout.once('data',()=>child.kill('SIGTERM'));
   assert.equal(await new Promise(resolve=>child.once('close',resolve)),143);
 });
 test('an image without agent-usage runs the tool as before',()=>{

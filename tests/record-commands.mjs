@@ -27,19 +27,34 @@ function inContainer(agent){
   const copy=(from,to)=>{mkdirSync(to,{recursive:true});for(const name of readdirSync(from)){const file=join(from,name);if(statSync(file).isDirectory())copy(file,join(to,name));else writeFileSync(join(to,name),local(readFileSync(file,'utf8')));}};
   copy(join(sandbox,'agents'),guides);writeFileSync(join(guides,'GUIDE.md'),'GUIDE');
   mkdirSync(bin,{recursive:true});
-  writeFileSync(join(bin,agent),`#!/usr/bin/env node
-const fs=require('node:fs'),args=process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(args)+'\\n');
-if(args.includes('--session-id')){const dir=${JSON.stringify(join(home,'.claude/projects/x'))};fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/'+args[args.indexOf('--session-id')+1]+'.jsonl','{}');fs.mkdirSync(${JSON.stringify(join(home,'.grok/sessions/x'))}+'/'+args[args.indexOf('--session-id')+1],{recursive:true});}
-if(args.includes('--json'))console.log('{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}');
+  // NUL separates arguments, including empty ones and prompts containing newlines.
+  writeFileSync(join(bin,agent),`#!/bin/sh
+set -eu
+printf '%s\\0' "$#" "$@" >> "$COMMAND_LOG"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --session-id)
+      shift
+      mkdir -p "$HOME/.claude/projects/x" "$HOME/.grok/sessions/x/$1"
+      echo '{}' > "$HOME/.claude/projects/x/$1.jsonl";;
+    --json) echo '{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}';;
+  esac
+  shift
+done
 `,{mode:0o755});
   const script=local(readFileSync(join(sandbox,'container/agent-entrypoint.sh'),'utf8'));
   const run=(name,issue,action,env={})=>{
     for(const kind of ['work','review'])mkdirSync(join(root,'work/key/issue-'+issue+'-'+kind+'/.git'),{recursive:true});
     rmSync(log,{force:true});
-    const result=spawnSync('sh',['-c',script,'entry',action,'key',issue,'PROMPT','7'],{encoding:'utf8',env:{PATH:bin+':'+process.env.PATH,HOME:home,AGENT_NAME:agent,REPO_URL:'unused',...env}});
+    const result=spawnSync('sh',['-c',script,'entry',action,'key',issue,'PROMPT','7'],{encoding:'utf8',env:{PATH:bin+':'+process.env.PATH,HOME:home,COMMAND_LOG:log,AGENT_NAME:agent,REPO_URL:'unused',...env}});
     if(result.status)throw Error(agent+' '+name+': '+result.stderr);
-    out[name]=(existsSync(log)?readFileSync(log,'utf8'):'').split('\n').filter(Boolean).map(line=>JSON.parse(line.replaceAll(root,'ROOT').replace(/(?!0{8})[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g,'SESSION')));
+    const fields=(existsSync(log)?readFileSync(log,'utf8'):'').replaceAll(root,'ROOT').replace(/(?!0{8})[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g,'SESSION').split('\0');
+    out[name]=[];
+    for(let i=0;i<fields.length-1;){
+      const count=Number(fields[i++]);
+      out[name].push(fields.slice(i,i+count));
+      i+=count;
+    }
   };
   const model={AGENT_MODEL:'MODEL',AGENT_EFFORT:'high'};
   run('work','1','work',model);run('work again','1','work',model);run('discussion of that work','1','discuss',model);run('cleanup','1','cleanup');
@@ -57,7 +72,7 @@ for(const agent of ['claude','codex','grok','ollama']){
   const levels=make=>Object.fromEntries(['light','standard','deep'].map(level=>[level,make(level)]));
   const discussion=async mode=>{
     const calls=[];
-    await workers.discuss(agent,{repo:'o/r',number:7,title:'T',body:'B',headRefOid:'a'.repeat(40),baseRefOid:'b'.repeat(40),reviews:[],labels:[]},{diff:'D'},mode,async()=>'',async(...args)=>void calls.push(args)).catch(error=>calls.push('Error '+error.message));
+    await workers.discuss(agent,{repo:'o/r',number:7,title:'T',body:'B',headRefOid:'a'.repeat(40),baseRefOid:'b'.repeat(40),reviews:[],labels:[]},{diff:'D'},mode,async()=>'',async(...args)=>void calls.push(args),(_kind,_options,run)=>run({id:'X'})).catch(error=>calls.push('Error '+error.message));
     return calls;
   };
   found[agent]={models:levels(level=>settings.models[level][agent]),command:settings.agentCommands['agent:'+agent],signedIn:signInCommand(agent),
