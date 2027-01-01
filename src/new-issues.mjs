@@ -4,11 +4,13 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {validModel,readModels} from './account-models.mjs';
+import {turnModel} from './agent-models.mjs';
 import {draftAgent} from './draft-agent.mjs';
 import {textPrivacy} from './git-transport.mjs';
 import {draftSources,findFiles,inspect} from './draft-sources.mjs';
 import {repositoryLabels} from './labels.mjs';
-import {settings} from './settings.mjs';
+import {settings,usesAgent} from './settings.mjs';
 import {statuses} from './status-labels.mjs';
 import {createNewIssuesView} from './new-issues-view.mjs';
 import {gh} from './pr-github.mjs';
@@ -44,7 +46,16 @@ export function newIssues({repo,project,paint,inTerminal,created,announce}){
     }finally{await rm(dir,{recursive:true,force:true});}
   }
   const agent=draftAgent(repo);
-  return createNewIssuesView({repo,sources:draftSources(repo),paint,editText,created,announce,
+  return createNewIssuesView({repo,sources:draftSources(repo),providers:Object.keys(settings.agentCommands||{}).map(id=>id.replace(/^agent:/,'')).filter(usesAgent),paint,editText,created,announce,
+    defaultOllamaModel:()=>turnModel('ollama').model,
+    async listOllamaModels(){
+      try{
+        const {stdout}=await exec('ollama',['list'],{timeout:5000});
+        return stdout.trim().split('\n').slice(1).map(line=>line.trim().split(/\s+/)[0]).filter(id=>validModel(id)&&!id.endsWith(':cloud'));
+      }catch{
+        return (await readModels('ollama')).models.map(item=>item.id);
+      }
+    },
     files:query=>findFiles(project,query),inspect,
     agent:{...agent,discuss:(...args)=>inTerminal(()=>agent.discuss(...args))},
     issues:async()=>JSON.parse(await gh(['issue','list','-R',repo,'--state','all','--limit','200','--json','number,title,state'])),

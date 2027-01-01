@@ -13,10 +13,10 @@ import {analysisPrompt,discussionPrompt,extractionPrompt,parseDraft,parseItems} 
 import {measured} from './usage.mjs';
 
 // One turn of a read-only session. session.resume continues an earlier turn.
-export function analysisArgs(provider,dir,{id,resume=false}){
+export function analysisArgs(provider,dir,{id,resume=false,model}){
   const start=['exec','-i','-w',dir,container(provider),'timeout','-k','5','900'];
   const adapter=adapters.get(provider);
-  const cmd=adapter.draft({id,resume,modelFlags:modelArgs(provider,turnModel(provider)),measure:measured});
+  const cmd=adapter.draft({id,resume,modelFlags:modelArgs(provider,turnModel(provider,undefined,model)),measure:measured});
   return [...start,...cmd];
 }
 // Fixed reader: no links, no pipes, bounded size. The agent controls the file.
@@ -48,14 +48,14 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
   }
   return {
     // Lists the work in a file. The agent gets the text only, not the code.
-    async extract(provider,{name,text},onStage=()=>{},signal){
+    async extract(provider,{name,text},onStage=()=>{},signal,model){
       await ready(provider,onStage);
       onStage('Finding the issues in '+name);
-      return parseItems(await ask(provider,extractionPrompt({repo,name,text}),repo+' reading notes',{kind:'draft',signal,onWait:reason=>onStage('Waiting · '+reason)}));
+      return parseItems(await ask(provider,extractionPrompt({repo,name,text}),repo+' reading notes',{kind:'draft',model,signal,onWait:reason=>onStage('Waiting · '+reason)}));
     },
     // One agent works through the items of one source in order and remembers them.
     // slot: 1 or 2, so parallel sessions never share a code copy.
-    session(provider,slot,signal){
+    session(provider,slot,signal,model){
       const dir=folder(slot===1?'analysis':'analysis-'+slot);
       let id=null;
       async function close(){
@@ -75,7 +75,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
             onStage(next?'Next item, same session':'Reading the code');
             if(!next&&!adapters.get(provider).parseDraftTurn)id=randomUUID();
             try{
-              const text=await run(agentExec(analysisArgs(provider,dir,{id,resume:next}),job.id),analysisPrompt({repo,...input,next}),920000);
+              const text=await run(agentExec(analysisArgs(provider,dir,{id,resume:next,model}),job.id),analysisPrompt({repo,...input,next}),920000);
               const parse=adapters.get(provider).parseDraftTurn;
               if(!parse)return parseDraft(text);
               const turn=parse(text);
@@ -109,7 +109,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
       }finally{await run(['exec',name,'rm','-rf','--',dir],'',10000).catch(()=>{});}
     },
     // Returns the draft the discussion left behind.
-    async discuss(provider,item,draft){
+    async discuss(provider,item,draft,model){
       const say=text=>console.error(text+'…');
       await ready(provider,say);
       say('Updating the code copy');
@@ -123,7 +123,7 @@ export function draftAgent(repo,{run=docker,schedule=resources.run,launch=intera
         const prompt=discussionPrompt({repo,item,dir});
         const adapter=adapters.get(provider),cli=(adapter.draftEdit||adapter.edit)(prompt,dir);
         await schedule('draft',{container:name,label:repo+' draft discussion',work:'discussion',onWait:reason=>say('Waiting for resources: '+reason)},
-          job=>launch('docker',agentExec(['exec','-it','-w',code,name,...withModel(cli,provider)],job.id))).catch(error=>{failure=error;});
+          job=>launch('docker',agentExec(['exec','-it','-w',code,name,...withModel(cli,provider,undefined,model)],job.id))).catch(error=>{failure=error;});
         // Ctrl+C can end the agent with an error. Agreed changes still count.
         const after=await run(['exec',name,'node','-e',reader,file],'',10000);
         if(failure&&after===before)throw failure;
