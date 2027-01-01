@@ -75,7 +75,7 @@ import {adapters,agentKey,githubAgents} from "./agent-adapters.mjs";
 import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from "./agents-view.mjs";
 import {readAccount,signOut} from "./account.mjs";
 import {listsModels,modelsAreOld,readModels} from "./account-models.mjs";
-import {analystName,analyzer,highestLevel,levelEnv,levelsOf,modelLines,modelNames} from "./agent-models.mjs";
+import {analystName,analyzer,highestLevel,levelEnv,levelsOf,modelLines,modelNames,workModelName} from "./agent-models.mjs";
 import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,routingStep,settle} from "./issue-routing.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -220,7 +220,6 @@ const issuesOfAgent=agent=>activeRunners().filter(r=>r.agent===agent).map(r=>({o
 const agentJobs=agent=>[...issuesOfAgent(agent),...[...pullWork.busy].filter(([key,job])=>(job.provider??key)===runtimeProvider(agent)).map(([,job])=>({on:"pr",number:job.number,work:job.role,bucket:job.bucket}))];
 const freeFor=(agent,bucket)=>freeSlots(agentJobs(agent),bucket);
 // Why the agent cannot take another job of this kind, or nothing.
-const runtimeModel=(agent,kind,level)=>{const provider=runtimeProvider(agent);return adapters.get(provider)?.localModels?turnName(provider,level||"standard"):providerName(provider);};
 const agentFull=(agent,bucket)=>freeFor(agent,bucket)?"":busyText(runtimeProvider(agent),bucket,agentJobs(agent))+".";
 // Issues whose agent is being prepared. Its runner is only listed once it starts.
 const claims=new Set();
@@ -1029,7 +1028,7 @@ const backButton={label:"Back",shortcut:"Esc",action:back};
 const authOf=agent=>s.containerStates[agent]?.agent==="running"?s[runtimeProvider(agent)+"AuthReady"]:null;
 // The agents of this repository as the line and the list show them, see agents-view.mjs.
 function agentsNow(){
- const jobs=runningWork(),tasksOf=id=>jobs.filter(job=>job.provider===id).map(job=>(job.on==="other"?"":target(job)+" · ")+(adapters.get(id)?.localModels?turnName(id,job.level||"standard")+" · ":"")+job.phase+(job.started?" · "+duration(Date.now()-job.started):""));
+ const jobs=runningWork(),tasksOf=id=>jobs.filter(job=>job.provider===id).map(job=>(job.on==="other"?"":target(job)+" · ")+(job.model?job.model+" · ":"")+job.phase+(job.started?" · "+duration(Date.now()-job.started):""));
  const here=localAgents().map(agent=>{
   const id=runtimeProvider(agent);
   return {id,name:providerName(id),state:s.containerStates[agent],auth:authOf(agent),held:s.resetHeld.has(agent),working:powerState(agent).working,tasks:tasksOf(id),until:limitedUntil(agent),usage:readingOf(id),models:modelLines(id),lists:listsModels(id)};
@@ -1372,7 +1371,7 @@ function draw(){
  if(selected&&!agents&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
   if(r.issue!==selected.number||!["running","stopping","reviewing"].includes(r.status))continue;
   const stage=r.kind==="work"?issueState(r.issue).stage:r.kind==="review"?"Independent review of PR #"+r.pr:"";
-  if(!alone)state({before:loadingFrame()+" "+runtimeModel(r.agent,r.kind)+" · "+r.kind+(stage?" · ":""),phase:String(stage||"").replace(/\s+/g," "),after:" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output"});
+  if(!alone)state({before:loadingFrame()+" "+(r.model||providerName(runtimeProvider(r.agent)))+" · "+r.kind+(stage?" · ":""),phase:String(stage||"").replace(/\s+/g," "),after:" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output"});
   turnState("issue",r.issue);
  }
  if(selected&&!agents&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)
@@ -1689,7 +1688,7 @@ async function viewOutput(issue,runner=latestRunner(issue)){
 }
 // Follows a background job of this console, or of one that closed.
 function followJob(job,id=job.id){
- const r={id,issue:job.number,agent:job.agent,kind:job.kind,started:job.started,get pid(){return job.pid;},job,status:job.stopped?"stopping":job.kind==="review"?"reviewing":"running",logfile:job.logfile,logFlushed:false,...(job.pr?{pr:job.pr.number}:{})};
+ const r={id,issue:job.number,agent:job.agent,kind:job.kind,model:job.model,started:job.started,get pid(){return job.pid;},job,status:job.stopped?"stopping":job.kind==="review"?"reviewing":"running",logfile:job.logfile,logFlushed:false,...(job.pr?{pr:job.pr.number}:{})};
  r.flushed=job.ended.then(()=>{r.logFlushed=true;});
  s.runners.set(r.id,r);s.sessionIssues.add(r.issue);
  // What follows can need the issue, which a console that just opened has not read.
@@ -1858,7 +1857,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted,insteadOf){
  const held=store.read();
  if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
  const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"work",agent);
- const job=startJob({repo:s.repo,on:"issue",number:q.number,kind:"work",provider:runtimeProvider(agent),agent,logfile,keepLog:true,resume},{command:runtimeCommand(agent),args:runtimeArgs},{cwd:project,env:{...levelEnv(level),DISPATCH_MANUAL:manual?"1":"0",DISPATCH_SUBMITTED:submitted?"1":"0"}});
+ const job=startJob({repo:s.repo,on:"issue",number:q.number,kind:"work",model:workModelName(runtimeProvider(agent),level),provider:runtimeProvider(agent),agent,logfile,keepLog:true,resume},{command:runtimeCommand(agent),args:runtimeArgs},{cwd:project,env:{...levelEnv(level),DISPATCH_MANUAL:manual?"1":"0",DISPATCH_SUBMITTED:submitted?"1":"0"}});
  followJob(job,id);noted(q.number,"starts",{agent:runtimeProvider(agent),level,...(resume?{resume:true}:{...(manual?{manual:true}:{}),...(why?{why}:{})})});
  s.recoveryIssues.delete(q.number);mainMenu();msg((resume?"Resumed ":"Started ")+agent+" on issue #"+q.number+" · "+level+" level"+(insteadOf?" · "+atLimit(runtimeProvider(insteadOf),limitedUntil(insteadOf)):"")+" · e for output");
 }
@@ -2030,7 +2029,7 @@ async function startReview(agent,issueNumber,pr){
  const prompt=makePrompt(q,d,agent,"review")+"\nReview pull request #"+pr.number+" ("+pr.url+"). Its head is checked out. Inspect git diff origin/"+context.base+"...HEAD."+context.text+reviewNote(s.repo,context.head,pr.number,q.number);
  const v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,pr:String(pr.number)};
  const args=spec.reviewArgs.map(x=>fill(x,v)),id="review-"+q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"review",agent);
- followJob(startJob({repo:s.repo,on:"issue",number:q.number,kind:"review",provider:runtimeProvider(agent),agent,logfile,keepLog:true,pr,context:{head:context.head,base:context.base}},
+ followJob(startJob({repo:s.repo,on:"issue",number:q.number,kind:"review",model:workModelName(runtimeProvider(agent),highestLevel(labels(q))),provider:runtimeProvider(agent),agent,logfile,keepLog:true,pr,context:{head:context.head,base:context.base}},
   {command:runtimeCommand(agent),args},{cwd:project,env:{...levelEnv(highestLevel(labels(q))),DISPATCH_REVIEW_HEAD:context.head}}),id);
  msg("Started "+agent+" review of PR #"+pr.number+" for issue #"+q.number+".");return true;
 }
@@ -2129,7 +2128,7 @@ async function discuss(agent,edit){
  if(prWork(q.number))return msg(prWork(q.number));
  mainMenu();s.discussion=true;suspendTerminal("--- Discuss issue #"+q.number+" with "+agent+" (exit the agent CLI to return) ---\n"+(edit?"Edit mode: the agent can change files and commit. Ask it to update the pull request, then exit: the checks, the tests and the push start by themselves.":"Read-only: the agent cannot change files, commit or publish.")+"\nPreparing the checkout…\n");
  const child=spawn(runtimeCommand(agent),spec.discussionArgs.map(x=>fill(x,v)),{cwd:project,env:{...levelEnv(highestLevel(labels(q))),DISPATCH_DISCUSSION:edit?"edit":"read-only"},stdio:["inherit","pipe","pipe"]});
- const r={id:q.number+"-discussion-"+Date.now(),issue:q.number,agent:agent,kind:"discussion",bucket,started:Date.now(),pid:child.pid,child:child,status:"discussing",logfile:newLog(s.repo,q.number,"discussion",agent)};
+ const r={id:q.number+"-discussion-"+Date.now(),issue:q.number,agent:agent,kind:"discussion",model:workModelName(runtimeProvider(agent),v.model),bucket,started:Date.now(),pid:child.pid,child:child,status:"discussing",logfile:newLog(s.repo,q.number,"discussion",agent)};
  trackOutput(r);
  child.stdout.pipe(process.stdout,{end:false});child.stderr.pipe(process.stderr,{end:false});
  let finished=false;const finish=async(status,text,waitForAck=false)=>{

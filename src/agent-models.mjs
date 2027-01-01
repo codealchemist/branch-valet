@@ -62,3 +62,6 @@ export const withModel=([tool,...args],provider,level,model)=>[tool,...modelArgs
 export const modelEnv=({model,effort})=>['-e','AGENT_MODEL='+model,'-e','AGENT_EFFORT='+effort];
 // For a program on this computer that starts the turn.
 export const levelEnv=level=>({...process.env,DISPATCH_LEVEL:level||''});
+
+// The label shown while a provider works, when its selected model matters.
+export const workModelName=(provider,level)=>adapters.get(provider)?.localModels?turnName(provider,level||'standard'):undefined;

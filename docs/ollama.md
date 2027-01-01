@@ -21,4 +21,4 @@ There is no account to sign in. Key **6** only checks that Ollama is ready. The 
 - **A small model** can miss a step that Claude or Codex would take. Prefer a coding model with a long context for implementation.
 
 
-In the Issues, Releases or PR console, open **Agents → Ollama** and press **m** for **Default model**. The same shortcut is available inside **Details**. Enter the number of an installed model to save it as your personal standard model across repositories. Press Enter on a blank line to cancel. New standard-level work in the current console picks up the choice immediately. The New Issues picker can still override it for drafts.
+In the Issues, Releases or PR console, open **Agents → Ollama** and press **m** for **Default model**. The same shortcut is available inside **Details**. Use the arrow keys or type a model number, then press Enter to save it as your personal standard model across repositories. Press Esc to cancel. New standard-level work in the current console picks up the choice immediately. The New Issues picker can still override it for drafts.

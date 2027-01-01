@@ -97,17 +97,28 @@ test('the local model picker saves only the personal standard model and applies 
   const {chooseStandardModel}=await import('../src/local-models.mjs');
   const {personalFile,readPersonal}=await import('../src/settings.mjs');
   writeFileSync(personalFile(),JSON.stringify({updates:{checkHours:12},models:{standard:{ollama:{effort:'low'}}}}));
-  const pick=answer=>{
-    const input=new PassThrough();
-    input.end(answer+'\n');
-    return chooseStandardModel('ollama',{input,output:new PassThrough(),list:async()=>['first:3b','second:7b']});
+  const pick=async keys=>{
+    const input=new PassThrough();input.setRawMode=raw=>{input.isRaw=raw;};input.pause();
+    const output=new PassThrough();output.columns=80;
+    const result=chooseStandardModel('ollama',{input,output,list:async()=>['first:3b','second:7b']});
+    await new Promise(resolve=>setImmediate(resolve));
+    for(const key of keys)input.write(key);
+    try{return await result;}finally{
+      assert.equal(input.isRaw,false);
+      assert.equal(input.isPaused(),true);
+      assert.equal(output.listenerCount('resize'),0);
+    }
   };
   const light=turnModel('ollama','light');
-  await pick('2');
-  await pick('');
+  await pick('\x1b[B\r');
+  assert.equal(await pick('2\x1b'),'Selection cancelled.');
   const own=readPersonal();
   assert.equal(own.updates.checkHours,12);
   assert.deepEqual(own.settings.models.standard.ollama,{model:'second:7b',effort:'low'});
   assert.deepEqual(turnModel('ollama'),{level:'standard',model:'second:7b',effort:'low'});
   assert.deepEqual(turnModel('ollama','light'),light);
+  await pick('1\r');
+  assert.equal(turnModel('ollama').model,'first:3b');
+  writeFileSync(personalFile(),'{');
+  await assert.rejects(pick('2\r'));
 });
