@@ -4,6 +4,7 @@
 // BranchValet does not notice the format. It only works with text. See docs/bmad.md.
 import {posix} from 'node:path';
 import {storyChange} from './change-types.mjs';
+import {stripHtmlComments} from './html-text.mjs';
 
 const {basename,dirname}=posix;
 const lf=text=>String(text??'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
@@ -199,7 +200,7 @@ function stories({number:epic,folder},data,files,problems){
   return rows.map(({own,entry,leaf,extra})=>{
     const name=leaf&&basename(leaf.path,'.md'),told=results.filter(item=>id(item.own.ticket)===own||name&&item.own.ticket===name),result=told[0];
     const status=(result?result.own.status:leaf?.own.status)||'',detailed=Boolean(leaf)&&flag(leaf.own.refined);
-    const hitl=flag(leaf?leaf.own.hitl:entry.hitl),open=leaf?[...leaf.body.replace(/<!--[\s\S]*?-->/g,'').matchAll(/^[ \t]*(?:[-*][ \t]+)?\**Unknown:?\**:?[ \t]+(.+)$/gm)].map(found=>oneLine(found[1])).join('; '):oneLine(entry.unknown);
+    const hitl=flag(leaf?leaf.own.hitl:entry.hitl),open=leaf?[...stripHtmlComments(leaf.body).matchAll(/^[ \t]*(?:[-*][ \t]+)?\**Unknown:?\**:?[ \t]+(.+)$/gm)].map(found=>oneLine(found[1])).join('; '):oneLine(entry.unknown);
     // A bug of BMAD is a fix, unless it says something else.
     const said=storyChange(oneLine(leaf?.own.change)||oneLine(entry.change)||(oneLine(leaf?.own.type||entry.type)==='bug'?'fix':''),oneLine(leaf?.own.release)||oneLine(entry.release));
     const problem=extra.length?'There are several files for it: '+[leaf.path,...extra].join(', ')

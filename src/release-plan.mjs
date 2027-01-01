@@ -87,7 +87,7 @@ export function chooseLevel({version,prs,others=[],forced}){
 // Text that an agent or a title brings into Markdown on GitHub. A mention would notify
 // someone, and "fixes #12" in a pull request would close that issue.
 export function plainText(value,limit){
-  const text=clean(value).replace(/\s+/g,' ').replace(/\S+@[\w-]+\.\w[\w.-]*/g,'[address]').replace(/https?:\/\/\S+/g,'').replace(/<[^>]*>/g,'').replace(/[`*~<>|\\]|\[(?!address\])|(?<!\[address)\]/g,'').replace(/#(?=\d)/g,'').replace(/\bGH-(?=\d)/gi,'').replace(/@(?=\w)/g,'').replace(/ {2,}/g,' ').trim();
+  const text=clean(value).replace(/\s+/g,' ').replace(/\S+@[\w-]+\.\w[\w.-]*/g,'[address]').replace(/https?:\/\/\S+/g,'').replaceAll('<','&lt;').replaceAll('>','&gt;').replace(/[`*~|\\]|\[(?!address\])|(?<!\[address)\]/g,'').replace(/#(?=\d)/g,'').replace(/\bGH-(?=\d)/gi,'').replace(/@(?=\w)/g,'').replace(/ {2,}/g,' ').trim();
   return text.length>limit?text.slice(0,limit-1).trimEnd()+'…':text;
 }
 
