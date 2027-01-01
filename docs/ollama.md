@@ -19,3 +19,6 @@ There is no account to sign in. Key **6** only checks that Ollama is ready. The 
 - **Reviews** can run commands, for the diff and the browser, like those of Claude. Pi loses its tools to edit files there, but a command can still write in the checkout of the review, which is never published. A read-only discussion has no commands.
 - **Usage limits** do not apply. The console shows no percentage, because a local model has no account window.
 - **A small model** can miss a step that Claude or Codex would take. Prefer a coding model with a long context for implementation.
+
+
+In the Issues, Releases or PR console, open **Agents → Ollama** and press **m** for **Default model**. The same shortcut is available inside **Details**. Use the arrow keys or type a model number, then press Enter to save it as your personal standard model across repositories. Press Esc to cancel. New standard-level work in the current console picks up the choice immediately. The New Issues picker can still override it for drafts.

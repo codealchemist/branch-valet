@@ -70,11 +70,12 @@ import {completeAuthors,issueAuthors,issueDetails,openIssues,reconcileIssues} fr
 import {statuses} from "./status-labels.mjs";
 import {blockers} from "./bmad-links.mjs";
 import {api,releaseStore} from "./release.mjs";
-import {agentKey,githubAgents} from "./agent-adapters.mjs";
+import {chooseStandardModel} from "./local-models.mjs";
+import {adapters,agentKey,githubAgents} from "./agent-adapters.mjs";
 import {AGENT_HELP,AGENTS_HINT,agentsHelp,agentsKey,agentsLine,agentsLines,agentsMenu,readingOf} from "./agents-view.mjs";
 import {readAccount,signOut} from "./account.mjs";
 import {listsModels,modelsAreOld,readModels} from "./account-models.mjs";
-import {analystName,analyzer,highestLevel,levelEnv,levelsOf,modelLines,modelNames} from "./agent-models.mjs";
+import {analystName,analyzer,highestLevel,levelEnv,levelsOf,modelLines,modelNames,workModelName} from "./agent-models.mjs";
 import {ANALYZER,analyzeIssue,choiceText,dependencies,raisedLevel,routingRecords,routingStep,settle} from "./issue-routing.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -1027,7 +1028,7 @@ const backButton={label:"Back",shortcut:"Esc",action:back};
 const authOf=agent=>s.containerStates[agent]?.agent==="running"?s[runtimeProvider(agent)+"AuthReady"]:null;
 // The agents of this repository as the line and the list show them, see agents-view.mjs.
 function agentsNow(){
- const jobs=runningWork(),tasksOf=id=>jobs.filter(job=>job.provider===id).map(job=>(job.on==="other"?"":target(job)+" · ")+job.phase+(job.started?" · "+duration(Date.now()-job.started):""));
+ const jobs=runningWork(),tasksOf=id=>jobs.filter(job=>job.provider===id).map(job=>(job.on==="other"?"":target(job)+" · ")+(job.model?job.model+" · ":"")+job.phase+(job.started?" · "+duration(Date.now()-job.started):""));
  const here=localAgents().map(agent=>{
   const id=runtimeProvider(agent);
   return {id,name:providerName(id),state:s.containerStates[agent],auth:authOf(agent),held:s.resetHeld.has(agent),working:powerState(agent).working,tasks:tasksOf(id),until:limitedUntil(agent),usage:readingOf(id),models:modelLines(id),lists:listsModels(id)};
@@ -1043,10 +1044,16 @@ function openAgents(){
  localAgents().forEach(refreshAgent);
 }
 // What the menu of an agent offers, in the issues and in the releases.
+const hasLocalModels=agent=>Boolean(adapters.get(runtimeProvider(agent))?.localModels);
+async function pickDefaultModel(agent){
+ try{msg(await inTerminal(()=>chooseStandardModel(runtimeProvider(agent))),15000);}
+ catch(error){msg(error.message,15000);}
+}
 function agentActions(agent){
  const {busy,working}=powerState(agent),run={start:()=>setContainerPower(agent,"start"),stop:()=>askPower(agent,"stop"),restart:()=>askPower(agent,"restart"),
+  model:()=>pickDefaultModel(agent),
   details:()=>showContainerDetails(agent),shell:()=>openContainerShell(agent),activity:()=>viewAgentActivity(agent),setup:()=>runAgentSetup(agent),account:()=>updateAccount(agent),signout:()=>askPower(agent,"signout")};
- return agentMenu(providerName(runtimeProvider(agent)),{state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)},action=>run[action]());
+ return agentMenu(providerName(runtimeProvider(agent)),{localModels:hasLocalModels(agent),state:s.containerStates[agent],auth:authOf(agent),changing:busy,working,output:Boolean(latestRunnerForAgent(agent)?.logfile)},action=>run[action]());
 }
 const modelsText=id=>providerName(id)+" works with "+modelNames(id)+".";
 async function updateAccount(agent){
@@ -1285,7 +1292,7 @@ function footerLines(width=process.stdout.columns||120){
  const measure=line=>terminalSafe(line).length,groups=[];
  const agentLine=selected=>agentsLine(agentsNow(),{width,button:s.labelPicker||s.errorLoading||s.errorViewer||s.containerDetails?undefined:rows[2]?.[0],selected,blender:blenderStatus()});
  const divider=menuDivider(width,menuPath());
- if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · ↑↓ PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":""),agentLine(false)];
+ if(s.errorLoading||s.errorViewer||s.containerDetails)return [divider,"[Esc] Back · ↑↓ PgUp/PgDn scroll"+(s.errorViewer?" · [r] Reload":s.containerDetails&&hasLocalModels(s.containerDetails.agent)?" · [m] Default model":""),agentLine(false)];
  const lines=rows.flatMap((items,row)=>{
   const active=s.labelPicker?(s.labelPicker.focus==="actions"&&row===0):row===s.menuRow,index=s.menuIndexes[row]||0;
   if(row===2)return [agentLine(active&&items.length>0)];
@@ -1364,7 +1371,7 @@ function draw(){
  if(selected&&!agents&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)for(const r of s.runners.values()){
   if(r.issue!==selected.number||!["running","stopping","reviewing"].includes(r.status))continue;
   const stage=r.kind==="work"?issueState(r.issue).stage:r.kind==="review"?"Independent review of PR #"+r.pr:"";
-  if(!alone)state({before:loadingFrame()+" "+r.agent.replace(/^agent:/,"")+" · "+r.kind+(stage?" · ":""),phase:String(stage||"").replace(/\s+/g," "),after:" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output"});
+  if(!alone)state({before:loadingFrame()+" "+(r.model||providerName(runtimeProvider(r.agent)))+" · "+r.kind+(stage?" · ":""),phase:String(stage||"").replace(/\s+/g," "),after:" · "+duration(Date.now()-(r.started||Date.now()))+(r.status==="stopping"?" · stopping":"")+"   e Output"});
   turnState("issue",r.issue);
  }
  if(selected&&!agents&&!s.jobsView&&!s.containerDetails&&!s.errorViewer&&!s.errorLoading)
@@ -1639,7 +1646,7 @@ async function startRuntimeContainer(agent,action="start"){
  try{return await task;}finally{if(s.containerTasks.get(agent)===task)s.containerTasks.delete(agent);}
 }
 async function showContainerDetails(agent){
- if(releasesOpen())return releaseScreen.app.showText(providerName(runtimeProvider(agent))+" details",()=>containerText(agent));
+ if(releasesOpen())return releaseScreen.app.showText(providerName(runtimeProvider(agent))+" details",()=>containerText(agent),hasLocalModels(agent)?[{shortcut:"m",label:"Default model",run:()=>pickDefaultModel(agent)}]:[]);
  s.containerDetails={agent,text:"Loading container details…"};s.detailScroll=0;draw();
  const text=await containerText(agent);
  if(s.containerDetails?.agent===agent)s.containerDetails.text=text;draw();
@@ -1681,7 +1688,7 @@ async function viewOutput(issue,runner=latestRunner(issue)){
 }
 // Follows a background job of this console, or of one that closed.
 function followJob(job,id=job.id){
- const r={id,issue:job.number,agent:job.agent,kind:job.kind,started:job.started,get pid(){return job.pid;},job,status:job.stopped?"stopping":job.kind==="review"?"reviewing":"running",logfile:job.logfile,logFlushed:false,...(job.pr?{pr:job.pr.number}:{})};
+ const r={id,issue:job.number,agent:job.agent,kind:job.kind,model:job.model,started:job.started,get pid(){return job.pid;},job,status:job.stopped?"stopping":job.kind==="review"?"reviewing":"running",logfile:job.logfile,logFlushed:false,...(job.pr?{pr:job.pr.number}:{})};
  r.flushed=job.ended.then(()=>{r.logFlushed=true;});
  s.runners.set(r.id,r);s.sessionIssues.add(r.issue);
  // What follows can need the issue, which a console that just opened has not read.
@@ -1850,7 +1857,7 @@ async function startWork(agent,issueNumber,resume,manual,submitted,insteadOf){
  const held=store.read();
  if(held.limit)store.save({...held,limit:{...held.limit,used:true}});
  const runtimeArgs=spec.args.map(x=>fill(x,v)),id=q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"work",agent);
- const job=startJob({repo:s.repo,on:"issue",number:q.number,kind:"work",provider:runtimeProvider(agent),agent,logfile,keepLog:true,resume},{command:runtimeCommand(agent),args:runtimeArgs},{cwd:project,env:{...levelEnv(level),DISPATCH_MANUAL:manual?"1":"0",DISPATCH_SUBMITTED:submitted?"1":"0"}});
+ const job=startJob({repo:s.repo,on:"issue",number:q.number,kind:"work",model:workModelName(runtimeProvider(agent),level),provider:runtimeProvider(agent),agent,logfile,keepLog:true,resume},{command:runtimeCommand(agent),args:runtimeArgs},{cwd:project,env:{...levelEnv(level),DISPATCH_MANUAL:manual?"1":"0",DISPATCH_SUBMITTED:submitted?"1":"0"}});
  followJob(job,id);noted(q.number,"starts",{agent:runtimeProvider(agent),level,...(resume?{resume:true}:{...(manual?{manual:true}:{}),...(why?{why}:{})})});
  s.recoveryIssues.delete(q.number);mainMenu();msg((resume?"Resumed ":"Started ")+agent+" on issue #"+q.number+" · "+level+" level"+(insteadOf?" · "+atLimit(runtimeProvider(insteadOf),limitedUntil(insteadOf)):"")+" · e for output");
 }
@@ -2022,7 +2029,7 @@ async function startReview(agent,issueNumber,pr){
  const prompt=makePrompt(q,d,agent,"review")+"\nReview pull request #"+pr.number+" ("+pr.url+"). Its head is checked out. Inspect git diff origin/"+context.base+"...HEAD."+context.text+reviewNote(s.repo,context.head,pr.number,q.number);
  const v={project:project,tooling:dispatcherRoot,repo:s.repo,issue:String(q.number),title:d.title,url:d.url,prompt:prompt,pr:String(pr.number)};
  const args=spec.reviewArgs.map(x=>fill(x,v)),id="review-"+q.number+"-"+Date.now(),logfile=newLog(s.repo,q.number,"review",agent);
- followJob(startJob({repo:s.repo,on:"issue",number:q.number,kind:"review",provider:runtimeProvider(agent),agent,logfile,keepLog:true,pr,context:{head:context.head,base:context.base}},
+ followJob(startJob({repo:s.repo,on:"issue",number:q.number,kind:"review",model:workModelName(runtimeProvider(agent),highestLevel(labels(q))),provider:runtimeProvider(agent),agent,logfile,keepLog:true,pr,context:{head:context.head,base:context.base}},
   {command:runtimeCommand(agent),args},{cwd:project,env:{...levelEnv(highestLevel(labels(q))),DISPATCH_REVIEW_HEAD:context.head}}),id);
  msg("Started "+agent+" review of PR #"+pr.number+" for issue #"+q.number+".");return true;
 }
@@ -2121,7 +2128,7 @@ async function discuss(agent,edit){
  if(prWork(q.number))return msg(prWork(q.number));
  mainMenu();s.discussion=true;suspendTerminal("--- Discuss issue #"+q.number+" with "+agent+" (exit the agent CLI to return) ---\n"+(edit?"Edit mode: the agent can change files and commit. Ask it to update the pull request, then exit: the checks, the tests and the push start by themselves.":"Read-only: the agent cannot change files, commit or publish.")+"\nPreparing the checkout…\n");
  const child=spawn(runtimeCommand(agent),spec.discussionArgs.map(x=>fill(x,v)),{cwd:project,env:{...levelEnv(highestLevel(labels(q))),DISPATCH_DISCUSSION:edit?"edit":"read-only"},stdio:["inherit","pipe","pipe"]});
- const r={id:q.number+"-discussion-"+Date.now(),issue:q.number,agent:agent,kind:"discussion",bucket,started:Date.now(),pid:child.pid,child:child,status:"discussing",logfile:newLog(s.repo,q.number,"discussion",agent)};
+ const r={id:q.number+"-discussion-"+Date.now(),issue:q.number,agent:agent,kind:"discussion",model:workModelName(runtimeProvider(agent),v.model),bucket,started:Date.now(),pid:child.pid,child:child,status:"discussing",logfile:newLog(s.repo,q.number,"discussion",agent)};
  trackOutput(r);
  child.stdout.pipe(process.stdout,{end:false});child.stderr.pipe(process.stderr,{end:false});
  let finished=false;const finish=async(status,text,waitForAck=false)=>{
@@ -2327,6 +2334,7 @@ function key(k){
   draw();return;
  }
  if(s.containerDetails||s.errorViewer||s.errorLoading){
+  if(k==="m"&&s.containerDetails&&hasLocalModels(s.containerDetails.agent))return pickDefaultModel(s.containerDetails.agent);
   if(k==="r"&&s.errorViewer)return viewOutput(s.errorViewer.issue,s.errorViewer.runner);
   if(k==="\u001b"||k==="q"){s.containerDetails=null;s.errorViewer=null;s.errorLoading=false;s.detailScroll=0;draw();return;}
   return;
@@ -2440,7 +2448,7 @@ function duetActions(){
 export const useAnalysis=run=>{analysis=run;analystOut=null;for(const saved of [tried,missed,starting,reviewLimits])saved.clear();};
 export const useTypes=asking=>{askTypes=asking;typing=null;};
 export const useReviewPosts=posts=>{heldReviews=posts;};
-export {limitsOver,authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
+export {limitsOver,authNeeded,checkAuth,queuedWork,agentsWorking,workEnded,poll,loadPrs,duetActions,progress,postReview,linkedPrs,reviews,pullWork,reviewAgain,rowStatus,chooseAgent,choosing,choiceLine,s as dashboard,key,wheel,menuRows,footerLines,statusFor};
 if(interactive){
 requireMigrated();
 requireSettings();

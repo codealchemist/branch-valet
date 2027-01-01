@@ -13,8 +13,8 @@ const cut=(text,width)=>text.length<=width?text:text.slice(0,Math.max(0,width-1)
 
 // busy is the shared work of the PR consoles. A job without a number changes containers.
 export const pullJobs=busy=>[...busy].map(([key,job])=>({on:'pr',provider:job.provider??key,number:job.number,issues:job.issues||[],
-  role:job.role,step:job.step,phase:oneLine(job.phase)||job.role,started:job.started,...(job.worker?{container:job.worker}:{})}));
-export const issueJobs=(runners,stage=()=>'')=>runners.map(r=>({on:'issue',provider:r.agent.replace(/^agent:/,''),number:r.issue,
+  role:job.role,step:job.step,model:job.model,phase:oneLine(job.phase)||job.role,started:job.started,...(job.worker?{container:job.worker}:{})}));
+export const issueJobs=(runners,stage=()=>'')=>runners.map(r=>({on:'issue',provider:r.agent.replace(/^agent:/,''),number:r.issue,model:r.model,
   phase:r.status==='stopping'?'stopping':r.kind==='work'&&oneLine(stage(r.issue))||r.kind,started:r.started}));
 
 // Adds what the shared scheduler knows: the container of each job, the running release and

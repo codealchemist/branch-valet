@@ -218,8 +218,8 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     question(asked.label,asked);return true;
   }
   // A text over the lower pane, such as the details of the containers of an agent.
-  async function showText(title,read){
-    const reader=s.reader={title,text:'Loading…'};s.scroll=0;paint();
+  async function showText(title,read,actions=[]){
+    const reader=s.reader={title,actions,text:'Loading…'};s.scroll=0;paint();
     try{reader.text=await read();}catch(error){reader.text=one(error.message);}
     paint();
   }
@@ -230,7 +230,7 @@ export function createReleaseView({repo,app,header=()=>({jobs:[]}),jobs=()=>[],w
     return agents&&!s.reader&&!s.picker&&!s.menu?[...list,[{shortcut:'a',label:'Agents',run:openAgents}]]:list;
   }
   function options(){
-    if(s.reader)return [[{shortcut:'Esc',label:'Back',run(){s.reader=null;s.column=s.scroll=0;}}]];
+    if(s.reader)return [[...s.reader.actions,{shortcut:'Esc',label:'Back',run(){s.reader=null;s.column=s.scroll=0;}}]];
     if(s.menu?.ask)return [s.menu.items];
     if(s.menu?.rows){
       const [power,rest]=s.menu.rows().map(items=>items.map(({action,...item})=>({...item,run:action})));

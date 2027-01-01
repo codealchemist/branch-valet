@@ -45,15 +45,23 @@ test('Codex may call the live browser tools without a prompt nobody can answer',
 async function relayed(answer,inspect){
   const lease=randomUUID();
   const relay=spawn('python3',[tool,'--relay'],{env:{...process.env,DISPATCH_LEASE:lease},stdio:['pipe','pipe','inherit']});
+  const closed=once(relay,'close'),socket='/tmp/browser-'+lease+'.sock';
   try{
-    for(let i=0;i<100&&!existsSync('/tmp/browser-'+lease+'.sock');i++)await new Promise(resolve=>setTimeout(resolve,50));
+    for(let i=0;i<100&&!existsSync(socket);i++){
+      assert.equal(relay.exitCode,null,'relay exited before creating its socket');
+      assert.equal(relay.signalCode,null,'relay was signaled before creating its socket');
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.ok(existsSync(socket),'relay did not create its socket');
     const lines=createInterface({input:relay.stdout});
-    const request=once(lines,'line').then(([line])=>{relay.stdin.write(JSON.stringify(answer)+'\n');return JSON.parse(line);});
-    const reply=await exec('python3',[tool,'screenshot'],{env:{...process.env,DISPATCH_LEASE:lease}}).catch(error=>error);
-    assert.deepEqual(await request,['screenshot']);
+    let request;
+    lines.once('line',line=>{request=line;relay.stdin.write(JSON.stringify(answer)+'\n');});
+    const reply=await exec('python3',[tool,'screenshot'],{timeout:10000,env:{...process.env,DISPATCH_LEASE:lease}}).catch(error=>error);
+    assert.ok(request,reply.stderr||'relay received no request');
+    assert.deepEqual(JSON.parse(request),['screenshot']);
     inspect?.(reply.stdout.trim());
     return reply;
-  }finally{relay.stdin.end();await once(relay,'close');rmSync('/tmp/browser-'+lease+'.sock',{force:true});rmSync('/tmp/browser-shots/'+lease,{recursive:true,force:true});}
+  }finally{relay.stdin.end();await closed;rmSync(socket,{force:true});rmSync('/tmp/browser-shots/'+lease,{recursive:true,force:true});}
 }
 test('the relay saves screenshots, so the caller needs no writable directory',async()=>{
   assert.doesNotMatch(readFileSync(tool,'utf8'),/tempfile/);

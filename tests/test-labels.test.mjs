@@ -4,10 +4,9 @@ import fs from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {stripVTControlCharacters as plain} from 'node:util';
-import {setTimeout as wait} from 'node:timers/promises';
 import {fakePosts} from './fake-check.mjs';
 import {consolePart,describeAll,howTo} from '../src/bridge-state.mjs';
-import {dashboard as s,linkedPrs,poll,progress,pullWork} from '../src/dispatcher.mjs';
+import {dashboard as s,linkedPrs,loadPrs,poll,progress,pullWork} from '../src/dispatcher.mjs';
 import {pullContext} from '../src/issue-context.mjs';
 import {nextForIssue} from '../src/issue-prs.mjs';
 import {createConsole} from '../src/pr-console.mjs';
@@ -182,11 +181,17 @@ exec '${process.execPath}' "$@"
   process.env.PATH=dir+':'+path;
   Object.assign(s,{repo,sel:0,autoDispatch:true,paused:false,launching:false,approval:null,review:null,recovered:true,issues:[],cleanPrs:false});
   s.runners.clear();s.containerStates={};s.sessionIssues.clear();s.recoveryIssues.clear();linkedPrs().set([]);
-  const quiet=async()=>{for(let i=0;i<400&&(s.launching||s.autoScheduling||pullWork.busy.size);i++)await wait(25);await wait(100);};
+  const quiet=()=>t.waitFor(()=>assert.ok(!s.launching&&!s.autoScheduling&&!pullWork.busy.size,"Auto Send still has work in progress"),{interval:25,timeout:60000});
   t.after(async()=>{s.autoDispatch=false;await quiet();process.env.PATH=path;s.runners.clear();s.issues=[];s.containerStates={};linkedPrs().set([]);});
   const agents=()=>fs.readFileSync(join(dir,'log'),'utf8').split('\n').filter(line=>line.startsWith('agent '));
   return {write,read,agents,names:()=>read('pr').labels.map(item=>item.name),
-    async round(){const before=agents().length,on=s.autoDispatch;s.autoDispatch=false;await poll();await quiet();s.autoDispatch=on;await poll();await quiet();return agents().length-before;}};
+    async round(){
+      const before=agents().length,on=s.autoDispatch;
+      s.autoDispatch=false;
+      try{await poll();await loadPrs();}finally{s.autoDispatch=on;}
+      await poll();await loadPrs();await quiet();
+      return agents().length-before;
+    }};
 }
 
 test('Auto Send takes a report to the author once, and takes the label off GitHub',async t=>{

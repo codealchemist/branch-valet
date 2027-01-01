@@ -3,7 +3,7 @@
 // defaults of the command line tools, which change with their versions.
 import {accountModels,forAccount,validModel} from './account-models.mjs';
 import {EFFORTS,adapters,agentName,providers} from './agent-adapters.mjs';
-import {DEFAULTS,settings} from './settings.mjs';
+import {DEFAULTS,personal,settings} from './settings.mjs';
 
 export const LEVELS=['light','standard','deep'];
 
@@ -14,9 +14,9 @@ export function modelConfig(models){
   }
   return models;
 }
-const models=modelConfig(settings.models);
+modelConfig(settings.models);
 // Whether you or the repository wrote this model. The others come with the program.
-const own=(provider,level)=>models[level][provider].model!==adapters.get(provider).models[level].model;
+const own=(provider,level)=>Boolean(personal.settings.models?.[level]?.[provider]?.model)||settings.models[level][provider].model!==adapters.get(provider).models[level].model;
 const configured=settings.analyzer||{enabled:false};
 export const analyzer=configured.model?{...configured,...forAccount(configured.agent,configured,configured.model!==DEFAULTS.analyzer.model)}:configured;
 // The model that chooses, without its version, for texts such as "Opus reads the issue".
@@ -29,8 +29,8 @@ export const highestLevel=labels=>levelsOf(labels).at(-1);
 // {level, model, effort}. Work without a level is standard.
 export function turnModel(provider,level,selectedModel){
   if(!LEVELS.includes(level))level='standard';
-  if(adapters.get(provider)?.localModels&&validModel(selectedModel))return {level,...forAccount(provider,{...models[level][provider],model:selectedModel},true)};
-  const {model,effort}=forAccount(provider,models[level][provider],own(provider,level));
+  if(adapters.get(provider)?.localModels&&validModel(selectedModel))return {level,...forAccount(provider,{...settings.models[level][provider],model:selectedModel},true)};
+  const {model,effort}=forAccount(provider,settings.models[level][provider],own(provider,level));
   return {level,model,effort};
 }
 // The name that people know, such as Opus 5.6. Others stay as they are.
@@ -46,7 +46,7 @@ export const modelArgs=(provider,{model,effort})=>adapters.get(provider).model({
 export function modelLines(provider,now=Date.now()){
   const list=accountModels(provider,now),turns=LEVELS.map(level=>turnModel(provider,level)),notes=new Set();
   for(const level of LEVELS){
-    const wanted=models[level][provider],{insteadOf,unlisted,model,effort}=forAccount(provider,wanted,own(provider,level),list);
+    const wanted=settings.models[level][provider],{insteadOf,unlisted,model,effort}=forAccount(provider,wanted,own(provider,level),list);
     if(insteadOf)notes.add('Your account does not offer '+modelName(insteadOf)+', so '+modelName(model)+' takes its place.');
     else if(unlisted)notes.add(modelName(model)+' comes from your settings, and your account does not list it. Its work can fail.');
     else if(effort!==wanted.effort)notes.add(modelName(model)+' has no '+wanted.effort+' effort, so it works with '+effort+'.');
@@ -62,3 +62,6 @@ export const withModel=([tool,...args],provider,level,model)=>[tool,...modelArgs
 export const modelEnv=({model,effort})=>['-e','AGENT_MODEL='+model,'-e','AGENT_EFFORT='+effort];
 // For a program on this computer that starts the turn.
 export const levelEnv=level=>({...process.env,DISPATCH_LEVEL:level||''});
+
+// The label shown while a provider works, when its selected model matters.
+export const workModelName=(provider,level)=>adapters.get(provider)?.localModels?turnName(provider,level||'standard'):undefined;

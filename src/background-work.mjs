@@ -24,9 +24,9 @@ export function consoleJobs(repo){
       changed();
     },
     // Resolves to the end of the output, like rework() of pr-runtime.mjs.
-    async rework(provider,pr,{resumed,claimed,started}){
+    async rework(provider,pr,{resumed,claimed,started,model}){
       const {command,args}=resumed?{}:reworkCommand(provider,pr,{claimed});
-      const job=resumed||startJob({repo,on:'pr',number:pr.number,kind:'fix',provider,pr,claimed,logfile:newLog(repo,'pr'+pr.number,'fix',provider)+'.live'},{command,args},{env:reworkEnv(pr,claimed)});
+      const job=resumed||startJob({repo,on:'pr',number:pr.number,kind:'fix',provider,model,pr,claimed,logfile:newLog(repo,'pr'+pr.number,'fix',provider)+'.live'},{command,args},{env:reworkEnv(pr,claimed)});
       started(job);
       // Your test report goes back only when this process ended, not with the console.
       if(claimed&&!resumed){const record=testRecord(repo,pr.number);record.save({fix:{...record.read().fix,pid:job.pid}});}

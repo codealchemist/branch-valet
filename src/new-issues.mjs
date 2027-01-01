@@ -4,8 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {adapters} from './agent-adapters.mjs';
-import {validModel,readModels} from './account-models.mjs';
+import {listLocalModels} from './local-models.mjs';
 import {turnModel} from './agent-models.mjs';
 import {draftAgent} from './draft-agent.mjs';
 import {textPrivacy} from './git-transport.mjs';
@@ -49,13 +48,7 @@ export function newIssues({repo,project,paint,inTerminal,created,announce}){
   const agent=draftAgent(repo);
   return createNewIssuesView({repo,sources:draftSources(repo),providers:Object.keys(settings.agentCommands||{}).map(id=>id.replace(/^agent:/,'')).filter(usesAgent),paint,editText,created,announce,
     defaultModel:provider=>turnModel(provider).model,
-    async listLocalModels(provider){
-      try{
-        return (await adapters.get(provider).localModels(exec)).filter(validModel);
-      }catch{
-        return (await readModels(provider)).models.map(item=>item.id);
-      }
-    },
+    listLocalModels,
     files:query=>findFiles(project,query),inspect,
     agent:{...agent,discuss:(...args)=>inTerminal(()=>agent.discuss(...args))},
     issues:async()=>JSON.parse(await gh(['issue','list','-R',repo,'--state','all','--limit','200','--json','number,title,state'])),

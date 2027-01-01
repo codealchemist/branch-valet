@@ -91,3 +91,34 @@ test('the command of Grok reads a new list, and puts the old one back without an
   fake('[ ! -f ~/.grok/models_cache.json ] || exit 1\necho \'{"models":{"grok-9":{"info":{"id":"grok-9","name":"Grok 9"}}}}\' > ~/.grok/models_cache.json\necho "Default model: grok-9"');
   assert.deepEqual(adapters.get('grok').listModels.read(JSON.parse(run())),[{id:'grok-9',name:'Grok 9',usual:true,efforts:[]}]);
 });
+
+test('the local model picker saves only the personal standard model and applies it to the next turn',async t=>{
+  folder(t);
+  const {chooseStandardModel}=await import('../src/local-models.mjs');
+  const {personalFile,readPersonal}=await import('../src/settings.mjs');
+  writeFileSync(personalFile(),JSON.stringify({updates:{checkHours:12},models:{standard:{ollama:{effort:'low'}}}}));
+  const pick=async keys=>{
+    const input=new PassThrough();input.setRawMode=raw=>{input.isRaw=raw;};input.pause();
+    const output=new PassThrough();output.columns=80;
+    const result=chooseStandardModel('ollama',{input,output,list:async()=>['first:3b','second:7b']});
+    await new Promise(resolve=>setImmediate(resolve));
+    for(const key of keys)input.write(key);
+    try{return await result;}finally{
+      assert.equal(input.isRaw,false);
+      assert.equal(input.isPaused(),true);
+      assert.equal(output.listenerCount('resize'),0);
+    }
+  };
+  const light=turnModel('ollama','light');
+  await pick('\x1b[B\r');
+  assert.equal(await pick('2\x1b'),'Selection cancelled.');
+  const own=readPersonal();
+  assert.equal(own.updates.checkHours,12);
+  assert.deepEqual(own.settings.models.standard.ollama,{model:'second:7b',effort:'low'});
+  assert.deepEqual(turnModel('ollama'),{level:'standard',model:'second:7b',effort:'low'});
+  assert.deepEqual(turnModel('ollama','light'),light);
+  await pick('1\r');
+  assert.equal(turnModel('ollama').model,'first:3b');
+  writeFileSync(personalFile(),'{');
+  await assert.rejects(pick('2\r'));
+});

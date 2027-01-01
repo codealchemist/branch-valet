@@ -265,18 +265,36 @@ test('a usage limit of Claude does not hold up the issues of Codex',async t=>{
   assert.equal(asked,1);assert.equal(run.started().length,1);
 });
 
+// Hold the analyzer while the test changes the issue or requests work.
+function heldAnalysis(){
+  const entered=Promise.withResolvers(),answer=Promise.withResolvers();
+  return {
+    run(){entered.resolve();return answer.promise;},
+    async during(choice,check){
+      try{
+        const started=await Promise.race([entered.promise.then(()=>true),Promise.resolve(choice).then(()=>false)]);
+        assert.ok(started,'Routing ended before analysis started: '+s.msg);
+        await check();
+      }finally{
+        answer.resolve(found);
+        await choice;
+      }
+    }
+  };
+}
+
 test('a change during the analysis wins, and with Auto Send off it runs only on request',async t=>{
-  let release,asked=0;
-  const run=setup(t,[[7,ready]],async()=>{asked++;await new Promise(resolve=>{release=resolve;});return found;});
+  const analysis=heldAnalysis();let asked=0;
+  const run=setup(t,[[7,ready]],()=>{asked++;return analysis.run();});
   s.autoDispatch=false;await run.round();
   assert.equal(asked,0);
   assert.ok(duetActions().some(item=>item.name==='choose-agent'&&item.number===7&&!item.button));
   const button=menuRows().flat().find(item=>item.shortcut==='i');assert.equal(button.label,'Let Opus choose');
-  const done=button.action();
-  for(let i=0;i<200&&!release;i++)await wait(25);
-  assert.equal(rowStatus(s.issues[0],{}).short,'Routing');
-  const file=join(run.dir,'issue-7'),issue=JSON.parse(fs.readFileSync(file,'utf8'));fs.writeFileSync(file,JSON.stringify({...issue,labels:[]}));
-  release();await done;
+  await analysis.during(button.action(),()=>{
+    assert.equal(rowStatus(s.issues[0],{}).short,'Routing');
+    const file=join(run.dir,'issue-7'),issue=JSON.parse(fs.readFileSync(file,'utf8'));
+    fs.writeFileSync(file,JSON.stringify({...issue,labels:[]}));
+  });
   assert.deepEqual(run.labels(7),[]);assert.match(s.msg,/changed during the analysis/);assert.deepEqual(run.records(),{});
 });
 
@@ -325,14 +343,15 @@ test('a manual start never waits for an analysis that fails',async t=>{
 });
 
 test('a start by hand while Opus is at its limit goes on, and one during an analysis waits for it',async t=>{
-  let release,limit=true;
-  const run=setup(t,[[7,ready,codex],[8,ready,codex]],async()=>{if(limit)throw Object.assign(Error('limit'),{limit:{provider:'claude',resetsAt:Date.now()-600000}});await new Promise(resolve=>{release=resolve;});return found;});
+  const analysis=heldAnalysis();let limit=true;
+  const run=setup(t,[[7,ready,codex],[8,ready,codex]],async()=>{if(limit)throw Object.assign(Error('limit'),{limit:{provider:'claude',resetsAt:Date.now()-600000}});return analysis.run();});
   s.autoDispatch=false;await run.round();
   await press(run,7);assert.deepEqual(levels(run),['standard']);assert.match(run.records()[7].starts[0].why,/usage limit/);
-  limit=false;s.sel=1;const chosen=chooseAgent(s.issues[1]);
-  for(let i=0;i<200&&!release;i++)await wait(25);
-  await key('w');await key('w');assert.match(s.msg,/starts after it/);assert.equal(run.started().length,1);
-  release();await chosen;await run.quiet();
+  limit=false;s.sel=1;
+  await analysis.during(chooseAgent(s.issues[1]),async()=>{
+    await key('w');await key('w');assert.match(s.msg,/starts after it/);assert.equal(run.started().length,1);
+  });
+  await run.quiet();
   assert.deepEqual(levels(run),['standard','light']);
 });
 
