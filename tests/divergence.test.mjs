@@ -231,7 +231,8 @@ test('a paused divergence has its own message',()=>{
 
 test('unsaved, stashed or unpublished work keeps a checkout',async t=>{
   const {dir,git,shared,ours,theirs}=await diverged(t);
-  const kept=async(...shas)=>(await exec('sh',['-c',unpublishedCheck,'check',dir,...(shas.length?shas:[theirs])])).stdout.trim()==='keep';
+  const check=join(dir,'..','unpublished-check.sh');writeFileSync(check,unpublishedCheck);
+  const kept=async(...shas)=>(await exec('sh',[check,dir,...(shas.length?shas:[theirs])])).stdout.trim()==='keep';
   assert.equal(await kept(),true,'a commit only in the checkout');
   assert.equal(await kept(ours),false,'the PR contains it');
   assert.equal(await kept('f'.repeat(40),ours),false,'the PR contains it, but its newest commit was never fetched');
