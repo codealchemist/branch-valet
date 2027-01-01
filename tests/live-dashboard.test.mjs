@@ -15,6 +15,8 @@ import {takeReadings} from '../src/system-failure.mjs';
 import {workflow} from '../src/workflow.mjs';
 
 const repo='o/game',MINUTE=60000,iso=at=>new Date(at).toISOString();
+const segmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+const offsetAtCells=(text,width)=>{let cells=0,offset=0;for(const {segment} of segmenter.segment(text)){if(cells>=width)break;cells+=stringWidth(segment);offset+=segment.length;}return offset;};
 // Noon, so that "today" never depends on when the tests run.
 const now=new Date().setHours(12,0,0,0);
 function state(t){
@@ -159,7 +161,7 @@ test('no text leaves its box, whatever the titles say',()=>{
     for(const line of found)assert.equal(stringWidth(line),width,line);
     for(const line of boxes){
       // Cut by cells at the place where the second box starts.
-      let cellsSeen=0,at=0;for(const char of line){if(cellsSeen>=left)break;cellsSeen+=stringWidth(char);at+=char.length;}
+      const at=offsetAtCells(line,left);
       assert.match(line.slice(0,at),/[╮│╯]$/,line);assert.match(line.slice(at),/^ [╭│╰].*[╮│╯]$/,line);
     }
   }
@@ -176,7 +178,7 @@ test('a narrower terminal has the system and the usage side by side, under what 
       if(!line.trim())return;
       assert.match(line,/^[╭│╰].*[╮│╯]$/,place);
       if(i+2<=start||i+2>=end)return;
-      let seen=0,at=0;for(const char of line){if(seen>=split)break;seen+=stringWidth(char);at+=char.length;}
+      const at=offsetAtCells(line,split);
       assert.match(line.slice(0,at),/│$/,place);assert.match(line.slice(at),/^ │/,place);
     });
   }

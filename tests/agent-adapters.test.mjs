@@ -66,8 +66,9 @@ test('Ollama stays on this computer, and a review cannot edit files',()=>{
   assert.match(read(folder+'bin/ollama'),/forward\.mjs/);
   const forward=read(folder+'forward.mjs');
   assert.match(forward,/127\.0\.0\.1/);
-  assert.match(forward,/\/api\/tags/);
-  assert.match(forward,/\/v1\//);
+  const routes=read(folder+'forward-routes.mjs');
+  assert.match(routes,/GET \/api\/tags/);
+  assert.match(routes,/\/v1\//);
   assert.doesNotMatch(read(folder+'etc/settings.json'),/httpProxy/);
 });
 

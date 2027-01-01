@@ -11,9 +11,10 @@ import {finish,hold} from './docker-cleanup.mjs';
 import {onlyProxy,proxyArgs} from './live-proxy.mjs';
 import {gitTransport} from './git-transport.mjs';
 import {INSTALL_SECONDS,install as manifestCheck,npmCi} from '../tools/agent-sandbox/bin/npm-install.mjs';
+import {projectFiles} from '../tools/live-test/project-files.mjs';
 import {execFile,fork,spawn} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
-import {lstat,mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -36,18 +37,9 @@ async function pipe(from,to){
   target.stdin.on('error',()=>{});source.stdout.pipe(target.stdin);
   await Promise.all([closed(source),closed(target)]);
 }
-function secrets(path){
-  const parts=path.split('/'),name=parts.at(-1);
-  return parts.some(part=>['.git','.branch-valet','.claude','.codex','.aws','.ssh','.kube','.docker','.config','.direnv','node_modules'].includes(part))||
-    /^\.env(?:\.|$)/i.test(name)||['.envrc','.npmrc','.pypirc','.netrc'].includes(name.toLowerCase())||
-    /^(?:credentials?|secrets?)(?:\.(?:json|ya?ml|toml|txt))?$/i.test(name)||
-    /(?:credentials?|secrets?)\.(?:json|ya?ml|toml|txt)$/i.test(name)||/\.(?:pem|key|p12|pfx)$/i.test(name);
-}
 async function copyLocalProject(folder,app){
   const {stdout}=await exec('git',['-C',folder,'ls-files','--cached','--others','--exclude-standard','-z'],{timeout:30000,maxBuffer:64<<20});
-  const files=[];
-  for(const path of stdout.split('\0').filter(path=>path&&!secrets(path)))
-    try{const info=await lstat(join(folder,path));if(info.isFile()||info.isSymbolicLink())files.push(path);}catch(error){if(error.code!=='ENOENT')throw error;}
+  const files=await projectFiles(folder,stdout.split('\0').filter(Boolean));
   const source=spawn('tar',['-cf','-','-C',folder,'--null','-T','-'],{stdio:['pipe','pipe','ignore']});
   const target=spawn('docker',['exec','-i','-w','/tmp/app',app,'tar','--no-same-owner','-xf','-'],{stdio:['pipe','ignore','ignore']});
   source.stdin.on('error',()=>{});target.stdin.on('error',()=>{});
