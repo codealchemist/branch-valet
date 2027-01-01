@@ -1,6 +1,7 @@
 // What a story of BMAD 7 still needs from a person. It has to be settled before the story has
 // an issue, because after that an agent builds it. It only works with text. See docs/bmad.md.
 const oneLine=text=>text.replace(/\s+/g,' ').trim();
+import {stripHtmlComments} from './html-text.mjs';
 const STEP=/^([ \t]*)(?:[-*][ \t]+)?\**Person['’]s step(?:[ \t]*\((before|after)(?: the build)?\))?:?\**:?[ \t]+(.+)$/i;
 const PLANNED=/^[ \t]*(?:[-*][ \t]+)?\**Decision\b.*\bplan[ -]checkpoint\b/im;
 // Sentences that ask for an approval first, without saying so in a line of their own.
@@ -10,7 +11,7 @@ const ASKS=/\b(?:approv\w+|sign(?:s|ed)?[ -]off|confirms?)\b[^.]*\b(?:before|unt
 // {before, after, unsaid, asks}: lists of texts. unsaid are steps that do not say when. The
 // lines below a step that are further in belong to it, such as the list of what to approve.
 export function personSteps({body,planCheck,doneCheck,question}){
-  const out={before:[],after:[],unsaid:[],asks:[]},lines=String(body||'').replace(/<!--[\s\S]*?-->/g,'').split('\n');
+  const out={before:[],after:[],unsaid:[],asks:[]},lines=stripHtmlComments(body).split('\n');
   let code=false;
   for(let i=0;i<lines.length;i++){
     if(/^[ \t]*(?:```|~~~)/.test(lines[i]))code=!code;

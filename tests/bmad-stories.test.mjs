@@ -155,6 +155,11 @@ test('a story notifies nobody, and hidden comments do not reach the issue',()=>{
   assert.equal(body.match(/branch-valet:story/g).length,1);
 });
 
+test('story status removes multiline and unfinished HTML comments',()=>{
+  assert.equal(parseStory('# Story 2.1: T\nStatus: ready <!-- hidden --> done','2-1-t.md').status,'ready done');
+  assert.equal(parseStory('# Story 2.1: T\nStatus: ready <!-- unfinished','2-1-t.md').status,'ready');
+});
+
 test('the files are found without a setting, and the setting wins',()=>{
   const paths=['.claude/skills/gds-create-story/SKILL.md','docs/gdd/epics.md','docs/archive-v6/epics.md','out/sprint-status.yaml','out/2-1-a.md','out/old/2-1-a.md','node_modules/x/epics.md'];
   assert.deepEqual(findPlan(paths),{installed:true,tree:false,epics:['docs/gdd/epics.md'],stories:'out',files:['out/2-1-a.md'],sprint:'out/sprint-status.yaml'});

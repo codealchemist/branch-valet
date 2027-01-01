@@ -4,6 +4,7 @@
 // with text: stories.mjs reads it from GitHub. See docs/bmad.md.
 import {posix} from 'node:path';
 import {storyChange} from './change-types.mjs';
+import {stripHtmlComments} from './html-text.mjs';
 
 export const METHODS=['bmad','none'];
 // Agents get the first 40,000 characters of an issue, title included.
@@ -68,7 +69,7 @@ export function parseStory(source,name){
   for(const [start,end] of cuts.sort((a,b)=>a[0]-b[0])){if(start>at)body+=text.slice(at,start);at=Math.max(at,end);}
   body+=text.slice(at);
   const title=first?.text.replace(new RegExp('^Story '+NUMBER+'\\s*[:.–—-]\\s*','i'),'')||name.replace(/^\d+-\d+[a-z]?-|\.md$/gi,'').replaceAll('-',' ');
-  return {number,epic:number.split('.')[0],title,status:oneLine(said.replace(/<!--.*?-->|[*`]/g,'')).toLowerCase(),body:body.trim(),...storyChange(change?.[1],release?.[1])};
+  return {number,epic:number.split('.')[0],title,status:oneLine(stripHtmlComments(said).replace(/[*`]/g,'')).toLowerCase(),body:body.trim(),...storyChange(change?.[1],release?.[1])};
 }
 
 // {'2.1': 'ready-for-dev'} from development_status in sprint-status.yaml.
