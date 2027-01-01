@@ -2,19 +2,19 @@
 // so Pi talks to this address, which is not sent through the proxy. Only the list of
 // models and the /v1/ API go on, through the proxy, to Ollama.
 import {createServer} from 'node:http';
+import {forwardTarget} from './forward-routes.mjs';
 
-const host='127.0.0.1',port=11434,upstream='http://host.docker.internal:11434';
-const allowed=(method,path)=>(method==='GET'&&path==='/api/tags')||((method==='GET'||method==='POST')&&path.startsWith('/v1/'));
+const host='127.0.0.1',port=11434;
 
 const server=createServer(async(req,res)=>{
-  const url=new URL(req.url||'/',`http://${host}:${port}`);
-  if(!allowed(req.method,url.pathname)){res.writeHead(403,{'content-type':'text/plain'});res.end('This path is not allowed.');return;}
+  const target=forwardTarget(req.method,req.url||'/');
+  if(!target){res.writeHead(403,{'content-type':'text/plain'});res.end('This path is not allowed.');return;}
   const chunks=[];
   for await(const chunk of req)chunks.push(chunk);
   const stop=new AbortController();
   req.on('close',()=>stop.abort());
   try{
-    const answer=await fetch(upstream+url.pathname+url.search,{
+    const answer=await fetch(target,{
       method:req.method,
       headers:{'content-type':req.headers['content-type']||'application/json',authorization:req.headers.authorization||'Bearer ollama'},
       body:req.method==='GET'||req.method==='HEAD'?undefined:Buffer.concat(chunks),
