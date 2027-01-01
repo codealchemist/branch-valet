@@ -9,6 +9,7 @@ export const COMMANDS=[
   {name:'setup',project:'optional',about:'Check what is installed, choose agents and sign in'},
   {name:'release',project:true,script:'release.mjs',usage:'release [options]',about:'Prepare or finish a release'},
   {name:'release-check',project:true,script:'install-check.mjs',about:'Add the release check to this project on GitHub'},
+  {name:'live-test',project:true,script:'live-test-cli.mjs',about:'Run this project in a disposable Docker app container and browser'},
   {name:'plan',project:'optional',script:'plan-guide.mjs',about:'Plan a new project with BMAD, step by step'},
   {name:'stories',project:true,script:'stories.mjs',usage:'stories [number] [--pr N]',about:'Show the BMAD stories, and the GitHub issue of one'},
   {name:'labels',project:true,script:'label-switch.mjs',about:'Move the open issues to the labels of BMAD 7, after you confirm'},

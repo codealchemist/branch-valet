@@ -12,11 +12,11 @@ import {openFor} from '../src/open-consoles.mjs';
 
 const down='\x1b[B',up='\x1b[A';
 test('the menu starts on the Issues console, and only Enter or a letter opens',()=>{
-  assert.deepEqual(TOOLS.map(tool=>tool.name),['Issues console','Dashboard','Duet connector','Release check','Setup']);
+  assert.deepEqual(TOOLS.map(tool=>tool.name),['Issues console','Dashboard','Duet connector','Release check','Docker test','Setup']);
   for(const {script} of TOOLS.filter(tool=>!tool.setup))assert.ok(existsSync(fileURLToPath(new URL('../src/'+script,import.meta.url))));
   assert.deepEqual(press('\r',0,'o/game'),{selected:0,open:true});
   assert.equal(press(down,0,'o/game').selected,1);assert.ok(!press(down,0,'o/game').open);
-  assert.equal(press(up,0,'o/game').selected,4);assert.equal(press(down,4,'o/game').selected,0);
+  assert.equal(press(up,0,'o/game').selected,5);assert.equal(press(down,5,'o/game').selected,0);
   assert.deepEqual(press('D',0,'o/game'),{selected:1,open:true});assert.deepEqual(press('c',0,'o/game'),{selected:2,open:true});
   assert.ok(!press('x',0,'o/game').open);
   assert.equal(press('q',1).quit,true);assert.equal(press('\x03',1).quit,true);
@@ -24,9 +24,9 @@ test('the menu starts on the Issues console, and only Enter or a letter opens',(
 
 test('without a repository, what works on one is unavailable',()=>{
   assert.equal(press('i',1,undefined).open,false);assert.equal(press('\r',0,undefined).open,false);assert.equal(press('d',0,undefined).open,true);
-  assert.deepEqual(TOOLS.map(tool=>usable(tool)),[false,true,true,false,true]);assert.equal(press('s',0,'').open,true);
+  assert.deepEqual(TOOLS.map(tool=>usable(tool)),[false,true,true,false,false,true]);assert.equal(press('s',0,'').open,true);
   assert.match(menuLines({selected:1,problem:'~/x is not inside a Git repository.'}).join('\n'),/Issues console .* · needs a GitHub repository[\s\S]*~\/x is not inside a Git repository/);
-  assert.deepEqual(TOOLS.map(tool=>Boolean(tool.project)),[true,false,false,true,false]);
+  assert.deepEqual(TOOLS.map(tool=>Boolean(tool.project)),[true,false,false,true,true,false]);
 });
 
 test('the detail follows the selection, and gives way in a small terminal',()=>{
@@ -67,7 +67,7 @@ test('the menu names the agents that you chose, also after Setup changes them',t
 });
 
 test('each needs a terminal',()=>{
-  for(const script of ['cli.mjs','live-dashboard.mjs','install-check.mjs']){
+  for(const script of ['cli.mjs','live-dashboard.mjs','install-check.mjs','install-live-test.mjs','live-test-cli.mjs']){
     const {status,stderr}=spawnSync(process.execPath,[fileURLToPath(new URL('../src/'+script,import.meta.url))],{encoding:'utf8'});
     assert.equal(status,2);assert.match(stderr,/Interactive terminal required/);
   }
