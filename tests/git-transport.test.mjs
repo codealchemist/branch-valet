@@ -274,7 +274,7 @@ test('a value that no rule finds again hides its whole line',()=>{
 });
 test('a name is masked wherever the diff has it',()=>{
   const text='by Ana Lopez\nAna  Lopez wrote it';
-  assert.doesNotMatch(maskDiff('@@ -0,0 +1,2 @@\n+'+text.replace('\n','\n+'),{text,people:['Ana Lopez'],hidden:[valueHash('Ana Lopez')]}),/Lopez/);
+  assert.doesNotMatch(maskDiff('@@ -0,0 +1,2 @@\n+'+text.replaceAll('\n','\n+'),{text,people:['Ana Lopez'],hidden:[valueHash('Ana Lopez')]}),/Lopez/);
 });
 
 test('a push is measured with every commit, and one over the limit never leaves the computer',async t=>{
