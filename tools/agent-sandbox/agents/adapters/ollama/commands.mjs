@@ -17,6 +17,10 @@ export default {
   report:liveOn=>['ollama',...(liveOn?live:reading),'--print'],
   finalMessage:raw=>raw,
   errorMessage:output=>output.trim().split('\n').filter(Boolean).at(-1)||'',
+  async localModels(exec){
+    const {stdout}=await exec('ollama',['list'],{timeout:5000});
+    return stdout.trim().split('\n').slice(1).map(line=>line.trim().split(/\s+/)[0]).filter(id=>!id.endsWith(':cloud'));
+  },
   listModels:{
     command:['sh','/opt/agent-guides/adapters/ollama/list-models.sh'],
     read:({models})=>models

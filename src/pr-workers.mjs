@@ -19,7 +19,7 @@ const limits=['--rm','--pull=never','--read-only','--cap-drop','ALL','--security
   '--memory','3g','--pids-limit','256','--cpus','3'];
 const volume=name=>'type=volume,source='+name+',target=/home/agent';
 
-export function providerArgs(provider,live=false,level) {
+export function providerArgs(provider,live=false,level,model) {
   const cmd=adapters.get(provider).report(live);
   const session=`
 set -eu
@@ -29,7 +29,7 @@ cd "$dir"
 if command -v agent-usage >/dev/null 2>&1; then set -- agent-usage "$@"; fi
 timeout -k 5 600 "$@"
 `;
-  return ['exec','-i','--workdir','/tmp',container(provider),'sh','-c',session,'pr-session',...withModel(cmd,provider,level)];
+  return ['exec','-i','--workdir','/tmp',container(provider),'sh','-c',session,'pr-session',...withModel(cmd,provider,level,model)];
 }
 
 export async function docker(args,input='',timeout=620000) {
@@ -107,10 +107,10 @@ export async function analyze(provider,pr,role,diff,logs='',discussion,onStage=(
 }
 
 // One-shot question to a provider with no tools, used for security analysis.
-export async function consult(provider,prompt,label,{kind='agent',level,...options}={}){
+export async function consult(provider,prompt,label,{kind='agent',level,model,...options}={}){
   if(Buffer.byteLength(prompt)>350000)throw Error('Analysis input exceeds 350 KB.');
   const report=await resources.run(kind,{container:container(provider),label,work:kind==='draft'?'draft':'security',...(kind==='agent'?{bucket:'review'}:{}),...options},
-    job=>docker(agentExec(providerArgs(provider,false,level),job.id),prompt));
+    job=>docker(agentExec(providerArgs(provider,false,level,model),job.id),prompt));
   if(!report.trim())throw Error('Provider returned an empty report.');
   return clean(report.trim());
 }

@@ -1,7 +1,7 @@
 // Which model and effort each agent turn uses. The level comes from the model: label
 // of the issue, and the values from the settings. Nothing is left to the
 // defaults of the command line tools, which change with their versions.
-import {accountModels,forAccount} from './account-models.mjs';
+import {accountModels,forAccount,validModel} from './account-models.mjs';
 import {EFFORTS,adapters,agentName,providers} from './agent-adapters.mjs';
 import {DEFAULTS,settings} from './settings.mjs';
 
@@ -27,8 +27,9 @@ export const levelsOf=labels=>LEVELS.filter(level=>labels.includes('model:'+leve
 export const highestLevel=labels=>levelsOf(labels).at(-1);
 
 // {level, model, effort}. Work without a level is standard.
-export function turnModel(provider,level){
+export function turnModel(provider,level,selectedModel){
   if(!LEVELS.includes(level))level='standard';
+  if(adapters.get(provider)?.localModels&&validModel(selectedModel))return {level,...forAccount(provider,{...models[level][provider],model:selectedModel},true)};
   const {model,effort}=forAccount(provider,models[level][provider],own(provider,level));
   return {level,model,effort};
 }
@@ -56,7 +57,7 @@ export function modelLines(provider,now=Date.now()){
 // The models of an agent, each once, such as "Sonnet 5.6, Opus 5.6".
 export const modelNames=provider=>[...new Set(LEVELS.map(level=>modelName(turnModel(provider,level).model)))].join(', ');
 // The tools take these options right after their name.
-export const withModel=([tool,...args],provider,level)=>[tool,...modelArgs(provider,turnModel(provider,level)),...args];
+export const withModel=([tool,...args],provider,level,model)=>[tool,...modelArgs(provider,turnModel(provider,level,model)),...args];
 // For agent-entrypoint.sh in the container.
 export const modelEnv=({model,effort})=>['-e','AGENT_MODEL='+model,'-e','AGENT_EFFORT='+effort];
 // For a program on this computer that starts the turn.

@@ -77,6 +77,10 @@ A repository counts as BMAD 7 when its default branch has the developer agent (`
 
 In a BMAD 7 project, a story gets its issue only when everything that you must decide, approve or do before the build is settled. After that nobody asks you for it. Until then it shows "Decide first", with the open point in full.
 
+In **Stories**, highlight **Decide first**, press **d**, and choose an enabled discussion agent. Claude, Codex, Grok and Ollama use the same BMAD product owner workflow. Discuss the open points and have the agent record the agreed decisions in the selected story. Exit the session to bring its changes into your local checkout. If the patch cannot be applied, the console shows where it was saved.
+
+Review and merge the story changes, then press **r** in Stories. When the story is ready, press **p** to preview its GitHub issue and **y** to create it. The ticket store, dependency and privacy rules above still apply.
+
 BranchValet reads these lines in the story:
 
 | Line | Meaning |
@@ -95,7 +99,7 @@ What you approve goes in the line itself or in a list below it, not only as the 
 ```
 
 - **The checkpoints of `tickets.toml` count too.** With `plan_checkpoint = true`, the story waits for a line such as `Decision: 2026-12-30, plan checkpoint approved`. `done_checkpoint = true` is for you after the build.
-- **You answer while you plan**, for example in Claude Duet with Sofia (`bmad-agent-po`), and the answers go into the pull request with the story. If something is still open later, [BranchValet hands each point to Duet](duet-connection.md#what-a-story-needs-from-you), to settle it with you there. BranchValet does not change the story.
+- **You answer while you plan**, for example in Claude Duet with Sofia (`bmad-agent-po`), and the answers go into the pull request with the story. If something is still open later, [BranchValet hands each point to Duet](duet-connection.md#what-a-story-needs-from-you), to settle it with you there. The Stories discussion can also update the local story file.
 - **Nobody has to remember it.** Creating issues always goes through this check, from the console and from Duet. It is plain code that reads these lines and flags, without an agent.
 - **It is checked again when the work starts.** An agent does not start on a story with an open `before` step or question, also when its issue was created in another way.
 - **A story with `hitl: true` must say what for.** If nothing is left for you, set `hitl: false`, and it starts like any other.

@@ -49,9 +49,9 @@
   },
   "dependencies": {
     "htm": "^3.1.1",
-    "marked": "^17.0.6",
+    "marked": "^18.4.4",
     "preact": "^11.3.0",
     "string-width": "^9.0.0",
-    "wrap-ansi": "^9.0.2"
+    "wrap-ansi": "^11.0.0"
   }
 }

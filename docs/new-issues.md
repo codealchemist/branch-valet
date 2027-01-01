@@ -57,6 +57,10 @@ The Issues console lists up to 100 open issues and polls every minute by default
 
 Turn a rough idea, a todo list or meeting notes into GitHub issues, one reviewed draft at a time. In the Issues console, press **n**. **Esc** returns to the issue list. Agents keep drafting while you are there, and the **New issues** button shows what is going on: drafting, failed, to decide, to create and to draft. It also counts what you saved before a restart. A message in the issue list tells you when an agent finishes or fails, and the result is still there when you press **n** again.
 
+With Ollama selected, press **m** in the New issues list to choose an installed local model. Use **←/→** and **Enter**, or press the number beside a model. BranchValet remembers your choice for this repository and uses it for new drafting sessions, note imports and Ollama discussions. Choose **0** to follow the configured standard model again.
+
+If drafting fails, select the **! problem** row. Its preview shows the error and the last 12,000 characters of each available output stream, including a model response that could not be parsed. Use **PgDn/PgUp** to scroll. The diagnostic is saved with the draft until a retry replaces it.
+
 ### Add ideas
 
 - **n Write one.** Type or paste the idea. **Enter** lets the agent draft it, **Tab** only adds it to the list.

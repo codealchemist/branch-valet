@@ -179,3 +179,20 @@ test('the console shows the stories only when the project plans with BMAD',async
   await s.review.app.key('\x1b');assert.match(plain(s.review.app.render(140,40)),/‹\[4\] Stories/);
   await s.review.app.key('\x1b');assert.equal(s.review,null);
 });
+
+test('Decide first opens the selected story with the chosen discussion agent',async()=>{
+  const {app}=world(),calls=[];
+  await app.refresh();
+  const row=app.rows()[0];
+  Object.assign(row,{state:'decide',can:false,open:'Choose the assets.'});
+  const view=createStoriesView({repo:'o/r',app,agents:()=>['claude','ollama'],
+    discuss:async(...args)=>{calls.push(args);return 'Updated the story.';}});
+  view.key('d');
+  assert.match(plain(view.render(120,40)),/Choose an agent to decide story 2.1/);
+  view.key('\x1b');
+  assert.deepEqual(calls,[]);
+  view.key('d');
+  await view.key('2');
+  assert.deepEqual(calls,[['ollama',row,app.s.commit]]);
+  assert.equal(view.s.message,'Updated the story.');
+});
