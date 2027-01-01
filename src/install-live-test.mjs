@@ -4,6 +4,8 @@ import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
+import wrapAnsi from 'wrap-ansi';
+import {color,fitWidth} from './dashboard.mjs';
 
 const SCRIPT='.branch-valet/run-in-docker.sh';
 const cli=fileURLToPath(new URL('./cli.mjs',import.meta.url));
@@ -32,22 +34,54 @@ export async function install(folder,fs={mkdir,readFile,writeFile}){
   return {target,already:false};
 }
 
+export function createRunnerInstaller({folder,write=install,paint=()=>{},quit=()=>{}}){
+  const state={stage:'plan',selected:0,message:''};
+  const options=()=>state.stage==='plan'?['Install the Docker runner','Back to the menu']:
+    state.stage==='error'?['Try again','Back to the menu']:['Back to the menu'];
+  async function run(){
+    state.stage='working';state.message='Installing the launcher…';paint();
+    try{
+      const result=await write(folder);
+      state.stage='done';state.message=(result.already?'Already installed: ':'Installed: ')+SCRIPT+'\nRun it with .branch-valet/run-in-docker.sh';
+    }catch(error){state.stage='error';state.message=error.message;}
+    state.selected=0;paint();
+  }
+  function key(k){
+    if(k==='\x03')return quit(true);
+    if(state.stage==='working')return;
+    if(k==='q'||k==='\x1b')return quit();
+    const list=options(),step={'\x1b[A':-1,k:-1,'\x1b[B':1,j:1}[k];
+    if(step){state.selected=(state.selected+step+list.length)%list.length;paint();return;}
+    if(k!=='\r'&&k!=='\n')return;
+    if(state.stage==='plan'||state.stage==='error')return state.selected===0?run():quit();
+    quit();
+  }
+  function lines(width=80){
+    const wrap=text=>wrapAnsi(text,Math.max(20,width-2),{hard:true}).split('\n');
+    const row=(text,on)=>on?color(fitWidth('> '+text,width),'30;103'):fitWidth('  '+text,width);
+    const out=[color(fitWidth('BranchValet · Docker runner',width),'1;36'),''];
+    if(state.stage==='working')out.push(...wrap(state.message));
+    else{
+      out.push(...wrap('This installs '+SCRIPT+' into '+folder+'. The launcher runs the app in a disposable Docker container and opens a fresh browser profile.'),'',
+        ...wrap('Git-ignored files and common secret files are left out. Dependency install scripts are disabled; the temporary dependency proxy only allows the public npm registry. The app container has no internet access or host mounts.'),'',
+        ...wrap('The browser still runs on this computer. Its profile and proxy reduce exposure, but it is not a separate OS sandbox.'),'',
+        ...(state.message?wrap(state.message):[]),'',...options().map((item,i)=>row(item,i===state.selected)),'',
+        fitWidth('↑/↓ move   Enter choose   q back',width));
+    }
+    return out;
+  }
+  return {key,lines};
+}
+
 async function main(){
   const folder=resolve(process.argv[2]||process.cwd());
   const {stdin,stdout}=process;
   if(!stdin.isTTY||!stdout.isTTY){console.error('Interactive terminal required.');process.exitCode=2;return;}
-  let done=false;
-  const paint=()=>stdout.write('\x1b[2J\x1b[HBranchValet · Docker runner\n\nThis adds '+SCRIPT+' to '+folder+'.\n\nRunning the script starts npm run dev in a disposable Docker container and opens the app in a fresh browser profile. Project files ignored by Git and common secret files are left out. npm install scripts are disabled; a temporary proxy permits the dependency builder to reach only the public npm registry. The app container has no internet access or host folders mounted.\n\nThe browser itself still runs on this computer. Its fresh profile and proxy limit exposure, but this is not a separate OS sandbox.\n\n'+(done?'✓ '+SCRIPT+' is ready.':'Enter install   q back to the menu')+'\n');
-  function quit(now=false){stdin.off('data',onKey);stdin.setRawMode(false);stdin.pause();stdout.write('\x1b[2J\x1b[H');process.exit(now?130:0);}
-  async function onKey(text){
-    for(const key of text){
-      if(key==='\x03')return quit(true);
-      if(key==='q'||key==='\x1b')return quit();
-      if(done||!['\r','\n'].includes(key))continue;
-      try{await install(folder);done=true;paint();}
-      catch(error){stdout.write('\n'+error.message+'\n');}
-    }
-  }
-  stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',onKey);paint();
+  let app;
+  const draw=()=>stdout.write('\x1b[2J\x1b[H'+app.lines(stdout.columns||80).join('\n'));
+  function quit(now=false){stdin.off('data',onKey);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();stdout.write('\x1b[2J\x1b[H');process.exit(now?130:0);}
+  app=createRunnerInstaller({folder,paint:draw,quit});
+  function onKey(text){for(const key of text.match(/\x1b\[[A-Z]|./gsu)||[])app.key(key);}
+  stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',onKey);stdout.on('resize',draw);draw();
 }
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1;});
