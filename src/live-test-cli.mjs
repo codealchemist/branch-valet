@@ -9,7 +9,7 @@ async function main(){
   const {stdin,stdout}=process,folder=resolve(process.argv[2]||process.cwd());
   if(!stdin.isTTY||!stdout.isTTY){console.error('Interactive terminal required.');process.exitCode=2;return;}
   let session,stopping=false;
-  const draw=message=>stdout.write('\x1b[2J\x1b[HBranchValet · Docker test\n\n'+message+'\n');
+  const draw=message=>stdout.write('\x1b[2J\x1b[HBranchValet · Docker runner\n\n'+message+'\n');
   const stop=async()=>{if(stopping)return;stopping=true;stdin.off('data',key);if(session)await session.stop();stdout.write('\x1b[2J\x1b[H');};
   const key=async text=>{for(const k of text){if(k==='q'||k==='\x1b'||k==='\x03'){await stop();process.exit(k==='\x03'?130:0);}if(k==='r'&&session)session.reopen();if(k==='l'&&session)draw('App log:\n\n'+await session.log()+'\n\nPress q to stop · r to reopen · l for logs');}};
   stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',key);

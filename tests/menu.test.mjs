@@ -12,7 +12,7 @@ import {openFor} from '../src/open-consoles.mjs';
 
 const down='\x1b[B',up='\x1b[A';
 test('the menu starts on the Issues console, and only Enter or a letter opens',()=>{
-  assert.deepEqual(TOOLS.map(tool=>tool.name),['Issues console','Dashboard','Duet connector','Release check','Docker test','Setup']);
+  assert.deepEqual(TOOLS.map(tool=>tool.name),['Issues console','Dashboard','Duet connector','Release check','Docker runner','Setup']);
   for(const {script} of TOOLS.filter(tool=>!tool.setup))assert.ok(existsSync(fileURLToPath(new URL('../src/'+script,import.meta.url))));
   assert.deepEqual(press('\r',0,'o/game'),{selected:0,open:true});
   assert.equal(press(down,0,'o/game').selected,1);assert.ok(!press(down,0,'o/game').open);
