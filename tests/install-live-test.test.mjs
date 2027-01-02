@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {contents,createRunnerInstaller,install} from '../src/install-live-test.mjs';
 import {defaultLauncher,launchModes,templateLauncher} from '../src/docker-runner/launcher.mjs';
 import {projectFiles} from '../src/docker-runner/project-files.mjs';
+import {createInteractiveMenu} from '../src/docker-runner/interactive-menu.mjs';
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -111,6 +112,14 @@ test('failed app launch keeps its logs until a key returns to the runner menu',a
   assert.match(app.lines().join('\n'),/Unlicensed asset public\/\._image\.jpg/);
   assert.match(app.lines().join('\n'),/Press any key to return to the Docker runner menu/);
   app.key('x');assert.match(app.lines().join('\n'),/> Run the app in Docker/);
+});
+
+test('the running app menu can leave the logs view and stop the runner',async()=>{
+  let stops=0;const menu=createInteractiveMenu({url:'http://127.0.0.1:4000',browser:'Chromium',log:async()=>'server output',reopen:async()=>{},stop:async()=>{stops++;}});
+  await menu.key('l');assert.match(menu.lines().join('\n'),/server output[^]*Back to menu/);
+  await menu.key('b');assert.match(menu.lines().join('\n'),/app running[^]*> Show app logs/);
+  await menu.key('\x1b[B');assert.match(menu.lines().join('\n'),/> Stop Docker runner/);
+  assert.equal(await menu.key('\r'),true);assert.equal(stops,1);
 });
 
 test('a failed install can be retried or left for the menu',async()=>{

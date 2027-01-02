@@ -18,7 +18,7 @@ set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 exec node "$(dirname -- "$0")/docker-runner/runner.mjs" "$repo" "$@"
 `;
-const runnerFiles=['runner.mjs','Dockerfile','npm-proxy.mjs','launcher.mjs','project-files.mjs'];
+const runnerFiles=['runner.mjs','Dockerfile','npm-proxy.mjs','launcher.mjs','project-files.mjs','interactive-menu.mjs'];
 const isPreviousLauncher=prior=>{
   if(typeof prior!=='string')return false;
   const lines=prior.split('\n'),path=lines[3]?.slice("if [ -f ".length,-" ]; then".length);

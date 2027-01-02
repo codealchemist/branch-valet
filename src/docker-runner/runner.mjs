@@ -13,6 +13,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {defaultLauncher,launchModes} from './launcher.mjs';
 import {projectFiles} from './project-files.mjs';
+import {createInteractiveMenu} from './interactive-menu.mjs';
 
 const exec=promisify(execFile),here=dirname(fileURLToPath(import.meta.url));
 const PORT=4173,IMAGE='project-docker-runner:local',LABEL='io.docker-runner.lease';
@@ -79,15 +80,6 @@ async function closeBrowser(profile){
     if(at>=0&&[undefined,' ','"',"'"].includes(after))try{process.kill(Number(row[1]),'SIGTERM');}catch{}
   }
 }
-async function waitForClose(){
-  if(!process.stdin.isTTY)return new Promise(resolve=>process.once('SIGINT',resolve));
-  process.stdin.setRawMode(true);process.stdin.setEncoding('utf8');process.stdin.resume();
-  process.stdout.write('\nPress q to stop · r to reopen · l for app logs\n');
-  return new Promise(resolve=>{
-    const key=async text=>{for(const char of text){if(['q','\x1b','\x03'].includes(char)){process.stdin.off('data',key);process.stdin.setRawMode(false);process.stdin.pause();return resolve('stop');}if(char==='r'||char==='l'){process.stdin.off('data',key);return resolve(char==='r'?'reopen':'logs');}}};
-    process.stdin.on('data',key);
-  });
-}
 async function main(){
   if(Number(process.versions.node.split('.')[0])<26)throw Error('The Docker runner needs Node.js 26 or later.');
   let mode=process.argv[3]||'auto';
@@ -146,9 +138,16 @@ async function main(){
     await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
     const url='http://127.0.0.1:'+server.address().port+'/';browserProxy=await onlyProxy(url);profile=await mkdtemp(join(tmpdir(),'docker-runner-browser-'));watchdog.send({profile});
     let browser=await openBrowser(url,profile,browserProxy.url);
-    console.log('App: '+url+'\nBrowser: '+(browser||'No supported browser found; press r to retry.'));
     process.stdin.off('data',startupKey);
-    for(;;){const action=await waitForClose();if(action==='stop')break;if(action==='reopen'){browser=await openBrowser(url,profile,browserProxy.url);console.log('Browser: '+(browser||'No supported browser found.'));}if(action==='logs')console.log(await docker(['exec',app,'tail','-c','6000','/tmp/server.log']).catch(error=>'Log unavailable: '+error.message));}
+    let menu;
+    const draw=()=>process.stdout.write('\x1b[2J\x1b[H'+menu.lines(process.stdout.columns||80,process.stdout.rows||24).join('\n'));
+    menu=createInteractiveMenu({url,browser,log:()=>docker(['exec',app,'tail','-c','6000','/tmp/server.log']),reopen:async()=>{browser=await openBrowser(url,profile,browserProxy.url);},stop:cleanup,paint:()=>draw()});
+    draw();
+    await new Promise(resolve=>{
+      const onKey=async text=>{for(const key of text.match(/\x1b\[[A-Z]|./gsu)||[])if(await menu.key(key)){process.stdin.off('data',onKey);resolve();return;}};
+      process.stdin.on('data',onKey);
+    });
+    process.stdout.write('\x1b[2J\x1b[H');
   }finally{await cleanup();}
 }
 if(process.argv[2]==='--watchdog'){
