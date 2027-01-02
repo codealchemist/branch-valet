@@ -12,6 +12,7 @@ import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {defaultLauncher,launchModes} from './launcher.mjs';
+import {projectFiles} from './project-files.mjs';
 
 const exec=promisify(execFile),here=dirname(fileURLToPath(import.meta.url));
 const PORT=4173,IMAGE='project-docker-runner:local',LABEL='io.docker-runner.lease';
@@ -31,8 +32,6 @@ fs.writeFileSync('package.json',manifest);fs.writeFileSync('package-lock.json',l
 `;
 const npmCi='npm ci --include=dev --ignore-scripts --no-audit --no-fund';
 const bridge="const s=require('net').connect("+PORT+",'127.0.0.1');process.stdin.pipe(s);s.pipe(process.stdout);s.on('error',()=>process.exit(1));s.on('close',()=>process.exit(0));";
-const privateDirs=new Set(['.git','.branch-valet','.claude','.codex','.aws','.ssh','.kube','.docker','.config','.direnv','node_modules']);
-const privateNames=/^(?:\.env(?:\.|$)|\.envrc$|\.npmrc$|\.pypirc$|\.netrc$|credentials?(?:\.(?:json|ya?ml|toml|txt))?$|secrets?(?:\.(?:json|ya?ml|toml|txt))?$)|\.(?:pem|key|p12|pfx)$/i;
 const publicAddress=address=>{
   if(address.includes(':')){const value=address.toLowerCase();return /^[23]/.test(value)&&!value.startsWith('2001:db8:');}
   const octets=address.split('.').map(Number),[a,b,c]=octets;
@@ -40,16 +39,6 @@ const publicAddress=address=>{
   return !(a===0||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&(b===0||b===168||b===2&&c===0||b===88&&c===99)||a===100&&b>=64&&b<=127||a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113);
 };
 
-async function projectFiles(folder,paths){
-  const files=[];
-  for(const path of paths){
-    const parts=path.split('/'),name=parts.at(-1);
-    if(parts.some(part=>privateDirs.has(part))||privateNames.test(name))continue;
-    try{const info=await lstat(join(folder,path));if(info.isFile()||info.isSymbolicLink())files.push(path);}
-    catch(error){if(error.code!=='ENOENT')throw error;}
-  }
-  return files;
-}
 function onlyProxy(target){
   const {host,hostname,port}=new URL(target),sockets=new Set();
   const refuse=response=>{response.writeHead(403,{'content-type':'text/plain','connection':'close'});response.end('Blocked by the Docker runner.\n');};
@@ -144,9 +133,12 @@ async function main(){
     builder.stdin.on('error',()=>{});depReceiver.stdin.on('error',()=>{});builder.stdin.end(JSON.stringify(pair));builder.stdout.pipe(depReceiver.stdin);
     const waitChild=child=>new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Dependency installation failed with exit '+code)));});
     try{await Promise.all([waitChild(builder),waitChild(depReceiver)]);}finally{await docker(['rm','-f',proxyName]).catch(()=>{});}
-    await docker(['exec','-d','-w','/tmp/app',app,'sh','-c','sh ./docker-run.sh '+mode+' >/tmp/server.log 2>&1']);
-    let ready=false;for(let i=0;i<120&&!ready;i++){try{await docker(['exec',app,'node','-e',"fetch('http://127.0.0.1:"+PORT+"').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]);ready=true;}catch{await new Promise(resolve=>setTimeout(resolve,500));}}
-    if(!ready)throw Error('The dev server did not answer on port '+PORT+'. '+await docker(['exec',app,'tail','-c','1500','/tmp/server.log']).catch(()=>''));
+    await docker(['exec','-d','-w','/tmp/app',app,'sh','-c','sh ./docker-run.sh '+mode+' >/tmp/server.log 2>&1 & pid=$!; echo "$pid" >/tmp/server.pid; wait "$pid"']);
+    let ready=false;for(let i=0;i<120&&!ready;i++){
+      try{await docker(['exec',app,'node','-e',"fetch('http://127.0.0.1:"+PORT+"').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]);ready=true;}
+      catch{const running=await docker(['exec',app,'sh','-c','kill -0 "$(cat /tmp/server.pid)"']).then(()=>true,()=>false);if(!running)break;await new Promise(resolve=>setTimeout(resolve,500));}
+    }
+    if(!ready)throw Error('The app did not answer on port '+PORT+'. '+await docker(['exec',app,'tail','-c','1500','/tmp/server.log']).catch(()=>''));
     server=netServer(socket=>{const relay=spawn('docker',['exec','-i',app,'node','-e',bridge],{stdio:['pipe','pipe','ignore']});relay.stdin.on('error',()=>{});socket.on('error',()=>{});socket.pipe(relay.stdin);relay.stdout.pipe(socket);const end=()=>{socket.destroy();relay.kill();};socket.once('close',end);relay.once('close',end);relay.once('error',end);});
     await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
     const url='http://127.0.0.1:'+server.address().port+'/';browserProxy=await onlyProxy(url);profile=await mkdtemp(join(tmpdir(),'docker-runner-browser-'));watchdog.send({profile});

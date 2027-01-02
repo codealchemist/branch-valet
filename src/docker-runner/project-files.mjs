@@ -1,8 +1,8 @@
 import {lstat} from 'node:fs/promises';
 import {join} from 'node:path';
 
-const privateDirs=new Set(['.git','.branch-valet','.claude','.codex','.aws','.ssh','.kube','.docker','.config','.direnv','node_modules']);
-const privateNames=/^(?:\.env(?:\.|$)|\.envrc$|\.npmrc$|\.pypirc$|\.netrc$|credentials?(?:\.(?:json|ya?ml|toml|txt))?$|secrets?(?:\.(?:json|ya?ml|toml|txt))?$)|\.(?:pem|key|p12|pfx)$/i;
+const privateDirs=new Set(['.git','.branch-valet','.claude','.codex','.aws','.ssh','.kube','.docker','.config','.direnv','node_modules','__MACOSX']);
+const privateNames=/^(?:\._|\.DS_Store$|\.env(?:\.|$)|\.envrc$|\.npmrc$|\.pypirc$|\.netrc$|credentials?(?:\.(?:json|ya?ml|toml|txt))?$|secrets?(?:\.(?:json|ya?ml|toml|txt))?$)|\.(?:pem|key|p12|pfx)$/i;
 
 export async function projectFiles(folder,paths){
   const files=[];

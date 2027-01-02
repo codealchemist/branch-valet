@@ -11,7 +11,7 @@ import {finish,hold} from './docker-cleanup.mjs';
 import {onlyProxy,proxyArgs} from './live-proxy.mjs';
 import {gitTransport} from './git-transport.mjs';
 import {INSTALL_SECONDS,install as manifestCheck,npmCi} from '../tools/agent-sandbox/bin/npm-install.mjs';
-import {projectFiles} from '../tools/live-test/project-files.mjs';
+import {projectFiles} from './docker-runner/project-files.mjs';
 import {defaultLauncher,launchModes} from './docker-runner/launcher.mjs';
 import {execFile,fork,spawn} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
@@ -179,13 +179,18 @@ export async function startLiveTest(source,{mode='dev',onStage=()=>{},open=openI
     }
     onStage(source.kind==='local'?'Starting docker-run.sh in '+runMode+' mode':'Starting npm run dev');
     const command=source.kind==='local'?'sh ./docker-run.sh '+runMode:'npm run dev -- --host 0.0.0.0 --port '+PORT;
-    await docker(['exec','-d','-w','/tmp/app',app,'sh','-c',command+' >/tmp/server.log 2>&1']);
+    const launch=command+' >/tmp/server.log 2>&1 & pid=$!; echo "$pid" >/tmp/server.pid; wait "$pid"';
+    await docker(['exec','-d','-w','/tmp/app',app,'sh','-c',launch]);
     let ready=false;
     for(let i=0;i<120&&!ready;i++){
       try{await docker(['exec',app,'node','-e',"fetch('http://127.0.0.1:"+PORT+"').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]);ready=true;}
-      catch{await new Promise(resolve=>setTimeout(resolve,500));}
+      catch{
+        const running=await docker(['exec',app,'sh','-c','kill -0 "$(cat /tmp/server.pid)"']).then(()=>true,()=>false);
+        if(!running)break;
+        await new Promise(resolve=>setTimeout(resolve,500));
+      }
     }
-    if(!ready)throw Error('The dev server did not answer on port '+PORT+'. '+await docker(['exec',app,'tail','-c','1500','/tmp/server.log']).catch(()=>''));
+    if(!ready)throw Error('The app did not answer on port '+PORT+'. '+await docker(['exec',app,'tail','-c','1500','/tmp/server.log']).catch(()=>''));
     server=createServer(socket=>{
       sockets.add(socket);
       const relay=spawn('docker',['exec','-i',app,'node','-e',bridge],{stdio:['pipe','pipe','ignore']});

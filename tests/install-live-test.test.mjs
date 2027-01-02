@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {contents,createRunnerInstaller,install} from '../src/install-live-test.mjs';
 import {defaultLauncher,launchModes,templateLauncher} from '../src/docker-runner/launcher.mjs';
+import {projectFiles} from '../src/docker-runner/project-files.mjs';
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -56,6 +57,14 @@ test('the installer refuses a symlinked BranchValet directory',async t=>{
   t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(folder);mkdirSync(outside);symlinkSync(outside,join(folder,'.branch-valet'));
   await assert.rejects(install(folder),/must be a real directory/);
   assert.deepEqual(readdirSync(outside),[]);
+});
+
+test('project copying excludes macOS resource-fork metadata',async t=>{
+  const folder=mkdtempSync(join(tmpdir(),'docker-runner-'));t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  writeFileSync(join(folder,'welcome.jpg'),'image');writeFileSync(join(folder,'._welcome.jpg'),'fork');
+  writeFileSync(join(folder,'.DS_Store'),'metadata');mkdirSync(join(folder,'__MACOSX'));
+  writeFileSync(join(folder,'__MACOSX','._welcome.jpg'),'fork');
+  assert.deepEqual(await projectFiles(folder,['welcome.jpg','._welcome.jpg','.DS_Store','__MACOSX/._welcome.jpg']),['welcome.jpg']);
 });
 
 test('Node projects can install an npm script for the launcher',async t=>{
