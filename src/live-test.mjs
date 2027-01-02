@@ -43,7 +43,8 @@ async function copyLocalProject(folder,app){
   const paths=stdout.split('\0').filter(Boolean);
   for(const name of ['package.json','package-lock.json','docker-run.sh'])if(!paths.includes(name))paths.push(name);
   const files=await projectFiles(folder,paths);
-  const source=spawn('tar',['-cf','-','-C',folder,'--null','-T','-'],{stdio:['pipe','pipe','ignore']});
+  // macOS bsdtar otherwise synthesizes ._ AppleDouble entries from extended attributes.
+  const source=spawn('tar',['-cf','-','-C',folder,'--null','-T','-'],{stdio:['pipe','pipe','ignore'],env:{...process.env,COPYFILE_DISABLE:'1'}});
   const target=spawn('docker',['exec','-i','-w','/tmp/app',app,'tar','--no-same-owner','-xf','-'],{stdio:['pipe','ignore','ignore']});
   source.stdin.on('error',()=>{});target.stdin.on('error',()=>{});
   source.stdin.end(files.join('\0')+(files.length?'\0':''));source.stdout.pipe(target.stdin);

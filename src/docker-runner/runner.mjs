@@ -114,7 +114,8 @@ async function main(){
     try{const info=await lstat(join(folder,'docker-run.sh'));if(!info.isFile()||info.isSymbolicLink())throw Error('docker-run.sh must be a regular file.');}catch(error){if(error.code!=='ENOENT')throw error;}
     const files=await projectFiles(folder,paths);
     if(!files.includes('package.json')||!files.includes('package-lock.json'))throw Error('This runner needs package.json and package-lock.json in the repository.');
-    const source=spawn('tar',['-cf','-','-C',folder,'--null','-T','-'],{stdio:['pipe','pipe','ignore']});
+    // macOS bsdtar otherwise synthesizes ._ AppleDouble entries from extended attributes.
+    const source=spawn('tar',['-cf','-','-C',folder,'--null','-T','-'],{stdio:['pipe','pipe','ignore'],env:{...process.env,COPYFILE_DISABLE:'1'}});
     const receiver=spawn('docker',['exec','-i','-w','/tmp/app',app,'tar','--no-same-owner','-xf','-'],{stdio:['pipe','ignore','ignore']});
     source.stdin.on('error',()=>{});receiver.stdin.on('error',()=>{});source.stdin.end(files.join('\0')+'\0');source.stdout.pipe(receiver.stdin);
     await Promise.all([new Promise((resolve,reject)=>{source.once('error',reject);source.once('close',code=>code===0?resolve():reject(Error('Project copy failed')));}),new Promise((resolve,reject)=>{receiver.once('error',reject);receiver.once('close',code=>code===0?resolve():reject(Error('Project copy failed')));})]);
