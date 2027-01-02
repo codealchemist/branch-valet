@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import stringWidth from 'string-width';
 import {folderStages,nextStage,planPulls,readStages} from '../src/bmad-stage.mjs';
-import {createGuide,messageFor,nextStep,readAnswers,saveAnswers} from '../src/plan-guide.mjs';
+import {bmadInstallArgs,createGuide,messageFor,nextStep,readAnswers,saveAnswers,switchToBmadSetup} from '../src/plan-guide.mjs';
 import {PLAN,TOOLS,menuLines,menuTools,press} from '../src/menu.mjs';
 
 const SEVEN={'.claude/skills/bmad/SKILL.md':'','_bmad/config.toml':''},SIX={'.claude/skills/bmad-help/SKILL.md':'','.claude/skills/gds-gdd/SKILL.md':'','_bmad/config.toml':''};
@@ -38,8 +38,8 @@ test('common names of any project are no plan',async()=>{
 
 test('each stage has one next step, with the text for each place',async()=>{
   const answers={what:'app',have:'idea',size:'some'};
-  assert.match((await next({},{answers})).command,/^npx bmad-method install -m method/);
-  assert.match((await next({},{answers:{...answers,what:'game'}})).command,/bmad-method@6 .*bmm,gds/);
+  assert.equal((await next({},{answers})).install,7);
+  assert.equal((await next({},{answers:{...answers,what:'game'}})).install,6);
   assert.match((await next({},{answers:{...answers,size:'small'}})).title,/do not need a plan/);
   assert.equal((await next({'.claude/skills/bmad/SKILL.md':''},{answers})).ask.text,'setup');
   const {ask}=await next(SEVEN,{answers});
@@ -48,6 +48,11 @@ test('each stage has one next step, with the text for each place',async()=>{
   assert.match(messageFor((await next(SIX,{answers})).ask,'claude'),/^\/bmad-help /);
   assert.doesNotMatch((await next({...SEVEN,'_bmad-output/prd-shop/prd-shop.md':''},{answers})).ask.text,/only have an idea/,'the documents say it now');
   assert.doesNotMatch(messageFor((await next({'.claude/skills/gds-gdd/SKILL.md':'','gdd.md':''})).ask,'claude'),/^\//,'there is no skill to call');
+});
+
+test('BMAD installer arguments include Method and Creative',()=>{
+  assert.deepEqual(bmadInstallArgs(7),['--yes','bmad-method','install','-m','method,creative','-t','claude-code,codex','-y']);
+  assert.deepEqual(bmadInstallArgs(6),['--yes','bmad-method@6','install','--modules','bmm,gds','--tools','claude-code,codex']);
 });
 
 test('with stories, the guide goes on until GitHub has them',async()=>{
@@ -90,14 +95,51 @@ test('the screen asks, remembers, copies and follows the documents',async()=>{
   assert.match(text(),/Question 1 of 3/);guide.key('1');guide.key('\x1b');assert.match(text(),/Question 1/);
   guide.key('1');guide.key('\x1b[B');guide.key('\r');guide.key('3');
   assert.deepEqual(saved,{skipped:[],what:'app',have:'notes',size:'whole'});
-  assert.match(text(),/BMAD +not in this project · you are here/);guide.key('c');assert.match(copied.at(-1),/^npx bmad-method/);assert.match(text(),/The command is copied/);
+  assert.match(text(),/BMAD +not in this project · you are here/);guide.key('\r');assert.match(text(),/Choose where to install BMAD in \/x\/shop/);assert.match(text(),/Install on bmad-setup/);guide.key('\x1b');guide.key('c');assert.equal(copied.length,0);
   files={...SEVEN,'_bmad-output/prd-shop/prd-shop.md':''};await guide.look(false);
-  assert.match(text(),/Design \(optional\) +you are here/);guide.key('d');assert.match(copied.at(-1),/^In the project \/x\/shop/);
-  guide.key('o');assert.equal(opened.at(-1),'/x/shop/_bmad-output/prd-shop/prd-shop.md');
-  guide.key('s');assert.deepEqual(saved.skipped,['design']);
-  guide.key('m');assert.match(opened.at(-1),/docs\/plan-guide\.md$/);
+  assert.match(text(),/Design \(optional\) +you are here/);guide.key('\x1b[B');guide.key('\x1b[B');guide.key('\r');assert.match(copied.at(-1),/^In the project \/x\/shop/);
+  guide.key('\x1b[B');guide.key('\r');assert.equal(opened.at(-1),'/x/shop/_bmad-output/prd-shop/prd-shop.md');
+  guide.key('\x1b[B');guide.key('\r');assert.deepEqual(saved.skipped,['design']);await new Promise(resolve=>setImmediate(resolve));
+  for(let i=0;i<2;i++)guide.key('\x1b[B');guide.key('\r');assert.match(opened.at(-1),/docs\/plan-guide\.md$/);
   for(const width of [40,60,80,120])for(let height=18;height<45;height++){const lines=guide.lines(width,height);assert.ok(lines.length<=height,width+'x'+height+': '+lines.length);for(const line of lines)assert.ok(stringWidth(line)<=width,line);}
   guide.key('\x1b');assert.equal(left,1);
+});
+
+test('BMAD installs from the guide menu after confirmation and refreshes the project',async()=>{
+  let files={},version,target,installed=false;
+  const guide=createGuide({folder:'/x/shop',branch:'feature/test',answers:{what:'app',have:'idea',size:'whole'},read:async()=>({local:await stages(installed?SEVEN:files),remote:null,pulls:[]}),install:async(value,where)=>{version=value;target=where;installed=true;return 0;}});
+  await guide.look();
+  assert.match(guide.lines().join('\n'),/> Install BMAD[^]*↑\/↓ move   Enter choose/);
+  assert.doesNotMatch(guide.lines().join('\n'),/i install BMAD/);
+  guide.key('\r');assert.match(guide.lines().join('\n'),/Continue on current branch \(feature\/test\)[^]*Install on bmad-setup \(for a PR\)/);
+  guide.key('\r');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(version,7);assert.equal(target,'current');assert.equal(guide.state.found.local.version,7);
+  assert.match(guide.lines().join('\n'),/BMAD +version 7/);
+  assert.doesNotMatch(guide.lines().join('\n'),/i install BMAD/);
+});
+
+test('the install menu can target bmad-setup for a pull request',async()=>{
+  let target;
+  const guide=createGuide({folder:'/x/shop',branch:'feature/test',answers:{what:'app',have:'idea',size:'whole'},read:async()=>({local:await stages({}),remote:null,pulls:[]}),install:async(_,where)=>{target=where;return 1;}});
+  await guide.look();guide.key('\r');guide.key('\x1b[B');
+  await guide.look(false);
+  assert.match(guide.lines().join('\n'),/Continue on current branch \(feature\/test\)[^]*> Install on bmad-setup/);
+  guide.key('\r');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(target,'bmad-setup');
+  assert.match(guide.lines().join('\n'),/BMAD installer exited with code 1/);
+});
+
+test('bmad-setup is created only from a clean worktree',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'bmad-branch-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  execFileSync('git',['init','-q'],{cwd:root});
+  execFileSync('git',['-c','user.name=BranchValet test','-c','user.email=test@example.com','commit','--allow-empty','-m','initial'],{cwd:root});
+  writeFileSync(join(root,'uncommitted.txt'),'work in progress');
+  await assert.rejects(switchToBmadSetup(root),/Commit or stash the current changes/);
+  rmSync(join(root,'uncommitted.txt'));
+  await switchToBmadSetup(root);
+  assert.equal(execFileSync('git',['branch','--show-current'],{cwd:root,encoding:'utf8'}).trim(),'bmad-setup');
 });
 
 test('a plan that is only on GitHub is not asked about, but brought here',async()=>{
