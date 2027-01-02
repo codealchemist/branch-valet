@@ -77,8 +77,9 @@ export async function install(folder,{npmScript=false,fs={chmod,lstat,mkdir,read
     let existing;
     try{const info=await fs.lstat(path);if(!info.isFile()||info.isSymbolicLink())throw Error(RUNNER_DIR+'/'+name+' must be a regular file.');existing=await fs.readFile(path);}
     catch(error){if(error.code!=='ENOENT')throw error;}
-    if(existing!==undefined&&!Buffer.from(existing).equals(bundled))throw Error(RUNNER_DIR+'/'+name+' already exists with different contents. Move it aside before installing.');
-    if(existing===undefined){runnerAlready=false;await fs.writeFile(path,bundled,{mode:name==='runner.mjs'?0o755:0o644,flag:'wx'});}
+    if(existing!==undefined&&!Buffer.from(existing).equals(bundled))runnerAlready=false;
+    if(existing===undefined||!Buffer.from(existing).equals(bundled))
+      await fs.writeFile(path,bundled,{mode:name==='runner.mjs'?0o755:0o644,...(existing===undefined?{flag:'wx'}:{})});
   }
   await fs.chmod(resolve(runnerTarget,'runner.mjs'),0o755);
   let npmAlready=false;

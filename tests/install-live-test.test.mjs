@@ -52,6 +52,15 @@ test('the installer preserves a project-owned docker-run.sh',async t=>{
   assert.equal(readFileSync(join(folder,'docker-run.sh'),'utf8'),custom);
 });
 
+test('reinstalling refreshes runner internals without changing the project launcher',async t=>{
+  const folder=mkdtempSync(join(tmpdir(),'docker-runner-'));t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const custom='#!/bin/sh\nexec node server.mjs\n';writeFileSync(join(folder,'docker-run.sh'),custom);
+  await install(folder);writeFileSync(join(folder,'.branch-valet/docker-runner/project-files.mjs'),'older generated filter');
+  const result=await install(folder);
+  assert.equal(result.already,false);assert.equal(readFileSync(join(folder,'docker-run.sh'),'utf8'),custom);
+  assert.match(readFileSync(join(folder,'.branch-valet/docker-runner/project-files.mjs'),'utf8'),/\.DS_Store/);
+});
+
 test('the installer refuses a symlinked BranchValet directory',async t=>{
   const root=mkdtempSync(join(tmpdir(),'docker-runner-')),folder=join(root,'project'),outside=join(root,'outside');
   t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(folder);mkdirSync(outside);symlinkSync(outside,join(folder,'.branch-valet'));
