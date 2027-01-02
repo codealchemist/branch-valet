@@ -100,7 +100,7 @@ test('the screen asks, remembers, copies and follows the documents',async()=>{
   assert.match(text(),/Design \(optional\) +you are here/);guide.key('\x1b[B');guide.key('\x1b[B');guide.key('\r');assert.match(copied.at(-1),/^In the project \/x\/shop/);
   guide.key('\x1b[B');guide.key('\r');assert.equal(opened.at(-1),'/x/shop/_bmad-output/prd-shop/prd-shop.md');
   guide.key('\x1b[B');guide.key('\r');assert.deepEqual(saved.skipped,['design']);await new Promise(resolve=>setImmediate(resolve));
-  for(let i=0;i<6;i++)guide.key('\x1b[B');guide.key('\r');assert.match(opened.at(-1),/docs\/plan-guide\.md$/);
+  for(let i=0;i<2;i++)guide.key('\x1b[B');guide.key('\r');assert.match(opened.at(-1),/docs\/plan-guide\.md$/);
   for(const width of [40,60,80,120])for(let height=18;height<45;height++){const lines=guide.lines(width,height);assert.ok(lines.length<=height,width+'x'+height+': '+lines.length);for(const line of lines)assert.ok(stringWidth(line)<=width,line);}
   guide.key('\x1b');assert.equal(left,1);
 });
@@ -122,7 +122,10 @@ test('BMAD installs from the guide menu after confirmation and refreshes the pro
 test('the install menu can target bmad-setup for a pull request',async()=>{
   let target;
   const guide=createGuide({folder:'/x/shop',branch:'feature/test',answers:{what:'app',have:'idea',size:'whole'},read:async()=>({local:await stages({}),remote:null,pulls:[]}),install:async(_,where)=>{target=where;return 1;}});
-  await guide.look();guide.key('\r');guide.key('\x1b[B');guide.key('\r');
+  await guide.look();guide.key('\r');guide.key('\x1b[B');
+  await guide.look(false);
+  assert.match(guide.lines().join('\n'),/Continue on current branch \(feature\/test\)[^]*> Install on bmad-setup/);
+  guide.key('\r');
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(target,'bmad-setup');
   assert.match(guide.lines().join('\n'),/BMAD installer exited with code 1/);

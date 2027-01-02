@@ -105,7 +105,7 @@ export function createGuide({folder,repo='',branch='current branch',read,answers
   async function look(again=true){
     if(s.busy)return;
     s.busy=true;const mine=++last;if(again)paint();
-    try{const found=await read(again);if(mine===last){s.found=again||!s.found?found:{...s.found,local:found.local};s.error='';s.option=0;settle();}}
+    try{const found=await read(again);if(mine===last){s.found=again||!s.found?found:{...s.found,local:found.local};s.error='';if(again)s.option=0;settle();}}
     catch(error){s.error=clean(error.stderr||error.message).trim()||'The project could not be read.';}
     finally{s.busy=false;paint();}
   }
@@ -136,7 +136,7 @@ export function createGuide({folder,repo='',branch='current branch',read,answers
     const version=step().install;s.confirmInstall=false;s.installing=true;s.message='Installing BMAD…';paint();
     try{
       const code=await install(version,target);
-      if(code===0){s.busy=false;await look(false);const pullBranch=target==='bmad-setup'||branch==='bmad-setup';s.message='BMAD installer finished on '+(pullBranch?'bmad-setup':branch)+'. The project view has been refreshed.'+(pullBranch?' Commit and push the files to open a pull request.':'');}
+      if(code===0){s.busy=false;s.option=0;await look(false);const pullBranch=target==='bmad-setup'||branch==='bmad-setup';s.message='BMAD installer finished on '+(pullBranch?'bmad-setup':branch)+'. The project view has been refreshed.'+(pullBranch?' Commit and push the files to open a pull request.':'');}
       else s.error='BMAD installer exited with code '+code+'.';
     }catch(error){s.error=clean(error.stderr||error.message).trim()||'BMAD could not be installed.';}
     finally{s.installing=false;paint();}
