@@ -98,8 +98,10 @@ async function main(){
   const watchdog=fork(fileURLToPath(import.meta.url),['--watchdog',prefix],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
   watchdog.unref();watchdog.channel?.unref();
   const docker=args=>exec('docker',args,{timeout:180000,maxBuffer:8<<20}).then(result=>result.stdout);
-  const cleanup=async()=>{if(stopped)return;stopped=true;if(profile)await closeBrowser(profile);await browserProxy?.close();await new Promise(done=>server?server.close(()=>done()):done());await docker(['rm','-f',app,deps,proxyName]).catch(()=>{});await docker(['network','rm',network]).catch(()=>{});if(profile)await rm(profile,{recursive:true,force:true}).catch(()=>{});watchdog.disconnect();};
+  const startupKey=text=>{if([...text].some(char=>char==='q'||char==='\x1b'||char==='\x03'))process.kill(process.pid,'SIGINT');};
+  const cleanup=async()=>{if(stopped)return;stopped=true;process.stdin.off('data',startupKey);if(process.stdin.isTTY)process.stdin.setRawMode(false);process.stdin.pause();if(profile)await closeBrowser(profile);await browserProxy?.close();await new Promise(done=>server?server.close(()=>done()):done());await docker(['rm','-f',app,deps,proxyName]).catch(()=>{});await docker(['network','rm',network]).catch(()=>{});if(profile)await rm(profile,{recursive:true,force:true}).catch(()=>{});watchdog.disconnect();};
   process.once('SIGINT',()=>void cleanup().finally(()=>process.exit(130)));process.once('SIGTERM',()=>void cleanup().finally(()=>process.exit(143)));
+  process.stdin.setRawMode(true);process.stdin.setEncoding('utf8');process.stdin.resume();process.stdin.on('data',startupKey);
   try{
     await docker(['info']);
     await docker(['build','--pull','-f',join(here,'Dockerfile'),'-t',IMAGE,here]);
@@ -144,6 +146,7 @@ async function main(){
     const url='http://127.0.0.1:'+server.address().port+'/';browserProxy=await onlyProxy(url);profile=await mkdtemp(join(tmpdir(),'docker-runner-browser-'));watchdog.send({profile});
     let browser=await openBrowser(url,profile,browserProxy.url);
     console.log('App: '+url+'\nBrowser: '+(browser||'No supported browser found; press r to retry.'));
+    process.stdin.off('data',startupKey);
     for(;;){const action=await waitForClose();if(action==='stop')break;if(action==='reopen'){browser=await openBrowser(url,profile,browserProxy.url);console.log('Browser: '+(browser||'No supported browser found.'));}if(action==='logs')console.log(await docker(['exec',app,'tail','-c','6000','/tmp/server.log']).catch(error=>'Log unavailable: '+error.message));}
   }finally{await cleanup();}
 }

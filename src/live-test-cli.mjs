@@ -11,7 +11,7 @@ async function main(){
   if(!['auto','dev','prod'].includes(mode)){console.error('Mode must be dev or prod.');process.exitCode=2;return;}
   let session,stopping=false;
   const draw=message=>stdout.write('\x1b[2J\x1b[HBranchValet · Docker runner\n\n'+message+'\n');
-  const stop=async()=>{if(stopping)return;stopping=true;stdin.off('data',key);if(session)await session.stop();stdout.write('\x1b[2J\x1b[H');};
+  const stop=async()=>{if(stopping)return;stopping=true;stdin.off('data',key);try{if(session)await session.stop();}finally{if(stdin.isTTY)stdin.setRawMode(false);stdin.pause();stdout.write('\x1b[2J\x1b[H');}};
   const key=async text=>{for(const k of text){if(k==='q'||k==='\x1b'||k==='\x03'){await stop();process.exit(k==='\x03'?130:0);}if(k==='r'&&session)session.reopen();if(k==='l'&&session)draw('App log:\n\n'+await session.log()+'\n\nPress q to stop · r to reopen · l for logs');}};
   stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',key);
   const onSignal=()=>{void stop().finally(()=>process.exit(130));};
