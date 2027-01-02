@@ -1,11 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createRunnerInstaller,install} from '../src/install-live-test.mjs';
+import {contents,createRunnerInstaller,install} from '../src/install-live-test.mjs';
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('the installed launcher uses BranchValet from PATH or npx, not the development checkout',()=>{
+  assert.match(contents,/command -v branch-valet/);
+  assert.match(contents,/npx --yes branch-valet/);
+  assert.doesNotMatch(contents,/\/Users\/[^\n]*branch-valet\/src\/cli\.mjs/);
+});
+
+test('reinstalling replaces the previous checkout-bound launcher',async t=>{
+  const folder=mkdtempSync(join(tmpdir(),'docker-runner-'));t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const dir=join(folder,'.branch-valet');mkdirSync(dir,{recursive:true});
+  const old=["#!/bin/sh",'set -eu','repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)',"if [ -f '/Users/bert/dev/branch-valet/src/cli.mjs' ]; then","  exec node '/Users/bert/dev/branch-valet/src/cli.mjs' -C \"$repo\" live-test \"$@\"",'fi','if command -v branch-valet >/dev/null 2>&1; then','  exec branch-valet -C "$repo" live-test "$@"','fi',"echo 'BranchValet is no longer at its installed path and its command is not in PATH.' >&2",'exit 127',''].join('\n');
+  writeFileSync(join(dir,'run-in-docker.sh'),old);
+  const result=await install(folder);
+  assert.equal(result.already,false);assert.equal(readFileSync(join(dir,'run-in-docker.sh'),'utf8'),contents);
+});
 
 test('the Docker runner installer confirms before installing',async()=>{
   const calls=[],app=createRunnerInstaller({folder:'/x/game',write:async()=>{calls.push('install');return {already:false};},quit:now=>calls.push(now?'interrupt':'back')});

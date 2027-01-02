@@ -10,29 +10,43 @@ import {color,fitWidth} from './dashboard.mjs';
 const SCRIPT='.branch-valet/run-in-docker.sh';
 const NPM_SCRIPT='docker:run';
 const NPM_COMMAND='./.branch-valet/run-in-docker.sh';
-const cli=fileURLToPath(new URL('./cli.mjs',import.meta.url));
-const shellQuote=value=>"'"+value.replaceAll("'","'\\''")+"'";
 export const contents=`#!/bin/sh
 set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-if [ -f ${shellQuote(cli)} ]; then
-  exec node ${shellQuote(cli)} -C "$repo" live-test "$@"
-fi
 if command -v branch-valet >/dev/null 2>&1; then
   exec branch-valet -C "$repo" live-test "$@"
 fi
-echo 'BranchValet is no longer at its installed path and its command is not in PATH.' >&2
+if command -v npx >/dev/null 2>&1; then
+  exec npx --yes branch-valet -C "$repo" live-test "$@"
+fi
+echo 'Install BranchValet globally or make npx available to run this launcher.' >&2
 exit 127
 `;
+const isPreviousLauncher=prior=>{
+  if(typeof prior!=='string')return false;
+  const lines=prior.split('\n'),path=lines[3]?.slice("if [ -f ".length,-" ]; then".length);
+  return lines.length===12&&lines[0]==='#!/bin/sh'&&lines[1]==='set -eu'&&
+    lines[2]==='repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)'&&
+    path?.startsWith("'")&&path.endsWith("/src/cli.mjs'")&&
+    lines[4]===`  exec node ${path} -C "$repo" live-test "$@"`&&
+    lines[5]==='fi'&&lines[6]==='if command -v branch-valet >/dev/null 2>&1; then'&&
+    lines[7]==='  exec branch-valet -C "$repo" live-test "$@"'&&lines[8]==='fi'&&
+    lines[9]==="echo 'BranchValet is no longer at its installed path and its command is not in PATH.' >&2"&&
+    lines[10]==='exit 127'&&lines[11]==='';
+};
 
 export async function install(folder,{npmScript=false,fs={mkdir,readFile,writeFile}}={}){
   const target=resolve(folder,SCRIPT);
   let prior;
   try{prior=await fs.readFile(target,'utf8');}catch(error){if(error.code!=='ENOENT')throw error;}
   if(prior!==contents){
-    if(prior!==undefined)throw Error(SCRIPT+' already exists with different contents. Move it aside before installing.');
-    await fs.mkdir(resolve(folder,'.branch-valet'),{recursive:true});
-    await fs.writeFile(target,contents,{mode:0o755,flag:'wx'});
+    if(prior!==undefined&&!isPreviousLauncher(prior))throw Error(SCRIPT+' already exists with different contents. Move it aside before installing.');
+    if(prior===undefined){
+      await fs.mkdir(resolve(folder,'.branch-valet'),{recursive:true});
+      await fs.writeFile(target,contents,{mode:0o755,flag:'wx'});
+    }else{
+      await fs.writeFile(target,contents,{mode:0o755});
+    }
   }
   let npmAlready=false;
   if(npmScript){
