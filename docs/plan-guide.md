@@ -4,12 +4,12 @@ A new project has no issues for the agents yet. This guide takes it from an idea
 
 Open it with **b** in the start menu, or with `branch-valet plan`. It needs a folder with Git, so run `git init` in a new one. A repository on GitHub can wait until the end.
 
-**The guide only reads.** It starts no agent and writes nothing in the project. It shows where you are and the text to give to BMAD, and BMAD decides which of its skills to use.
+It starts no agent. It shows where you are, installs BMAD after you confirm, and gives you the next request for BMAD. BMAD decides which of its skills to use.
 
 ## How it works
 
 1. Answer three questions: what you are going to build, what you have so far and how big it is. They only appear in a project without a plan. One small thing needs no plan, and the guide says so.
-2. Follow the next step. Copy its text and paste it into Claude Code or Codex in the folder of the project, or into Claude Duet.
+2. Choose an action from the menu at the bottom of the guide. If BMAD is not installed, choose **Install BMAD**, review the confirmation and choose **Install BMAD** again. The guide runs the installer in the project folder and refreshes when it finishes. For later steps, choose a copy action and paste the request into Claude Code or Codex in the project folder, or into Claude Duet.
 3. Work with BMAD there. The guide looks at the folder every 5 seconds and moves on when a document is finished.
 4. When the stories are on GitHub, create their issues from Duet or in the Issues console.
 
@@ -27,30 +27,20 @@ A document that says it is a draft does not finish its stage. A stage that you l
 
 The documents count inside `_bmad-output`. In other folders only `brief.md`, `prd.md`, `gdd.md` and the [files of the epics and stories](bmad.md#which-files-it-reads) do, because names such as `architecture.md` are common in any project.
 
-## Keys
+## Menu
 
-| Key | What it does |
-| --- | --- |
-| **c** | Copies the command, or the text for Claude Code |
-| **x** | Copies the text for Codex |
-| **d** | Copies the text for Claude Duet, which also names the project |
-| **o** | Opens the last document, or the pull request to merge |
-| **s** | Skips the design |
-| **a** | Answers the questions again |
-| **r** | Reads the folder and GitHub again |
-| **m** | Opens this page |
-| **Esc** | Goes back to the menu |
+Use **↑/↓** to move through the actions and **Enter** to choose one. Press **Esc** to return to the start menu.
 
-GitHub is read when the guide opens and with **r**. If the default branch or an open pull request already has more of the plan than your folder, the guide says so, so that nobody writes it twice.
+GitHub is read when the guide opens and when you choose **Refresh**. If the default branch or an open pull request already has more of the plan than your folder, the guide says so, so that nobody writes it twice.
 
 ## Which BMAD it uses
 
-| Project | Version | Command |
+| Project | Version | Modules |
 | --- | --- | --- |
-| App or service | BMAD 7 | `npx bmad-method install -m method -t claude-code,codex -y` |
-| Game | BMAD 6 with Game Dev Studio, which has no version for BMAD 7 yet | `npx bmad-method@6 install --modules bmm,gds --tools claude-code,codex` |
+| App or service | BMAD 7 | Method and Creative |
+| Game | BMAD 6 with Game Dev Studio, which has no version for BMAD 7 yet | BMM and GDS |
 
-You run the command yourself, in another terminal. If the project already has BMAD, the guide uses that one. BMAD 7 needs [uv](https://docs.astral.sh/uv/), and the guide says when it is missing.
+The guide picks the version based on the project and runs its installer with `npx` after confirmation. If the project already has BMAD, the guide uses that one. `uv` is not required for installation.
 
 ## When the menu shows it
 

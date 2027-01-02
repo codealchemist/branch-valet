@@ -43,8 +43,8 @@ export const TOOLS=[
 ];
 // Only while a project has something left to plan, see menuTools(). It works without GitHub.
 export const PLAN={key:'b',name:'Plan with BMAD',about:'from an idea to the first stories',script:'plan-guide.mjs',project:true,local:true,back:true,more:'plan-guide.md',detail:[
-  'A guide for a project that starts from nothing. It shows which documents of the plan are there, what comes next and the text to give to BMAD.',
-  'You talk to BMAD in Claude Code, Codex or Claude Duet. This only reads the project. Once the stories are there, they become issues for the agents.']};
+  'A guide for a project that starts from nothing. It shows which documents of the plan are there, installs BMAD when needed and gives you an interactive menu for the next step.',
+  'You talk to BMAD in Claude Code, Codex or Claude Duet. The guide only writes when you choose to install BMAD. Once the stories are there, they become issues for the agents.']};
 // plan is what folderStages() in bmad-stage.mjs gives, or null. The guide comes first in a
 // project without a plan or code, and last where it would only be in the way.
 export function menuTools(plan){
