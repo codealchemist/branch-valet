@@ -115,9 +115,11 @@ test('failed app launch keeps its logs until a key returns to the runner menu',a
 });
 
 test('the running app menu can leave the logs view and stop the runner',async()=>{
-  let stops=0;const menu=createInteractiveMenu({url:'http://127.0.0.1:4000',browser:'Chromium',log:async()=>'server output',reopen:async()=>{},stop:async()=>{stops++;}});
-  await menu.key('l');assert.match(menu.lines().join('\n'),/server output[^]*Back to menu/);
-  await menu.key('b');assert.match(menu.lines().join('\n'),/app running[^]*> Show app logs/);
+  let stops=0,reopens=0;const menu=createInteractiveMenu({url:'http://127.0.0.1:4000',browser:'Chromium',log:async()=>'server output',reopen:async()=>{reopens++;},stop:async()=>{stops++;}});
+  const initial=menu.lines().join('\n');assert.match(initial,/BranchValet · Docker runner/);assert.match(initial,/> Reopen browser/);
+  await menu.key('r');assert.equal(reopens,1);assert.equal(stops,0);
+  await menu.key('l');assert.match(menu.lines().join('\n'),/server output[^]*b \/ Esc back/);
+  await menu.key('b');assert.match(menu.lines().join('\n'),/> Show app logs/);
   await menu.key('\x1b[B');assert.match(menu.lines().join('\n'),/> Stop Docker runner/);
   assert.equal(await menu.key('\r'),true);assert.equal(stops,1);
 });
