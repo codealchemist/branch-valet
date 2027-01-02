@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRunnerInstaller} from '../src/install-live-test.mjs';
+import {mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createRunnerInstaller,install} from '../src/install-live-test.mjs';
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -10,8 +13,25 @@ test('the Docker runner installer offers install and back as menu choices',async
   app.key('\x1b[B');assert.match(app.lines(100).join('\n'),/  Install the Docker runner[^]*> Back to the menu/);
   app.key('\r');assert.deepEqual(calls,['back']);
   app.key('\x1b[A');app.key('\r');await tick();
-  assert.deepEqual(calls,['back','install']);assert.match(app.lines(100).join('\n'),/Installed: \.branch-valet\/run-in-docker\.sh[^]*Run it with \.branch-valet\/run-in-docker\.sh[^]*Back to the menu/);
+  assert.deepEqual(calls,['back','install']);assert.match(app.lines(100).join('\n'),/Installed: \.branch-valet\/run-in-docker\.sh[^]*From the repository root, run: \.\/\.branch-valet\/run-in-docker\.sh[^]*Back to the menu/);
   app.key('\r');assert.equal(calls.at(-1),'back');
+});
+
+test('Node projects can install an npm script for the launcher',async t=>{
+  const folder=mkdtempSync(join(tmpdir(),'docker-runner-'));t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  writeFileSync(join(folder,'package.json'),'{\n  "name": "game",\n  "scripts": {\n    "test": "node --test"\n  }\n}\n');
+  const result=await install(folder,{npmScript:true}),manifest=JSON.parse(readFileSync(join(folder,'package.json'),'utf8'));
+  assert.equal(manifest.scripts.test,'node --test');assert.equal(manifest.scripts['docker:run'],'./.branch-valet/run-in-docker.sh');
+  assert.ok(statSync(join(folder,'.branch-valet/run-in-docker.sh')).mode&0o100,'launcher is executable');
+  assert.equal(result.already,false);assert.equal(result.npmAlready,false);
+  const again=await install(folder,{npmScript:true});assert.equal(again.already,true);assert.equal(again.npmAlready,true);
+});
+
+test('the Node project choice adds the npm command and then explains how to run it',async()=>{
+  const writes=[],app=createRunnerInstaller({folder:'/x/game',nodeProject:true,write:async(...args)=>{writes.push(args);return {already:false};}});
+  assert.match(app.lines().join('\n'),/Install it and add npm run docker:run/);
+  app.key('\x1b[B');app.key('\r');await tick();
+  assert.deepEqual(writes,[["/x/game",{npmScript:true}]]);assert.match(app.lines().join('\n'),/npm run docker:run/);
 });
 
 test('a failed install can be retried or left for the menu',async()=>{
