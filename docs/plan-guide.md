@@ -9,7 +9,7 @@ It starts no agent. It shows where you are, installs BMAD after you confirm, and
 ## How it works
 
 1. Answer three questions: what you are going to build, what you have so far and how big it is. They only appear in a project without a plan. One small thing needs no plan, and the guide says so.
-2. Choose an action from the menu at the bottom of the guide. If BMAD is not installed, choose **Install BMAD**, review the confirmation and choose **Install BMAD** again. The guide runs the installer in the project folder and refreshes when it finishes. For later steps, choose a copy action and paste the request into Claude Code or Codex in the project folder, or into Claude Duet.
+2. Choose an action from the menu at the bottom of the guide. If BMAD is not installed, choose **Install BMAD**, then choose to continue on the current branch or create/switch to **bmad-setup** for a separate pull request. The guide runs the installer in the project folder and refreshes when it finishes. For later steps, choose a copy action and paste the request into Claude Code or Codex in the project folder, or into Claude Duet.
 3. Work with BMAD there. The guide looks at the folder every 5 seconds and moves on when a document is finished.
 4. When the stories are on GitHub, create their issues from Duet or in the Issues console.
 
@@ -40,7 +40,7 @@ GitHub is read when the guide opens and when you choose **Refresh**. If the defa
 | App or service | BMAD 7 | Method and Creative |
 | Game | BMAD 6 with Game Dev Studio, which has no version for BMAD 7 yet | BMM and GDS |
 
-The guide picks the version based on the project and runs its installer with `npx` after confirmation. If the project already has BMAD, the guide uses that one. `uv` is not required for installation.
+The guide picks the version based on the project and runs its installer with `npx` after confirmation. If you choose **bmad-setup**, it creates or switches to that branch first. Commit and push the installed files yourself to open a pull request. If the project already has BMAD, the guide uses that one. `uv` is not required for installation.
 
 ## When the menu shows it
 

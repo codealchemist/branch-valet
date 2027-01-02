@@ -49,6 +49,16 @@ export const settingFor=plan=>({planning:{method:'bmad',...(plan?.tree?plan.root
 const ahead=({local,remote})=>Boolean(remote?.started||remote?.planned&&!local.planned);
 export const bmadInstallArgs=version=>version===6?['--yes','bmad-method@6','install','--modules','bmm,gds','--tools','claude-code,codex']:
   ['--yes','bmad-method','install','-m','method,creative','-t','claude-code,codex','-y'];
+export async function switchToBmadSetup(folder){
+  const git=args=>exec('git',args,{cwd:folder,timeout:10000}),current=(await git(['branch','--show-current'])).stdout.trim();
+  if(current==='bmad-setup')return;
+  if((await git(['status','--porcelain'])).stdout.trim())throw Error('Commit or stash the current changes before switching to bmad-setup.');
+  const local=await git(['show-ref','--verify','--quiet','refs/heads/bmad-setup']).then(()=>true,()=>false);
+  if(local)return git(['switch','bmad-setup']);
+  const remotes=(await git(['branch','--remotes','--list','*/bmad-setup'])).stdout.trim().split('\n').filter(Boolean);
+  if(remotes.length>1)throw Error('More than one remote has a bmad-setup branch. Choose one before installing.');
+  return remotes.length?git(['switch','--track','-c','bmad-setup',remotes[0].trim()]):git(['switch','-c','bmad-setup']);
+}
 // The one next step: {title, text, command} to run in a terminal, {title, text, install} for
 // an in-menu install, {title, text, ask} to say to an agent, or only {title, text}. local are
 // the stages of the folder. remote are the ones of the default branch on GitHub, or null
@@ -87,7 +97,7 @@ export function messageFor(ask,place,folder){
 }
 
 // read(again) gives {local, remote, pulls, problem}. again also looks at GitHub.
-export function createGuide({folder,repo='',read,answers={skipped:[]},save=()=>{},copy=()=>true,open=()=>{},install=async()=>0,missing=()=>[],menu=false,paint=()=>{},quit=()=>{}}){
+export function createGuide({folder,repo='',branch='current branch',read,answers={skipped:[]},save=()=>{},copy=()=>true,open=()=>{},install=async()=>0,missing=()=>[],menu=false,paint=()=>{},quit=()=>{}}){
   const s={found:null,question:-1,option:0,error:'',message:'',busy:false,installing:false,confirmInstall:false};
   let last=0;
   // A plan that is there answers the questions better than anybody.
@@ -105,7 +115,8 @@ export function createGuide({folder,repo='',read,answers={skipped:[]},save=()=>{
   const canSkip=()=>nextStage(s.found.local.stages)?.key==='design'&&nextStage(s.found.local.stages).status==='pending';
   function actions(now){
     if(s.confirmInstall)return [
-      {label:'Install BMAD',run:installBmad},
+      {label:'Continue on current branch ('+branch+')',run:()=>installBmad('current')},
+      ...(branch==='bmad-setup'?[]:[{label:'Install on bmad-setup (for a PR)',run:()=>installBmad('bmad-setup')}]),
       {label:'Go back',run:()=>{s.confirmInstall=false;s.option=0;paint();}}
     ];
     const list=[];
@@ -121,11 +132,11 @@ export function createGuide({folder,repo='',read,answers={skipped:[]},save=()=>{
     if(s.option>=list.length)s.option=0;
     return list;
   }
-  async function installBmad(){
+  async function installBmad(target){
     const version=step().install;s.confirmInstall=false;s.installing=true;s.message='Installing BMAD…';paint();
     try{
-      const code=await install(version);
-      if(code===0){s.busy=false;await look(false);s.message='BMAD installer finished. The project view has been refreshed.';}
+      const code=await install(version,target);
+      if(code===0){s.busy=false;await look(false);const pullBranch=target==='bmad-setup'||branch==='bmad-setup';s.message='BMAD installer finished on '+(pullBranch?'bmad-setup':branch)+'. The project view has been refreshed.'+(pullBranch?' Commit and push the files to open a pull request.':'');}
       else s.error='BMAD installer exited with code '+code+'.';
     }catch(error){s.error=clean(error.stderr||error.message).trim()||'BMAD could not be installed.';}
     finally{s.installing=false;paint();}
@@ -179,7 +190,7 @@ export function createGuide({folder,repo='',read,answers={skipped:[]},save=()=>{
     const said=now.command||now.setting||now.ask&&messageFor(now.ask,'claude'),list=actions(now);
     const body=['',color(fitWidth((now.finished?'✓ ':'Next: ')+now.title,width),now.finished?'1;32':'1;33'),...wrap(now.text),
       ...(said?['',...(now.setting?now.setting.split('\n'):wrap(said)).map(line=>'  '+color(line,'36'))]:[]),
-      ...(s.confirmInstall?['','Install BMAD into '+(local.folder||short(folder))+'?','This runs the BMAD installer and writes its files into the project.']:[]),
+      ...(s.confirmInstall?['','Choose where to install BMAD in '+(local.folder||short(folder))+'.','The bmad-setup option creates or switches to that branch; commit and push its files to open a pull request.']:[]),
       '',...list.map((item,i)=>i===s.option?color(fitWidth('> '+item.label,width),'30;103'):fitWidth('  '+item.label,width)),
       ...notes.flatMap(text=>['',...wrap('! '+text).map(line=>color(line,'33'))])];
     const foot=['',...(s.error||s.message?[color(fitWidth(s.error?'✗ '+clean(s.error):s.message,width),s.error?'31':'32')]:[]),fitWidth('↑/↓ move   Enter choose   '+leave,width)];
@@ -201,6 +212,7 @@ async function main(){
   catch{console.error('This is not a Git repository. In the folder of a new project, run git init first.');process.exitCode=1;return;}
   let app,timer,onKeys;
   const saved=readAnswers(root);let {skipped}=saved;
+  const branch=(await exec('git',['branch','--show-current'],{cwd:root,timeout:10000})).stdout.trim()||'detached HEAD';
   async function read(again){
     const local=await folderStages(root,{skipped});
     local.ignored=await exec('git',['check-ignore','-q','_bmad-output/plan.md'],{cwd:root}).then(()=>true,()=>false);
@@ -215,28 +227,32 @@ async function main(){
   }
   const draw=()=>{if(app)stdout.write('\x1b[H'+app.lines(stdout.columns||80,stdout.rows||24).map(line=>'\x1b[K'+line).join('\n')+'\x1b[J');};
   function quit(now){clearInterval(timer);stdin.setRawMode(false);stdout.write('\x1b[?25h\x1b[2J\x1b[H');process.exit(now?130:0);}
-  async function installBmad(version){
+  async function installBmad(version,target){
     clearInterval(timer);stdin.off('data',onKeys);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();stdout.write('\x1b[?25h\x1b[2J\x1b[H');
     const args=bmadInstallArgs(version);
     const ignore=()=>{};process.on('SIGINT',ignore);
-    let code=1;
+    let code=1,problem;
     try{
+      if(target==='bmad-setup'){
+        await switchToBmadSetup(root);
+      }
       code=await new Promise(resolve=>{
         const child=spawn('npx',args,{cwd:root,stdio:'inherit'});
         child.once('error',error=>{stdout.write(error.message+'\n');resolve(1);});
         child.once('close',status=>resolve(status??1));
       });
-    }catch(error){stdout.write(error.message+'\n');}
+    }catch(error){problem=error;}
     finally{process.off('SIGINT',ignore);}
-    if(code!==0){
-      stdout.write('\nBMAD installer exited with code '+code+'. Press any key to return to BranchValet.');
+    if(problem||code!==0){
+      stdout.write('\n'+(problem?.message||'BMAD installer exited with code '+code)+'. Press any key to return to BranchValet.');
       stdin.setRawMode(true);stdin.resume();await new Promise(resolve=>stdin.once('data',resolve));
     }
     stdin.setRawMode(true);stdin.setEncoding('utf8');stdin.resume();stdin.on('data',onKeys);stdout.on('resize',draw);stdout.write('\x1b[?25l\x1b[2J\x1b[H');
     timer=setInterval(()=>void app.look(false),5000);
+    if(problem)throw problem;
     return code;
   }
-  app=createGuide({folder:root,repo,read,answers:saved,save(answers){({skipped}=answers);saveAnswers(root,answers);},open:openLink,menu:process.env.BRANCH_VALET_MENU==='1',paint:draw,quit,
+  app=createGuide({folder:root,repo,branch,read,answers:saved,save(answers){({skipped}=answers);saveAnswers(root,answers);},open:openLink,menu:process.env.BRANCH_VALET_MENU==='1',paint:draw,quit,
     install:installBmad,
     copy:text=>spawnSync('pbcopy',[],{input:text}).status===0,
     missing:now=>now.install&&!which('npx')?['npx was not found. It comes with Node.js.']:[]});
