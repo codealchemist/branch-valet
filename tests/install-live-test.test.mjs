@@ -7,10 +7,9 @@ import {contents,createRunnerInstaller,install} from '../src/install-live-test.m
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
-test('the installed launcher uses BranchValet from PATH or npx, not the development checkout',()=>{
-  assert.match(contents,/command -v branch-valet/);
-  assert.match(contents,/npx --yes branch-valet/);
-  assert.doesNotMatch(contents,/\/Users\/[^\n]*branch-valet\/src\/cli\.mjs/);
+test('the installed launcher runs its copied runner without BranchValet',()=>{
+  assert.match(contents,/docker-runner\/runner\.mjs/);
+  assert.doesNotMatch(contents,/branch-valet -C|npx --yes|\/Users\/[^\n]*branch-valet\/src\/cli\.mjs/);
 });
 
 test('reinstalling replaces the previous checkout-bound launcher',async t=>{
@@ -24,13 +23,12 @@ test('reinstalling replaces the previous checkout-bound launcher',async t=>{
 
 test('the Docker runner installer confirms before installing',async()=>{
   const calls=[],app=createRunnerInstaller({folder:'/x/game',write:async()=>{calls.push('install');return {already:false};},quit:now=>calls.push(now?'interrupt':'back')});
-  assert.match(app.lines(100).join('\n'),/> Install the Docker runner[^]*Back to the menu/);
-  app.key('\x1b[B');assert.match(app.lines(100).join('\n'),/  Install the Docker runner[^]*> Back to the menu/);
-  app.key('\r');assert.deepEqual(calls,['back']);
-  app.key('\x1b[A');app.key('\r');
-  assert.deepEqual(calls,['back']);assert.match(app.lines(100).join('\n'),/> Confirm install[^]*Go back/);
+  assert.match(app.lines(100).join('\n'),/> Run the app in Docker[^]*Install the Docker runner[^]*Back to the menu/);
+  app.key('\x1b[B');assert.match(app.lines(100).join('\n'),/  Run the app in Docker[^]*> Install the Docker runner[^]*Back to the menu/);
+  app.key('\r');
+  assert.deepEqual(calls,[]);assert.match(app.lines(100).join('\n'),/> Confirm install[^]*Go back/);
   app.key('\r');await tick();
-  assert.deepEqual(calls,['back','install']);assert.match(app.lines(100).join('\n'),/Installed: \.branch-valet\/run-in-docker\.sh[^]*From the repository root, run: \.\/\.branch-valet\/run-in-docker\.sh[^]*Back to the menu/);
+  assert.deepEqual(calls,['install']);assert.match(app.lines(100).join('\n'),/Installed: \.branch-valet\/run-in-docker\.sh[^]*From the repository root, run: \.\/\.branch-valet\/run-in-docker\.sh[^]*Back to the menu/);
   app.key('\r');assert.equal(calls.at(-1),'back');
 });
 
@@ -40,6 +38,8 @@ test('Node projects can install an npm script for the launcher',async t=>{
   const result=await install(folder,{npmScript:true}),manifest=JSON.parse(readFileSync(join(folder,'package.json'),'utf8'));
   assert.equal(manifest.scripts.test,'node --test');assert.equal(manifest.scripts['docker:run'],'./.branch-valet/run-in-docker.sh');
   assert.ok(statSync(join(folder,'.branch-valet/run-in-docker.sh')).mode&0o100,'launcher is executable');
+  assert.match(readFileSync(join(folder,'.branch-valet/docker-runner/runner.mjs'),'utf8'),/Standalone disposable app runner/);
+  assert.match(readFileSync(join(folder,'.branch-valet/docker-runner/Dockerfile'),'utf8'),/node:26-bookworm-slim/);
   assert.equal(result.already,false);assert.equal(result.npmAlready,false);
   const again=await install(folder,{npmScript:true});assert.equal(again.already,true);assert.equal(again.npmAlready,true);
 });
@@ -47,15 +47,21 @@ test('Node projects can install an npm script for the launcher',async t=>{
 test('the Node project choice adds the npm command and then explains how to run it',async()=>{
   const writes=[],app=createRunnerInstaller({folder:'/x/game',nodeProject:true,write:async(...args)=>{writes.push(args);return {already:false};}});
   assert.match(app.lines().join('\n'),/Install it and add npm run docker:run/);
-  app.key('\x1b[B');app.key('\r');
+  app.key('\x1b[B');app.key('\x1b[B');app.key('\r');
   assert.deepEqual(writes,[]);assert.match(app.lines().join('\n'),/Write \.branch-valet\/run-in-docker\.sh and add scripts\.docker:run/);
   app.key('\r');await tick();
   assert.deepEqual(writes,[["/x/game",{npmScript:true}]]);assert.match(app.lines().join('\n'),/npm run docker:run/);
 });
 
+test('the Docker runner view can start the app without installing the project runner',async()=>{
+  let runs=0;const app=createRunnerInstaller({folder:'/x/game',runApp:async()=>{runs++;}});
+  app.key('\r');await tick();
+  assert.equal(runs,1);assert.match(app.lines().join('\n'),/> Run the app in Docker/);
+});
+
 test('a failed install can be retried or left for the menu',async()=>{
   let tries=0;const calls=[],app=createRunnerInstaller({folder:'/x/game',write:async()=>{tries++;if(tries===1)throw Error('File exists.');return {already:true};},quit:()=>calls.push('back')});
-  app.key('\r');assert.equal(tries,0);app.key('\r');await tick();assert.match(app.lines(100).join('\n'),/File exists\.[^]*> Try again[^]*Back to the menu/);
+  app.key('\x1b[B');app.key('\r');assert.equal(tries,0);app.key('\r');await tick();assert.match(app.lines(100).join('\n'),/File exists\.[^]*> Try again[^]*Back to the menu/);
   app.key('\r');await tick();assert.match(app.lines(100).join('\n'),/Already installed/);assert.equal(tries,2);
   app.key('\r');assert.deepEqual(calls,['back']);
 });
