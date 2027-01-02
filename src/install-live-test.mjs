@@ -49,9 +49,10 @@ export async function install(folder,{npmScript=false,fs={mkdir,readFile,writeFi
 }
 
 export function createRunnerInstaller({folder,nodeProject=false,write=install,paint=()=>{},quit=()=>{}}){
-  const state={stage:'plan',selected:0,message:'',npmScript:false};
+  const state={stage:'plan',selected:0,choice:0,message:'',npmScript:false};
   const options=()=>state.stage==='plan'?['Install the Docker runner',...(nodeProject?['Install it and add npm run '+NPM_SCRIPT]:[]),'Back to the menu']:
-    state.stage==='error'?['Try again','Back to the menu']:['Back to the menu'];
+    state.stage==='confirm'?['Confirm install','Go back']:
+      state.stage==='error'?['Try again','Back to the menu']:['Back to the menu'];
   async function run(){
     state.stage='working';state.message=state.npmScript?'Installing the launcher and npm script…':'Installing the launcher…';paint();
     try{
@@ -69,7 +70,12 @@ export function createRunnerInstaller({folder,nodeProject=false,write=install,pa
     if(k!=='\r'&&k!=='\n')return;
     if(state.stage==='plan'){
       if(state.selected===options().length-1)return quit();
-      state.npmScript=nodeProject&&state.selected===1;return run();
+      state.choice=state.selected;state.npmScript=nodeProject&&state.choice===1;
+      state.stage='confirm';state.selected=0;paint();return;
+    }
+    if(state.stage==='confirm'){
+      if(state.selected===0)return run();
+      state.stage='plan';state.selected=state.choice;paint();return;
     }
     if(state.stage==='error')return state.selected===0?run():quit();
     quit();
@@ -83,6 +89,7 @@ export function createRunnerInstaller({folder,nodeProject=false,write=install,pa
       out.push(...wrap('This installs '+SCRIPT+' into '+folder+'. From the repository root, run '+NPM_COMMAND+'.'+(nodeProject?' You can also add npm run '+NPM_SCRIPT+' to package.json.':'')),'',
         ...wrap('Git-ignored files and common secret files are left out. Dependency install scripts are disabled; the temporary dependency proxy only allows the public npm registry. The app container has no internet access or host mounts.'),'',
         ...wrap('The browser still runs on this computer. Its profile and proxy reduce exposure, but it is not a separate OS sandbox.'),'',
+        ...(state.stage==='confirm'?['Confirm this change:',...wrap(state.npmScript?'Write '+SCRIPT+' and add scripts.'+NPM_SCRIPT+' to package.json.':'Write '+SCRIPT+' into the repository.'),'']:[]),
         ...(state.message?wrap(state.message):[]),'',...options().map((item,i)=>row(item,i===state.selected)),'',
         fitWidth('↑/↓ move   Enter choose   q back',width));
     }

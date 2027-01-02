@@ -7,12 +7,14 @@ import {createRunnerInstaller,install} from '../src/install-live-test.mjs';
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
-test('the Docker runner installer offers install and back as menu choices',async()=>{
+test('the Docker runner installer confirms before installing',async()=>{
   const calls=[],app=createRunnerInstaller({folder:'/x/game',write:async()=>{calls.push('install');return {already:false};},quit:now=>calls.push(now?'interrupt':'back')});
   assert.match(app.lines(100).join('\n'),/> Install the Docker runner[^]*Back to the menu/);
   app.key('\x1b[B');assert.match(app.lines(100).join('\n'),/  Install the Docker runner[^]*> Back to the menu/);
   app.key('\r');assert.deepEqual(calls,['back']);
-  app.key('\x1b[A');app.key('\r');await tick();
+  app.key('\x1b[A');app.key('\r');
+  assert.deepEqual(calls,['back']);assert.match(app.lines(100).join('\n'),/> Confirm install[^]*Go back/);
+  app.key('\r');await tick();
   assert.deepEqual(calls,['back','install']);assert.match(app.lines(100).join('\n'),/Installed: \.branch-valet\/run-in-docker\.sh[^]*From the repository root, run: \.\/\.branch-valet\/run-in-docker\.sh[^]*Back to the menu/);
   app.key('\r');assert.equal(calls.at(-1),'back');
 });
@@ -30,13 +32,15 @@ test('Node projects can install an npm script for the launcher',async t=>{
 test('the Node project choice adds the npm command and then explains how to run it',async()=>{
   const writes=[],app=createRunnerInstaller({folder:'/x/game',nodeProject:true,write:async(...args)=>{writes.push(args);return {already:false};}});
   assert.match(app.lines().join('\n'),/Install it and add npm run docker:run/);
-  app.key('\x1b[B');app.key('\r');await tick();
+  app.key('\x1b[B');app.key('\r');
+  assert.deepEqual(writes,[]);assert.match(app.lines().join('\n'),/Write \.branch-valet\/run-in-docker\.sh and add scripts\.docker:run/);
+  app.key('\r');await tick();
   assert.deepEqual(writes,[["/x/game",{npmScript:true}]]);assert.match(app.lines().join('\n'),/npm run docker:run/);
 });
 
 test('a failed install can be retried or left for the menu',async()=>{
   let tries=0;const calls=[],app=createRunnerInstaller({folder:'/x/game',write:async()=>{tries++;if(tries===1)throw Error('File exists.');return {already:true};},quit:()=>calls.push('back')});
-  app.key('\r');await tick();assert.match(app.lines(100).join('\n'),/File exists\.[^]*> Try again[^]*Back to the menu/);
+  app.key('\r');assert.equal(tries,0);app.key('\r');await tick();assert.match(app.lines(100).join('\n'),/File exists\.[^]*> Try again[^]*Back to the menu/);
   app.key('\r');await tick();assert.match(app.lines(100).join('\n'),/Already installed/);assert.equal(tries,2);
   app.key('\r');assert.deepEqual(calls,['back']);
 });
