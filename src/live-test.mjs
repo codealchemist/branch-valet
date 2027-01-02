@@ -12,6 +12,7 @@ import {onlyProxy,proxyArgs} from './live-proxy.mjs';
 import {gitTransport} from './git-transport.mjs';
 import {INSTALL_SECONDS,install as manifestCheck,npmCi} from '../tools/agent-sandbox/bin/npm-install.mjs';
 import {projectFiles} from '../tools/live-test/project-files.mjs';
+import {defaultLauncher,launchModes} from './docker-runner/launcher.mjs';
 import {execFile,fork,spawn} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
@@ -39,12 +40,15 @@ async function pipe(from,to){
 }
 async function copyLocalProject(folder,app){
   const {stdout}=await exec('git',['-C',folder,'ls-files','--cached','--others','--exclude-standard','-z'],{timeout:30000,maxBuffer:64<<20});
-  const files=await projectFiles(folder,stdout.split('\0').filter(Boolean));
+  const paths=stdout.split('\0').filter(Boolean);
+  for(const name of ['package.json','package-lock.json','docker-run.sh'])if(!paths.includes(name))paths.push(name);
+  const files=await projectFiles(folder,paths);
   const source=spawn('tar',['-cf','-','-C',folder,'--null','-T','-'],{stdio:['pipe','pipe','ignore']});
   const target=spawn('docker',['exec','-i','-w','/tmp/app',app,'tar','--no-same-owner','-xf','-'],{stdio:['pipe','ignore','ignore']});
   source.stdin.on('error',()=>{});target.stdin.on('error',()=>{});
   source.stdin.end(files.join('\0')+(files.length?'\0':''));source.stdout.pipe(target.stdin);
   await Promise.all([closed(source),closed(target)]);
+  return files;
 }
 async function localImage(docker){
   const context=fileURLToPath(new URL('../tools/live-test/',import.meta.url));
@@ -97,8 +101,10 @@ export async function openIsolated(url,profile,proxy,{platform=process.platform,
 // container, dir, sha} copies that commit and its installed dependencies. {kind:'pr', repo, sha,
 // base} downloads the PR head and installs the base dependencies, so it refuses
 // heads that change package manifests.
-export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,commit=({repo,container,dir,sha})=>gitTransport({repo,container,dir}).archive(sha),docker=args=>exec('docker',args,{timeout:180000,maxBuffer:8<<20}).then(r=>r.stdout)}={}){
+export async function startLiveTest(source,{mode='dev',onStage=()=>{},open=openIsolated,commit=({repo,container,dir,sha})=>gitTransport({repo,container,dir}).archive(sha),docker=args=>exec('docker',args,{timeout:180000,maxBuffer:8<<20}).then(r=>r.stdout)}={}){
+  if(source.kind==='local'&&!['auto','dev','prod'].includes(mode))throw Error('Mode must be dev or prod.');
   const id=randomUUID(),prefix='live-'+id,app=prefix+'-app',deps=prefix+'-deps',npmProxy=prefix+'-npm-proxy';
+  let runMode=mode;
   const watchdog=fork(fileURLToPath(new URL('./browser-cleanup.mjs',import.meta.url)),[id],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
   let server,proxy,profile,stopped=false;
   const browserClosers=new Set();
@@ -124,10 +130,19 @@ export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,com
     const into=['docker','exec','-i','-w','/tmp/app',app];
     if(source.kind==='local'){
       onStage('Copying Git files and non-ignored changes, leaving local secrets out');
-      await copyLocalProject(source.folder,app);
+      const files=await copyLocalProject(source.folder,app);
       onStage('Checking the npm lock file');
       const raw=(await docker(['exec','-w','/tmp/app',app,'node','-e',"process.stdout.write(JSON.stringify(['package.json','package-lock.json'].map(f=>require('fs').readFileSync(f,'utf8'))))"])).trim();
       const pair=JSON.parse(raw);
+      const manifest=JSON.parse(pair[0]);
+      runMode=mode==='auto'?launchModes(manifest)[0]||'dev':mode;
+      if(!files.includes('docker-run.sh')){
+        const launcher=defaultLauncher(manifest);
+        if(!launcher||!launchModes(manifest).includes(runMode))throw Error('Could not infer the '+runMode+' launch command. Create docker-run.sh in the project root and try again.');
+        const writer=spawn('docker',['exec','-i','-w','/tmp/app',app,'sh','-c','cat > docker-run.sh && chmod 755 docker-run.sh'],{stdio:['pipe','ignore','inherit']});
+        writer.stdin.end(launcher);
+        await closed(writer);
+      }
       onStage('Installing locked npm dependencies without lifecycle scripts or open internet access');
       await docker(['run','-d',...labels,'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
         '--memory','256m','--cpus','1','--pids-limit','64','--tmpfs','/tmp:rw,nosuid,nodev,size=32m',
@@ -162,8 +177,9 @@ export async function startLiveTest(source,{onStage=()=>{},open=openIsolated,com
       try{await docker(['exec','-w','/tmp/app',app,'sh','-ec','cmp -s package.json "$1/package.json"; cmp -s package-lock.json "$1/package-lock.json"; mv "$1/node_modules" .','sh',deps]);}
       catch{throw Error('This PR changes package manifests. Test it from Review update, where new packages go through approval.');}
     }
-    onStage('Starting npm run dev');
-    await docker(['exec','-d','-w','/tmp/app',app,'sh','-c','npm run dev -- --host 0.0.0.0 --port '+PORT+' >/tmp/server.log 2>&1']);
+    onStage(source.kind==='local'?'Starting docker-run.sh in '+runMode+' mode':'Starting npm run dev');
+    const command=source.kind==='local'?'sh ./docker-run.sh '+runMode:'npm run dev -- --host 0.0.0.0 --port '+PORT;
+    await docker(['exec','-d','-w','/tmp/app',app,'sh','-c',command+' >/tmp/server.log 2>&1']);
     let ready=false;
     for(let i=0;i<120&&!ready;i++){
       try{await docker(['exec',app,'node','-e',"fetch('http://127.0.0.1:"+PORT+"').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]);ready=true;}

@@ -11,6 +11,7 @@ import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
+import {defaultLauncher,launchModes} from './launcher.mjs';
 
 const exec=promisify(execFile),here=dirname(fileURLToPath(import.meta.url));
 const PORT=4173,IMAGE='project-docker-runner:local',LABEL='io.docker-runner.lease';
@@ -100,6 +101,8 @@ async function waitForClose(){
 }
 async function main(){
   if(Number(process.versions.node.split('.')[0])<26)throw Error('The Docker runner needs Node.js 26 or later.');
+  let mode=process.argv[3]||'auto';
+  if(!['auto','dev','prod'].includes(mode))throw Error('Mode must be dev or prod.');
   const folder=resolve(process.argv[2]||process.cwd()),id=randomUUID().replaceAll('-',''),prefix='docker-runner-'+id.slice(0,24),app=prefix+'-app',deps=prefix+'-deps',proxyName=prefix+'-npm-proxy',network=prefix+'-net';
   const labels=['--label',LABEL+'='+id];let server,browserProxy,profile,stopped=false;
   if(!process.stdin.isTTY||!process.stdout.isTTY)throw Error('Interactive terminal required.');
@@ -115,13 +118,25 @@ async function main(){
     await docker(['run','-d',...labels,...limits,'--network',network,'--name',app,'--entrypoint','sleep',IMAGE,'infinity']);
     await docker(['exec',app,'mkdir','/tmp/app']);
     const tracked=(await exec('git',['-C',folder,'ls-files','--cached','--others','--exclude-standard','-z'],{timeout:30000,maxBuffer:64<<20})).stdout;
-    const files=await projectFiles(folder,tracked.split('\0').filter(Boolean));
+    const paths=tracked.split('\0').filter(Boolean);
+    for(const name of ['package.json','package-lock.json','docker-run.sh'])if(!paths.includes(name))paths.push(name);
+    try{const info=await lstat(join(folder,'docker-run.sh'));if(!info.isFile()||info.isSymbolicLink())throw Error('docker-run.sh must be a regular file.');}catch(error){if(error.code!=='ENOENT')throw error;}
+    const files=await projectFiles(folder,paths);
     if(!files.includes('package.json')||!files.includes('package-lock.json'))throw Error('This runner needs package.json and package-lock.json in the repository.');
     const source=spawn('tar',['-cf','-','-C',folder,'--null','-T','-'],{stdio:['pipe','pipe','ignore']});
     const receiver=spawn('docker',['exec','-i','-w','/tmp/app',app,'tar','--no-same-owner','-xf','-'],{stdio:['pipe','ignore','ignore']});
     source.stdin.on('error',()=>{});receiver.stdin.on('error',()=>{});source.stdin.end(files.join('\0')+'\0');source.stdout.pipe(receiver.stdin);
     await Promise.all([new Promise((resolve,reject)=>{source.once('error',reject);source.once('close',code=>code===0?resolve():reject(Error('Project copy failed')));}),new Promise((resolve,reject)=>{receiver.once('error',reject);receiver.once('close',code=>code===0?resolve():reject(Error('Project copy failed')));})]);
     const pair=JSON.parse((await docker(['exec','-w','/tmp/app',app,'node','-e',"process.stdout.write(JSON.stringify(['package.json','package-lock.json'].map(f=>require('fs').readFileSync(f,'utf8'))))"])).trim());
+    const manifest=JSON.parse(pair[0]);
+    if(mode==='auto')mode=launchModes(manifest)[0]||'dev';
+    if(!files.includes('docker-run.sh')){
+      const launcher=defaultLauncher(manifest);
+      if(!launcher)throw Error('Could not infer this app’s launch command. Create docker-run.sh in the project root and try again.');
+      const writer=spawn('docker',['exec','-i','-w','/tmp/app',app,'sh','-c','cat > docker-run.sh && chmod 755 docker-run.sh'],{stdio:['pipe','ignore','inherit']});
+      writer.stdin.end(launcher);
+      await new Promise((resolve,reject)=>{writer.once('error',reject);writer.once('close',code=>code===0?resolve():reject(Error('Could not prepare docker-run.sh.')));});
+    }
     await docker(['run','-d',...labels,'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','256m','--cpus','1','--pids-limit','64','--tmpfs','/tmp:rw,nosuid,nodev,size=32m','--network',network,'--network-alias','npm-proxy','--name',proxyName,'--entrypoint','node',IMAGE,'/opt/docker-runner/npm-proxy.mjs']);
     await docker(['network','connect','bridge',proxyName]);
     const builder=spawn('docker',['run','-i',...labels,'--name',deps,'--pull=never','--network',network,'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','2g','--cpus','2','--pids-limit','128','--tmpfs','/tmp:rw,nosuid,nodev,size=1g','--workdir','/tmp','--env','HOME=/tmp','--env','HTTPS_PROXY=http://npm-proxy:3128','--env','https_proxy=http://npm-proxy:3128','--entrypoint','/usr/bin/timeout',IMAGE,'-k','5','360','sh','-ec',`mkdir /tmp/app; cd /tmp/app; node -e "$1"; ${npmCi} >&2; tar -cf - node_modules`,'sh',npmInstall],{stdio:['pipe','pipe','inherit']});
@@ -129,7 +144,7 @@ async function main(){
     builder.stdin.on('error',()=>{});depReceiver.stdin.on('error',()=>{});builder.stdin.end(JSON.stringify(pair));builder.stdout.pipe(depReceiver.stdin);
     const waitChild=child=>new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Dependency installation failed with exit '+code)));});
     try{await Promise.all([waitChild(builder),waitChild(depReceiver)]);}finally{await docker(['rm','-f',proxyName]).catch(()=>{});}
-    await docker(['exec','-d','-w','/tmp/app',app,'sh','-c','npm run dev -- --host 0.0.0.0 --port '+PORT+' >/tmp/server.log 2>&1']);
+    await docker(['exec','-d','-w','/tmp/app',app,'sh','-c','sh ./docker-run.sh '+mode+' >/tmp/server.log 2>&1']);
     let ready=false;for(let i=0;i<120&&!ready;i++){try{await docker(['exec',app,'node','-e',"fetch('http://127.0.0.1:"+PORT+"').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]);ready=true;}catch{await new Promise(resolve=>setTimeout(resolve,500));}}
     if(!ready)throw Error('The dev server did not answer on port '+PORT+'. '+await docker(['exec',app,'tail','-c','1500','/tmp/server.log']).catch(()=>''));
     server=netServer(socket=>{const relay=spawn('docker',['exec','-i',app,'node','-e',bridge],{stdio:['pipe','pipe','ignore']});relay.stdin.on('error',()=>{});socket.on('error',()=>{});socket.pipe(relay.stdin);relay.stdout.pipe(socket);const end=()=>{socket.destroy();relay.kill();};socket.once('close',end);relay.once('close',end);relay.once('error',end);});

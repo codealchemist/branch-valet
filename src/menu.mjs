@@ -33,8 +33,8 @@ export const TOOLS=[
     'BranchValet already checks this before it pushes. The check on GitHub also covers what somebody pushes later. You add it once.',
     'Opening it only looks. Then it offers a pull request with two files for .github/workflows. You merge it and change the settings of the repository on GitHub. To prepare a release, open the Issues console and press 3.']},
   {key:'t',name:'Docker runner',about:'run or install a disposable app runner',script:'install-live-test.mjs',project:true,back:true,detail:[
-    'Open its view to run this app in Docker now, or install a standalone runner into the repository. The installed runner keeps working if you stop using BranchValet.',
-    'It starts npm run dev in a disposable app container and opens a fresh browser profile. The app container has no internet access or host folders mounted. Git ignored files and common secret files stay out. The browser stays on this computer, with no saved sign-ins or extensions. Press q to stop and remove the temporary containers.',
+    'Open its view to run this app in development or production mode, or install a standalone runner into the repository. The installed runner keeps working if you stop using BranchValet.',
+    'It copies docker-run.sh into the disposable app container and opens a fresh browser profile. You can customize that project-root script; the generated Node defaults cover common dev, build and start commands. The app container has no internet access or host folders mounted. Git ignored files and common secret files stay out. The browser stays on this computer, with no saved sign-ins or extensions. Press q to stop and remove the temporary containers.',
     'For Node projects, the installer can also add npm run docker:run to package.json.']},
   {key:'s',name:'Setup',about:'choose agents, sign in, install',setup:true,local:true,back:true,more:'first-run.md',detail:[
     'Choose which agents you use, for all your repositories or only for this one. It also shows what is ready on this computer and what is missing.',
