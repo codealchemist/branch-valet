@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer,request} from 'node:http';
 import {connect} from 'node:net';
 import {onlyProxy,proxyArgs} from '../src/live-proxy.mjs';
-import {openIsolated} from '../src/live-test.mjs';
+import {closeIsolated,openIsolated} from '../src/live-test.mjs';
 
 test('live test opens a Chromium-family browser with a throwaway profile',async()=>{
   const calls=[];
@@ -12,6 +12,15 @@ test('live test opens a Chromium-family browser with a throwaway profile',async(
   assert.equal(browser,'Chromium');
   assert.deepEqual(calls[1],['open','-na','Chromium','--args','--user-data-dir=/tmp/profile','--no-first-run','--no-default-browser-check',...proxyArgs('http://127.0.0.1:5001'),'--new-window','http://127.0.0.1:5000/']);
   assert.equal(await openIsolated('http://x/','/tmp/p','http://127.0.0.1:1',{platform:'linux',run:async()=>{throw Error('none');},env:{}}),null);
+});
+
+test('closing a live test stops browser processes that use its profile',async()=>{
+  const killed=[];
+  const closed=await closeIsolated('/tmp/branch-valet-live-test',{run:async()=>({stdout:[
+    ' 111 /Applications/Google Chrome --user-data-dir=/tmp/branch-valet-live-test --type=browser',
+    ' 112 /Applications/Google Chrome --user-data-dir=/tmp/branch-valet-live-test --type=renderer',
+    ' 113 /Applications/Google Chrome --user-data-dir=/tmp/branch-valet-live-test-old --type=browser'].join('\n')}),kill:(pid,signal)=>killed.push([pid,signal])});
+  assert.equal(closed,2);assert.deepEqual(killed,[[111,'SIGTERM'],[112,'SIGTERM']]);
 });
 
 test('the browser of a live test reaches its own address and nothing else',async t=>{

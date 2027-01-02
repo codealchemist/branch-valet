@@ -19,6 +19,7 @@
     "assets/",
     "tools/agent-sandbox/",
     "!tools/agent-sandbox/tests/",
+    "tools/live-test/",
     "LICENSES/",
     "THIRD_PARTY_NOTICES.md"
   ],

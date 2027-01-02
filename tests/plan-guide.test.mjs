@@ -114,13 +114,13 @@ test('answers stay on this computer, one file for each folder',()=>{
 
 test('the menu offers the guide only while there is something to plan',async()=>{
   const names=plan=>menuTools(plan).map(tool=>tool.key).join(''),code=Object.fromEntries([...'abcdef'].map(name=>['src/'+name+'.js','']));
-  assert.equal(names(null),'idcrs');assert.equal(names(await stages({})),'bidcrs');assert.equal(names(await stages(code)),'idcrsb');
-  assert.equal(names({...await stages({}),planning:{method:'none'}}),'idcrs');
-  assert.equal(names({...await stages(READY),planning:{method:'bmad'}}),'idcrs');
+  assert.equal(names(null),'idcrts');assert.equal(names(await stages({})),'bidcrts');assert.equal(names(await stages(code)),'idcrtsb');
+  assert.equal(names({...await stages({}),planning:{method:'none'}}),'idcrts');
+  assert.equal(names({...await stages(READY),planning:{method:'bmad'}}),'idcrts');
   assert.equal(menuTools(await stages(READY)).at(-1).about,'next: bring the plan to GitHub');
   assert.equal(menuTools(await stages({...SEVEN,'_bmad-output/brief-x/brief-x.md':''})).at(-1).about,'next: requirements');
   const tools=[PLAN,...TOOLS];
   assert.deepEqual(press('b',3,'',[],tools),{selected:0,open:true});assert.equal(press('i',0,'',[],tools).open,false);
-  assert.match(menuLines({selected:0,tools}).join('\n'),/B\/I\/D\/C\/R\/S open directly/);
+  assert.match(menuLines({selected:0,tools}).join('\n'),/B\/I\/D\/C\/R\/T\/S open directly/);
   for(const width of [40,80,120])for(let height=9;height<40;height++)assert.ok(menuLines({selected:0,tools,width,height}).length<=height);
 });
