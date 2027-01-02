@@ -105,6 +105,14 @@ test('the Docker runner view can start the app without installing the project ru
   assert.deepEqual(runs,['prod']);assert.match(app.lines().join('\n'),/> Run the app in Docker/);
 });
 
+test('failed app launch keeps its logs until a key returns to the runner menu',async()=>{
+  const app=createRunnerInstaller({folder:'/x/game',runModes:['dev'],runApp:async()=>{throw Error('licensed-assets: Unlicensed asset public/._image.jpg');}});
+  app.key('\r');app.key('\r');await tick();
+  assert.match(app.lines().join('\n'),/Unlicensed asset public\/\._image\.jpg/);
+  assert.match(app.lines().join('\n'),/Press any key to return to the Docker runner menu/);
+  app.key('x');assert.match(app.lines().join('\n'),/> Run the app in Docker/);
+});
+
 test('a failed install can be retried or left for the menu',async()=>{
   let tries=0;const calls=[],app=createRunnerInstaller({folder:'/x/game',write:async()=>{tries++;if(tries===1)throw Error('File exists.');return {already:true};},quit:()=>calls.push('back')});
   app.key('\r');assert.equal(tries,0);app.key('\r');await tick();assert.match(app.lines(100).join('\n'),/File exists\.[^]*> Try again[^]*Back to the menu/);

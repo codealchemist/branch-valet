@@ -104,7 +104,7 @@ export function createRunnerInstaller({folder,nodeProject=false,runModes=nodePro
   const options=()=>state.stage==='plan'?[...(runModes.length?['Run the app in Docker']:[]),'Install the Docker runner',...(nodeProject?['Install it and add npm run '+NPM_SCRIPT]:[]),'Back to the menu']:
     state.stage==='mode'?[...runOptions(),'Back to the runner menu']:
     state.stage==='confirm'?['Confirm install','Go back']:
-      state.stage==='error'?['Try again',state.action==='run'?'Back to the runner menu':'Back to the menu']:['Back to the menu'];
+      state.stage==='error'?state.action==='run'?['Press any key to return to the Docker runner menu']:['Try again','Back to the menu']:['Back to the menu'];
   async function run(){
     state.stage='working';state.message=state.npmScript?'Installing the standalone runner and npm script…':'Installing the standalone runner…';state.action='install';paint();
     try{
@@ -117,6 +117,7 @@ export function createRunnerInstaller({folder,nodeProject=false,runModes=nodePro
     if(k==='\x03')return quit(true);
     if(state.stage==='working')return;
     if(k==='q'||k==='\x1b')return quit();
+    if(state.stage==='error'&&state.action==='run'){state.stage='plan';state.selected=0;state.message='';paint();return;}
     const list=options(),step={'\x1b[A':-1,k:-1,'\x1b[B':1,j:1}[k];
     if(step){state.selected=(state.selected+step+list.length)%list.length;paint();return;}
     if(k!=='\r'&&k!=='\n')return;
@@ -135,9 +136,7 @@ export function createRunnerInstaller({folder,nodeProject=false,runModes=nodePro
       state.stage='plan';state.selected=state.choice+(runModes.length?1:0);paint();return;
     }
     if(state.stage==='error'){
-      if(state.selected===0)return state.action==='run'?runAppNow():run();
-      if(state.action==='run'){state.stage='plan';state.selected=0;state.message='';paint();return;}
-      return quit();
+      return state.selected===0?run():quit();
     }
     quit();
   }
@@ -181,10 +180,14 @@ async function main(){
   const runApp=async mode=>{
     stdin.off('data',onKey);stdout.off('resize',draw);stdin.setRawMode(false);stdin.pause();stdout.write('\x1b[2J\x1b[H');
     const cli=fileURLToPath(new URL('./live-test-cli.mjs',import.meta.url));
-    let code;
-    try{code=await new Promise((resolve,reject)=>{const child=spawn(process.execPath,[cli,folder,mode],{cwd:folder,stdio:'inherit'});child.once('error',reject);child.once('close',(status,signal)=>signal?reject(Error('Docker runner stopped by '+signal+'.')):resolve(status));});}
+    let code,errors='';
+    try{code=await new Promise((resolve,reject)=>{
+      const child=spawn(process.execPath,[cli,folder,mode],{cwd:folder,stdio:['inherit','inherit','pipe']});
+      child.stderr.setEncoding('utf8');child.stderr.on('data',text=>{process.stderr.write(text);errors=(errors+text).slice(-6000);});
+      child.once('error',reject);child.once('close',(status,signal)=>signal?reject(Error('Docker runner stopped by '+signal+'.')):resolve(status));
+    });}
     finally{stdin.setRawMode(true);stdin.resume();stdin.on('data',onKey);stdout.on('resize',draw);}
-    if(code!==0)throw Error('The Docker runner exited with code '+code+'.');
+    if(code!==0)throw Error('The Docker runner exited with code '+code+'.'+(errors?'\n\nRecent error output:\n'+errors:'')+'\n\nPress any key to return to the Docker runner menu.');
   };
   app=createRunnerInstaller({folder,nodeProject,runModes,runApp:mode=>runApp(mode),paint:draw,quit});
   onKey=text=>{for(const key of text.match(/\x1b\[[A-Z]|./gsu)||[])app.key(key);};
